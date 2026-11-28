@@ -1,0 +1,40 @@
+name: Security
+
+# Known vulnerabilities in what Flowmon ships. Runs on every change and weekly,
+# so an advisory published after a release still shows up.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Reports only vulnerabilities in code Flowmon calls, including the Go standard library.
+      - uses: golang/govulncheck-action@v1
+        with:
+          go-version-file: go.mod
+          go-package: ./...
+
+  npm-audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      # Runtime dependencies only: they're bundled into the web UI. Dev tooling isn't shipped.
+      - run: npm audit --omit=dev --audit-level=high
