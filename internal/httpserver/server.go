@@ -74,6 +74,9 @@ type Options struct {
 	InterfaceCounters InterfaceStore
 	// Usage says who is using the internet now, for the Overview.
 	Usage UsageStore
+	// RouterOS asks MikroTik about releases and security notices, for the Overview; nil
+	// leaves them unknown.
+	RouterOS RouterOSInfo
 	// Settings holds Local Networks and retention.
 	Settings *settings.Manager
 	// AppStore reports App Store health for the outage banner.
@@ -127,6 +130,7 @@ func New(opts Options) http.Handler {
 	registerDevices(mux, opts)
 	registerSNMPDevices(mux, opts)
 	registerOverview(mux, opts)
+	registerRouterOS(mux, opts)
 	registerOverviewLayout(mux, opts)
 	registerServices(mux, opts)
 	registerFlows(mux, opts)

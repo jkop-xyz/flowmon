@@ -1,12 +1,12 @@
 import type { SavedSection } from "./api"
 
-export type OverviewSectionId = "figures" | "load" | "dns" | "top" | "internet" | "health"
+export type OverviewSectionId = "figures" | "load" | "dns" | "top" | "internet" | "health" | "routeros"
 
 export type { SavedSection }
 export type LayoutEntry = { id: OverviewSectionId; hidden: boolean }
 
 /** The sections in their default order: the Overview's order today. */
-export const defaultOrder: readonly OverviewSectionId[] = ["figures", "load", "dns", "top", "internet", "health"]
+export const defaultOrder: readonly OverviewSectionId[] = ["figures", "load", "dns", "top", "internet", "health", "routeros"]
 
 const known = new Set<string>(defaultOrder)
 const isKnown = (id: string): id is OverviewSectionId => known.has(id)

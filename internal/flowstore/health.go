@@ -15,7 +15,8 @@ import (
 // and per hour (health_hour: total and count for the mean, and the extremes), under
 // the Rollups' retentions. snmp_boots holds each device's boot time, so a restart is
 // noticed even across Flowmon restarts; snmp_restarts lists them. snmp_wifi_clients is
-// each device's Wi-Fi registrations as last polled.
+// each device's Wi-Fi registrations as last polled, and snmp_software what it last said
+// it runs.
 
 // bootJitter is how far a boot time computed from two polls may differ without a
 // restart: the uptime and the poll's clock aren't read at the same instant.
@@ -68,7 +69,39 @@ func (s *Store) WriteHealth(ctx context.Context, h series.Health) (time.Time, er
 			return time.Time{}, fmt.Errorf("saving Wi-Fi clients: %w", err)
 		}
 	}
+	if sw := h.Software; sw != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO snmp_software VALUES (?, ?, ?, ?, ?, ?)`,
+			h.Source, sw.Version, sw.Board, sw.Firmware, sw.FirmwareUpgrade, h.At.UTC()); err != nil {
+			return time.Time{}, fmt.Errorf("saving the device's software: %w", err)
+		}
+	}
 	return restart, tx.Commit()
+}
+
+// SoftwareNow is what a device last said it runs, and when.
+type SoftwareNow struct {
+	series.Software
+	Seen time.Time
+}
+
+// Software returns what each SNMP device last said it runs, by source.
+func (s *Store) Software(ctx context.Context) (map[string]SoftwareNow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT source, version, board, firmware, firmware_upgrade, seen FROM snmp_software`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]SoftwareNow{}
+	for rows.Next() {
+		var src string
+		var n SoftwareNow
+		if err := rows.Scan(&src, &n.Version, &n.Board, &n.Firmware, &n.FirmwareUpgrade, &n.Seen); err != nil {
+			return nil, err
+		}
+		n.Seen = n.Seen.UTC()
+		out[src] = n
+	}
+	return out, rows.Err()
 }
 
 // noteBoot compares a poll's boot time with the stored one, and records a restart when

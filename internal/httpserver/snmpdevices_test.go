@@ -9,6 +9,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/series"
 )
 
 type fakeSourceList []datasource.Status
@@ -54,6 +55,10 @@ func (f fakeInterfaces) HealthSeries(context.Context, string, time.Time, time.Ti
 
 func (f fakeInterfaces) Restarts(context.Context, string, time.Time, time.Time) ([]time.Time, error) {
 	return []time.Time{f.now.Add(-time.Hour / 2)}, nil
+}
+
+func (f fakeInterfaces) Software(context.Context) (map[string]flowstore.SoftwareNow, error) {
+	return map[string]flowstore.SoftwareNow{"sw1": {Software: series.Software{Version: "7.24.5", Board: "RB5009UG+S+", Firmware: "7.20.4", FirmwareUpgrade: "7.24.5"}, Seen: f.now.Add(-time.Minute)}}, nil
 }
 
 func (f fakeInterfaces) WifiClients(context.Context, string) ([]flowstore.WifiClient, error) {

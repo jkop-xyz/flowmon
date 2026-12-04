@@ -23,6 +23,7 @@ type InterfaceStore interface {
 	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowstore.HealthPoint, error)
 	Restarts(ctx context.Context, source string, from, to time.Time) ([]time.Time, error)
 	WifiClients(ctx context.Context, source string) ([]flowstore.WifiClient, error)
+	Software(ctx context.Context) (map[string]flowstore.SoftwareNow, error)
 }
 
 type snmpInterfaceJSON struct {

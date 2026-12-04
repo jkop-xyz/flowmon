@@ -73,3 +73,22 @@ func TestDeviceHealth(t *testing.T) {
 		t.Error("hours within retention dropped")
 	}
 }
+
+// A device's software is as it last said: a poll without it (a failed read) keeps it.
+func TestDeviceSoftware(t *testing.T) {
+	s := open(t)
+	write := func(at time.Time, sw *series.Software) {
+		t.Helper()
+		if _, err := s.WriteHealth(ctx, series.Health{Source: "router", At: at, Metrics: map[string]float64{"cpu": 1}, Software: sw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t0, &series.Software{Version: "7.24.5", Board: "RB5009UG+S+", Firmware: "7.20.4", FirmwareUpgrade: "7.24.5"})
+	write(t0.Add(time.Minute), &series.Software{Version: "7.25.2", Board: "RB5009UG+S+", Firmware: "7.24.5", FirmwareUpgrade: "7.25.2"})
+	write(t0.Add(2*time.Minute), nil)
+	got, err := s.Software(ctx)
+	want := SoftwareNow{Software: series.Software{Version: "7.25.2", Board: "RB5009UG+S+", Firmware: "7.24.5", FirmwareUpgrade: "7.25.2"}, Seen: t0.Add(time.Minute)}
+	if err != nil || len(got) != 1 || got["router"] != want {
+		t.Errorf("software %+v %v, want %+v", got, err, want)
+	}
+}

@@ -348,6 +348,9 @@ var migrations = []migration{
 	// where each was seen (see neighbors.go).
 	stmt(`CREATE TABLE IF NOT EXISTS neighbors (source VARCHAR NOT NULL, mac VARCHAR NOT NULL, address VARCHAR NOT NULL,
 		if_index UINTEGER NOT NULL, first_seen TIMESTAMP NOT NULL, last_seen TIMESTAMP NOT NULL, PRIMARY KEY (source, mac, address))`),
+	// 23: Device Software (v2.4): what each SNMP device last said it runs (see health.go).
+	stmt(`CREATE TABLE IF NOT EXISTS snmp_software (source VARCHAR PRIMARY KEY, version VARCHAR NOT NULL, board VARCHAR NOT NULL,
+		firmware VARCHAR NOT NULL, firmware_upgrade VARCHAR NOT NULL, seen TIMESTAMP NOT NULL)`),
 }
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -39,6 +39,11 @@ const (
 	oidMtxrWlRtabTxRate   = ".1.3.6.1.4.1.14988.1.1.1.2.1.8"
 	oidMtxrWlRtabRxRate   = ".1.3.6.1.4.1.14988.1.1.1.2.1.9"
 	oidMtxrWlRtabUptime   = ".1.3.6.1.4.1.14988.1.1.1.2.1.11"
+	// What it runs: mtxrLicVersion, and mtxrSystem's firmware and board name.
+	oidMtxrLicVersion             = ".1.3.6.1.4.1.14988.1.1.4.4.0"
+	oidMtxrFirmwareVersion        = ".1.3.6.1.4.1.14988.1.1.7.4.0"
+	oidMtxrFirmwareUpgradeVersion = ".1.3.6.1.4.1.14988.1.1.7.7.0"
+	oidMtxrBoardName              = ".1.3.6.1.4.1.14988.1.1.7.8.0"
 )
 
 // mtxrGaugeUnit values, and the metric kind and scale each maps to.
@@ -70,6 +75,8 @@ type Health struct {
 	Metrics map[string]float64
 	// Wifi is nil when the device has no registration table.
 	Wifi []series.WifiClient
+	// Software is nil when the device doesn't say what it runs.
+	Software *series.Software
 }
 
 // ReadHealth reads Device Health. A device without HOST-RESOURCES or a vendor MIB just
@@ -193,6 +200,9 @@ func readMemory(r PDUReader, m map[string]float64) error {
 }
 
 func readMikroTik(r PDUReader, h *Health) error {
+	if err := readSoftware(r, h); err != nil {
+		return err
+	}
 	names, err := column(r, oidMtxrGaugeName)
 	if err != nil {
 		return err
@@ -229,6 +239,36 @@ func readMikroTik(r PDUReader, h *Health) error {
 		}
 	}
 	return readRegistrations(r, h)
+}
+
+// readSoftware reads the RouterOS version, and the board and its firmware when known.
+func readSoftware(r PDUReader, h *Health) error {
+	res, err := r.Get([]string{oidMtxrLicVersion, oidMtxrBoardName, oidMtxrFirmwareVersion, oidMtxrFirmwareUpgradeVersion})
+	if err != nil {
+		return fmt.Errorf("snmp: reading the RouterOS version: %w", err)
+	}
+	var sw series.Software
+	for _, v := range res.Variables {
+		b, ok := v.Value.([]byte)
+		if !ok || v.Type != gosnmp.OctetString {
+			continue
+		}
+		s := strings.TrimSpace(string(b))
+		switch v.Name {
+		case oidMtxrLicVersion:
+			sw.Version = s
+		case oidMtxrBoardName:
+			sw.Board = s
+		case oidMtxrFirmwareVersion:
+			sw.Firmware = s
+		case oidMtxrFirmwareUpgradeVersion:
+			sw.FirmwareUpgrade = s
+		}
+	}
+	if sw.Version != "" {
+		h.Software = &sw
+	}
+	return nil
 }
 
 // readRegistrations reads the wireless registration table, when the device has one.

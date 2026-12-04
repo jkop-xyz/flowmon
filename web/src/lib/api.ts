@@ -1222,6 +1222,37 @@ export function fetchNetworkOverview(range: RangeParams, signal?: AbortSignal) {
   return getJSON<NetworkOverview>(`/api/overview/network?${rangeParams(range)}`, signal)
 }
 
+/** A RouterOS version, when it came out, and its release notes. */
+export type RouterOSRelease = { version: string; released: string; changelog: string }
+
+/** What an SNMP device runs, and the newest RouterOS on its update channel. */
+export type DeviceSoftware = {
+  source: string
+  name: string
+  version: string
+  board?: string
+  /** RouterBOARD firmware it booted, and the one its RouterOS brings; absent on a virtual router. */
+  firmware?: string
+  firmwareUpgrade?: string
+  seen: string
+  /** When version came out, when known. */
+  released?: string
+  channel: string
+  /** Absent when MikroTik couldn't be asked; latestError says why. */
+  latest?: RouterOSRelease
+  latestError?: string
+  updateAvailable: boolean
+}
+
+/** One of MikroTik's security notices. */
+export type SecurityNotice = { title: string; link: string; published: string; summary: string }
+
+export type RouterOSOverview = { devices: DeviceSoftware[]; notices: SecurityNotice[]; noticesError?: string }
+
+export function fetchRouterOS(signal?: AbortSignal) {
+  return getJSON<RouterOSOverview>("/api/overview/routeros", signal)
+}
+
 /** Who is using the internet now: the last few minutes' traffic with Remote IPs, by Device and by domain. */
 export type UsageNow = {
   from: string
