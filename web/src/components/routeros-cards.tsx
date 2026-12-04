@@ -21,17 +21,17 @@ function External({ href, className, children }: { href: string; className?: str
 /** Each MikroTik device's RouterOS, the newest on its update channel with its changelog, and its firmware. */
 export function RouterOSCard({ devices }: { devices: DeviceSoftware[] }) {
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0 gap-4">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <AreaChip area="exporters" icon={Router} />
           RouterOS
         </CardTitle>
-        <CardDescription>What each MikroTik device runs, and the newest version on its update channel.</CardDescription>
+        <CardDescription>Installed, and the newest on each device's update channel.</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-sm">
+      <CardContent className="flex flex-col gap-2 text-sm">
         {devices.map((d, i) => (
-          <DeviceVersion key={d.source} d={d} className={cn(i > 0 && "border-t pt-3")} />
+          <DeviceVersion key={d.source} d={d} className={cn(i > 0 && "border-t pt-2")} />
         ))}
       </CardContent>
     </Card>
@@ -42,9 +42,9 @@ function DeviceVersion({ d, className }: { d: DeviceSoftware; className?: string
   const { search } = useLocation()
   const firmwarePending = d.firmware && d.firmwareUpgrade && d.firmware !== d.firmwareUpgrade
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <span className="min-w-0">
+    <div className={cn("flex flex-col gap-1", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className="min-w-0 truncate">
           <Link
             to={{ pathname: `/snmp/${encodeURIComponent(d.source)}`, search }}
             className="underline-offset-4 hover:underline"
@@ -53,61 +53,49 @@ function DeviceVersion({ d, className }: { d: DeviceSoftware; className?: string
           </Link>
           {d.board && <span className="ml-2 text-xs text-muted-foreground">{d.board}</span>}
         </span>
-        <span className="text-xs text-muted-foreground">
-          Installed <span className="font-mono text-sm font-medium text-foreground">{d.version}</span>
-          {d.released && ` · ${formatDate(d.released)}`}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        {d.latest ? (
-          <>
-            {d.updateAvailable ? (
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="font-mono text-sm font-medium text-foreground">{d.version}</span>
+          {d.latest &&
+            (d.updateAvailable ? (
               <Badge asChild>
                 <External href={d.latest.changelog}>
-                  RouterOS {d.latest.version} available
+                  {d.latest.version} available
                   <ExternalLink aria-hidden />
                 </External>
               </Badge>
             ) : (
-              <span>
-                Up to date: the newest is{" "}
-                <External href={d.latest.changelog} className="font-mono text-foreground underline">
-                  {d.latest.version}
-                </External>
-              </span>
-            )}
-            <span>
-              on {d.channel}, released {formatDate(d.latest.released)}
-            </span>
-            {d.updateAvailable && (
-              <External href={d.latest.changelog} className="text-foreground underline">
-                Read the changelog
-              </External>
-            )}
-          </>
+              "up to date"
+            ))}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {d.released && <span>Installed version from {formatDate(d.released)}</span>}
+        {d.latest ? (
+          <span>
+            Newest on {d.channel}:{" "}
+            <External href={d.latest.changelog} className="font-mono text-foreground underline">
+              {d.latest.version}
+            </External>{" "}
+            from {formatDate(d.latest.released)}
+          </span>
         ) : (
-          <span title={d.latestError}>Couldn't ask MikroTik for the newest version on {d.channel}.</span>
+          <span title={d.latestError}>
+            Couldn't ask MikroTik for the newest on {d.channel}
+          </span>
+        )}
+        {firmwarePending && (
+          <Badge variant="warning" title="Run /system routerboard upgrade, then restart the device.">
+            Firmware {d.firmware} → {d.firmwareUpgrade}
+          </Badge>
         )}
       </div>
-      {firmwarePending && (
-        <p className="text-xs text-muted-foreground">
-          <Badge variant="warning" className="mr-2">
-            Firmware {d.firmware}
-          </Badge>
-          Its RouterOS brings firmware <span className="font-mono">{d.firmwareUpgrade}</span>: run{" "}
-          <span className="font-mono">/system routerboard upgrade</span>, then restart it.
-        </p>
-      )}
     </div>
   )
 }
 
-/** How many notices the card lists, beyond those published since the oldest installed version. */
-const noticesShown = 5
-
 /**
- * MikroTik's security notices, newest first. Those published since the oldest installed RouterOS came out are
- * marked: its release can't hold a fix announced later, though it may not be affected.
+ * MikroTik's security notices, newest first, in a scrolling list. Those published since the oldest installed
+ * RouterOS came out are marked: its release can't hold a fix announced later, though it may not be affected.
  */
 export function SecurityNoticesCard({ data }: { data: RouterOSOverview }) {
   const released = data.devices
@@ -116,9 +104,8 @@ export function SecurityNoticesCard({ data }: { data: RouterOSOverview }) {
   const notices = data.notices
   const since = (n: SecurityNotice) => released !== undefined && n.published > released.at
   const newer = notices.filter(since).length
-  const shown = notices.slice(0, Math.max(noticesShown, newer))
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0 gap-4">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <AreaChip area="exporters" icon={ShieldAlert} />
@@ -126,8 +113,8 @@ export function SecurityNoticesCard({ data }: { data: RouterOSOverview }) {
         </CardTitle>
         <CardDescription>
           {released
-            ? `MikroTik's newest. Those since RouterOS ${released.version} came out (${formatDate(released.at)}) are marked: read them to see whether they affect you.`
-            : "MikroTik's newest security notices."}
+            ? `${newer} since RouterOS ${released.version} came out (${formatDate(released.at)}): read them to see whether they affect you.`
+            : "MikroTik's newest first."}
         </CardDescription>
         <CardAction>
           <External href="https://mikrotik.com/supportsec" className="text-sm">
@@ -141,19 +128,27 @@ export function SecurityNoticesCard({ data }: { data: RouterOSOverview }) {
         ) : notices.length === 0 ? (
           <p className="text-sm text-muted-foreground">MikroTik lists no security notices.</p>
         ) : (
-          <ul className="flex flex-col divide-y text-sm">
-            {shown.map((n) => (
-              <li key={n.link} className="flex flex-col gap-0.5 py-2 first:pt-0">
-                <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <External href={n.link} className="font-medium">
+          <ul
+            className="-mr-2 flex max-h-56 flex-col divide-y overflow-y-auto pr-2 text-sm"
+            tabIndex={0}
+            aria-label="Security notices"
+          >
+            {notices.map((n) => (
+              <li key={n.link} className="flex flex-col py-1.5 first:pt-0">
+                <span className="flex items-baseline justify-between gap-3">
+                  <External href={n.link} className="truncate font-medium">
                     {n.title}
                   </External>
-                  <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                    {since(n) && <Badge variant="warning">Since your version</Badge>}
+                  <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+                    {since(n) && <Badge variant="warning">New to you</Badge>}
                     {formatDate(n.published)}
                   </span>
                 </span>
-                {n.summary && <span className="line-clamp-2 text-xs text-muted-foreground">{n.summary}</span>}
+                {n.summary && (
+                  <span className="truncate text-xs text-muted-foreground" title={n.summary}>
+                    {n.summary}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
