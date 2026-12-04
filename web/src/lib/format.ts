@@ -83,6 +83,11 @@ export function niceTicks(max: number, count = 4): number[] {
   return Array.from({ length: Math.round(top / step) + 1 }, (_, i) => Number((i * step).toPrecision(12)))
 }
 
+/** A rate for an axis tick: as formatBitsPerSecond, without the ".00" a round tick gets ("1 Gbit/s"). */
+export function formatBitsAxis(bps: number): string {
+  return formatBitsPerSecond(bps).replace(/\.0+ /, " ")
+}
+
 const tickSteps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map((s) => s * 1000)
 
 /** Evenly spaced axis ticks on round times (every 2 min, 1 h, 6 h …), about `count` of them. */

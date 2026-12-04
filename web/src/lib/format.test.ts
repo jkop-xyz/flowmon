@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { niceTicks } from "./format"
+import { formatBitsAxis, niceTicks } from "./format"
 
 describe("niceTicks", () => {
   it("rounds the top up to a clean step above the highest point", () => {
@@ -19,5 +19,14 @@ describe("niceTicks", () => {
 
   it("leaves an empty chart to its default axis", () => {
     expect(niceTicks(0)).toEqual([])
+  })
+})
+
+describe("formatBitsAxis", () => {
+  it("drops a fraction of zeros, and only that", () => {
+    expect(formatBitsAxis(1e9)).toBe("1 Gbit/s")
+    expect(formatBitsAxis(150e6)).toBe("150 Mbit/s")
+    expect(formatBitsAxis(2.5e9)).toBe("2.50 Gbit/s")
+    expect(formatBitsAxis(0)).toBe("0 bit/s")
   })
 })

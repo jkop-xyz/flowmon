@@ -12,7 +12,7 @@ import {
 import { cn } from "@/lib/utils"
 import { classificationHistoryId } from "@/lib/anchors"
 import type { ClassificationChange } from "@/lib/api"
-import { formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
+import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
 
 /** One line on the chart: a field of each point, in bits per second. */
 export type TrafficSeries<K extends string> = { key: K; label: string; color: string }
@@ -101,7 +101,7 @@ export function TrafficChart<K extends string>({
             axisLine={false}
             width={88}
             {...(yTicks.length > 0 && { domain: [0, yTicks[yTicks.length - 1]], ticks: yTicks })}
-            tickFormatter={(v: number) => format(v).replace(/\.0+(?=\D|$)/, "")}
+            tickFormatter={(v: number) => (format === formatBitsPerSecond ? formatBitsAxis(v) : format(v))}
           />
           {end > shadeFrom && (
             <ReferenceArea x1={shadeFrom} x2={end} fill="var(--muted-foreground)" fillOpacity={0.08} ifOverflow="hidden" />
