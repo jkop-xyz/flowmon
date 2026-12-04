@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/routeros"
 )
 
 type fakeUsage struct{ from, to time.Time }
@@ -91,5 +93,68 @@ func TestWANLoadTotals(t *testing.T) {
 	body = get(t, both, "/api/overview/network?from=2026-11-25T11:00:00Z&to=2026-11-25T12:00:00Z").Body.String()
 	if want := `"inBps":160,"outBps":32,"inBytes":1200,"outBytes":240`; !strings.Contains(body, want) {
 		t.Errorf("two interfaces: network lacks %s: %s", want, body)
+	}
+}
+
+// fakeMikroTik knows two channels and one notice; err makes it unreachable.
+type fakeMikroTik struct{ err error }
+
+func (f fakeMikroTik) Latest(_ context.Context, _, channel string) (routeros.Release, error) {
+	v := map[string]string{"stable": "7.25.2", "long-term": "7.24.5"}[channel]
+	return routeros.Release{Version: v, Released: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
+		Changelog: "https://upgrade.example/routeros/" + v + "/CHANGELOG"}, f.err
+}
+
+func (f fakeMikroTik) Released(_ context.Context, v string) (routeros.Release, error) {
+	return routeros.Release{Version: v, Released: time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC)}, f.err
+}
+
+func (f fakeMikroTik) Notices(context.Context) ([]routeros.Notice, error) {
+	return []routeros.Notice{{Title: "CVE-2026-00002", Link: "https://mikrotik.example/cve-2026-00002/",
+		Published: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC), Summary: "A flaw."}}, f.err
+}
+
+func TestOverviewRouterOS(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	router := func(channel string) fakeSourceList {
+		s := datasource.Settings{"address": "192.168.88.1"}
+		if channel != "" {
+			s["update_channel"] = channel
+		}
+		return fakeSourceList{
+			{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: s}},
+			{Source: datasource.Source{ID: "sw2", Kind: "snmp", Name: "Switch", Enabled: true}}, // says nothing of its software
+		}
+	}
+	for _, c := range []struct {
+		name     string
+		sources  fakeSourceList
+		mikrotik RouterOSInfo
+		want     []string
+	}{
+		{"a source saved before the channel setting checks stable", router(""), fakeMikroTik{}, []string{
+			`"version":"7.24.5","board":"RB5009UG+S+","firmware":"7.20.4","firmwareUpgrade":"7.24.5"`,
+			`"released":"2026-09-30T00:00:00Z","channel":"stable"`,
+			`"latest":{"version":"7.25.2","released":"2026-11-20T00:00:00Z","changelog":"https://upgrade.example/routeros/7.25.2/CHANGELOG"},"updateAvailable":true`,
+			`"notices":[{"title":"CVE-2026-00002","link":"https://mikrotik.example/cve-2026-00002/","published":"2026-11-03T00:00:00Z","summary":"A flaw."}]`,
+		}},
+		{"up to date on long-term", router("long-term"), fakeMikroTik{}, []string{`"channel":"long-term"`, `"updateAvailable":false`}},
+		{"MikroTik unreachable", router(""), fakeMikroTik{errors.New("no route")}, []string{
+			`"latestError":"no route","updateAvailable":false`, `"notices":[]`, `"noticesError":"no route"`}},
+		{"without MikroTik", router(""), nil, []string{`"version":"7.24.5"`, `"updateAvailable":false`, `"notices":[]`}},
+	} {
+		h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: c.sources, InterfaceCounters: fakeInterfaces{now}, RouterOS: c.mikrotik})
+		body := get(t, h, "/api/overview/routeros").Body.String()
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: lacks %s: %s", c.name, w, body)
+			}
+		}
+		if strings.Contains(body, `"Switch"`) {
+			t.Errorf("%s: a device without software listed: %s", c.name, body)
+		}
+	}
+	if body := get(t, New(Options{UI: builtUI}), "/api/overview/routeros").Body.String(); !strings.Contains(body, `"devices":[]`) {
+		t.Errorf("without SNMP: %s", body)
 	}
 }

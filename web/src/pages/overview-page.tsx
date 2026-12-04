@@ -26,7 +26,8 @@ import {
   UsageNowCard,
 } from "@/components/overview-network"
 import { WANLoadCard } from "@/components/wan-load-card"
-import { dnsQuery, lineShare, useNetworkOverview } from "@/lib/overview"
+import { dnsQuery, lineShare, useNetworkOverview, useRouterOS } from "@/lib/overview"
+import { RouterOSCard, SecurityNoticesCard } from "@/components/routeros-cards"
 import { DBIPAttribution } from "@/components/geoip"
 import { useGeoIP, usesDBIP } from "@/lib/geoip"
 import { Page, QueryError, SectionSkeleton } from "@/components/page"
@@ -80,6 +81,7 @@ const bandwidthSeries: TrafficSeries<"inboundBps" | "outboundBps">[] = [
 /** What a section's renderer reads from the page. */
 type OverviewContext = {
   network: ReturnType<typeof useNetworkOverview>
+  routeros: ReturnType<typeof useRouterOS>
   showDomains: boolean
   search: string
 }
@@ -218,6 +220,20 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
       </div>
     ),
   },
+  routeros: {
+    name: "RouterOS",
+    cards: "RouterOS, Security notices",
+    sketch: [1, 1],
+    available: ({ routeros }) => (routeros.data?.devices.length ?? 0) > 0,
+    unavailable: "Needs an SNMP source on a MikroTik device. Shown once one reports its RouterOS version.",
+    render: ({ routeros }) =>
+      routeros.data && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <RouterOSCard devices={routeros.data.devices} />
+          <SecurityNoticesCard data={routeros.data} />
+        </div>
+      ),
+  },
 }
 
 /** The saved layout; an error, or a 404 from a server without the endpoint, leaves the default order. */
@@ -234,6 +250,7 @@ export function OverviewPage() {
   const { exporter } = useExporterFilter()
   const query = useQuery(bandwidthQuery({ preset, exporter }))
   const network = useNetworkOverview()
+  const routeros = useRouterOS()
   const dns = useQuery(dnsQuery(preset))
   const layout = useQuery(overviewLayoutQuery)
   const [editing, setEditing] = useState(false)
@@ -250,7 +267,7 @@ export function OverviewPage() {
     )
   }
 
-  const ctx = { network, showDomains, search }
+  const ctx = { network, routeros, showDomains, search }
   const resolved = resolveLayout(layout.data ?? null)
 
   if (editing) {

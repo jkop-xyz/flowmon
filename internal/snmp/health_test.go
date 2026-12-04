@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/gosnmp/gosnmp"
+
+	"github.com/jkop-xyz/flowmon/internal/series"
 )
 
 // fakeMIB answers Get and BulkWalkAll from a fixed set of objects, as an agent does:
@@ -78,6 +80,10 @@ func TestReadHealthMikroTik(t *testing.T) {
 	m.set(oidMtxrWlRtabTxRate+station, gosnmp.Gauge32, uint(144_400_000))
 	m.set(oidMtxrWlRtabRxRate+station, gosnmp.Gauge32, uint(130_000_000))
 	m.set(oidMtxrWlRtabUptime+station, gosnmp.TimeTicks, uint32(100*3600))
+	m.set(oidMtxrLicVersion, gosnmp.OctetString, []byte("7.24.5"))
+	m.set(oidMtxrBoardName, gosnmp.OctetString, []byte("RB5009UG+S+"))
+	m.set(oidMtxrFirmwareVersion, gosnmp.OctetString, []byte("7.20.4"))
+	m.set(oidMtxrFirmwareUpgradeVersion, gosnmp.OctetString, []byte("7.24.5"))
 
 	h, err := ReadHealth(m)
 	if err != nil {
@@ -103,6 +109,10 @@ func TestReadHealthMikroTik(t *testing.T) {
 		h.Wifi[0].TxRate != 144_400_000 || h.Wifi[0].Connected != time.Hour {
 		t.Errorf("wifi %+v", h.Wifi)
 	}
+	wantSoftware := series.Software{Version: "7.24.5", Board: "RB5009UG+S+", Firmware: "7.20.4", FirmwareUpgrade: "7.24.5"}
+	if h.Software == nil || *h.Software != wantSoftware {
+		t.Errorf("software %+v", h.Software)
+	}
 }
 
 // Older RouterOS has no gauge table, only fixed readings in tenths; no wireless
@@ -115,7 +125,7 @@ func TestReadHealthOldRouterOS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.Metrics["temperature:temperature"] != 41 || h.Metrics["voltage:voltage"] != 24 || h.Wifi != nil {
+	if h.Metrics["temperature:temperature"] != 41 || h.Metrics["voltage:voltage"] != 24 || h.Wifi != nil || h.Software != nil {
 		t.Errorf("metrics %v wifi %v", h.Metrics, h.Wifi)
 	}
 	if _, ok := h.Metrics["temperature:cpu-temperature"]; ok {

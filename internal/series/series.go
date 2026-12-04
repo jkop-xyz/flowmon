@@ -52,6 +52,20 @@ type Health struct {
 	Metrics map[string]float64
 	// Wifi are its Wi-Fi registrations now; nil when it has no registration table.
 	Wifi []WifiClient
+	// Software is what it runs; nil when it doesn't say (only MikroTik does).
+	Software *Software
+}
+
+// Software is the operating system a device runs, and on a RouterBOARD its firmware.
+type Software struct {
+	// Version is the RouterOS version, as "7.24.5".
+	Version string
+	// Board is the model, as "RB5009UG+S+"; empty when unknown.
+	Board string
+	// Firmware is the RouterBOARD firmware it booted, and FirmwareUpgrade the one the
+	// installed RouterOS brings, which an upgrade and a restart install. Both are empty
+	// on a device without RouterBOARD firmware, such as a virtual router.
+	Firmware, FirmwareUpgrade string
 }
 
 // WifiClient is a station registered to one of an access point's interfaces.

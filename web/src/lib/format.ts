@@ -33,6 +33,11 @@ export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString()
 }
 
+/** A calendar date, as MikroTik dates releases and notices (midnight UTC). */
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" })
+}
+
 const bitUnits = ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"]
 
 /** Rates are shown in bits per second (decimal units, like link speeds). */

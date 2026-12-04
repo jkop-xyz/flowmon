@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchDNS, fetchNetworkOverview, fetchUsageNow } from "@/lib/api"
+import { fetchDNS, fetchNetworkOverview, fetchRouterOS, fetchUsageNow } from "@/lib/api"
 import { resolveRange, useTimeRange, type TimeRangePreset } from "@/lib/time-range"
 
 /** The Overview's SNMP side: WAN load, each device's health and interface problems. */
@@ -17,6 +17,11 @@ export function useNetworkOverview() {
 /** Who is using the internet now. */
 export function useUsageNow() {
   return useQuery({ queryKey: ["usage-now"], queryFn: ({ signal }) => fetchUsageNow(signal), refetchInterval: 30_000 })
+}
+
+/** What each SNMP device runs, the newest RouterOS, and MikroTik's security notices. */
+export function useRouterOS() {
+  return useQuery({ queryKey: ["overview-routeros"], queryFn: ({ signal }) => fetchRouterOS(signal), refetchInterval: 5 * 60_000 })
 }
 
 /** How full a line is, 0 to 1 and more; undefined without a line speed. */

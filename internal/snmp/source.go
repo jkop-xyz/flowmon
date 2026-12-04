@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/routeros"
 	"github.com/jkop-xyz/flowmon/internal/series"
 )
 
@@ -70,7 +71,7 @@ func (k *SourceKind) Info() datasource.KindInfo {
 		Title: "SNMP device",
 		Description: "Polls every interface of a router, switch, access point or NAS over SNMP each minute: traffic, " +
 			"errors, discards, speed and whether it is up, and its health: uptime, CPU, memory, and on MikroTik its " +
-			"temperatures, voltage and Wi-Fi clients. Kept per minute and hour for the Rollup retentions under " +
+			"temperatures, voltage, Wi-Fi clients and RouterOS version, which the Overview compares with MikroTik's newest. Kept per minute and hour for the Rollup retentions under " +
 			"Settings › Retention. Allow SNMP only from Flowmon's address on the device.",
 		Fields: []datasource.Field{
 			{Key: "address", Label: "Address", Type: datasource.FieldText, Required: true, Endpoint: true,
@@ -87,6 +88,8 @@ func (k *SourceKind) Info() datasource.KindInfo {
 			{Key: "overhead", Label: "Layer-2 overhead per packet", Type: datasource.FieldSelect, Options: overheadOptions(), Default: "ethernet",
 				Help: "What its interface counters count beyond the IP packet, for Reconciliation: Ethernet 14 B, with VLAN 18 B, PPPoE 22 B."},
 			{Key: "overhead_bytes", Label: "Custom overhead (bytes)", Type: datasource.FieldText, Help: "With a custom overhead: 0 to 64."},
+			{Key: "update_channel", Label: "RouterOS update channel", Type: datasource.FieldSelect, Options: routeros.Channels, Default: routeros.DefaultChannel,
+				Help: "On MikroTik, the channel under System › Packages › Check For Updates: the Overview shows its newest version."},
 		},
 	}
 }
@@ -225,10 +228,14 @@ func describeHealth(h Health) string {
 	if h.Wifi != nil {
 		have = append(have, fmt.Sprintf("%d Wi-Fi clients", len(h.Wifi)))
 	}
-	if len(have) == 0 {
-		return "It reports no health readings (no HOST-RESOURCES-MIB)."
+	var runs string
+	if h.Software != nil {
+		runs = " It runs RouterOS " + h.Software.Version + "."
 	}
-	return "Health: " + strings.Join(have, ", ") + "."
+	if len(have) == 0 {
+		return "It reports no health readings (no HOST-RESOURCES-MIB)." + runs
+	}
+	return "Health: " + strings.Join(have, ", ") + "." + runs
 }
 
 func roundUptime(d time.Duration) string {
@@ -314,7 +321,7 @@ func (k *SourceKind) writeHealth(ctx context.Context, source string, p Poll) (ti
 	if p.HealthErr != nil {
 		return time.Time{}, fmt.Errorf("Device Health couldn't be read: %w", p.HealthErr)
 	}
-	h := series.Health{Source: source, At: p.At, Metrics: p.Health.Metrics, Wifi: p.Health.Wifi}
+	h := series.Health{Source: source, At: p.At, Metrics: p.Health.Metrics, Wifi: p.Health.Wifi, Software: p.Health.Software}
 	if p.Health.Uptime > 0 {
 		h.Boot = p.At.Add(-p.Health.Uptime)
 	}
