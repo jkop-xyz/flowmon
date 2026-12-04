@@ -69,6 +69,20 @@ export function formatHour(iso: string): string {
   return new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
 }
 
+/**
+ * Value axis ticks from 0 on round steps (1, 2, 2.5 or 5 times a power of ten), about
+ * `count` intervals, the last at or above `max`, so the highest point never touches the
+ * top of the chart. Empty for a `max` of 0 or less.
+ */
+export function niceTicks(max: number, count = 4): number[] {
+  if (!(max > 0)) return []
+  const raw = max / count
+  const power = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? 10 * power
+  const top = Math.ceil(max / step - 1e-9) * step
+  return Array.from({ length: Math.round(top / step) + 1 }, (_, i) => Number((i * step).toPrecision(12)))
+}
+
 const tickSteps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map((s) => s * 1000)
 
 /** Evenly spaced axis ticks on round times (every 2 min, 1 h, 6 h …), about `count` of them. */

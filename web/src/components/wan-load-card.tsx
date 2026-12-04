@@ -10,7 +10,7 @@ import { UsageChart } from "@/components/usage-chart"
 import { type WANLoad } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes } from "@/lib/format"
 import { useTimeRange } from "@/lib/time-range"
-import { bucketLabel, usageBuckets, usageUnit, type UsageBucket, type UsageUnit } from "@/lib/wan-usage"
+import { bucketLabel, lineLimits, usageBuckets, usageUnit, type UsageBucket, type UsageUnit } from "@/lib/wan-usage"
 
 type View = "speed" | "data"
 
@@ -31,15 +31,9 @@ function readStoredView(): View {
   return "speed"
 }
 
-/** The line's speed as dashed levels: one when both directions match, else each label on the far side of its own line. */
-function lineLimits(down: number, up: number) {
-  if (down === up) return up > 0 ? [{ value: down, label: `Line ${formatBitsPerSecond(down)}` }] : []
-  const levels = [
-    { value: down, label: `Line down ${formatBitsPerSecond(down)}` },
-    { value: up, label: `Line up ${formatBitsPerSecond(up)}` },
-  ].filter((l) => l.value > 0)
-  const lowest = Math.min(...levels.map((l) => l.value))
-  return levels.map((l) => (levels.length > 1 && l.value === lowest ? { ...l, side: "below" as const } : l))
+/** The line's speed in words: one rate when both directions match, else down and up. */
+function lineSpeed(down: number, up: number) {
+  return down === up ? formatBitsPerSecond(down) : `${formatBitsPerSecond(down)} down, ${formatBitsPerSecond(up)} up`
 }
 
 type Direction = "in" | "out"
@@ -123,6 +117,8 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   const unit = usageUnit(preset.ms)
   const buckets = usageBuckets(wan.points, fetched - preset.ms, fetched, unit)
   const names = wan.interfaces.map((i) => `${i.name} on ${i.sourceName}`).join(", ")
+  const peak = Math.max(0, ...wan.points.flatMap((p) => [p.inBps, p.outBps]))
+  const limits = wan.line.fromSetting ? lineLimits(wan.line.downBps, wan.line.upBps, peak) : []
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -133,8 +129,10 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
         <CardDescription>
           {names}, from its counters each minute, {preset.label.toLowerCase()}
           {view === "data" && `, per ${unit.name}`}.{" "}
-          {view === "data" ? null : wan.line.fromSetting ? (
+          {view === "data" ? null : limits.length > 0 ? (
             "Dashed: your line's speed."
+          ) : wan.line.fromSetting ? (
+            `Scaled to the traffic, well below your line's ${lineSpeed(wan.line.downBps, wan.line.upBps)}.`
           ) : (
             <>
               <Link to="/settings/internet-line" className="underline underline-offset-4">
@@ -187,7 +185,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               rangeMs={preset.ms}
               incompleteFrom={fetched - 60_000}
               noun="counters"
-              limits={wan.line.fromSetting ? lineLimits(wan.line.downBps, wan.line.upBps) : []}
+              limits={limits}
             />
           ) : (
             <>

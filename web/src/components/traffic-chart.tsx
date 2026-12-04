@@ -12,7 +12,7 @@ import {
 import { cn } from "@/lib/utils"
 import { classificationHistoryId } from "@/lib/anchors"
 import type { ClassificationChange } from "@/lib/api"
-import { formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, timeTicks } from "@/lib/format"
+import { formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
 
 /** One line on the chart: a field of each point, in bits per second. */
 export type TrafficSeries<K extends string> = { key: K; label: string; color: string }
@@ -65,6 +65,7 @@ export function TrafficChart<K extends string>({
   const last = data.length > 0 ? data[data.length - 1].time : 0
   const end = last + stepSeconds * 1000
   const shadeFrom = Math.max(incompleteFrom - stepSeconds * 1000, data[0]?.time ?? 0)
+  const yTicks = niceTicks(Math.max(0, ...points.flatMap((p) => series.map((s) => p[s.key])), ...limits.map((l) => l.value)))
 
   return (
     <div className={cn("relative w-full min-w-0", fill && "flex flex-1 flex-col")}>
@@ -95,7 +96,13 @@ export function TrafficChart<K extends string>({
             ticks={data.length > 0 ? timeTicks(data[0].time, end, compact ? 4 : 7) : []}
             tickFormatter={(v: number) => formatTick(v, rangeMs)}
           />
-          <YAxis tickLine={false} axisLine={false} width={88} tickFormatter={(v: number) => format(v)} />
+          <YAxis
+            tickLine={false}
+            axisLine={false}
+            width={88}
+            {...(yTicks.length > 0 && { domain: [0, yTicks[yTicks.length - 1]], ticks: yTicks })}
+            tickFormatter={(v: number) => format(v).replace(/\.0+(?=\D|$)/, "")}
+          />
           {end > shadeFrom && (
             <ReferenceArea x1={shadeFrom} x2={end} fill="var(--muted-foreground)" fillOpacity={0.08} ifOverflow="hidden" />
           )}

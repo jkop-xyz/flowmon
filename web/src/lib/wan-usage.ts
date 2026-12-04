@@ -1,5 +1,5 @@
 import type { WANLoad } from "@/lib/api"
-import { byteUnits } from "@/lib/format"
+import { byteUnits, formatBitsPerSecond } from "@/lib/format"
 
 export type UsageUnit = { name: "minute" | "5 minutes" | "30 minutes" | "hour" | "day" | "week"; ms?: number }
 
@@ -105,4 +105,26 @@ export function byteAxis(max: number): { ticks: number[]; format: (v: number) =>
     ticks: Array.from({ length: Math.ceil(max / step) + 1 }, (_, i) => i * step),
     format: (v) => (v === 0 ? "0" : `${Number((v / base).toFixed(2))} ${byteUnits[power]}`),
   }
+}
+
+/** How close to a line's speed the traffic must come before the chart draws it. Below
+ * this, the line would squash the traffic into the bottom of the chart. */
+export const lineShownFrom = 1 / 3
+
+export type LineLimit = { value: number; label: string; side?: "below" }
+
+/**
+ * The line's speed as dashed levels on a chart whose highest point is `peak`: one when both
+ * directions match, else each label on the far side of its own line. A level stays off the
+ * chart until the traffic reaches a third of it, so the axis fits the traffic instead.
+ */
+export function lineLimits(down: number, up: number, peak: number): LineLimit[] {
+  const shown = (v: number) => v > 0 && (peak === 0 || peak >= v * lineShownFrom)
+  if (down === up) return shown(down) ? [{ value: down, label: `Line ${formatBitsPerSecond(down)}` }] : []
+  const levels = [
+    { value: down, label: `Line down ${formatBitsPerSecond(down)}` },
+    { value: up, label: `Line up ${formatBitsPerSecond(up)}` },
+  ].filter((l) => shown(l.value))
+  const lowest = Math.min(...levels.map((l) => l.value))
+  return levels.map((l) => (levels.length > 1 && l.value === lowest ? { ...l, side: "below" as const } : l))
 }
