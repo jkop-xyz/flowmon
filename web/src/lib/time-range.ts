@@ -18,7 +18,8 @@ const minute = 60_000
 const hour = 60 * minute
 const day = 24 * hour
 
-const maxWindowMs = 90 * day
+// The longest preset, and slack for a selection of all of it, snapped to whole hours.
+const maxWindowMs = 92 * day
 
 const preset = (value: string, label: string, ms: number): TimeRange => ({
   value,

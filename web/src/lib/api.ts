@@ -1205,6 +1205,8 @@ export type WANLoad = {
   }[]
   /** Whether the Flow figures were computed: false without an Exporter on the WAN. */
   flows: boolean
+  /** The WAN Interfaces' Exporters, whose Flows the coverage counts. */
+  exporters: string[]
   /** When Flows may still arrive: Flow rates after it can still grow. */
   flowsIncompleteFrom?: string
   stepSeconds: number

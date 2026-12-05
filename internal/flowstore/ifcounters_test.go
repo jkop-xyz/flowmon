@@ -72,10 +72,11 @@ func TestReconciliationHours(t *testing.T) {
 		t.Fatal(err)
 	}
 	var samples []series.InterfaceSample
-	for m := 0; m < 60; m++ {
+	// Polls ending 1 to 60 minutes into the hour cover it; the one ending at 61 begins the next.
+	for m := 1; m <= 60; m++ {
 		samples = append(samples, series.InterfaceSample{Source: "sw1", IfIndex: 1, At: h.Add(time.Duration(m) * time.Minute), Seconds: 60, InOctets: 100})
 	}
-	samples = append(samples, series.InterfaceSample{Source: "sw1", IfIndex: 1, At: h.Add(time.Hour), Seconds: 60, InOctets: 7})
+	samples = append(samples, series.InterfaceSample{Source: "sw1", IfIndex: 1, At: h.Add(time.Hour + time.Minute), Seconds: 60, InOctets: 7})
 	if err := s.WriteInterfaces(ctx, t0, []series.Interface{{Source: "sw1", IfIndex: 1, Name: "ether1"}}, samples); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +86,22 @@ func TestReconciliationHours(t *testing.T) {
 	}
 	if got[0].InOctets != 5 || !got[0].Complete || got[1].InOctets != 6000 || !got[1].Complete || got[2].InOctets != 7 || got[2].Complete {
 		t.Errorf("hours %+v; want the old hour, a complete hour of 6000 bytes, and a barely begun one", got)
+	}
+}
+
+// A poll's traffic is filed in the minute its interval mostly covered, where Flow Rollups
+// file the same traffic, not in the minute the poll ended.
+func TestSampleBucketIsIntervalMiddle(t *testing.T) {
+	s := open(t)
+	m := t0.Truncate(time.Hour)
+	if err := s.WriteInterfaces(ctx, t0, nil, []series.InterfaceSample{
+		{Source: "sw1", IfIndex: 1, At: m.Add(time.Minute + 5*time.Second), Seconds: 60, InOctets: 600}, // 12:00:05–12:01:05
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.InterfaceSeries(ctx, "sw1", 1, m, m.Add(time.Hour))
+	if err != nil || len(got) != 1 || !got[0].T.Equal(m) {
+		t.Errorf("points %+v %v; want the traffic in the poll's first minute", got, err)
 	}
 }
 
@@ -103,7 +120,8 @@ func TestInterfacesNow(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	n := got[1]
-	if !n.At.Equal(t0.Add(-time.Minute)) || n.InBps != 2_000_000 || n.HourErrors != 2 || n.HourDiscards != 3 {
+	// The poll ending a minute ago counted the minute before it.
+	if !n.At.Equal(t0.Add(-2*time.Minute)) || n.InBps != 2_000_000 || n.HourErrors != 2 || n.HourDiscards != 3 {
 		t.Errorf("now %+v; want the latest minute's 2 Mbit/s and the hour's 2 errors and 3 discards", n)
 	}
 }

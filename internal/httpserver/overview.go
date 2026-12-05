@@ -43,6 +43,8 @@ type wanJSON struct {
 	StepSeconds int                `json:"stepSeconds"`
 	// Flows is set when the points carry Flow rates (FlowInBps, FlowOutBps).
 	Flows bool `json:"flows"`
+	// Exporters are the WAN Interfaces' Exporters, whose Flows the coverage counts.
+	Exporters []netip.Addr `json:"exporters"`
 	// FlowsIncompleteFrom is when Flows may still arrive: Flow rates after it can grow.
 	FlowsIncompleteFrom *time.Time `json:"flowsIncompleteFrom,omitempty"`
 	// Now is the latest minute, when it is recent.
@@ -229,6 +231,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	if len(wan.Interfaces) == 0 {
 		return nil, nil
 	}
+	wan.Exporters = exporters
 	if wan.StepSeconds > 60 {
 		peaks, err := is.InterfacePeaks(ctx, refs, from, to, time.Duration(wan.StepSeconds)*time.Second)
 		if err != nil {
@@ -270,7 +273,7 @@ func flowMaxPoints(from, to time.Time, step time.Duration) int {
 // show how much of the SNMP total Flows account for. It leaves them off, rather than
 // misalign, when Flows cannot answer in the SNMP step (ranges under a minute) or reject
 // the range. Flow buckets without an SNMP point are dropped. Flow rates are over the
-// part of the step polling covered, as the counters' are: the hour in progress is
+// part of the step in progress polling covered, as the counters' are: that hour is
 // otherwise compared with a whole hour of Flows.
 func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[time.Time]*wanPoint, polled map[time.Time]float64, exporters []netip.Addr, from, to time.Time) error {
 	if opts.Flows == nil || len(exporters) == 0 {
@@ -294,7 +297,9 @@ func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[ti
 	}
 	for t, r := range sums {
 		if p := byT[t]; p != nil {
-			if c := polled[t]; c > 0 && c < 1 {
+			// Only the step in progress: a past step polled in part had an SNMP gap
+			// while Flows kept counting the whole step.
+			if c := polled[t]; c > 0 && c < 1 && !t.Add(step).Before(opts.Now()) {
 				r = rates{r.in / c, r.out / c}
 			}
 			p.FlowInBps, p.FlowOutBps = r.in, r.out

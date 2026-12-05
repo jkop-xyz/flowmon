@@ -38,7 +38,7 @@ describe("parseTimeRange", () => {
     ["impossible date", "from=2026-13-45T08:55:00Z&to=2026-13-46T08:55:00Z"],
     ["reversed", "from=2026-12-05T09:04:00Z&to=2026-12-05T08:55:00Z"],
     ["empty", "from=2026-12-05T09:04:00Z&to=2026-12-05T09:04:00Z"],
-    ["longer than 90 days", "from=2026-01-01T00:00:00Z&to=2026-12-05T00:00:00Z"],
+    ["far longer than 90 days", "from=2026-01-01T00:00:00Z&to=2026-12-05T00:00:00Z"],
   ])("ignores a window that is %s and uses the preset", (_, search) => {
     const r = parse(`range=24h&${search}`)
     expect(r.window).toBeUndefined()
@@ -47,6 +47,10 @@ describe("parseTimeRange", () => {
 
   it("accepts a window of exactly 90 days", () => {
     expect(parse("from=2026-09-06T00:00:00Z&to=2026-12-05T00:00:00Z").window).toBeDefined()
+  })
+
+  it("accepts all of the 90-day chart selected, snapped out to whole hours", () => {
+    expect(parse("from=2026-09-05T22:00:00Z&to=2026-12-05T01:00:00Z").window).toBeDefined()
   })
 })
 

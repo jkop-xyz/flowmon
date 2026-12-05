@@ -28,8 +28,12 @@ function WindowList({
   what,
   window,
   search,
-}: (typeof lists)[number] & { window: Selection; search: string }) {
-  const { exporter } = useExporterFilter()
+  wan,
+}: (typeof lists)[number] & { window: Selection; search: string; wan: WANLoad }) {
+  const { exporter: picked } = useExporterFilter()
+  // The line's own Exporter, like the coverage, unless one is picked; with several WAN
+  // Exporters the lists can't be narrowed to them, so they cover every Exporter.
+  const exporter = picked || (wan.exporters.length === 1 ? wan.exporters[0] : "")
   const query = useQuery({
     queryKey: ["wan-window-top", dimension, window.from, window.to, exporter],
     queryFn: ({ signal }) =>
@@ -108,7 +112,7 @@ export function WANWindow({
       </div>
       <div className="grid min-w-0 gap-4 md:grid-cols-3">
         {lists.map((l) => (
-          <WindowList key={l.dimension} {...l} window={window} search={search} />
+          <WindowList key={l.dimension} {...l} window={window} search={search} wan={wan} />
         ))}
       </div>
       <p className="text-xs text-muted-foreground">Only traffic with a Remote IP counts here, so traffic inside your network doesn't rank.</p>

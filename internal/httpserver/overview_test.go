@@ -207,6 +207,15 @@ func TestWANLoadFlowCoverage(t *testing.T) {
 	if want := `"inBps":160,"outBps":32,"inBytes":600,"outBytes":120,"flowInBps":140,"flowOutBps":20`; !strings.Contains(body, want) {
 		t.Errorf("half-polled step: %s", body)
 	}
+	if !strings.Contains(body, `"exporters":["192.168.88.1"]`) {
+		t.Errorf("WAN exporters: %s", body)
+	}
+	// Once that step is past, its gap was SNMP's alone: Flows are left as they are.
+	later := opts
+	later.Now = func() time.Time { return now.Add(10 * time.Minute) }
+	if body := get(t, New(later), url).Body.String(); !strings.Contains(body, `"flowInBps":70,"flowOutBps":10`) || strings.Contains(body, `"flowInBps":140`) {
+		t.Errorf("past half-polled step: %s", body)
+	}
 
 	// A range Flows rejects, or one it cannot answer in the SNMP step, leaves coverage off.
 	flows.err = flowstore.ErrInvalidRange

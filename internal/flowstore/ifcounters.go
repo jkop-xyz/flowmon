@@ -87,7 +87,7 @@ func (s *Store) ensureIfaceTable(ctx context.Context, g Granularity, period time
 }
 
 // WriteInterfaces records interfaces as they are now and their counter samples, each in
-// the minute and hour bucket its poll ended in (series.Writer).
+// the minute and hour bucket the middle of its interval falls in (series.Writer).
 func (s *Store) WriteInterfaces(ctx context.Context, now time.Time, ifaces []series.Interface, samples []series.InterfaceSample) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -111,7 +111,7 @@ func (s *Store) WriteInterfaces(ctx context.Context, now time.Time, ifaces []ser
 		for _, g := range []Granularity{Minute, Hour} {
 			byTable := map[string][]series.InterfaceSample{}
 			for _, smp := range samples {
-				name, err := s.ensureIfaceTable(ctx, g, g.period(smp.At.UTC().Truncate(g.bucket())))
+				name, err := s.ensureIfaceTable(ctx, g, g.period(sampleBucket(smp, g)))
 				if err != nil {
 					return err
 				}
@@ -123,7 +123,7 @@ func (s *Store) WriteInterfaces(ctx context.Context, now time.Time, ifaces []ser
 					return fmt.Errorf("appender for %s: %w", name, err)
 				}
 				for _, smp := range rows {
-					if err := app.AppendRow(smp.At.UTC().Truncate(g.bucket()), smp.Source, smp.IfIndex, smp.InOctets, smp.OutOctets,
+					if err := app.AppendRow(sampleBucket(smp, g), smp.Source, smp.IfIndex, smp.InOctets, smp.OutOctets,
 						smp.InPackets, smp.OutPackets, smp.InErrors, smp.OutErrors, smp.InDiscards, smp.OutDiscards, smp.Seconds); err != nil {
 						_ = app.Close()
 						return fmt.Errorf("appending to %s: %w", name, err)
@@ -434,4 +434,12 @@ func (s *Store) InterfacePeaks(ctx context.Context, ifaces []InterfaceRef, from,
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// sampleBucket is the bucket a sample's traffic mostly happened in: the middle of its
+// interval, not the end of the poll. Flow Rollups file bytes by when they happened, so
+// a poll ending at 12:01:05 belongs with the Flows of 12:00, not 12:01.
+func sampleBucket(smp series.InterfaceSample, g Granularity) time.Time {
+	mid := smp.At.Add(-time.Duration(smp.Seconds * float64(time.Second) / 2))
+	return mid.UTC().Truncate(g.bucket())
 }
