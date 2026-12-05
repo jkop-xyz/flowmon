@@ -43,6 +43,8 @@ type wanJSON struct {
 	StepSeconds int                `json:"stepSeconds"`
 	// Flows is set when the points carry Flow rates (FlowInBps, FlowOutBps).
 	Flows bool `json:"flows"`
+	// FlowsIncompleteFrom is when Flows may still arrive: Flow rates after it can grow.
+	FlowsIncompleteFrom *time.Time `json:"flowsIncompleteFrom,omitempty"`
 	// Now is the latest minute, when it is recent.
 	Now *wanPoint `json:"now,omitempty"`
 	// Line is the speed WAN load is measured against: the one set in Settings, else the
@@ -274,6 +276,8 @@ func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[ti
 		}
 	}
 	wan.Flows = true
+	at := incompleteFrom(opts)
+	wan.FlowsIncompleteFrom = &at
 	return nil
 }
 

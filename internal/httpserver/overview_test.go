@@ -200,7 +200,7 @@ func TestWANLoadFlowCoverage(t *testing.T) {
 	body := get(t, New(opts), url).Body.String()
 	// The point at 11:58 gets the router's rates only; Flows' 11:57 bucket has no SNMP point.
 	if want := `"inBps":80,"outBps":16,"inBytes":600,"outBytes":120,"flowInBps":70,"flowOutBps":10`; !strings.Contains(body, want) ||
-		strings.Contains(body, "9000") || !strings.Contains(body, `"flows":true`) || strings.Count(body, `"flowInBps"`) != 1 {
+		strings.Contains(body, "9000") || !strings.Contains(body, `"flows":true`) || !strings.Contains(body, `"flowsIncompleteFrom"`) || strings.Count(body, `"flowInBps"`) != 1 {
 		t.Errorf("coverage: %s", body)
 	}
 
