@@ -9,7 +9,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { UsageChart } from "@/components/usage-chart"
 import { type WANLoad } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes } from "@/lib/format"
-import { useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange } from "@/lib/time-range"
 import { bucketLabel, lineLimits, usageBuckets, usageUnit, type UsageBucket, type UsageUnit } from "@/lib/wan-usage"
 
 type View = "speed" | "data"
@@ -104,7 +104,7 @@ function UsageTile({
 
 /** The WAN's load over the range, from the router's own counters: its speed against the line, or the data used per hour or day. */
 export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const [view, setViewState] = useState<View>(readStoredView)
   const setView = (next: View) => {
     try {
@@ -114,8 +114,9 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
     }
     setViewState(next)
   }
-  const unit = usageUnit(preset.ms)
-  const buckets = usageBuckets(wan.points, fetched - preset.ms, fetched, unit)
+  const unit = usageUnit(range.ms)
+  const { from, to } = resolveRange(range, fetched)
+  const buckets = usageBuckets(wan.points, from.getTime(), to.getTime(), unit)
   const names = wan.interfaces.map((i) => `${i.name} on ${i.sourceName}`).join(", ")
   const peak = Math.max(0, ...wan.points.flatMap((p) => [p.inBps, p.outBps]))
   const limits = wan.line.fromSetting ? lineLimits(wan.line.downBps, wan.line.upBps, peak) : []
@@ -127,7 +128,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           WAN load
         </CardTitle>
         <CardDescription>
-          {names}, from its counters each minute, {preset.label.toLowerCase()}
+          {names}, from its counters each minute, {range.phrase}
           {view === "data" && `, per ${unit.name}`}.{" "}
           {view === "data" ? null : limits.length > 0 ? (
             "Dashed: your line's speed."
@@ -169,7 +170,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               view={view}
               buckets={buckets}
               unit={unit}
-              rangeMs={preset.ms}
+              rangeMs={range.ms}
             />
           ))}
         </div>
@@ -182,14 +183,14 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
                 { key: "up", label: "Upload", color: "var(--chart-2)" },
               ]}
               stepSeconds={wan.stepSeconds}
-              rangeMs={preset.ms}
+              rangeMs={range.ms}
               incompleteFrom={fetched - 60_000}
               noun="counters"
               limits={limits}
             />
           ) : (
             <>
-              <UsageChart buckets={buckets} unit={unit} rangeMs={preset.ms} />
+              <UsageChart buckets={buckets} unit={unit} rangeMs={range.ms} />
               <p className="text-xs text-muted-foreground">
                 Each bar is {/^\d/.test(unit.name) ? "" : unit.name === "hour" ? "an " : "a "}
                 {unit.name} of the router's counters.

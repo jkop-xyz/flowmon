@@ -59,6 +59,14 @@ export function formatTick(ms: number, rangeMs: number): string {
   return d.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
 }
 
+/** An exact window in the browser's locale and time zone: "5 Dec, 08:55–09:04", or "5 Dec 22:00 – 6 Dec 01:00" across days. */
+export function formatWindow(from: Date, to: Date, locale?: string): string {
+  const date = (d: Date) => d.toLocaleDateString(locale, { day: "numeric", month: "short" })
+  const time = (d: Date) => d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+  if (date(from) === date(to)) return `${date(from)}, ${time(from)}–${time(to)}`
+  return `${date(from)} ${time(from)} – ${date(to)} ${time(to)}`
+}
+
 /** Durations in one short style everywhere: "0.5 s", "45 s", "2.3 min", "5 min", "1 h". */
 export function formatSeconds(s: number): string {
   const abs = Math.abs(s)

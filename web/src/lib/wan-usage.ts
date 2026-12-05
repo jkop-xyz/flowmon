@@ -27,7 +27,7 @@ const unitByRange: [maxRangeMs: number, unit: UsageUnit][] = [
   [Infinity, units.week],
 ]
 
-/** The bar size for a range, from one table keyed by the range preset's length. */
+/** The bar size for a range, from one table keyed by the range's length. */
 export function usageUnit(rangeMs: number): UsageUnit {
   return unitByRange.find(([max]) => rangeMs <= max)![1]
 }

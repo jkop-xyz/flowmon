@@ -15,9 +15,9 @@ import { cn } from "@/lib/utils"
 
 /** The busiest Registrable Domains, for the network or one Local Host (host). */
 export function DomainsCard({ host, className }: { host?: string; className?: string }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const query = useQuery(domainsQuery(preset, exporter, host))
+  const query = useQuery(domainsQuery(range, exporter, host))
   return (
     <Card className={className}>
       <CardHeader>

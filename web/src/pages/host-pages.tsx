@@ -117,7 +117,7 @@ function DataTable({ head, children }: { head: ReactNode; children: ReactNode })
 }
 
 export function LocalHostsPage() {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const [filter, setFilter] = useState("")
   // By Device unless the page asks for addresses (?by=address).
@@ -134,14 +134,14 @@ export function LocalHostsPage() {
       { replace: true },
     )
   const query = useQuery({
-    queryKey: ["top", dimension, preset.value, exporter, "all"],
-    queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(preset), exporter }, signal, 300),
+    queryKey: ["top", dimension, range.value, exporter, "all"],
+    queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal, 300),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
   const quiet = useQuery({
-    queryKey: ["quiet-devices", preset.value],
-    queryFn: ({ signal }) => fetchQuietDevices(resolveRange(preset), signal),
+    queryKey: ["quiet-devices", range.value],
+    queryFn: ({ signal }) => fetchQuietDevices(resolveRange(range), signal),
     enabled: dimension === "devices" && !exporter,
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
@@ -185,7 +185,7 @@ export function LocalHostsPage() {
         <CardHeader>
           <CardTitle>{dimension === "devices" ? "Devices" : "Local Hosts"}</CardTitle>
           <CardDescription>
-            The busiest Local Hosts by bytes sent and received, {preset.label.toLowerCase()}, including Internal traffic.{" "}
+            The busiest Local Hosts by bytes sent and received, {range.phrase}, including Internal traffic.{" "}
             {dimension === "devices"
               ? "By Device: the addresses one MAC used count as one, named by the address it used last. Traffic without a known MAC, such as traffic from before Flowmon knew Devices, counts by address, or by Host Label prefix."
               : "By address: each address on its own, except that the addresses in a Host Label's prefix count as one."}
@@ -479,25 +479,25 @@ export function DevicePage() {
  * ports and where its Remote IPs are.
  */
 function HostBody({ host }: { host: string }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const range = () => ({ ...resolveRange(preset), exporter })
+  const bounds = () => ({ ...resolveRange(range), exporter })
   const summary = useQuery({
-    queryKey: ["host-summary", host, preset.value, exporter],
-    queryFn: ({ signal }) => fetchHostSummary(host, range(), signal),
+    queryKey: ["host-summary", host, range.value, exporter],
+    queryFn: ({ signal }) => fetchHostSummary(host, bounds(), signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
   const traffic = useQuery({
-    queryKey: ["host-traffic", host, preset.value, exporter],
-    queryFn: ({ signal }) => fetchHostTraffic(host, range(), signal),
+    queryKey: ["host-traffic", host, range.value, exporter],
+    queryFn: ({ signal }) => fetchHostTraffic(host, bounds(), signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
   const serviceNames = useServiceNames(
     (summary.data?.result.ports ?? []).map((p) => ({ protocol: p.protocol ?? 0, port: p.servicePort ?? 0 })),
   )
-  const label = preset.label.toLowerCase()
+  const label = range.phrase
 
   return (
     <>
@@ -532,7 +532,7 @@ function HostBody({ host }: { host: string }) {
               points={traffic.data.result.points}
               series={trafficSeries}
               stepSeconds={traffic.data.result.stepSeconds}
-              rangeMs={preset.ms}
+              rangeMs={range.ms}
               incompleteFrom={new Date(traffic.data.incompleteFrom).getTime()}
             />
           )}
@@ -835,14 +835,14 @@ function BarCard({
 }
 
 function RemotePeersCard({ host, label }: { host: string; label: string }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   // Byte columns rank on the server (the top 20 by that column); Remote IP sorts those.
   const [sort, onSort] = useSort<"ip" | BytesColumn>({ key: "total", asc: false }, ["ip"])
   const server = sort.key === "ip" ? { by: "total" as BytesColumn, asc: false } : { by: sort.key, asc: sort.asc }
   const query = useQuery({
-    queryKey: ["host-remote-ips", host, preset.value, exporter, server.by, server.asc],
-    queryFn: ({ signal }) => fetchHostRemoteIPs(host, { ...resolveRange(preset), exporter }, server.by, server.asc, signal),
+    queryKey: ["host-remote-ips", host, range.value, exporter, server.by, server.asc],
+    queryFn: ({ signal }) => fetchHostRemoteIPs(host, { ...resolveRange(range), exporter }, server.by, server.asc, signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
@@ -886,7 +886,7 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
             ))}
           </DataTable>
         )}
-        {query.data && <CoverageNote coverage={query.data.result} rangeFrom={resolveRange(preset).from} />}
+        {query.data && <CoverageNote coverage={query.data.result} rangeFrom={resolveRange(range).from} />}
       </CardContent>
     </Card>
   )

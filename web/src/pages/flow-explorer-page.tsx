@@ -59,7 +59,7 @@ function useExplorerState() {
 }
 
 export function FlowExplorerPage() {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const exporterOptions = useQuery({ queryKey: ["exporter-options"], queryFn: ({ signal }) => fetchExporterOptions(signal) })
   // The Exporter column says nothing when one is picked, or when there is only one.
@@ -68,15 +68,15 @@ export function FlowExplorerPage() {
   const [params] = useSearchParams()
   const selected = params.get("flow")
   const query = useQuery({
-    queryKey: ["flows", "explorer", preset.value, exporter, filters, sort, asc, size, page],
+    queryKey: ["flows", "explorer", range.value, exporter, filters, sort, asc, size, page],
     queryFn: ({ signal }) =>
-      fetchFlows({ ...resolveRange(preset), exporter }, filters, { sort, asc, limit: size, offset: page * size }, signal),
+      fetchFlows({ ...resolveRange(range), exporter }, filters, { sort, asc, limit: size, offset: page * size }, signal),
     placeholderData: (previous) => previous,
   })
   const sorting: SortingState = [{ id: sort, desc: !asc }]
   const total = query.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / size))
-  const rangeFrom = resolveRange(preset).from
+  const rangeFrom = resolveRange(range).from
   const truncated = query.data?.rawFrom && new Date(query.data.rawFrom) > rangeFrom
 
   return (
@@ -85,7 +85,7 @@ export function FlowExplorerPage() {
         <CardHeader>
           <CardTitle>Flow Explorer</CardTitle>
           <CardDescription>
-            Raw Flows, {preset.label.toLowerCase()}. Filter, sort by a column, and click a Flow for every field the Exporter
+            Raw Flows, {range.phrase}. Filter, sort by a column, and click a Flow for every field the Exporter
             sent.
           </CardDescription>
         </CardHeader>

@@ -283,8 +283,8 @@ function DNSTopList({ top, names, blocked }: { top: DNSTop; names: DNSName[]; bl
 }
 
 export function DNSOverviewCard() {
-  const { preset } = useTimeRange()
-  const query = useQuery(dnsQuery(preset))
+  const { range } = useTimeRange()
+  const query = useQuery(dnsQuery(range))
   const s = query.data?.result
   const [top, setTopState] = useState<DNSTop>(readDNSTop)
   const setTop = (next: DNSTop) => {
@@ -302,7 +302,7 @@ export function DNSOverviewCard() {
           <AreaChip area="dns" icon={Signpost} />
           DNS
         </CardTitle>
-        <CardDescription>Lookups and blocks, {preset.label.toLowerCase()}.</CardDescription>
+        <CardDescription>Lookups and blocks, {range.phrase}.</CardDescription>
         <CardAction>
           <Link to="/dns" className="text-sm underline-offset-4 hover:underline">
             All DNS
@@ -323,7 +323,7 @@ export function DNSOverviewCard() {
                 { key: "blocked", label: "Blocked", color: "var(--chart-2)" },
               ]}
               stepSeconds={s!.stepSeconds}
-              rangeMs={preset.ms}
+              rangeMs={range.ms}
               incompleteFrom={query.dataUpdatedAt - 15_000}
               format={(v) => `${formatNumber(Math.round(v))}/min`}
               noun="lookups"
