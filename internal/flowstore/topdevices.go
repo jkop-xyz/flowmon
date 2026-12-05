@@ -21,6 +21,9 @@ func (s *Store) topDevices(ctx context.Context, q TopQuery, g Granularity, res T
 		return res, nil
 	}
 	where := `bucket >= $1 AND bucket < $2`
+	if q.Internet {
+		where += ` AND peer_kind = 1`
+	}
 	args := []any{res.From, res.To}
 	if q.Exporter.IsValid() {
 		where += ` AND exporter = $3`
