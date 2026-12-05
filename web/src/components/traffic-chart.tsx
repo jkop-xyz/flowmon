@@ -18,9 +18,10 @@ import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, for
 
 /**
  * One line on the chart: a field of each point, in bits per second. An "under" series is only a
- * flat fill behind the others, for the part of a total that something else accounts for.
+ * flat fill behind the others, for the part of a total that something else accounts for. A "peak"
+ * series is a thin dashed line over the others, for the busiest minute of each step.
  */
-export type TrafficSeries<K extends string> = { key: K; label: string; color: string; variant?: "under" }
+export type TrafficSeries<K extends string> = { key: K; label: string; color: string; variant?: "under" | "peak" }
 
 /** Steps either side of a tap, which is less exact than a click. */
 const tapAround = 2
@@ -47,6 +48,7 @@ export function TrafficChart<K extends string>({
   restarts = [],
   limits = [],
   note = true,
+  noteExtra,
   compact = false,
   fill = false,
   selection,
@@ -69,6 +71,8 @@ export function TrafficChart<K extends string>({
   limits?: { value: number; label: string; side?: "above" | "below" }[]
   /** Whether to explain the points and the shaded end below the chart. */
   note?: boolean
+  /** A sentence added to the note, such as what a dotted series shows. */
+  noteExtra?: string
   /** A shorter chart with fewer time ticks, for a narrow card. */
   compact?: boolean
   /** Grow from the usual height to fill its parent, a flex column: for a card that a
@@ -176,7 +180,7 @@ export function TrafficChart<K extends string>({
       >
         <AreaChart data={data} margin={{ left: 8, right: 8, top: 8 }} {...handlers}>
           <defs>
-            {series.filter((s) => s.variant !== "under").map((s) => (
+            {series.filter((s) => s.variant === undefined).map((s) => (
               <linearGradient key={s.key} id={`fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor={`var(--color-${s.key})`} stopOpacity={0.5} />
                 <stop offset="95%" stopColor={`var(--color-${s.key})`} stopOpacity={0.05} />
@@ -266,7 +270,11 @@ export function TrafficChart<K extends string>({
               />
             }
           />
-          {[...series.filter((s) => s.variant === "under"), ...series.filter((s) => s.variant !== "under")].map((s) =>
+          {[
+            ...series.filter((s) => s.variant === "under"),
+            ...series.filter((s) => s.variant === undefined),
+            ...series.filter((s) => s.variant === "peak"),
+          ].map((s) =>
             s.variant === "under" ? (
               <Area
                 key={s.key}
@@ -275,6 +283,17 @@ export function TrafficChart<K extends string>({
                 stroke="none"
                 fill={`var(--color-${s.key})`}
                 fillOpacity={0.3}
+                isAnimationActive={false}
+              />
+            ) : s.variant === "peak" ? (
+              <Area
+                key={s.key}
+                dataKey={s.key}
+                type="monotone"
+                stroke={`var(--color-${s.key})`}
+                fill="none"
+                strokeWidth={1}
+                strokeDasharray="3 3"
                 isAnimationActive={false}
               />
             ) : (
@@ -299,8 +318,8 @@ export function TrafficChart<K extends string>({
       )}
       {note && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Each point averages {formatSeconds(stepSeconds)}. The shaded end is incomplete: {noun} for it may still
-          arrive.
+          Each point averages {formatSeconds(stepSeconds)}.{noteExtra && ` ${noteExtra}`} The shaded end is incomplete:{" "}
+          {noun} for it may still arrive.
         </p>
       )}
       {restarts.length > 0 && (

@@ -76,6 +76,10 @@ type wanPoint struct {
 	// the same Exporters in the same step; absent when wanJSON.Flows is false or zero.
 	FlowInBps  float64 `json:"flowInBps,omitempty"`
 	FlowOutBps float64 `json:"flowOutBps,omitempty"`
+	// PeakInBps and PeakOutBps are the busiest single minute in the point's step, when
+	// the step is longer than a minute and minute counters still cover it.
+	PeakInBps  float64 `json:"peakInBps,omitempty"`
+	PeakOutBps float64 `json:"peakOutBps,omitempty"`
 }
 
 type deviceHealthJSON struct {
@@ -161,6 +165,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	fresh := 0
 	var speed uint64
 	var exporters []netip.Addr
+	var refs []flowstore.InterfaceRef
 	for _, src := range srcs {
 		e, ok := snmp.ExporterOf(src.Settings)
 		if !ok {
@@ -186,6 +191,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 			if !slices.Contains(exporters, e) {
 				exporters = append(exporters, e)
 			}
+			refs = append(refs, flowstore.InterfaceRef{Source: src.ID, IfIndex: i.IfIndex})
 			speed += i.Speed
 			pts, err := is.InterfaceSeries(ctx, src.ID, i.IfIndex, from, to)
 			if err != nil {
@@ -219,6 +225,17 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	}
 	if len(wan.Interfaces) == 0 {
 		return nil, nil
+	}
+	if wan.StepSeconds > 60 {
+		peaks, err := is.InterfacePeaks(ctx, refs, from, to, time.Duration(wan.StepSeconds)*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		for _, pk := range peaks {
+			if w := byT[pk.T]; w != nil {
+				w.PeakInBps, w.PeakOutBps = pk.InBps, pk.OutBps
+			}
+		}
 	}
 	if err := addFlowCoverage(ctx, opts, wan, byT, exporters, from, to); err != nil {
 		return nil, err

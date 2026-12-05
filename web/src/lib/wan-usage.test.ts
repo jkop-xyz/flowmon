@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { flowShare, lineLimits, windowCoverage } from "./wan-usage"
+import { flowShare, hasPeakMinutes, lineLimits, peakRate, windowCoverage } from "./wan-usage"
 
 const gbit = 1e9
 const mbit = 1e6
@@ -55,5 +55,25 @@ describe("windowCoverage", () => {
   it("gives the Flows share of both directions, or none without traffic", () => {
     expect(flowShare(windowCoverage(wan, at(1), at(3)))).toBeCloseTo(0.5)
     expect(flowShare(windowCoverage(wan, at(10), at(11)))).toBeUndefined()
+  })
+})
+
+describe("peakRate", () => {
+  const avg = { inBps: 59 * mbit, outBps: 5 * mbit }
+  it("prefers the busiest minute over the step's average", () => {
+    const points = [avg, { ...avg, peakInBps: 220 * mbit, peakOutBps: 9 * mbit }]
+    expect(peakRate(points, "in")).toBe(220 * mbit)
+    expect(peakRate(points, "out")).toBe(9 * mbit)
+    expect(hasPeakMinutes(points)).toBe(true)
+  })
+  it("falls back to the averages when no point has a busiest minute", () => {
+    expect(peakRate([avg], "in")).toBe(59 * mbit)
+    expect(hasPeakMinutes([avg])).toBe(false)
+    expect(peakRate([], "out")).toBe(0)
+  })
+  it("lets a busy minute bring the line's speed onto the chart", () => {
+    const points = [{ ...avg, peakInBps: 400 * mbit, peakOutBps: 9 * mbit }]
+    expect(lineLimits(gbit, gbit, peakRate(points, "in"))).toHaveLength(1)
+    expect(lineLimits(gbit, gbit, Math.max(avg.inBps, avg.outBps))).toEqual([])
   })
 })

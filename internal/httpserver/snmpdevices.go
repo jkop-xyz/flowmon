@@ -19,6 +19,7 @@ type InterfaceStore interface {
 	SNMPInterfaces(ctx context.Context, source string) ([]flowstore.SNMPInterface, error)
 	InterfacesNow(ctx context.Context, source string, now time.Time) (map[uint32]flowstore.InterfaceNow, error)
 	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowstore.InterfacePoint, error)
+	InterfacePeaks(ctx context.Context, ifaces []flowstore.InterfaceRef, from, to time.Time, step time.Duration) ([]flowstore.InterfacePeak, error)
 	LatestHealth(ctx context.Context, source string) (map[string]flowstore.HealthNow, error)
 	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowstore.HealthPoint, error)
 	Restarts(ctx context.Context, source string, from, to time.Time) ([]time.Time, error)

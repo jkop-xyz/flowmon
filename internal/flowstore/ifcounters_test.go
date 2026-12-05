@@ -107,3 +107,40 @@ func TestInterfacesNow(t *testing.T) {
 		t.Errorf("now %+v; want the latest minute's 2 Mbit/s and the hour's 2 errors and 3 discards", n)
 	}
 }
+
+func TestInterfacePeaks(t *testing.T) {
+	s := open(t)
+	hour := t0.Truncate(time.Hour)
+	sample := func(idx uint32, minute int, bits uint64) series.InterfaceSample {
+		// 60 s covered, so bits/60 is the minute's rate.
+		return series.InterfaceSample{Source: "sw1", IfIndex: idx, At: hour.Add(time.Duration(minute)*time.Minute + 30*time.Second), Seconds: 60, InOctets: bits / 8, OutOctets: bits / 16}
+	}
+	if err := s.WriteInterfaces(ctx, t0, nil, []series.InterfaceSample{
+		// Both spike in minute 10: the peak is their sum. Interface 1 spikes alone, higher, in minute 20.
+		sample(1, 10, 6_000_000_000), sample(2, 10, 3_000_000_000),
+		sample(1, 20, 7_200_000_000), sample(2, 20, 600_000_000),
+		sample(1, 30, 60_000_000), sample(3, 10, 60_000_000_000), // interface 3 is not asked for
+		sample(1, 70, 1_200_000_000), // next hour
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A second row for a minute, as before compaction, sums into it.
+	if err := s.WriteInterfaces(ctx, t0, nil, []series.InterfaceSample{{
+		Source: "sw1", IfIndex: 2, At: hour.Add(10*time.Minute + 45*time.Second), Seconds: 0, InOctets: 0,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	refs := []InterfaceRef{{"sw1", 1}, {"sw1", 2}}
+	got, err := s.InterfacePeaks(ctx, refs, hour, hour.Add(3*time.Hour), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Minute 10: 100 Mbit/s + 50 Mbit/s in; minute 20: 120 + 10 = 130.
+	if len(got) != 2 || !got[0].T.Equal(hour) || got[0].InBps != 150_000_000 || got[0].OutBps != 150_000_000/2 ||
+		!got[1].T.Equal(hour.Add(time.Hour)) || got[1].InBps != 20_000_000 {
+		t.Errorf("peaks %+v; want 150 Mbit/s in the first hour (minute 10's sum) and 20 Mbit/s in the second", got)
+	}
+	if _, err := s.InterfacePeaks(ctx, refs, hour, hour.Add(time.Hour), time.Minute); err == nil {
+		t.Error("a one-minute step has no busier minute to find")
+	}
+}

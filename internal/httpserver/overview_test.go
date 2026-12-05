@@ -231,3 +231,30 @@ func TestFlowStepMatchesSNMPStep(t *testing.T) {
 		}
 	}
 }
+
+// peakInterfaces adds a busiest minute to the hour points seriesInterfaces serves.
+type peakInterfaces struct{ seriesInterfaces }
+
+func (f peakInterfaces) InterfacePeaks(_ context.Context, ifaces []flowstore.InterfaceRef, _, _ time.Time, step time.Duration) ([]flowstore.InterfacePeak, error) {
+	if step != time.Hour || len(ifaces) != 2 {
+		return nil, errors.New("want both WAN interfaces over hour steps")
+	}
+	return []flowstore.InterfacePeak{{T: f.now.Add(-time.Minute), InBps: 220, OutBps: 44}}, nil
+}
+
+func TestWANLoadPeaks(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	sources := fakeSourceList{{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": "192.168.88.1"}}}}
+	h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: peakInterfaces{seriesInterfaces{fakeInterfaces{now}}},
+		SNMP: &SNMPOptions{WAN: func(netip.Addr) map[string]uint32 { return map[string]uint32{"ether1": 1, "ether2": 2} }}})
+	// Hour steps carry the busiest minute, on the point they match only.
+	body := get(t, h, "/api/overview/network?from=2026-11-24T12:00:00Z&to=2026-11-25T12:00:00Z").Body.String()
+	if want := `"peakInBps":220,"peakOutBps":44`; strings.Count(body, want) != 1 {
+		t.Errorf("want one point with %s: %s", want, body)
+	}
+	// Minute steps and the now object have none.
+	body = get(t, h, "/api/overview/network?from=2026-11-25T11:00:00Z&to=2026-11-25T12:00:00Z").Body.String()
+	if strings.Contains(body, "peak") {
+		t.Errorf("minute steps carry peaks: %s", body)
+	}
+}

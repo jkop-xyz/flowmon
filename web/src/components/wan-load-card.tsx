@@ -12,7 +12,7 @@ import type { Selection } from "@/lib/chart-selection"
 import { type WANLoad } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes } from "@/lib/format"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
-import { bucketLabel, lineLimits, usageBuckets, usageUnit, type UsageBucket, type UsageUnit } from "@/lib/wan-usage"
+import { bucketLabel, hasPeakMinutes, lineLimits, peakRate, usageBuckets, usageUnit, type UsageBucket, type UsageUnit, type Direction } from "@/lib/wan-usage"
 
 type View = "speed" | "data"
 
@@ -38,8 +38,6 @@ function lineSpeed(down: number, up: number) {
   return down === up ? formatBitsPerSecond(down) : `${formatBitsPerSecond(down)} down, ${formatBitsPerSecond(up)} up`
 }
 
-type Direction = "in" | "out"
-
 /** Download or upload over the range: the bytes moved, and either the average rate and the highest step or the busiest bucket. */
 function UsageTile({
   direction,
@@ -61,7 +59,7 @@ function UsageTile({
   const bytes = down ? total.inBytes : total.outBytes
   const bytesOf = (b: { inBytes: number; outBytes: number }) => (down ? b.inBytes : b.outBytes)
   const lineBps = down ? line.downBps : line.upBps
-  const peak = Math.max(0, ...wan.points.map((p) => (down ? p.inBps : p.outBps)))
+  const peak = peakRate(wan.points, direction)
   const busiest = buckets.reduce<UsageBucket | undefined>((a, b) => (a && bytesOf(a) >= bytesOf(b) ? a : b), undefined)
   const meta =
     view === "speed" ? (
@@ -72,7 +70,7 @@ function UsageTile({
           </span>
           {" · "}
           <span className="whitespace-nowrap">
-            peak {wan.stepSeconds === 3600 ? "hour" : "minute"}{" "}
+            peak {wan.stepSeconds > 60 && !hasPeakMinutes(wan.points) ? "hour" : "minute"}{" "}
             <b className="font-medium text-foreground">{formatBitsPerSecond(peak)}</b>
           </span>
           {line.fromSetting && lineBps > 0 && (
@@ -124,7 +122,8 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   const { from, to } = resolveRange(range, fetched)
   const buckets = usageBuckets(wan.points, from.getTime(), to.getTime(), unit)
   const names = wan.interfaces.map((i) => `${i.name} on ${i.sourceName}`).join(", ")
-  const peak = Math.max(0, ...wan.points.flatMap((p) => [p.inBps, p.outBps]))
+  const peak = Math.max(peakRate(wan.points, "in"), peakRate(wan.points, "out"))
+  const peaks = hasPeakMinutes(wan.points)
   const limits = wan.line.fromSetting ? lineLimits(wan.line.downBps, wan.line.upBps, peak) : []
   return (
     <Card className="min-w-0">
@@ -189,10 +188,18 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
                 up: p.outBps,
                 flowDown: p.flowInBps ?? 0,
                 flowUp: p.flowOutBps ?? 0,
+                peakDown: p.peakInBps ?? p.inBps,
+                peakUp: p.peakOutBps ?? p.outBps,
               }))}
               series={[
                 { key: "down", label: "Download", color: "var(--chart-1)" },
                 { key: "up", label: "Upload", color: "var(--chart-2)" },
+                ...(peaks
+                  ? ([
+                      { key: "peakDown", label: "Download, busiest minute", color: "var(--chart-1)", variant: "peak" },
+                      { key: "peakUp", label: "Upload, busiest minute", color: "var(--chart-2)", variant: "peak" },
+                    ] as const)
+                  : []),
                 ...(wan.flows
                   ? ([
                       { key: "flowDown", label: "Download in Flows", color: "var(--chart-1)", variant: "under" },
@@ -204,6 +211,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               rangeMs={range.ms}
               incompleteFrom={fetched - 60_000}
               noun="counters"
+              noteExtra={peaks ? `The dotted line is each ${wan.stepSeconds === 3600 ? "hour" : "step"}'s busiest minute.` : undefined}
               limits={limits}
               selection={selection}
               onSelect={select}

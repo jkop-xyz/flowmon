@@ -129,6 +129,23 @@ export function lineLimits(down: number, up: number, peak: number): LineLimit[] 
   return levels.map((l) => (levels.length > 1 && l.value === lowest ? { ...l, side: "below" as const } : l))
 }
 
+export type Direction = "in" | "out"
+
+type RatePoint = Pick<WANLoad["points"][number], "inBps" | "outBps" | "peakInBps" | "peakOutBps">
+
+/** Whether any point carries its step's busiest minute. */
+export function hasPeakMinutes(points: RatePoint[]): boolean {
+  return points.some((p) => p.peakInBps !== undefined || p.peakOutBps !== undefined)
+}
+
+/** The highest rate of a direction over the points: the busiest minute where a point has one, else its step's average. */
+export function peakRate(points: RatePoint[], direction: Direction): number {
+  return Math.max(
+    0,
+    ...points.map((p) => (direction === "in" ? Math.max(p.inBps, p.peakInBps ?? 0) : Math.max(p.outBps, p.peakOutBps ?? 0))),
+  )
+}
+
 /** Average rates over a window, from the router's counters (SNMP) and from Flows, in bits per second. */
 export type WindowCoverage = { downBps: number; upBps: number; flowDownBps: number; flowUpBps: number }
 

@@ -1199,6 +1199,9 @@ export type WANLoad = {
     /** What Flows from the WAN's Exporters saw in and out in the same step; absent unless `flows`. */
     flowInBps?: number
     flowOutBps?: number
+    /** The busiest single minute in the step, in and out; present for steps over a minute while minute counters are kept. */
+    peakInBps?: number
+    peakOutBps?: number
   }[]
   /** Whether the Flow figures were computed: false without an Exporter on the WAN. */
   flows: boolean
