@@ -7,6 +7,8 @@ import { TrafficChart } from "@/components/traffic-chart"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { UsageChart } from "@/components/usage-chart"
+import { WANWindow } from "@/components/wan-window"
+import type { Selection } from "@/lib/chart-selection"
 import { type WANLoad } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes } from "@/lib/format"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
@@ -104,7 +106,7 @@ function UsageTile({
 
 /** The WAN's load over the range, from the router's own counters: its speed against the line, or the data used per hour or day. */
 export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number }) {
-  const { range } = useTimeRange()
+  const { range, setWindow } = useTimeRange()
   const [view, setViewState] = useState<View>(readStoredView)
   const setView = (next: View) => {
     try {
@@ -114,6 +116,10 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
     }
     setViewState(next)
   }
+  // A selection belongs to the range it was picked in.
+  const [picked, setPicked] = useState<{ range: string; window: Selection }>()
+  const selection = view === "speed" && picked?.range === range.value ? picked.window : undefined
+  const select = (s: Selection | null) => setPicked(s ? { range: range.value, window: s } : undefined)
   const unit = usageUnit(range.ms)
   const { from, to } = resolveRange(range, fetched)
   const buckets = usageBuckets(wan.points, from.getTime(), to.getTime(), unit)
@@ -177,16 +183,30 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
         <div className="flex min-w-0 flex-col gap-2">
           {view === "speed" ? (
             <TrafficChart
-              points={wan.points.map((p) => ({ t: p.t, down: p.inBps, up: p.outBps }))}
+              points={wan.points.map((p) => ({
+                t: p.t,
+                down: p.inBps,
+                up: p.outBps,
+                flowDown: p.flowInBps ?? 0,
+                flowUp: p.flowOutBps ?? 0,
+              }))}
               series={[
                 { key: "down", label: "Download", color: "var(--chart-1)" },
                 { key: "up", label: "Upload", color: "var(--chart-2)" },
+                ...(wan.flows
+                  ? ([
+                      { key: "flowDown", label: "Download in Flows", color: "var(--chart-1)", variant: "under" },
+                      { key: "flowUp", label: "Upload in Flows", color: "var(--chart-2)", variant: "under" },
+                    ] as const)
+                  : []),
               ]}
               stepSeconds={wan.stepSeconds}
               rangeMs={range.ms}
               incompleteFrom={fetched - 60_000}
               noun="counters"
               limits={limits}
+              selection={selection}
+              onSelect={select}
             />
           ) : (
             <>
@@ -199,8 +219,17 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           )}
           <p className="text-xs text-muted-foreground">
             The router's exact byte counts, so this includes traffic Flows miss, such as hardware-offloaded connections.
+            {view === "speed" && " Drag or click the chart to see who used the line."}
           </p>
         </div>
+        {selection && (
+          <WANWindow
+            wan={wan}
+            window={selection}
+            onClear={() => select(null)}
+            onShowEverywhere={() => setWindow(new Date(selection.from), new Date(selection.to))}
+          />
+        )}
       </CardContent>
     </Card>
   )

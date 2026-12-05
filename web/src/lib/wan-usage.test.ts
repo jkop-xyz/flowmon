@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { lineLimits } from "./wan-usage"
+import { flowShare, lineLimits, windowCoverage } from "./wan-usage"
 
 const gbit = 1e9
 const mbit = 1e6
@@ -27,5 +27,33 @@ describe("lineLimits", () => {
       { value: 500 * mbit, label: "Line down 500 Mbit/s" },
       { value: 400 * mbit, label: "Line up 400 Mbit/s", side: "below" },
     ])
+  })
+})
+
+describe("windowCoverage", () => {
+  const point = (minute: number, inBps: number, flowInBps?: number) => ({
+    t: new Date(Date.UTC(2026, 11, 5, 9, minute)).toISOString(),
+    inBps,
+    outBps: inBps / 10,
+    inBytes: 0,
+    outBytes: 0,
+    flowInBps,
+    flowOutBps: flowInBps === undefined ? undefined : flowInBps / 10,
+  })
+  const wan = { points: [point(0, 100), point(1, 200, 100), point(2, 400, 200), point(3, 800, 800)] }
+  const at = (m: number) => Date.UTC(2026, 11, 5, 9, m)
+
+  it("averages the steps that start inside the window", () => {
+    expect(windowCoverage(wan, at(1), at(3))).toEqual({ downBps: 300, upBps: 30, flowDownBps: 150, flowUpBps: 15 })
+  })
+
+  it("counts a missing Flow figure as nothing, and an empty window as zero", () => {
+    expect(windowCoverage(wan, at(0), at(1)).flowDownBps).toBe(0)
+    expect(windowCoverage(wan, at(10), at(11)).downBps).toBe(0)
+  })
+
+  it("gives the Flows share of both directions, or none without traffic", () => {
+    expect(flowShare(windowCoverage(wan, at(1), at(3)))).toBeCloseTo(0.5)
+    expect(flowShare(windowCoverage(wan, at(10), at(11)))).toBeUndefined()
   })
 })

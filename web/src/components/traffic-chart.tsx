@@ -1,3 +1,4 @@
+import { useRef, useState, type KeyboardEvent } from "react"
 import { Link } from "react-router"
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, XAxis, YAxis } from "recharts"
 
@@ -10,12 +11,23 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart"
 import { cn } from "@/lib/utils"
+import { dragSelection, keySelection, tapSelection, type Extent, type Selection } from "@/lib/chart-selection"
 import { classificationHistoryId } from "@/lib/anchors"
 import type { ClassificationChange } from "@/lib/api"
 import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
 
-/** One line on the chart: a field of each point, in bits per second. */
-export type TrafficSeries<K extends string> = { key: K; label: string; color: string }
+/**
+ * One line on the chart: a field of each point, in bits per second. An "under" series is only a
+ * flat fill behind the others, for the part of a total that something else accounts for.
+ */
+export type TrafficSeries<K extends string> = { key: K; label: string; color: string; variant?: "under" }
+
+/** Steps either side of a tap, which is less exact than a click. */
+const tapAround = 2
+
+/** Recharts' active point as a data index; it is a number on a plain category chart. */
+const pointIndex = (state: { activeTooltipIndex?: unknown }) =>
+  typeof state.activeTooltipIndex === "number" ? state.activeTooltipIndex : undefined
 
 /**
  * Traffic over time as overlapping areas, one per series. The end of the range that may
@@ -35,6 +47,8 @@ export function TrafficChart<K extends string>({
   note = true,
   compact = false,
   fill = false,
+  selection,
+  onSelect,
 }: {
   points: ({ t: string } & Record<K, number>)[]
   series: TrafficSeries<K>[]
@@ -58,6 +72,10 @@ export function TrafficChart<K extends string>({
   /** Grow from the usual height to fill its parent, a flex column: for a card that a
    * taller one beside it stretches. */
   fill?: boolean
+  /** A window to mark, in ms. */
+  selection?: Selection
+  /** Makes the chart selectable: drag or click, tap, or the arrow keys. Called with null to clear. */
+  onSelect?: (s: Selection | null) => void
 }) {
   const config: ChartConfig = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: s.color }]))
   const data = points.map((p) => ({ ...p, time: new Date(p.t).getTime() }))
@@ -65,10 +83,88 @@ export function TrafficChart<K extends string>({
   const last = data.length > 0 ? data[data.length - 1].time : 0
   const end = last + stepSeconds * 1000
   const shadeFrom = Math.max(incompleteFrom - stepSeconds * 1000, data[0]?.time ?? 0)
+  const extent: Extent | undefined =
+    data.length > 0
+      ? {
+          first: data[0].time,
+          end,
+          step: stepSeconds * 1000,
+          lastComplete: [...data].reverse().find((d) => d.time < shadeFrom)?.time ?? last,
+        }
+      : undefined
+  // A drag in progress: where it began and the window it covers so far.
+  const anchor = useRef<number | undefined>(undefined)
+  const [preview, setPreview] = useState<Selection>()
+  // A touch is followed by emulated mouse events that would replace the tap's wider window.
+  const touchedAt = useRef(0)
+  const shown = preview ?? selection
+  const hover = (state: { activeTooltipIndex?: unknown }) => {
+    const i = pointIndex(state)
+    return i === undefined ? undefined : data[i]?.time
+  }
+  const finish = () => {
+    if (preview) onSelect?.(preview)
+    anchor.current = undefined
+    setPreview(undefined)
+  }
+  const selecting = onSelect && extent
+  const handlers = selecting
+    ? {
+        onMouseDown: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
+          const t = hover(state)
+          if (event.timeStamp - touchedAt.current < 800 || t === undefined) return
+          anchor.current = t
+          setPreview(dragSelection(t, t, extent))
+        },
+        onMouseMove: (state: { activeTooltipIndex?: unknown }) => {
+          const t = hover(state)
+          if (anchor.current !== undefined && t !== undefined) setPreview(dragSelection(anchor.current, t, extent))
+        },
+        onMouseUp: finish,
+        onMouseLeave: finish,
+        onTouchStart: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
+          touchedAt.current = event.timeStamp
+          anchor.current = hover(state)
+        },
+        onTouchMove: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
+          touchedAt.current = event.timeStamp
+          anchor.current = hover(state) ?? anchor.current
+        },
+        onTouchEnd: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
+          touchedAt.current = event.timeStamp
+          const t = hover(state) ?? anchor.current
+          anchor.current = undefined
+          if (t !== undefined) onSelect(tapSelection(t, extent, tapAround))
+        },
+      }
+    : undefined
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!selecting) return
+    if (e.key === "Escape") {
+      if (selection) onSelect(null)
+      return
+    }
+    const next = keySelection(selection ?? null, e.key, e.shiftKey, extent)
+    if (!next) return
+    e.preventDefault()
+    onSelect(next)
+  }
   const yTicks = niceTicks(Math.max(0, ...points.flatMap((p) => series.map((s) => p[s.key])), ...limits.map((l) => l.value)))
 
   return (
-    <div className={cn("relative w-full min-w-0", fill && "flex flex-1 flex-col")}>
+    <div
+      className={cn(
+        "relative w-full min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+        fill && "flex flex-1 flex-col",
+        onSelect && "select-none",
+      )}
+      {...(onSelect && {
+        tabIndex: 0,
+        role: "group",
+        "aria-label": "Chart. Use the left and right arrow keys to select a time window, Shift to extend it, Escape to clear.",
+        onKeyDown,
+      })}
+    >
       <ChartContainer
         config={config}
         className={cn(
@@ -76,9 +172,9 @@ export function TrafficChart<K extends string>({
           compact ? "h-44" : fill ? "min-h-72 flex-1" : "h-72",
         )}
       >
-        <AreaChart data={data} margin={{ left: 8, right: 8, top: 8 }}>
+        <AreaChart data={data} margin={{ left: 8, right: 8, top: 8 }} {...handlers}>
           <defs>
-            {series.map((s) => (
+            {series.filter((s) => s.variant !== "under").map((s) => (
               <linearGradient key={s.key} id={`fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor={`var(--color-${s.key})`} stopOpacity={0.5} />
                 <stop offset="95%" stopColor={`var(--color-${s.key})`} stopOpacity={0.05} />
@@ -105,6 +201,17 @@ export function TrafficChart<K extends string>({
           />
           {end > shadeFrom && (
             <ReferenceArea x1={shadeFrom} x2={end} fill="var(--muted-foreground)" fillOpacity={0.08} ifOverflow="hidden" />
+          )}
+          {shown && (
+            <ReferenceArea
+              x1={shown.from}
+              x2={shown.to}
+              fill="var(--primary)"
+              fillOpacity={0.15}
+              stroke="var(--primary)"
+              strokeOpacity={0.6}
+              ifOverflow="hidden"
+            />
           )}
           {changes.map((c) => (
             <ReferenceLine
@@ -157,17 +264,29 @@ export function TrafficChart<K extends string>({
               />
             }
           />
-          {series.map((s) => (
-            <Area
-              key={s.key}
-              dataKey={s.key}
-              type="monotone"
-              stroke={`var(--color-${s.key})`}
-              fill={`url(#fill-${s.key})`}
-              strokeWidth={1.5}
-              isAnimationActive={false}
-            />
-          ))}
+          {[...series.filter((s) => s.variant === "under"), ...series.filter((s) => s.variant !== "under")].map((s) =>
+            s.variant === "under" ? (
+              <Area
+                key={s.key}
+                dataKey={s.key}
+                type="monotone"
+                stroke="none"
+                fill={`var(--color-${s.key})`}
+                fillOpacity={0.3}
+                isAnimationActive={false}
+              />
+            ) : (
+              <Area
+                key={s.key}
+                dataKey={s.key}
+                type="monotone"
+                stroke={`var(--color-${s.key})`}
+                fill={`url(#fill-${s.key})`}
+                strokeWidth={1.5}
+                isAnimationActive={false}
+              />
+            ),
+          )}
           <ChartLegend content={<ChartLegendContent />} />
         </AreaChart>
       </ChartContainer>

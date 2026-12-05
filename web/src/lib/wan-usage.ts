@@ -128,3 +128,28 @@ export function lineLimits(down: number, up: number, peak: number): LineLimit[] 
   const lowest = Math.min(...levels.map((l) => l.value))
   return levels.map((l) => (levels.length > 1 && l.value === lowest ? { ...l, side: "below" as const } : l))
 }
+
+/** Average rates over a window, from the router's counters (SNMP) and from Flows, in bits per second. */
+export type WindowCoverage = { downBps: number; upBps: number; flowDownBps: number; flowUpBps: number }
+
+/** The WAN's average rates over [from, to), taking the points whose step starts inside it; zeros when none do. */
+export function windowCoverage(wan: Pick<WANLoad, "points">, from: number, to: number): WindowCoverage {
+  const inside = wan.points.filter((p) => {
+    const t = new Date(p.t).getTime()
+    return t >= from && t < to
+  })
+  const mean = (f: (p: WANLoad["points"][number]) => number) =>
+    inside.length === 0 ? 0 : inside.reduce((n, p) => n + f(p), 0) / inside.length
+  return {
+    downBps: mean((p) => p.inBps),
+    upBps: mean((p) => p.outBps),
+    flowDownBps: mean((p) => p.flowInBps ?? 0),
+    flowUpBps: mean((p) => p.flowOutBps ?? 0),
+  }
+}
+
+/** The share (0 to 1) of the counters' traffic that Flows account for in both directions together; undefined with no traffic. */
+export function flowShare(c: WindowCoverage): number | undefined {
+  const total = c.downBps + c.upBps
+  return total > 0 ? Math.min(1, (c.flowDownBps + c.flowUpBps) / total) : undefined
+}
