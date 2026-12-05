@@ -172,7 +172,7 @@ func (f *byExporterFlows) Bandwidth(_ context.Context, q flowstore.BandwidthQuer
 	}
 	step := flowstore.StepFor(q.To.Sub(q.From), q.MaxPoints)
 	var pts []flowstore.BandwidthPoint
-	for _, off := range []time.Duration{-3 * time.Minute, -2 * time.Minute} { // the first has no SNMP point
+	for _, off := range []time.Duration{-3 * time.Minute, -2 * time.Minute, -time.Minute} { // the first has no SNMP point
 		p := f.rates[q.Exporter]
 		p.Time = q.To.Add(off).Truncate(time.Minute)
 		pts = append(pts, p)
@@ -200,8 +200,12 @@ func TestWANLoadFlowCoverage(t *testing.T) {
 	body := get(t, New(opts), url).Body.String()
 	// The point at 11:58 gets the router's rates only; Flows' 11:57 bucket has no SNMP point.
 	if want := `"inBps":80,"outBps":16,"inBytes":600,"outBytes":120,"flowInBps":70,"flowOutBps":10`; !strings.Contains(body, want) ||
-		strings.Contains(body, "9000") || !strings.Contains(body, `"flows":true`) || !strings.Contains(body, `"flowsIncompleteFrom"`) || strings.Count(body, `"flowInBps"`) != 1 {
+		strings.Contains(body, "9000") || !strings.Contains(body, `"flows":true`) || !strings.Contains(body, `"flowsIncompleteFrom"`) || strings.Count(body, `"flowInBps"`) != 2 {
 		t.Errorf("coverage: %s", body)
+	}
+	// 11:59 was half polled, so its counter rates are over 30 s; Flows' are put over the same.
+	if want := `"inBps":160,"outBps":32,"inBytes":600,"outBytes":120,"flowInBps":140,"flowOutBps":20`; !strings.Contains(body, want) {
+		t.Errorf("half-polled step: %s", body)
 	}
 
 	// A range Flows rejects, or one it cannot answer in the SNMP step, leaves coverage off.

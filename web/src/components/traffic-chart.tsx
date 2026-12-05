@@ -26,6 +26,18 @@ export type TrafficSeries<K extends string> = { key: K; label: string; color: st
 /** Steps either side of a tap, which is less exact than a click. */
 const tapAround = 2
 
+/** Legend swatches that look like the series: a faint fill, or a dotted line. */
+const legendIcons = {
+  under: (color: string) =>
+    function UnderSwatch() {
+      return <span className="size-2 shrink-0 rounded-[2px]" style={{ background: color, opacity: 0.35 }} />
+    },
+  peak: (color: string) =>
+    function PeakSwatch() {
+      return <span className="h-0 w-3 shrink-0 border-t border-dashed" style={{ borderColor: color }} />
+    },
+}
+
 /** Recharts' active point as a data index; recharts 3 gives it as a string, such as "12". */
 const pointIndex = (state: { activeTooltipIndex?: unknown }) => {
   const i = Number(state.activeTooltipIndex ?? NaN)
@@ -83,7 +95,9 @@ export function TrafficChart<K extends string>({
   /** Makes the chart selectable: drag or click, tap, or the arrow keys. Called with null to clear. */
   onSelect?: (s: Selection | null) => void
 }) {
-  const config: ChartConfig = Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: s.color }]))
+  const config: ChartConfig = Object.fromEntries(
+    series.map((s) => [s.key, { label: s.label, color: s.color, icon: s.variant && legendIcons[s.variant](s.color) }]),
+  )
   const data = points.map((p) => ({ ...p, time: new Date(p.t).getTime() }))
   const empty = points.every((p) => series.every((s) => p[s.key] === 0))
   const last = data.length > 0 ? data[data.length - 1].time : 0

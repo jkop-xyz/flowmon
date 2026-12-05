@@ -161,6 +161,8 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	is := opts.InterfaceCounters
 	wan := &wanJSON{Interfaces: []wanInterfaceJSON{}, Points: []wanPoint{}, StepSeconds: seriesStep(from, to)}
 	byT := map[time.Time]*wanPoint{}
+	// polled is the share of each step polling covered, which the points' rates are over.
+	polled := map[time.Time]float64{}
 	var now wanPoint
 	fresh := 0
 	var speed uint64
@@ -207,6 +209,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 					w = &wanPoint{T: p.T}
 					byT[p.T] = w
 				}
+				polled[p.T] = max(polled[p.T], p.Coverage)
 				w.InBps += p.InBps
 				w.OutBps += p.OutBps
 				w.InBytes += p.InOctets
@@ -237,7 +240,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 			}
 		}
 	}
-	if err := addFlowCoverage(ctx, opts, wan, byT, exporters, from, to); err != nil {
+	if err := addFlowCoverage(ctx, opts, wan, byT, polled, exporters, from, to); err != nil {
 		return nil, err
 	}
 	for _, p := range byT {
@@ -266,8 +269,10 @@ func flowMaxPoints(from, to time.Time, step time.Duration) int {
 // addFlowCoverage adds the Flow rates of the WAN Exporters to the points, so the UI can
 // show how much of the SNMP total Flows account for. It leaves them off, rather than
 // misalign, when Flows cannot answer in the SNMP step (ranges under a minute) or reject
-// the range. Flow buckets without an SNMP point are dropped.
-func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[time.Time]*wanPoint, exporters []netip.Addr, from, to time.Time) error {
+// the range. Flow buckets without an SNMP point are dropped. Flow rates are over the
+// part of the step polling covered, as the counters' are: the hour in progress is
+// otherwise compared with a whole hour of Flows.
+func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[time.Time]*wanPoint, polled map[time.Time]float64, exporters []netip.Addr, from, to time.Time) error {
 	if opts.Flows == nil || len(exporters) == 0 {
 		return nil
 	}
@@ -289,6 +294,9 @@ func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[ti
 	}
 	for t, r := range sums {
 		if p := byT[t]; p != nil {
+			if c := polled[t]; c > 0 && c < 1 {
+				r = rates{r.in / c, r.out / c}
+			}
 			p.FlowInBps, p.FlowOutBps = r.in, r.out
 		}
 	}
