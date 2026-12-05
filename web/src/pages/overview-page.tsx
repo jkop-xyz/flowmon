@@ -16,7 +16,6 @@ import {
   fetchTop,
   type BandwidthResult,
   type TopDimension,
-  type TopItem,
   type WANLoad,
 } from "@/lib/api"
 import {
@@ -31,44 +30,36 @@ import { RouterOSCard, SecurityNoticesCard } from "@/components/routeros-cards"
 import { DBIPAttribution } from "@/components/geoip"
 import { useGeoIP, usesDBIP } from "@/lib/geoip"
 import { Page, QueryError, SectionSkeleton } from "@/components/page"
-import { BarList, BarRow } from "@/components/bar-list"
 import { EstimateNote } from "@/components/estimate"
-import { HostLink } from "@/components/host"
-import { RemoteIPLink } from "@/components/remote"
-import { ServicePort } from "@/components/service-port"
+import { TopList } from "@/components/top-list"
+import { explorerFor } from "@/lib/explorer-link"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
-import { serviceKey, useServiceNames } from "@/lib/services"
-import { useHostNames } from "@/lib/hosts"
-import { ReverseDNS } from "@/components/reverse-dns"
-import { useReverseDNS } from "@/lib/reverse-dns"
-import { countryName } from "@/lib/countries"
-import { formatBitsPerSecond, formatBytes, formatNumber, protocolName } from "@/lib/format"
+import { formatBitsPerSecond, formatBytes, formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { resolveRange, useTimeRange, type TimeRangePreset } from "@/lib/time-range"
+import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
 import type { Area } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
-import { useDeviceLabels } from "@/lib/devices"
 import { overviewLayoutKey, resolveLayout, type OverviewSectionId } from "@/lib/overview-layout"
 
 // The map and its shapes are a separate chunk, loaded when the Overview first needs them.
 const WorldMap = lazy(() => import("@/components/world-map"))
 
-type Range = { preset: TimeRangePreset; exporter?: string }
+type Range = { range: TimeRange; exporter?: string }
 
 /** The chart's query; the figures row reads the same one. */
-const bandwidthQuery = ({ preset, exporter }: Range) =>
+const bandwidthQuery = ({ range, exporter }: Range) =>
   queryOptions({
-    queryKey: ["bandwidth", preset.value, exporter],
-    queryFn: ({ signal }) => fetchBandwidth({ ...resolveRange(preset), exporter }, signal),
+    queryKey: ["bandwidth", range.value, exporter],
+    queryFn: ({ signal }) => fetchBandwidth({ ...resolveRange(range), exporter }, signal),
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   })
 
 /** A top list's query; the figures row reads the Local Hosts and Remote IPs ones for their counts. */
-const topQuery = (dimension: TopDimension, { preset, exporter }: Range) =>
+const topQuery = (dimension: TopDimension, { range, exporter }: Range) =>
   queryOptions({
-    queryKey: ["top", dimension, preset.value, exporter],
-    queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(preset), exporter }, signal),
+    queryKey: ["top", dimension, range.value, exporter],
+    queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal),
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   })
@@ -246,12 +237,12 @@ const overviewLayoutQuery = queryOptions({
 
 export function OverviewPage() {
   const { search } = useLocation()
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const query = useQuery(bandwidthQuery({ preset, exporter }))
+  const query = useQuery(bandwidthQuery({ range, exporter }))
   const network = useNetworkOverview()
   const routeros = useRouterOS()
-  const dns = useQuery(dnsQuery(preset))
+  const dns = useQuery(dnsQuery(range))
   const layout = useQuery(overviewLayoutQuery)
   const [editing, setEditing] = useState(false)
   const showDomains = useDomainsShown()
@@ -309,9 +300,9 @@ export function OverviewPage() {
 
 /** Bandwidth from Flows: what the Overview charts when no SNMP source polls a WAN Interface. */
 function BandwidthCard() {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const query = useQuery(bandwidthQuery({ preset, exporter }))
+  const query = useQuery(bandwidthQuery({ range, exporter }))
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -320,7 +311,7 @@ function BandwidthCard() {
           Bandwidth
         </CardTitle>
         <CardDescription>
-          Traffic crossing the boundary between your Local Networks and the internet, {preset.label.toLowerCase()}. Each
+          Traffic crossing the boundary between your Local Networks and the internet, {range.phrase}. Each
           Flow is spread over its duration. With an SNMP source on the router and a WAN Interface marked, this shows
           the router's own counters instead.
         </CardDescription>
@@ -336,7 +327,7 @@ function BandwidthCard() {
             points={query.data.result.points}
             series={bandwidthSeries}
             stepSeconds={query.data.result.stepSeconds}
-            rangeMs={preset.ms}
+            rangeMs={range.ms}
             incompleteFrom={new Date(query.data.incompleteFrom).getTime()}
             changes={query.data.changes ?? []}
           />
@@ -354,25 +345,6 @@ function BandwidthCard() {
 /** The bytes a bandwidth series shows: its rates times the step. */
 function bandwidthBytes(r: BandwidthResult) {
   return r.points.reduce((n, p) => n + ((p.inboundBps + p.outboundBps + p.internalBps) * r.stepSeconds) / 8, 0)
-}
-
-/** Text labels; hosts, Remote IPs and ports are rendered as links and names instead. */
-function itemLabel(dimension: TopDimension, item: TopItem) {
-  switch (dimension) {
-    case "protocols":
-      return protocolName(item.protocol)
-    case "countries":
-      return item.country ? `${countryName(item.country)} (${item.country})` : "Unknown"
-    case "asns":
-      return item.asn ? `AS${item.asn}${item.asnOrg ? ` ${item.asnOrg}` : ""}` : "Unknown"
-    default:
-      return ""
-  }
-}
-
-/** A row's React key, from every field a list can be by. A field missing here gives that list's rows one key. */
-function itemKey(item: TopItem) {
-  return `${item.mac}/${item.host}/${item.remoteIp}/${item.protocol}/${item.servicePort}/${item.country}/${item.asn}`
 }
 
 /** Under GeoIP data: why it is missing, or the attribution DB-IP's licence asks for. */
@@ -393,22 +365,15 @@ function GeoIPNote() {
 }
 
 /** Where Remote IPs are: a world map and the top countries. */
-/** The Flow Explorer with a filter, keeping the page's time range and Exporter. */
-function explorerFor(search: string, filters: Record<string, string>) {
-  const params = new URLSearchParams(search)
-  for (const [k, v] of Object.entries(filters)) params.set(k, v)
-  return { pathname: "/flows", search: `?${params}` }
-}
-
 function CountriesCard({ className }: { className?: string }) {
   const navigate = useNavigate()
   const { search } = useLocation()
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   // One query feeds both the map (every country) and the list (the top few).
   const countries = useQuery({
-    queryKey: ["top", "countries", preset.value, exporter],
-    queryFn: ({ signal }) => fetchTop("countries", { ...resolveRange(preset), exporter }, signal, 300),
+    queryKey: ["top", "countries", range.value, exporter],
+    queryFn: ({ signal }) => fetchTop("countries", { ...resolveRange(range), exporter }, signal, 300),
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   })
@@ -456,82 +421,6 @@ function CardFooterNote({ children }: { children: ReactNode }) {
   return <p className="text-xs text-muted-foreground empty:hidden">{children}</p>
 }
 
-function TopList({ dimension, items, mono = true }: { dimension: TopDimension; items: TopItem[]; mono?: boolean }) {
-  const { search } = useLocation()
-  const names = useReverseDNS(dimension === "remotes" ? items.map((i) => i.remoteIp ?? "") : [])
-  const hostNames = useHostNames(dimension === "hosts" || dimension === "devices" ? items.map((i) => i.host ?? "") : [])
-  const deviceLabels = useDeviceLabels()
-  const serviceNames = useServiceNames(
-    dimension === "ports" ? items.map((i) => ({ protocol: i.protocol, port: i.servicePort })) : [],
-  )
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">No Flows in this time range yet.</p>
-
-  const label = (item: TopItem) => {
-    switch (dimension) {
-      case "hosts":
-      case "devices":
-        return (
-          <HostLink
-            host={item.host ?? ""}
-            name={hostNames[item.host ?? ""]}
-            exporterHost={item.localIsExporterHost}
-            addresses={item.addresses}
-            device={item.mac ? { mac: item.mac, vendor: item.vendor, privateMac: item.privateMac, label: deviceLabels[item.mac] } : undefined}
-          />
-        )
-      case "remotes":
-        return (
-          <>
-            <RemoteIPLink ip={item.remoteIp ?? ""} className="shrink-0 font-mono text-ident underline-offset-4 hover:underline" />
-            <ReverseDNS name={names[item.remoteIp ?? ""]} className="min-w-0" />
-          </>
-        )
-      case "countries":
-        // Unknown ("") has no filter to open.
-        if (!item.country) break
-        return (
-          <Link
-            to={explorerFor(search, { country: item.country })}
-            className="truncate underline-offset-4 hover:underline"
-            title={`Flows with ${itemLabel(dimension, item)}`}
-          >
-            {itemLabel(dimension, item)}
-          </Link>
-        )
-      case "ports":
-        return (
-          <ServicePort
-            protocol={item.protocol}
-            port={item.servicePort}
-            name={serviceNames[serviceKey(item.protocol, item.servicePort)]}
-          />
-        )
-    }
-    const text = itemLabel(dimension, item)
-    return (
-      <span className={mono ? "truncate font-mono text-ident" : "truncate"} title={text}>
-        {text}
-      </span>
-    )
-  }
-
-  return (
-    <BarList>
-      {items.map((item) => (
-        <BarRow
-          key={itemKey(item)}
-          label={label(item)}
-          total={item.totalBytes}
-          received={item.receivedBytes}
-          sent={item.sentBytes + item.internalBytes}
-          max={items[0].totalBytes}
-          estimated={item.estimatedBytes}
-        />
-      ))}
-    </BarList>
-  )
-}
-
 function TopCard({
   dimension,
   area,
@@ -559,10 +448,10 @@ function TopCard({
   /** A link in the header, e.g. to the full list. */
   action?: ReactNode
 }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const { search } = useLocation()
-  const query = useQuery(topQuery(dimension, { preset, exporter }))
+  const query = useQuery(topQuery(dimension, { range, exporter }))
 
   return (
     <Card className={className}>
@@ -605,12 +494,12 @@ function TopCard({
  */
 function Figures({ wan }: { wan?: WANLoad }) {
   const { search } = useLocation()
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const bandwidth = useQuery(bandwidthQuery({ preset, exporter }))
-  const hosts = useQuery(topQuery("devices", { preset, exporter }))
-  const remotes = useQuery(topQuery("remotes", { preset, exporter }))
-  const dns = useQuery(dnsQuery(preset))
+  const bandwidth = useQuery(bandwidthQuery({ range, exporter }))
+  const hosts = useQuery(topQuery("devices", { range, exporter }))
+  const remotes = useQuery(topQuery("remotes", { range, exporter }))
+  const dns = useQuery(dnsQuery(range))
   const bytes = (key: "inboundBps" | "outboundBps") =>
     bandwidth.data &&
     formatBytes(bandwidth.data.result.points.reduce((n, p) => n + (p[key] * bandwidth.data.result.stepSeconds) / 8, 0))
@@ -626,7 +515,7 @@ function Figures({ wan }: { wan?: WANLoad }) {
       <LoadFigure key="up" label="Upload now" color="var(--chart-2)" bps={wan.now?.outBps} line={wan.line.upBps} lineSet={wan.line.fromSetting} />,
       <Figure
         key="traffic"
-        label={`Received · sent, ${preset.label.toLowerCase()}`}
+        label={`Received · sent, ${range.phrase}`}
         value={bytes("inboundBps")}
         detail={bytes("outboundBps")}
         footer={

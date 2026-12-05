@@ -25,10 +25,10 @@ const series: TrafficSeries<"queries" | "blocked">[] = [
 const perMinute = (v: number) => `${v < 10 ? v.toFixed(1) : formatNumber(Math.round(v))}/min`
 
 function useDNS(opts: { host?: string; domain?: string }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   return useQuery({
-    queryKey: ["dns", preset.value, opts.host, opts.domain],
-    queryFn: ({ signal }) => fetchDNS(resolveRange(preset), opts, signal),
+    queryKey: ["dns", range.value, opts.host, opts.domain],
+    queryFn: ({ signal }) => fetchDNS(resolveRange(range), opts, signal),
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   })
@@ -75,13 +75,13 @@ function Totals({ s, oneHost = false }: { s: DNSSummary; oneHost?: boolean }) {
 
 /** The chart; the last 15 s before fetched may still change, as sources are polled every 15 s. */
 function Chart({ s, fetched }: { s: DNSSummary; fetched: number }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   return (
     <TrafficChart
       points={s.points}
       series={series}
       stepSeconds={s.stepSeconds}
-      rangeMs={preset.ms}
+      rangeMs={range.ms}
       incompleteFrom={fetched - 15_000}
       format={perMinute}
       noun="lookups"
@@ -208,7 +208,7 @@ function SinceNote({ s }: { s: DNSSummary }) {
 /** The whole network's lookups. */
 export function DNSPage() {
   const query = useDNS({})
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   if (query.isPending) {
     return (
       <Page>
@@ -241,7 +241,7 @@ export function DNSPage() {
         <CardHeader>
           <CardTitle>Lookups</CardTitle>
           <CardDescription>
-            Every DNS lookup your DNS sources logged, {preset.label.toLowerCase()}, and how many were blocked.
+            Every DNS lookup your DNS sources logged, {range.phrase}, and how many were blocked.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -303,7 +303,7 @@ export function DNSDomainPage() {
   const { domain = "" } = useParams()
   const { search } = useLocation()
   const query = useDNS({ domain })
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const explorer = new URLSearchParams(search)
   explorer.set("domain", domain)
   return (
@@ -318,7 +318,7 @@ export function DNSDomainPage() {
             <CardHeader>
               <CardTitle className="font-mono text-ident">{domain}</CardTitle>
               <CardDescription>
-                Lookups of {domain} and the names under it, {preset.label.toLowerCase()}.
+                Lookups of {domain} and the names under it, {range.phrase}.
               </CardDescription>
               <CardAction>
                 <Link
@@ -386,10 +386,10 @@ const serverKinds: Record<DNSServer["kind"], string> = { source: "AdGuard Home",
 
 /** The DNS servers a Local Host or Device sent to, from raw Flows; "other" ones bypass AdGuard Home. */
 function DNSServers({ host }: { host: string }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const query = useQuery({
-    queryKey: ["dns-servers", host, preset.value],
-    queryFn: ({ signal }) => fetchDNSServers(host, resolveRange(preset), signal),
+    queryKey: ["dns-servers", host, range.value],
+    queryFn: ({ signal }) => fetchDNSServers(host, resolveRange(range), signal),
     refetchInterval: 60_000,
   })
   const servers = query.data?.servers ?? []

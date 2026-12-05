@@ -173,6 +173,14 @@ func New(opts Options) http.Handler {
 			}
 			q.Limit = n
 		}
+		switch r.URL.Query().Get("internet") {
+		case "":
+		case "true":
+			q.Internet = true
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "internet must be true"})
+			return
+		}
 		if q.Dimension == flowstore.TopLocalHosts || q.Dimension == flowstore.TopDevices {
 			q.HostGroups = hostGroups(r.Context(), opts)
 		}

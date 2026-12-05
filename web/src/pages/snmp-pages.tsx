@@ -187,10 +187,10 @@ export function SNMPDevicePage() {
 }
 
 function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const query = useQuery({
-    queryKey: ["interface-series", id, iface.ifIndex, preset.value],
-    queryFn: ({ signal }) => fetchInterfaceSeries(id, iface.ifIndex, resolveRange(preset), signal),
+    queryKey: ["interface-series", id, iface.ifIndex, range.value],
+    queryFn: ({ signal }) => fetchInterfaceSeries(id, iface.ifIndex, resolveRange(range), signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
@@ -201,7 +201,7 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
           <span className="font-mono text-ident">{iface.name || `#${iface.ifIndex}`}</span>
           {iface.alias && <span className="text-muted-foreground"> · {iface.alias}</span>}
         </CardTitle>
-        <CardDescription>Traffic in and out, from its counters, {preset.label.toLowerCase()}.</CardDescription>
+        <CardDescription>Traffic in and out, from its counters, {range.phrase}.</CardDescription>
       </CardHeader>
       <CardContent>
         {query.isPending ? (
@@ -213,7 +213,7 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
             points={query.data.points.map((p) => ({ t: p.t, inBps: p.inBps, outBps: p.outBps }))}
             series={series}
             stepSeconds={query.data.stepSeconds}
-            rangeMs={preset.ms}
+            rangeMs={range.ms}
             incompleteFrom={query.dataUpdatedAt - 60_000}
             noun="counters"
             restarts={query.data.restarts}
@@ -274,10 +274,10 @@ const percentFormat = (v: number) => `${v.toFixed(0)} %`
 
 /** Device Health: the latest readings, and CPU, memory and temperatures over the range with restarts marked. */
 function HealthCard({ device }: { device: SNMPDevice }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const query = useQuery({
-    queryKey: ["device-health", device.source.id, preset.value],
-    queryFn: ({ signal }) => fetchDeviceHealth(device.source.id, resolveRange(preset), signal),
+    queryKey: ["device-health", device.source.id, range.value],
+    queryFn: ({ signal }) => fetchDeviceHealth(device.source.id, resolveRange(range), signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
@@ -299,7 +299,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
   const tempPoints = (query.data?.points ?? [])
     .filter((p) => temps.every((s) => p.metrics[s.key] !== undefined))
     .map((p) => ({ t: p.t, ...Object.fromEntries(temps.map((s, i) => [`t${i}`, p.metrics[s.key]])) }))
-  const rangeMs = preset.ms
+  const rangeMs = range.ms
   return (
     <Card>
       <CardHeader>
@@ -307,7 +307,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
           Health
           {restarts.length > 0 && (
             <Badge variant="warning">
-              Restarted {restarts.length === 1 ? "" : `${restarts.length} times `}in the {preset.label.toLowerCase()}
+              Restarted {restarts.length === 1 ? "" : `${restarts.length} times `}{range.window ? "in " : "in the "}{range.phrase}
             </Badge>
           )}
         </CardTitle>

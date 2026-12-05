@@ -87,7 +87,7 @@ func (s *Store) ensureIfaceTable(ctx context.Context, g Granularity, period time
 }
 
 // WriteInterfaces records interfaces as they are now and their counter samples, each in
-// the minute and hour bucket its poll ended in (series.Writer).
+// the minute and hour bucket the middle of its interval falls in (series.Writer).
 func (s *Store) WriteInterfaces(ctx context.Context, now time.Time, ifaces []series.Interface, samples []series.InterfaceSample) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -111,7 +111,7 @@ func (s *Store) WriteInterfaces(ctx context.Context, now time.Time, ifaces []ser
 		for _, g := range []Granularity{Minute, Hour} {
 			byTable := map[string][]series.InterfaceSample{}
 			for _, smp := range samples {
-				name, err := s.ensureIfaceTable(ctx, g, g.period(smp.At.UTC().Truncate(g.bucket())))
+				name, err := s.ensureIfaceTable(ctx, g, g.period(sampleBucket(smp, g)))
 				if err != nil {
 					return err
 				}
@@ -123,7 +123,7 @@ func (s *Store) WriteInterfaces(ctx context.Context, now time.Time, ifaces []ser
 					return fmt.Errorf("appender for %s: %w", name, err)
 				}
 				for _, smp := range rows {
-					if err := app.AppendRow(smp.At.UTC().Truncate(g.bucket()), smp.Source, smp.IfIndex, smp.InOctets, smp.OutOctets,
+					if err := app.AppendRow(sampleBucket(smp, g), smp.Source, smp.IfIndex, smp.InOctets, smp.OutOctets,
 						smp.InPackets, smp.OutPackets, smp.InErrors, smp.OutErrors, smp.InDiscards, smp.OutDiscards, smp.Seconds); err != nil {
 						_ = app.Close()
 						return fmt.Errorf("appending to %s: %w", name, err)
@@ -371,4 +371,75 @@ func (s *Store) InterfacesNow(ctx context.Context, source string, now time.Time)
 		out[n.IfIndex] = n
 	}
 	return out, rows.Err()
+}
+
+// InterfaceRef names an interface of an SNMP source.
+type InterfaceRef struct {
+	Source  string
+	IfIndex uint32
+}
+
+// InterfacePeak is the busiest single minute inside one step bucket.
+type InterfacePeak struct {
+	T time.Time
+	// InBps and OutBps are the highest one-minute rate of the interfaces' sum.
+	InBps  float64
+	OutBps float64
+}
+
+// InterfacePeaks returns, per step bucket in [from, to), the highest one-minute rate of
+// the sum of ifaces, in and out apart. It reads minute counters only, so buckets past
+// minute retention are absent. A minute's rate per interface is its octets over the
+// seconds polling covered; minutes without coverage count for nothing.
+func (s *Store) InterfacePeaks(ctx context.Context, ifaces []InterfaceRef, from, to time.Time, step time.Duration) ([]InterfacePeak, error) {
+	if !to.After(from) || to.Sub(from) > MaxRange || step <= Minute.bucket() {
+		return nil, ErrInvalidRange
+	}
+	s.mu.Lock()
+	var parts []string
+	for name := range s.ifaceTables {
+		if tg, p, ok := parseIfaceTable(name); ok && tg == Minute && p.Before(to) && Minute.periodEnd(p).After(from) {
+			parts = append(parts, `SELECT * FROM `+name)
+		}
+	}
+	s.mu.Unlock()
+	out := []InterfacePeak{}
+	if len(parts) == 0 || len(ifaces) == 0 {
+		return out, nil
+	}
+	sort.Strings(parts)
+	args := make([]any, 0, 2*len(ifaces)+3)
+	pairs := make([]string, len(ifaces))
+	for i, r := range ifaces {
+		pairs[i] = `(?, ?)`
+		args = append(args, r.Source, r.IfIndex)
+	}
+	args = append(args, from.UTC().Truncate(step), to.UTC(), int64(step/time.Second))
+	rows, err := s.db.QueryContext(ctx, `WITH m AS (
+			SELECT bucket, sum(in_octets) AS i, sum(out_octets) AS o, sum(seconds) AS secs
+			FROM (`+strings.Join(parts, ` UNION ALL `)+`) WHERE (source, if_index) IN (`+strings.Join(pairs, `, `)+`) AND bucket >= ? AND bucket < ?
+			GROUP BY bucket, source, if_index HAVING sum(seconds) > 0),
+		per AS (SELECT bucket, sum(i * 8 / secs) AS in_bps, sum(o * 8 / secs) AS out_bps FROM m GROUP BY bucket)
+		SELECT time_bucket(to_seconds(?), bucket) AS b, max(in_bps), max(out_bps) FROM per GROUP BY b ORDER BY b`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p InterfacePeak
+		if err := rows.Scan(&p.T, &p.InBps, &p.OutBps); err != nil {
+			return nil, err
+		}
+		p.T = p.T.UTC()
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// sampleBucket is the bucket a sample's traffic mostly happened in: the middle of its
+// interval, not the end of the poll. Flow Rollups file bytes by when they happened, so
+// a poll ending at 12:01:05 belongs with the Flows of 12:00, not 12:01.
+func sampleBucket(smp series.InterfaceSample, g Granularity) time.Time {
+	mid := smp.At.Add(-time.Duration(smp.Seconds * float64(time.Second) / 2))
+	return mid.UTC().Truncate(g.bucket())
 }

@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { fetchDNS, fetchNetworkOverview, fetchRouterOS, fetchUsageNow } from "@/lib/api"
-import { resolveRange, useTimeRange, type TimeRangePreset } from "@/lib/time-range"
+import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
 
 /** The Overview's SNMP side: WAN load, each device's health and interface problems. */
 export function useNetworkOverview() {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   return useQuery({
-    queryKey: ["overview-network", preset.value],
-    queryFn: ({ signal }) => fetchNetworkOverview(resolveRange(preset), signal),
+    queryKey: ["overview-network", range.value],
+    queryFn: ({ signal }) => fetchNetworkOverview(resolveRange(range), signal),
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
   })
@@ -30,9 +30,9 @@ export function lineShare(bps: number, line: number) {
 }
 
 /** The network's DNS lookups in the range; the DNS page and the Overview share it. */
-export const dnsQuery = (preset: TimeRangePreset) => ({
-  queryKey: ["dns", preset.value, undefined, undefined],
-  queryFn: ({ signal }: { signal: AbortSignal }) => fetchDNS(resolveRange(preset), {}, signal),
+export const dnsQuery = (range: TimeRange) => ({
+  queryKey: ["dns", range.value, undefined, undefined],
+  queryFn: ({ signal }: { signal: AbortSignal }) => fetchDNS(resolveRange(range), {}, signal),
   refetchInterval: 30_000,
   placeholderData: (previous: Awaited<ReturnType<typeof fetchDNS>> | undefined) => previous,
 })

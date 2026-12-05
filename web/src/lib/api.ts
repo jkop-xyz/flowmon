@@ -283,10 +283,17 @@ export type TopResult = {
   count: number
 }
 
-export function fetchTop(dimension: TopDimension, range: RangeParams, signal?: AbortSignal, limit?: number) {
+export function fetchTop(
+  dimension: TopDimension,
+  range: RangeParams,
+  signal?: AbortSignal,
+  limit?: number,
+  opts: { /** Only traffic with a Remote IP counts, so LAN-to-LAN traffic doesn't rank hosts. */ internet?: boolean } = {},
+) {
   const params = rangeParams(range)
   params.set("dimension", dimension)
   if (limit) params.set("limit", String(limit))
+  if (opts.internet) params.set("internet", "true")
   return getJSON<WithIncomplete<TopResult>>(`/api/overview/top?${params}`, signal)
 }
 
@@ -1183,7 +1190,25 @@ export function fetchDeviceHealth(id: string, range: RangeParams, signal?: Abort
 export type WANLoad = {
   interfaces: { source: string; sourceName: string; ifIndex: number; name: string; speed: number }[]
   /** inBps is download, outBps upload. */
-  points: { t: string; inBps: number; outBps: number; inBytes: number; outBytes: number }[]
+  points: {
+    t: string
+    inBps: number
+    outBps: number
+    inBytes: number
+    outBytes: number
+    /** What Flows from the WAN's Exporters saw in and out in the same step; absent unless `flows`. */
+    flowInBps?: number
+    flowOutBps?: number
+    /** The busiest single minute in the step, in and out; present for steps over a minute while minute counters are kept. */
+    peakInBps?: number
+    peakOutBps?: number
+  }[]
+  /** Whether the Flow figures were computed: false without an Exporter on the WAN. */
+  flows: boolean
+  /** The WAN Interfaces' Exporters, whose Flows the coverage counts. */
+  exporters: string[]
+  /** When Flows may still arrive: Flow rates after it can still grow. */
+  flowsIncompleteFrom?: string
   stepSeconds: number
   /** The latest minute, when recent. */
   now?: { t: string; inBps: number; outBps: number }

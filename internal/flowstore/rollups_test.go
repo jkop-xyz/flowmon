@@ -258,3 +258,42 @@ func TestReprocessReclassifiesOneExporter(t *testing.T) {
 		t.Errorf("raw direction %v %v", dir, err)
 	}
 }
+func TestTopInternetIgnoresInternalTraffic(t *testing.T) {
+	s := open(t)
+	// 192.168.10.44 mostly talks to a LAN host (a backup); 10.0.20.15 mostly to the internet.
+	web := mkFlow(flow.DirectionInbound, t0, t0, 9000)
+	web.Local = netip.MustParseAddr("10.0.20.15")
+	if err := s.Write(ctx, []flow.Flow{
+		mkFlow(flow.DirectionOutbound, t0, t0, 1000),
+		internalFlow(t0, t0, 50000),
+		web,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := TopQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour)}
+	for _, dim := range []TopDimension{TopLocalHosts, TopDevices} {
+		q.Dimension, q.Internet = dim, false
+		all, err := s.Top(ctx, q)
+		if err != nil || len(all.Items) == 0 || all.Items[0].Host != "192.168.10.44" {
+			t.Fatalf("%s without Internet: %+v %v", dim, all, err)
+		}
+		q.Internet = true
+		inet, err := s.Top(ctx, q)
+		if err != nil || len(inet.Items) != 2 || inet.Items[0].Host != "10.0.20.15" || inet.Items[1].Host != "192.168.10.44" ||
+			inet.Items[1].TotalBytes != 1000 || inet.TotalBytes != 10000 {
+			t.Errorf("%s with Internet: %+v %v", dim, inet, err)
+		}
+	}
+	for _, dim := range []TopDimension{TopProtocols, TopServicePorts} {
+		q.Dimension, q.Internet = dim, true
+		res, err := s.Top(ctx, q)
+		if err != nil || res.TotalBytes != 10000 {
+			t.Errorf("%s with Internet: total %v, %v", dim, res.TotalBytes, err)
+		}
+		for _, it := range res.Items {
+			if it.ServicePort == 22 {
+				t.Errorf("%s lists the Internal port: %+v", dim, it)
+			}
+		}
+	}
+}

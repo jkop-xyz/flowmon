@@ -2,8 +2,10 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"time"
 
@@ -39,6 +41,12 @@ type wanJSON struct {
 	Interfaces  []wanInterfaceJSON `json:"interfaces"`
 	Points      []wanPoint         `json:"points"`
 	StepSeconds int                `json:"stepSeconds"`
+	// Flows is set when the points carry Flow rates (FlowInBps, FlowOutBps).
+	Flows bool `json:"flows"`
+	// Exporters are the WAN Interfaces' Exporters, whose Flows the coverage counts.
+	Exporters []netip.Addr `json:"exporters"`
+	// FlowsIncompleteFrom is when Flows may still arrive: Flow rates after it can grow.
+	FlowsIncompleteFrom *time.Time `json:"flowsIncompleteFrom,omitempty"`
 	// Now is the latest minute, when it is recent.
 	Now *wanPoint `json:"now,omitempty"`
 	// Line is the speed WAN load is measured against: the one set in Settings, else the
@@ -66,6 +74,14 @@ type wanPoint struct {
 	// InBytes and OutBytes are the octets the router counted in the point's step.
 	InBytes  float64 `json:"inBytes"`
 	OutBytes float64 `json:"outBytes"`
+	// FlowInBps and FlowOutBps are the Inbound and Outbound Network Totals in Flows from
+	// the same Exporters in the same step; absent when wanJSON.Flows is false or zero.
+	FlowInBps  float64 `json:"flowInBps,omitempty"`
+	FlowOutBps float64 `json:"flowOutBps,omitempty"`
+	// PeakInBps and PeakOutBps are the busiest single minute in the point's step, when
+	// the step is longer than a minute and minute counters still cover it.
+	PeakInBps  float64 `json:"peakInBps,omitempty"`
+	PeakOutBps float64 `json:"peakOutBps,omitempty"`
 }
 
 type deviceHealthJSON struct {
@@ -147,9 +163,13 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	is := opts.InterfaceCounters
 	wan := &wanJSON{Interfaces: []wanInterfaceJSON{}, Points: []wanPoint{}, StepSeconds: seriesStep(from, to)}
 	byT := map[time.Time]*wanPoint{}
+	// polled is the share of each step polling covered, which the points' rates are over.
+	polled := map[time.Time]float64{}
 	var now wanPoint
 	fresh := 0
 	var speed uint64
+	var exporters []netip.Addr
+	var refs []flowstore.InterfaceRef
 	for _, src := range srcs {
 		e, ok := snmp.ExporterOf(src.Settings)
 		if !ok {
@@ -172,6 +192,10 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 				continue
 			}
 			wan.Interfaces = append(wan.Interfaces, wanInterfaceJSON{src.ID, src.Name, i.IfIndex, i.Name, i.Speed})
+			if !slices.Contains(exporters, e) {
+				exporters = append(exporters, e)
+			}
+			refs = append(refs, flowstore.InterfaceRef{Source: src.ID, IfIndex: i.IfIndex})
 			speed += i.Speed
 			pts, err := is.InterfaceSeries(ctx, src.ID, i.IfIndex, from, to)
 			if err != nil {
@@ -187,6 +211,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 					w = &wanPoint{T: p.T}
 					byT[p.T] = w
 				}
+				polled[p.T] = max(polled[p.T], p.Coverage)
 				w.InBps += p.InBps
 				w.OutBps += p.OutBps
 				w.InBytes += p.InOctets
@@ -206,6 +231,21 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	if len(wan.Interfaces) == 0 {
 		return nil, nil
 	}
+	wan.Exporters = exporters
+	if wan.StepSeconds > 60 {
+		peaks, err := is.InterfacePeaks(ctx, refs, from, to, time.Duration(wan.StepSeconds)*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		for _, pk := range peaks {
+			if w := byT[pk.T]; w != nil {
+				w.PeakInBps, w.PeakOutBps = pk.InBps, pk.OutBps
+			}
+		}
+	}
+	if err := addFlowCoverage(ctx, opts, wan, byT, polled, exporters, from, to); err != nil {
+		return nil, err
+	}
 	for _, p := range byT {
 		wan.Points = append(wan.Points, *p)
 	}
@@ -220,6 +260,55 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 		}
 	}
 	return wan, nil
+}
+
+// flowMaxPoints is the MaxPoints that makes Bandwidth pick step: StepFor takes the
+// smallest nice step that fits, and every nice step below 1h at least doubles its
+// predecessor's bucket count, so the count at step itself excludes the smaller ones.
+func flowMaxPoints(from, to time.Time, step time.Duration) int {
+	return max(1, int(to.Sub(from)/step))
+}
+
+// addFlowCoverage adds the Flow rates of the WAN Exporters to the points, so the UI can
+// show how much of the SNMP total Flows account for. It leaves them off, rather than
+// misalign, when Flows cannot answer in the SNMP step (ranges under a minute) or reject
+// the range. Flow buckets without an SNMP point are dropped. Flow rates are over the
+// part of the step in progress polling covered, as the counters' are: that hour is
+// otherwise compared with a whole hour of Flows.
+func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[time.Time]*wanPoint, polled map[time.Time]float64, exporters []netip.Addr, from, to time.Time) error {
+	if opts.Flows == nil || len(exporters) == 0 {
+		return nil
+	}
+	step := time.Duration(wan.StepSeconds) * time.Second
+	type rates struct{ in, out float64 }
+	sums := map[time.Time]rates{}
+	for _, e := range exporters {
+		res, err := opts.Flows.Bandwidth(ctx, flowstore.BandwidthQuery{From: from, To: to, Exporter: e, MaxPoints: flowMaxPoints(from, to, step)})
+		if errors.Is(err, flowstore.ErrInvalidRange) || err == nil && res.Step != step {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, p := range res.Points {
+			r := sums[p.Time.UTC()]
+			sums[p.Time.UTC()] = rates{r.in + p.InboundBps, r.out + p.OutboundBps}
+		}
+	}
+	for t, r := range sums {
+		if p := byT[t]; p != nil {
+			// Only the step in progress: a past step polled in part had an SNMP gap
+			// while Flows kept counting the whole step.
+			if c := polled[t]; c > 0 && c < 1 && !t.Add(step).Before(opts.Now()) {
+				r = rates{r.in / c, r.out / c}
+			}
+			p.FlowInBps, p.FlowOutBps = r.in, r.out
+		}
+	}
+	wan.Flows = true
+	at := incompleteFrom(opts)
+	wan.FlowsIncompleteFrom = &at
+	return nil
 }
 
 // deviceStates gives each SNMP device's health and restarts in the last day, and the

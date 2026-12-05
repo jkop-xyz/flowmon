@@ -111,3 +111,7 @@ func TestSNMPDeviceEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func (f fakeInterfaces) InterfacePeaks(context.Context, []flowstore.InterfaceRef, time.Time, time.Time, time.Duration) ([]flowstore.InterfacePeak, error) {
+	return nil, nil
+}

@@ -16,6 +16,7 @@ export function HostLink({
   addresses,
   device,
   className,
+  search: searchOverride,
 }: {
   host: string
   name?: HostNameInfo
@@ -25,8 +26,11 @@ export function HostLink({
   /** The Device behind it, when listed by Device: named by its vendor when nothing better exists. */
   device?: { vendor?: string; privateMac?: boolean; mac?: string; label?: string }
   className?: string
+  /** The query string its links carry; the page's own by default. */
+  search?: string
 }) {
-  const { search } = useLocation()
+  const location = useLocation()
+  const search = searchOverride ?? location.search
   const named =
     device?.label ?? name?.name ?? (device?.vendor && name?.status !== "pending" ? `${device.vendor} device` : undefined)
   return (

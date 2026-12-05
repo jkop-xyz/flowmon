@@ -3,9 +3,10 @@ import { Link, useLocation } from "react-router"
 import type { Coverage } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 
-/** A link to a Remote IP's page that keeps the time range and Exporter filter. */
-export function RemoteIPLink({ ip, className }: { ip: string; className?: string }) {
-  const { search } = useLocation()
+/** A link to a Remote IP's page that keeps the time range and Exporter filter, or `search` when given. */
+export function RemoteIPLink({ ip, className, search: searchOverride }: { ip: string; className?: string; search?: string }) {
+  const location = useLocation()
+  const search = searchOverride ?? location.search
   return (
     <Link to={{ pathname: `/remote/${ip}`, search }} className={className ?? "font-mono text-ident underline-offset-4 hover:underline"}>
       {ip}

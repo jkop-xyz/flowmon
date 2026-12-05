@@ -95,7 +95,7 @@ type RemoteColumn = "ip" | "country" | "asn" | RemoteSort
 const remoteTextColumns = ["ip", "country", "asn"] as const
 
 export function RemoteIPsPage() {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const [sort, onSort] = useSort<RemoteColumn>({ key: "total", asc: false }, remoteTextColumns)
   // Number columns rank on the server, so the list is the top by that column; text
@@ -103,12 +103,12 @@ export function RemoteIPsPage() {
   const text = (remoteTextColumns as readonly string[]).includes(sort.key)
   const server = text ? { by: "total" as RemoteSort, asc: false } : { by: sort.key as RemoteSort, asc: sort.asc }
   const query = useQuery({
-    queryKey: ["remote-ips", preset.value, exporter, server.by, server.asc],
-    queryFn: ({ signal }) => fetchRemoteIPs({ ...resolveRange(preset), exporter }, server.by, server.asc, signal),
+    queryKey: ["remote-ips", range.value, exporter, server.by, server.asc],
+    queryFn: ({ signal }) => fetchRemoteIPs({ ...resolveRange(range), exporter }, server.by, server.asc, signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
-  const rangeFrom = resolveRange(preset).from
+  const rangeFrom = resolveRange(range).from
   const names = useReverseDNS(query.data?.result.items.map((i) => i.remoteIp) ?? [])
   const fetched = query.data?.result.items ?? []
   const items = !text
@@ -130,7 +130,7 @@ export function RemoteIPsPage() {
         <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex flex-col gap-1.5">
             <CardTitle>Remote IPs</CardTitle>
-            <CardDescription>The busiest addresses on the internet side, {preset.label.toLowerCase()}.</CardDescription>
+            <CardDescription>The busiest addresses on the internet side, {range.phrase}.</CardDescription>
           </div>
           <OpenIPForm />
         </CardHeader>
@@ -211,15 +211,15 @@ export function RemoteIPsPage() {
 
 export function RemoteIPPage() {
   const { ip = "" } = useParams()
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const detail = useQuery({
-    queryKey: ["remote-ip", ip, preset.value, exporter],
-    queryFn: ({ signal }) => fetchRemoteIP(ip, { ...resolveRange(preset), exporter }, signal),
+    queryKey: ["remote-ip", ip, range.value, exporter],
+    queryFn: ({ signal }) => fetchRemoteIP(ip, { ...resolveRange(range), exporter }, signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
-  const rangeFrom = resolveRange(preset).from
+  const rangeFrom = resolveRange(range).from
 
   return (
     <Page>
@@ -232,7 +232,7 @@ export function RemoteIPPage() {
           <IdentityCard d={detail.data.result} />
           <LookedUpAsCard ip={ip} />
           <RegistrationCard ip={ip} />
-          <LocalHostsCard d={detail.data.result} rangeFrom={rangeFrom} label={preset.label.toLowerCase()} />
+          <LocalHostsCard d={detail.data.result} rangeFrom={rangeFrom} label={range.phrase} />
         </>
       )}
       <FlowsCard ip={ip} />
@@ -342,18 +342,18 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
 }
 
 function FlowsCard({ ip }: { ip: string }) {
-  const { preset } = useTimeRange()
+  const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const { search } = useLocation()
   const [selected, setSelected] = useState<string | null>(null)
   const query = useQuery({
-    queryKey: ["flows", "remote", ip, preset.value, exporter],
+    queryKey: ["flows", "remote", ip, range.value, exporter],
     queryFn: ({ signal }) =>
-      fetchFlows({ ...resolveRange(preset), exporter }, { remote: ip }, { sort: "end", asc: false, limit: 100, offset: 0 }, signal),
+      fetchFlows({ ...resolveRange(range), exporter }, { remote: ip }, { sort: "end", asc: false, limit: 100, offset: 0 }, signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
-  const rangeFrom = resolveRange(preset).from
+  const rangeFrom = resolveRange(range).from
   const explorer = new URLSearchParams(search)
   explorer.set("remote", ip)
   const truncated = query.data?.rawFrom && new Date(query.data.rawFrom) > rangeFrom
