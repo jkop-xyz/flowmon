@@ -158,3 +158,76 @@ func TestOverviewRouterOS(t *testing.T) {
 		t.Errorf("without SNMP: %s", body)
 	}
 }
+
+// byExporterFlows answers Bandwidth per Exporter, in the step the query asks for.
+type byExporterFlows struct {
+	fakeFlows
+	rates map[netip.Addr]flowstore.BandwidthPoint
+	err   error
+}
+
+func (f *byExporterFlows) Bandwidth(_ context.Context, q flowstore.BandwidthQuery) (flowstore.BandwidthResult, error) {
+	if f.err != nil {
+		return flowstore.BandwidthResult{}, f.err
+	}
+	step := flowstore.StepFor(q.To.Sub(q.From), q.MaxPoints)
+	var pts []flowstore.BandwidthPoint
+	for _, off := range []time.Duration{-3 * time.Minute, -2 * time.Minute} { // the first has no SNMP point
+		p := f.rates[q.Exporter]
+		p.Time = q.To.Add(off).Truncate(time.Minute)
+		pts = append(pts, p)
+	}
+	return flowstore.BandwidthResult{From: q.From, To: q.To, Step: step, StepS: step.Seconds(), Points: pts}, nil
+}
+
+func TestWANLoadFlowCoverage(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	router, other := netip.MustParseAddr("192.168.88.1"), netip.MustParseAddr("192.168.88.2")
+	sources := fakeSourceList{
+		{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": router.String()}}},
+		{Source: datasource.Source{ID: "sw2", Kind: "snmp", Name: "Switch", Enabled: true, Settings: datasource.Settings{"address": other.String()}}},
+	}
+	flows := &byExporterFlows{rates: map[netip.Addr]flowstore.BandwidthPoint{
+		router: {InboundBps: 70, OutboundBps: 10}, other: {InboundBps: 9000, OutboundBps: 9000}}}
+	opts := Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: seriesInterfaces{fakeInterfaces{now}}, Flows: flows,
+		SNMP: &SNMPOptions{WAN: func(a netip.Addr) map[string]uint32 {
+			if a == router {
+				return map[string]uint32{"ether1": 1}
+			}
+			return nil
+		}}}
+	const url = "/api/overview/network?from=2026-11-25T11:00:00Z&to=2026-11-25T12:00:00Z"
+	body := get(t, New(opts), url).Body.String()
+	// The point at 11:58 gets the router's rates only; Flows' 11:57 bucket has no SNMP point.
+	if want := `"inBps":80,"outBps":16,"inBytes":600,"outBytes":120,"flowInBps":70,"flowOutBps":10`; !strings.Contains(body, want) ||
+		strings.Contains(body, "9000") || !strings.Contains(body, `"flows":true`) || !strings.Contains(body, `"flowsIncompleteFrom"`) || strings.Count(body, `"flowInBps"`) != 1 {
+		t.Errorf("coverage: %s", body)
+	}
+
+	// A range Flows rejects, or one it cannot answer in the SNMP step, leaves coverage off.
+	flows.err = flowstore.ErrInvalidRange
+	if body := get(t, New(opts), url).Body.String(); !strings.Contains(body, `"flows":false`) || strings.Contains(body, "flowInBps") {
+		t.Errorf("rejected range: %s", body)
+	}
+	flows.err = nil
+	if body := get(t, New(opts), "/api/overview/network?from=2026-11-25T11:59:10Z&to=2026-11-25T11:59:50Z").Body.String(); !strings.Contains(body, `"flows":false`) {
+		t.Errorf("40s range: %s", body)
+	}
+	flows.err = errors.New("disk")
+	if rec := get(t, New(opts), url); rec.Code != 500 {
+		t.Errorf("other errors fail: %d", rec.Code)
+	}
+}
+
+// Flows' buckets are the SNMP points' only when Bandwidth picks the SNMP step.
+func TestFlowStepMatchesSNMPStep(t *testing.T) {
+	to := time.Date(2026, 11, 25, 12, 0, 37, 0, time.UTC)
+	for _, rng := range []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 23*time.Hour + 59*time.Minute,
+		24 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour, 365 * 24 * time.Hour} {
+		from := to.Add(-rng)
+		want := time.Duration(seriesStep(from, to)) * time.Second
+		if got := flowstore.StepFor(rng, flowMaxPoints(from, to, want)); got != want {
+			t.Errorf("%v: Flows step %v, SNMP step %v", rng, got, want)
+		}
+	}
+}

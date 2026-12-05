@@ -38,6 +38,9 @@ type TopQuery struct {
 	From, To  time.Time
 	Exporter  netip.Addr
 	Limit     int
+	// Internet counts only traffic with Remote IPs, for every dimension: Internal
+	// traffic (a NAS backup) is not what loads the line to the internet.
+	Internet bool
 	// HostGroups are Host Labels' prefixes: the addresses that count towards a wider one
 	// (see hostKey) are one Local Host, ranked under the prefix. For TopLocalHosts, and for TopDevices traffic without a MAC.
 	HostGroups []netip.Prefix
@@ -158,6 +161,9 @@ func (s *Store) Top(ctx context.Context, q TopQuery) (TopResult, error) {
 	tables := s.rollupTablesFor(g, from, to)
 	if len(tables) == 0 {
 		return res, nil
+	}
+	if q.Internet {
+		filter = ` AND peer_kind = 1`
 	}
 	where := `bucket >= $1 AND bucket < $2` + filter
 	args := []any{from, to}

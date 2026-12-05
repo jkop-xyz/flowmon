@@ -2,8 +2,10 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"time"
 
@@ -39,6 +41,10 @@ type wanJSON struct {
 	Interfaces  []wanInterfaceJSON `json:"interfaces"`
 	Points      []wanPoint         `json:"points"`
 	StepSeconds int                `json:"stepSeconds"`
+	// Flows is set when the points carry Flow rates (FlowInBps, FlowOutBps).
+	Flows bool `json:"flows"`
+	// FlowsIncompleteFrom is when Flows may still arrive: Flow rates after it can grow.
+	FlowsIncompleteFrom *time.Time `json:"flowsIncompleteFrom,omitempty"`
 	// Now is the latest minute, when it is recent.
 	Now *wanPoint `json:"now,omitempty"`
 	// Line is the speed WAN load is measured against: the one set in Settings, else the
@@ -66,6 +72,10 @@ type wanPoint struct {
 	// InBytes and OutBytes are the octets the router counted in the point's step.
 	InBytes  float64 `json:"inBytes"`
 	OutBytes float64 `json:"outBytes"`
+	// FlowInBps and FlowOutBps are the Inbound and Outbound Network Totals in Flows from
+	// the same Exporters in the same step; absent when wanJSON.Flows is false or zero.
+	FlowInBps  float64 `json:"flowInBps,omitempty"`
+	FlowOutBps float64 `json:"flowOutBps,omitempty"`
 }
 
 type deviceHealthJSON struct {
@@ -150,6 +160,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	var now wanPoint
 	fresh := 0
 	var speed uint64
+	var exporters []netip.Addr
 	for _, src := range srcs {
 		e, ok := snmp.ExporterOf(src.Settings)
 		if !ok {
@@ -172,6 +183,9 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 				continue
 			}
 			wan.Interfaces = append(wan.Interfaces, wanInterfaceJSON{src.ID, src.Name, i.IfIndex, i.Name, i.Speed})
+			if !slices.Contains(exporters, e) {
+				exporters = append(exporters, e)
+			}
 			speed += i.Speed
 			pts, err := is.InterfaceSeries(ctx, src.ID, i.IfIndex, from, to)
 			if err != nil {
@@ -206,6 +220,9 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	if len(wan.Interfaces) == 0 {
 		return nil, nil
 	}
+	if err := addFlowCoverage(ctx, opts, wan, byT, exporters, from, to); err != nil {
+		return nil, err
+	}
 	for _, p := range byT {
 		wan.Points = append(wan.Points, *p)
 	}
@@ -220,6 +237,48 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 		}
 	}
 	return wan, nil
+}
+
+// flowMaxPoints is the MaxPoints that makes Bandwidth pick step: StepFor takes the
+// smallest nice step that fits, and every nice step below 1h at least doubles its
+// predecessor's bucket count, so the count at step itself excludes the smaller ones.
+func flowMaxPoints(from, to time.Time, step time.Duration) int {
+	return max(1, int(to.Sub(from)/step))
+}
+
+// addFlowCoverage adds the Flow rates of the WAN Exporters to the points, so the UI can
+// show how much of the SNMP total Flows account for. It leaves them off, rather than
+// misalign, when Flows cannot answer in the SNMP step (ranges under a minute) or reject
+// the range. Flow buckets without an SNMP point are dropped.
+func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[time.Time]*wanPoint, exporters []netip.Addr, from, to time.Time) error {
+	if opts.Flows == nil || len(exporters) == 0 {
+		return nil
+	}
+	step := time.Duration(wan.StepSeconds) * time.Second
+	type rates struct{ in, out float64 }
+	sums := map[time.Time]rates{}
+	for _, e := range exporters {
+		res, err := opts.Flows.Bandwidth(ctx, flowstore.BandwidthQuery{From: from, To: to, Exporter: e, MaxPoints: flowMaxPoints(from, to, step)})
+		if errors.Is(err, flowstore.ErrInvalidRange) || err == nil && res.Step != step {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, p := range res.Points {
+			r := sums[p.Time.UTC()]
+			sums[p.Time.UTC()] = rates{r.in + p.InboundBps, r.out + p.OutboundBps}
+		}
+	}
+	for t, r := range sums {
+		if p := byT[t]; p != nil {
+			p.FlowInBps, p.FlowOutBps = r.in, r.out
+		}
+	}
+	wan.Flows = true
+	at := incompleteFrom(opts)
+	wan.FlowsIncompleteFrom = &at
+	return nil
 }
 
 // deviceStates gives each SNMP device's health and restarts in the last day, and the

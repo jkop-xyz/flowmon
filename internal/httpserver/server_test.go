@@ -75,7 +75,10 @@ func TestExportersFromCollector(t *testing.T) {
 	}
 }
 
-type fakeFlows struct{ got flowstore.BandwidthQuery }
+type fakeFlows struct {
+	got         flowstore.BandwidthQuery
+	gotInternet bool
+}
 
 func (f *fakeFlows) Bandwidth(_ context.Context, q flowstore.BandwidthQuery) (flowstore.BandwidthResult, error) {
 	f.got = q
@@ -86,6 +89,7 @@ func (f *fakeFlows) Bandwidth(_ context.Context, q flowstore.BandwidthQuery) (fl
 }
 
 func (f *fakeFlows) Top(_ context.Context, q flowstore.TopQuery) (flowstore.TopResult, error) {
+	f.gotInternet = q.Internet
 	if q.Dimension != flowstore.TopLocalHosts {
 		return flowstore.TopResult{}, flowstore.ErrUnknownDimension
 	}
@@ -98,7 +102,8 @@ func (w fixedWatermark) MaxWatermark() time.Duration { return time.Duration(w) }
 
 func TestTopEndpointAndIncomplete(t *testing.T) {
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
-	h := New(Options{UI: builtUI, Flows: &fakeFlows{}, Watermark: fixedWatermark(5 * time.Minute), Now: func() time.Time { return now }})
+	flows := &fakeFlows{}
+	h := New(Options{UI: builtUI, Flows: flows, Watermark: fixedWatermark(5 * time.Minute), Now: func() time.Time { return now }})
 	rec := get(t, h, "/api/overview/top?dimension=hosts")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"host":"192.168.10.44"`) ||
 		!strings.Contains(rec.Body.String(), `"incompleteFrom":"2026-11-18T11:55:00Z"`) {
@@ -106,6 +111,15 @@ func TestTopEndpointAndIncomplete(t *testing.T) {
 	}
 	if rec := get(t, h, "/api/overview/top?dimension=colours"); rec.Code != http.StatusBadRequest {
 		t.Errorf("unknown dimension: %d", rec.Code)
+	}
+	for v, want := range map[string]int{"true": http.StatusOK, "false": http.StatusBadRequest, "1": http.StatusBadRequest} {
+		if rec := get(t, h, "/api/overview/top?dimension=hosts&internet="+v); rec.Code != want {
+			t.Errorf("internet %s: %d, want %d", v, rec.Code, want)
+		}
+	}
+	get(t, h, "/api/overview/top?dimension=hosts&internet=true")
+	if !flows.gotInternet {
+		t.Error("internet=true did not reach the store")
 	}
 	for limit, want := range map[string]int{"250": http.StatusOK, "0": http.StatusBadRequest, "301": http.StatusBadRequest, "x": http.StatusBadRequest} {
 		if rec := get(t, h, "/api/overview/top?dimension=hosts&limit="+limit); rec.Code != want {
