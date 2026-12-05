@@ -67,6 +67,7 @@ export function WANWindow({
   const search = windowSearch(location.search, from, to)
   const coverage = windowCoverage(wan, window.from, window.to)
   const share = flowShare(coverage)
+  const stillArriving = wan.flowsIncompleteFrom !== undefined && window.to > new Date(wan.flowsIncompleteFrom).getTime()
   return (
     <div className="flex min-w-0 flex-col gap-4 rounded-md border p-3 sm:p-4" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -91,8 +92,9 @@ export function WANWindow({
             <p>
               Flows account for {formatBitsPerSecond(coverage.flowDownBps)} of {formatBitsPerSecond(coverage.downBps)}{" "}
               downloaded and {formatBitsPerSecond(coverage.flowUpBps)} of {formatBitsPerSecond(coverage.upBps)} uploaded.
+              {stillArriving && " Flows for the last few minutes may still arrive, so this can grow."}
             </p>
-            {share !== undefined && share < lowShare && (
+            {share !== undefined && share < lowShare && !stillArriving && (
               <p className="mt-1">
                 The rest is traffic Traffic Flow can't see, usually hardware offload.{" "}
                 <Link to={`/guide/mikrotik#${offloadId}`} className="underline underline-offset-4">

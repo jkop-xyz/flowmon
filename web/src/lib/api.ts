@@ -1202,6 +1202,8 @@ export type WANLoad = {
   }[]
   /** Whether the Flow figures were computed: false without an Exporter on the WAN. */
   flows: boolean
+  /** When Flows may still arrive: Flow rates after it can still grow. */
+  flowsIncompleteFrom?: string
   stepSeconds: number
   /** The latest minute, when recent. */
   now?: { t: string; inBps: number; outBps: number }

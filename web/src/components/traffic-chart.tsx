@@ -25,9 +25,11 @@ export type TrafficSeries<K extends string> = { key: K; label: string; color: st
 /** Steps either side of a tap, which is less exact than a click. */
 const tapAround = 2
 
-/** Recharts' active point as a data index; it is a number on a plain category chart. */
-const pointIndex = (state: { activeTooltipIndex?: unknown }) =>
-  typeof state.activeTooltipIndex === "number" ? state.activeTooltipIndex : undefined
+/** Recharts' active point as a data index; recharts 3 gives it as a string, such as "12". */
+const pointIndex = (state: { activeTooltipIndex?: unknown }) => {
+  const i = Number(state.activeTooltipIndex ?? NaN)
+  return Number.isInteger(i) && i >= 0 ? i : undefined
+}
 
 /**
  * Traffic over time as overlapping areas, one per series. The end of the range that may
