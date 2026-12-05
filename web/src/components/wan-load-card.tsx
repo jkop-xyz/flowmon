@@ -227,7 +227,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           )}
           <p className="text-xs text-muted-foreground">
             The router's exact byte counts, so this includes traffic Flows miss, such as hardware-offloaded connections.
-            {view === "speed" && " Drag or click the chart to see who used the line."}
+            {view === "speed" && " Drag across the chart, or click or tap it, to see who used the line."}
           </p>
         </div>
         {selection && (

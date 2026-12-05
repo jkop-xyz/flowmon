@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react"
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { Link } from "react-router"
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, XAxis, YAxis } from "recharts"
 
@@ -22,6 +22,9 @@ import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, for
  * series is a thin dashed line over the others, for the busiest minute of each step.
  */
 export type TrafficSeries<K extends string> = { key: K; label: string; color: string; variant?: "under" | "peak" }
+
+const margin = { left: 8, right: 8, top: 8 }
+const yAxisWidth = 88
 
 /** Steps either side of a tap, which is less exact than a click. */
 const tapAround = 2
@@ -142,22 +145,29 @@ export function TrafficChart<K extends string>({
         },
         onMouseUp: finish,
         onMouseLeave: finish,
-        onTouchStart: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
-          touchedAt.current = event.timeStamp
-          anchor.current = hover(state)
-        },
-        onTouchMove: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
-          touchedAt.current = event.timeStamp
-          anchor.current = hover(state) ?? anchor.current
-        },
-        onTouchEnd: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
-          touchedAt.current = event.timeStamp
-          const t = hover(state) ?? anchor.current
-          anchor.current = undefined
-          if (t !== undefined) onSelect(tapSelection(t, extent, tapAround))
-        },
       }
     : undefined
+  // Recharts 3 doesn't say which point a touch is on, so a tap is placed from its x
+  // across the plot: the chart's width less the margins and the y axis.
+  const tapStart = useRef<{ x: number; y: number }>(undefined)
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch") tapStart.current = { x: e.clientX, y: e.clientY }
+  }
+  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    const start = tapStart.current
+    tapStart.current = undefined
+    if (e.pointerType !== "touch" || !selecting || !start) return
+    touchedAt.current = e.timeStamp
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return // a scroll, not a tap
+    const surface = e.currentTarget.querySelector(".recharts-surface")?.getBoundingClientRect()
+    if (!surface) return
+    const left = surface.left + margin.left + yAxisWidth
+    const right = surface.right - margin.right
+    if (e.clientX < left || e.clientX > right) return
+    const t = extent.first + ((e.clientX - left) / (right - left)) * (extent.end - extent.first)
+    const point = [...data].reverse().find((d) => d.time <= t)
+    if (point) onSelect(tapSelection(point.time, extent, tapAround))
+  }
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!selecting) return
     if (e.key === "Escape") {
@@ -183,6 +193,8 @@ export function TrafficChart<K extends string>({
         role: "group",
         "aria-label": "Chart. Use the left and right arrow keys to select a time window, Shift to extend it, Escape to clear.",
         onKeyDown,
+        onPointerDown,
+        onPointerUp,
       })}
     >
       <ChartContainer
@@ -192,7 +204,7 @@ export function TrafficChart<K extends string>({
           compact ? "h-44" : fill ? "min-h-72 flex-1" : "h-72",
         )}
       >
-        <AreaChart data={data} margin={{ left: 8, right: 8, top: 8 }} {...handlers}>
+        <AreaChart data={data} margin={margin} {...handlers}>
           <defs>
             {series.filter((s) => s.variant === undefined).map((s) => (
               <linearGradient key={s.key} id={`fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
@@ -215,7 +227,7 @@ export function TrafficChart<K extends string>({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={88}
+            width={yAxisWidth}
             {...(yTicks.length > 0 && { domain: [0, yTicks[yTicks.length - 1]], ticks: yTicks })}
             tickFormatter={(v: number) => (format === formatBitsPerSecond ? formatBitsAxis(v) : format(v))}
           />
