@@ -370,18 +370,32 @@ function ChannelForm({
               </Field>
             )
           }
+          const common = {
+            id: id(f.key),
+            autoComplete: "off",
+            required: f.required,
+            placeholder: f.placeholder,
+            value: settings[f.key] ?? "",
+          }
           return (
             <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
-              <Input
-                id={id(f.key)}
-                type={f.type === "url" ? "url" : "text"}
-                autoComplete="off"
-                className={f.type === "url" ? "font-mono" : undefined}
-                required={f.required}
-                placeholder={f.placeholder}
-                value={settings[f.key] ?? ""}
-                onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
-              />
+              {f.type === "list" ? (
+                <Textarea
+                  {...common}
+                  rows={2}
+                  spellCheck={false}
+                  onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
+                />
+              ) : (
+                <Input
+                  {...common}
+                  type={f.type === "url" ? "url" : "text"}
+                  inputMode={f.type === "number" ? "numeric" : undefined}
+                  pattern={f.type === "number" ? "[0-9]*" : undefined}
+                  className={f.type === "url" ? "font-mono" : undefined}
+                  onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
+                />
+              )}
             </Field>
           )
         })}
