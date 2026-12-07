@@ -65,6 +65,13 @@ func (fakeDeviceStore) QuietDevices(context.Context, time.Time, time.Time) ([]fl
 	return []flowstore.QuietDevice{{MAC: "00:1b:a9:00:00:60", Address: "192.168.10.60"}}, nil
 }
 
+func (fakeDeviceStore) SeenOf(context.Context, string, int) ([]flowstore.Seen, error) {
+	t := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	return []flowstore.Seen{{Dimension: flowstore.SeenASN, Value: "64500", FirstSeen: t, LastSeen: t}}, nil
+}
+
+func (fakeDeviceStore) ASNName(uint32) string { return "Example Networks" }
+
 func TestDeviceEndpoints(t *testing.T) {
 	store := fakeDeviceStore{merged: map[flow.MAC]flow.MAC{}}
 	h := New(Options{UI: builtUI, Devices: store, Sources: fakeSourceList{{Source: datasource.Source{ID: "core", Kind: "snmp", Name: "Core router"}}}})
@@ -72,6 +79,10 @@ func TestDeviceEndpoints(t *testing.T) {
 	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, `"vendor":"Google"`) || !strings.Contains(body, `"address":"192.168.10.77"`) ||
 		!strings.Contains(body, `"sourceName":"Core router"`) || !strings.Contains(body, `"interface":"bridge"`) {
 		t.Errorf("device: %d %s", rec.Code, body)
+	}
+	if rec := get(t, h, "/api/devices/3c:5a:b4:00:00:44/first-seen"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"owner":"Example Networks"`) ||
+		!strings.Contains(rec.Body.String(), `"dimension":"asn"`) {
+		t.Errorf("first seen: %d %s", rec.Code, rec.Body)
 	}
 	if rec := get(t, h, "/api/devices/quiet"); !strings.Contains(rec.Body.String(), `"mac":"00:1b:a9:00:00:60"`) {
 		t.Errorf("quiet devices: %d %s", rec.Code, rec.Body)

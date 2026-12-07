@@ -24,7 +24,7 @@ import { DNSDomainPage, DNSPage } from "@/pages/dns-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
 import { DatabasesSettings, GeoIPCard, SettingsLayout, SourcesSettings, SSOSettings, UsersSettings } from "@/pages/settings-page"
 import { ProfilePage } from "@/pages/profile-page"
-import { InternetLineCard, LocalNetworksCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
+import { InternetLineCard, LocalNetworksCard, LearningPeriodCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
 import { ServiceNamesCard } from "@/components/service-names-card"
 
 /** Screens that exist; every other navigation item shows a placeholder. */
@@ -75,7 +75,8 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="local-networks" element={<WriteGate permission="settings:write"><LocalNetworksCard /></WriteGate>} />
                     <Route path="internet-line" element={<WriteGate permission="settings:write"><InternetLineCard /></WriteGate>} />
                     <Route path="public-url" element={<WriteGate permission="settings:write"><PublicURLCard /></WriteGate>} />
-                    <Route path="service-names" element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
+                    <Route path="learning-period" element={<WriteGate permission="settings:write"><LearningPeriodCard /></WriteGate>} />
+                    <Route path="service-names"element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
                     <Route path="collector" element={<Navigate to="/exporters" replace />} />
                     <Route path="sources/:kind" element={<WriteGate permission="sources:write"><SourcesSettings /></WriteGate>} />
                     <Route path="retention" element={<WriteGate permission="settings:write"><RetentionCard /></WriteGate>} />

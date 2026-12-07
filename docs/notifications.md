@@ -118,7 +118,7 @@ def valid(secret: bytes, body: bytes, header: str) -> bool:
 
 ## Rules and Events
 
-Rules say what to watch and whom to tell. Four are built in and start on, sending to every Channel that exists when Flowmon first starts. If there is none yet, as after an upgrade, they send to the first Channel you add, unless you changed the Rule before that. Other Channels you add later are not added to them: open Notifications → Rules and pick them, or use **All Channels**. You can switch a Rule off, change its Recipients and its cooldown, but not delete it.
+Rules say what to watch and whom to tell. Seven are built in, six of them on, sending to every Channel that exists when Flowmon first starts. If there is none yet, as after an upgrade, they send to the first Channel you add, unless you changed the Rule before that. Other Channels you add later are not added to them: open Notifications → Rules and pick them, or use **All Channels**. You can switch a Rule off, change its Recipients and its cooldown, but not delete it.
 
 | Rule | Tells you when |
 |---|---|
@@ -126,8 +126,21 @@ Rules say what to watch and whom to tell. Four are built in and start on, sendin
 | Flows stopped or resumed | Approved Exporters sent no Flows for `FLOWMON_NO_FLOWS_WARNING` (the banner's condition), and when one arrives again |
 | Data Source unhealthy or recovered | A Data Source has been failing for 2 minutes, and when it works again |
 | DNS that bypasses AdGuard Home | A Device sends DNS (port 53, or 853) to a server that isn't an AdGuard Home Data Source or an Exporter. Needs an AdGuard Home source. Reported again only after the Device stopped using that server for a day |
+| New ASN Owner or country | A Device talks to an ASN Owner or a country it never has. Several from one Device within 10 minutes go out as one message |
+| New Registrable Domain | A Device uses a Registrable Domain it never has. Off, because phones and laptops make it noisy |
+| New inbound Service Port | A Device receives traffic from the internet on a Service Port it never has. Rollups don't say who opened a connection, so a reply from a server on a new port counts too |
 
 Messages name a Device by its label, else its vendor and MAC, and link to its page through the Public URL.
+
+### First-time detection
+
+Flowmon records, per Device, when it first talked to each ASN Owner and country, used each Registrable Domain and received on each Service Port. The Device page shows them under **First seen**, whether or not a Rule sends them.
+
+- Only Rollups behind the Watermark are read, so a Flow that arrives late can't make something look new. Domains are read once Domain Rollups have counted them.
+- On first start Flowmon reads the hour Rollups (up to 730 days) without sending anything, so an existing install doesn't announce its history.
+- A Device first seen in the last 24 hours is new: what it does is recorded, not sent. The New Device Rule tells you about it.
+- **Learning period** (Settings → Learning period, default 7 days): for that long after the first Flows a Flowmon holds, first-time Events are recorded but not sent. An install with more history than that is past it. Activity shows them as "still learning what is normal".
+- A Device's new things found in one check go out as one message, and the Rule's cooldown applies as for any Rule.
 
 ### Noise control
 
@@ -144,8 +157,8 @@ A webhook's `event` is an object:
 | Field | Meaning |
 |---|---|
 | `id` | The Event's id |
-| `rule` | The Rule's id: `new_device`, `flows_stopped`, `source_unhealthy` or `dns_bypass` |
-| `kind` | What happened: `new_device`, `stopped`, `resumed`, `unhealthy`, `recovered` or `bypass` |
+| `rule` | The Rule's id: `new_device`, `flows_stopped`, `source_unhealthy`, `dns_bypass`, `new_destination`, `new_domain` or `new_inbound_port` |
+| `kind` | What happened: `new_device`, `stopped`, `resumed`, `unhealthy`, `recovered`, `bypass`, `new_destination`, `new_domain` or `new_inbound_port` |
 | `subject` | What it is about: a Device's MAC, a Data Source's id, or `collection` |
 | `time` | When, RFC 3339 |
 | `data` | The Event's own fields, such as `{"Device":{"MAC":"…","Name":"…","Vendor":"…"},"Address":"…","Seen":"…"}` for a new Device |

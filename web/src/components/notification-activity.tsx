@@ -30,6 +30,7 @@ function subjectName(subject: string, labels: Record<string, string>) {
 const reasons: Record<string, string> = {
   muted: "muted",
   cooldown: "repeated within the Rule's cooldown",
+  learning: "still learning what is normal",
 }
 
 /** One Channel's outcome for an Event, in a line. */

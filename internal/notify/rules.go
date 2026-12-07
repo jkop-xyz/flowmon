@@ -73,6 +73,9 @@ var templates = []RuleTemplate{
 	flowsStoppedTemplate,
 	sourceUnhealthyTemplate,
 	dnsBypassTemplate,
+	newDestinationTemplate,
+	newDomainTemplate,
+	newInboundPortTemplate,
 }
 
 // Templates returns the Rule Templates.

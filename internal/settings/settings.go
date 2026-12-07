@@ -37,6 +37,14 @@ const (
 	keyLineDown        = "line_down_bps"
 	keyLineUp          = "line_up_bps"
 	keyPublicURL       = "public_url"
+	keyLearningDays    = "learning_days"
+)
+
+// DefaultLearningDays is how many days a new install learns before first-time Events are
+// sent, and MaxLearningDays the longest it may be set to.
+const (
+	DefaultLearningDays = 7
+	MaxLearningDays     = 365
 )
 
 // Values are the settings in effect.
@@ -48,6 +56,9 @@ type Values struct {
 	// PublicURL is the address Flowmon is reached at, without a trailing slash; links in
 	// notifications are built from it. Empty means unset.
 	PublicURL string
+	// LearningDays is how long after a new install's first Flows first-time Events are
+	// recorded but not sent; 0 sends them at once.
+	LearningDays int
 }
 
 // Line is an internet line's speed in bits per second; 0 is unknown.
@@ -104,7 +115,14 @@ type Manager struct {
 
 // Load reads the stored settings. Unset or locked ones come from env.
 func Load(ctx context.Context, store Store, env Env) (*Manager, error) {
-	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention, PublicURL: env.PublicURL}}
+	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention, PublicURL: env.PublicURL, LearningDays: DefaultLearningDays}}
+	if v, ok, err := store.Setting(ctx, keyLearningDays); err != nil {
+		return nil, err
+	} else if ok {
+		if m.current.LearningDays, err = strconv.Atoi(v); err != nil {
+			return nil, fmt.Errorf("stored %s: %w", keyLearningDays, err)
+		}
+	}
 	if !env.Locks.PublicURL {
 		if v, ok, err := store.Setting(ctx, keyPublicURL); err != nil {
 			return nil, err
@@ -203,6 +221,8 @@ type Update struct {
 	Line                   *Line
 	// PublicURL replaces the Public URL; a pointer to "" clears it.
 	PublicURL *string
+	// LearningDays replaces the learning period.
+	LearningDays *int
 }
 
 // MaxLine bounds a line's speed: 100 Gbit/s.
@@ -279,6 +299,13 @@ func (m *Manager) Update(ctx context.Context, u Update) (Values, error) {
 		}
 		next.PublicURL = v
 		save[keyPublicURL] = v
+	}
+	if u.LearningDays != nil {
+		if *u.LearningDays < 0 || *u.LearningDays > MaxLearningDays {
+			return Values{}, fmt.Errorf("%w: the learning period is between 0 and %d days", ErrInvalid, MaxLearningDays)
+		}
+		next.LearningDays = *u.LearningDays
+		save[keyLearningDays] = strconv.Itoa(*u.LearningDays)
 	}
 	r := next.Retention
 	if r.Raw > r.Minute || r.Minute > r.Hour {
