@@ -6,6 +6,7 @@ import { FlowStoreCard } from "@/components/flow-store-card"
 import { DBIPAttribution } from "@/components/geoip"
 import { GeoIPSettings } from "@/components/geoip-settings"
 import { SourceKindPanel } from "@/components/source-kind-panel"
+import { SSOSettingsCard } from "@/components/sso-settings"
 import { UsersCard } from "@/components/users-card"
 import { useCan } from "@/hooks/use-can"
 import { kindPlural, useSources } from "@/lib/sources"
@@ -55,7 +56,7 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
         { to: "geoip", title: "GeoIP" },
       ],
     },
-    ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }] }] : []),
+    ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }] }] : []),
   ]
 }
 
@@ -118,6 +119,11 @@ export function DatabasesSettings() {
 export function UsersSettings() {
   const allowed = useCan("users:admin")
   return allowed ? <UsersCard /> : <Navigate to="/settings" replace />
+}
+
+export function SSOSettings() {
+  const allowed = useCan("users:admin")
+  return allowed ? <SSOSettingsCard /> : <Navigate to="/settings" replace />
 }
 
 export function SourcesSettings() {

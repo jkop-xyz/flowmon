@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { fetchSession, type Role } from "@/lib/auth"
+import { signInLabel } from "@/lib/sso"
 import {
   addUser,
   deleteUser,
@@ -136,7 +137,7 @@ export function UsersCard() {
                           </SelectContent>
                         </Select>
                       </TableCell>
-                      <TableCell className="text-muted-foreground capitalize">{u.signIn}</TableCell>
+                      <TableCell className="text-muted-foreground">{signInLabel(u.signIn)}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">
                         {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "Never"}
                       </TableCell>

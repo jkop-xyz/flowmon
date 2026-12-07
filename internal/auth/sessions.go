@@ -187,8 +187,13 @@ func (m *Manager) StartSession(ctx context.Context, w http.ResponseWriter, r *ht
 	return nil
 }
 
+// SecureCookie says whether a cookie set in response to r gets the Secure attribute.
+func (m *Manager) SecureCookie(r *http.Request) bool {
+	return m.opts.SecureCookies == SecureAlways || (m.opts.SecureCookies == SecureAuto && m.opts.Proxies.IsHTTPS(r))
+}
+
 func (m *Manager) cookie(r *http.Request, value string, expires time.Time) *http.Cookie {
-	secure := m.opts.SecureCookies == SecureAlways || (m.opts.SecureCookies == SecureAuto && m.opts.Proxies.IsHTTPS(r))
+	secure := m.SecureCookie(r)
 	c := &http.Cookie{Name: CookieName, Value: value, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode}
 	if value == "" {
 		c.MaxAge = -1

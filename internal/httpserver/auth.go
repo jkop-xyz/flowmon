@@ -183,7 +183,15 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 		if err := opts.Auth.Logout(r.Context(), w, r); err != nil {
 			opts.Logger.Warn("logout", "err", err)
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		out := map[string]any{"ok": true}
+		// A session that came from single sign-on ends the provider's session too.
+		if c, err := r.Cookie(ssoCookie); err == nil && c.Value != "" && opts.SSO != nil {
+			http.SetCookie(w, &http.Cookie{Name: ssoCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: opts.Auth.SecureCookie(r), SameSite: http.SameSiteLaxMode})
+			if to := opts.SSO.EndSessionURL(r.Context()); to != "" {
+				out["redirect"] = to
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
 	})
 	mux.HandleFunc("GET /api/auth/session", func(w http.ResponseWriter, r *http.Request) {
 		user, err := opts.Auth.Authenticate(r.Context(), r)

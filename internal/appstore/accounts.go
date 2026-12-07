@@ -288,6 +288,64 @@ func (s *Store) UserByIdentity(ctx context.Context, provider, subject string) (U
 		FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?`), provider, subject))
 }
 
+// CreateUserWithIdentity adds a user with no password and links an external login to
+// them in one step, so a failure leaves neither behind. ErrExists means the username is
+// taken or the login is already linked.
+func (s *Store) CreateUserWithIdentity(ctx context.Context, username, role, provider, subject string, now time.Time) (User, error) {
+	u := User{ID: newID(), Username: strings.ToLower(strings.TrimSpace(username)), Role: role, CreatedAt: now.UTC().Truncate(time.Millisecond)}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO users (id, username, password_hash, role, disabled, must_change_password, created_at) VALUES (?, ?, '', ?, 0, 0, ?)`),
+		u.ID, u.Username, role, u.CreatedAt.UnixMilli()); err != nil {
+		if isUniqueViolation(err) {
+			return User{}, ErrExists
+		}
+		return User{}, err
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO identities (provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)`),
+		provider, subject, u.ID, now.UnixMilli()); err != nil {
+		if isUniqueViolation(err) {
+			return User{}, ErrExists
+		}
+		return User{}, err
+	}
+	return u, tx.Commit()
+}
+
+// IdentityUserIDs returns the IDs of users with at least one linked external login.
+func (s *Store) IdentityUserIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT user_id FROM identities`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// HasIdentity reports whether a user has a login linked from the provider.
+func (s *Store) HasIdentity(ctx context.Context, userID, provider string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT COUNT(*) FROM identities WHERE user_id = ? AND provider = ?`), userID, provider).Scan(&n)
+	return n > 0, err
+}
+
+// DeleteIdentities unlinks a user's logins from the provider.
+func (s *Store) DeleteIdentities(ctx context.Context, userID, provider string) error {
+	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM identities WHERE user_id = ? AND provider = ?`), userID, provider)
+	return err
+}
+
 // Session is a server-side login session. Only a hash of its token is stored.
 type Session struct {
 	TokenHash  string

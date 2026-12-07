@@ -7,7 +7,11 @@ export function useLogout() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: logout,
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if (result.redirect) {
+        window.location.assign(result.redirect)
+        return
+      }
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "session" && q.queryKey[0] !== "setup" })
       return queryClient.invalidateQueries()
     },

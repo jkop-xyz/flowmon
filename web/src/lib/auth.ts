@@ -64,7 +64,8 @@ export async function fetchSession(signal?: AbortSignal): Promise<User | null> {
 export const login = (username: string, password: string) =>
   postJSON<{ user: User }>("/api/auth/login", { username, password })
 
-export const logout = () => postJSON<{ ok: boolean }>("/api/auth/logout", {})
+/** `redirect` is the identity provider's sign-out page, for a session that began with single sign-on. */
+export const logout = () => postJSON<{ ok: boolean; redirect?: string }>("/api/auth/logout", {})
 
 export const testDatabase = (token: string, database: DatabaseChoice) =>
   postJSON<{ ok: boolean }>("/api/setup/database/test", { token, database })

@@ -36,8 +36,8 @@ type accountJSON struct {
 	TokenCount int `json:"tokenCount"`
 }
 
-func toAccountJSON(u appstore.User) accountJSON {
-	a := accountJSON{ID: u.ID, Username: u.Username, Role: u.Role, SignIn: "password", Email: u.Email, Disabled: u.Disabled,
+func toAccountJSON(u appstore.User, signIn string) accountJSON {
+	a := accountJSON{ID: u.ID, Username: u.Username, Role: u.Role, SignIn: signIn, Email: u.Email, Disabled: u.Disabled,
 		MustChangePassword: u.MustChangePassword, CreatedAt: u.CreatedAt}
 	if !u.LastLoginAt.IsZero() {
 		a.LastLoginAt = &u.LastLoginAt
@@ -81,9 +81,14 @@ func registerUsers(rt *router, opts Options) {
 			fail(w, err)
 			return
 		}
+		ways, err := signIns(r.Context(), st, users)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 		out := make([]accountJSON, len(users))
 		for i, u := range users {
-			out[i] = toAccountJSON(u)
+			out[i] = toAccountJSON(u, ways[u.ID])
 			out[i].TokenCount = counts[u.ID]
 		}
 		writeJSON(w, http.StatusOK, map[string][]accountJSON{"users": out})
@@ -122,7 +127,7 @@ func registerUsers(rt *router, opts Options) {
 			fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]accountJSON{"user": toAccountJSON(u)})
+		writeJSON(w, http.StatusCreated, map[string]accountJSON{"user": toAccountJSON(u, "password")})
 	})
 
 	rt.handle(auth.UsersAdmin, "PUT /api/users/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +159,12 @@ func registerUsers(rt *router, opts Options) {
 			fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]accountJSON{"user": toAccountJSON(u)})
+		ways, err := signIns(r.Context(), st, []appstore.User{u})
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]accountJSON{"user": toAccountJSON(u, ways[u.ID])})
 	})
 
 	rt.handle(auth.UsersAdmin, "POST /api/users/{id}/password", func(w http.ResponseWriter, r *http.Request) {

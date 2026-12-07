@@ -172,3 +172,33 @@ func TestFlowStoreSettings(t *testing.T) {
 		t.Fatalf("set %d %q %v", cfg.FlowStoreMaxBytes, cfg.BackupToken, err)
 	}
 }
+
+func TestOIDCFromEnvironment(t *testing.T) {
+	cfg, err := fromLookup(lookupFrom(nil))
+	if err != nil || cfg.OIDC.Issuer != "" {
+		t.Fatalf("unset: %+v %v", cfg.OIDC, err)
+	}
+	file := t.TempDir() + "/secret"
+	if err := os.WriteFile(file, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = fromLookup(lookupFrom(map[string]string{
+		"FLOWMON_OIDC_ISSUER": "https://id.example.com/", "FLOWMON_OIDC_CLIENT_ID": "flowmon",
+		"FLOWMON_OIDC_CLIENT_SECRET_FILE": file, "FLOWMON_OIDC_ADMIN_GROUP": "admins", "FLOWMON_OIDC_CREATE_USERS": "true",
+		"FLOWMON_OIDC_SCOPES": "openid,email",
+	}))
+	o := cfg.OIDC
+	if err != nil || o.ClientSecret != "from-file" || o.AdminGroup != "admins" || !o.CreateUsers || o.GroupsClaim != "groups" ||
+		len(o.Scopes) != 2 || o.ButtonLabel != DefaultOIDCButtonLabel {
+		t.Errorf("%+v %v", o, err)
+	}
+	for name, env := range map[string]map[string]string{
+		"no client id": {"FLOWMON_OIDC_ISSUER": "https://id.example.com", "FLOWMON_OIDC_CLIENT_SECRET": "x"},
+		"no secret":    {"FLOWMON_OIDC_ISSUER": "https://id.example.com", "FLOWMON_OIDC_CLIENT_ID": "x"},
+		"bad bool":     {"FLOWMON_OIDC_ISSUER": "https://id.example.com", "FLOWMON_OIDC_CLIENT_ID": "x", "FLOWMON_OIDC_CLIENT_SECRET": "x", "FLOWMON_OIDC_CREATE_USERS": "maybe"},
+	} {
+		if _, err := fromLookup(lookupFrom(env)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
