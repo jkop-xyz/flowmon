@@ -181,18 +181,6 @@ func (c *Controller) ConfigureDatabase(ctx context.Context, token string, d Data
 	return nil
 }
 
-func validUsername(u string) bool {
-	if len(u) == 0 || len(u) > 64 {
-		return false
-	}
-	for _, r := range u {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
-			return false
-		}
-	}
-	return true
-}
-
 // CreateAdmin creates the first account and logs it in.
 func (c *Controller) CreateAdmin(ctx context.Context, w http.ResponseWriter, r *http.Request, token, username, password string) error {
 	if !c.CheckToken(token) {
@@ -212,7 +200,7 @@ func (c *Controller) CreateAdmin(ctx context.Context, w http.ResponseWriter, r *
 		return ErrWrongStep
 	}
 	username = strings.TrimSpace(username)
-	if !validUsername(username) {
+	if !auth.ValidUsername(username) {
 		return ErrBadUsername
 	}
 	hash, err := auth.HashPassword(password)
@@ -236,7 +224,7 @@ func SeedAdmin(ctx context.Context, store *appstore.Store, username, password st
 	if err != nil || n > 0 {
 		return false, err
 	}
-	if !validUsername(username) {
+	if !auth.ValidUsername(username) {
 		return false, ErrBadUsername
 	}
 	hash, err := auth.HashPassword(password)

@@ -1,5 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { LogOut, User as UserIcon } from "lucide-react"
+import { Link } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -10,12 +11,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { fetchSession, logout } from "@/lib/auth"
+import { useLogout } from "@/hooks/use-logout"
+import { fetchSession } from "@/lib/auth"
 
 export function UserMenu() {
-  const queryClient = useQueryClient()
   const session = useQuery({ queryKey: ["session"], queryFn: ({ signal }) => fetchSession(signal) })
-  const out = useMutation({ mutationFn: logout, onSuccess: () => queryClient.invalidateQueries() })
+  const out = useLogout()
 
   return (
     <DropdownMenu>
@@ -29,6 +30,11 @@ export function UserMenu() {
           Logged in as <span className="font-medium">{session.data?.username}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link to="/profile">
+            <UserIcon /> Profile
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => out.mutate()}>
           <LogOut /> Log out
         </DropdownMenuItem>

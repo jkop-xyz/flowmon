@@ -7,7 +7,10 @@ import "testing"
 func TestRoleMigration(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		for _, stmt := range []string{
-			`DELETE FROM schema_migrations WHERE version = 7`,
+			`DELETE FROM schema_migrations WHERE version >= 7`,
+			`ALTER TABLE users DROP COLUMN email`,
+			`ALTER TABLE users DROP COLUMN last_login_at`,
+			`ALTER TABLE users DROP COLUMN must_change_password`,
 			`ALTER TABLE users DROP COLUMN role`,
 			`ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`,
 			`INSERT INTO users (id, username, password_hash, is_admin, disabled, created_at) VALUES ('1', 'boss', '', 1, 0, 0)`,

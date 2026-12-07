@@ -16,7 +16,13 @@ export type Permission =
   | "backup"
   | "users:admin"
 
-export type User = { username: string; role: Role; permissions: Permission[] }
+export type User = {
+  username: string
+  role: Role
+  permissions: Permission[]
+  /** Signed in with a one-time password: nothing else works until it is changed. */
+  mustChangePassword: boolean
+}
 
 export type SetupStep = "database" | "admin" | "done"
 

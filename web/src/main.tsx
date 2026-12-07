@@ -22,7 +22,8 @@ import { NotFoundPage, PlaceholderPage } from "@/pages/placeholder-page"
 import { RemoteIPPage, RemoteIPsPage } from "@/pages/remote-pages"
 import { DNSDomainPage, DNSPage } from "@/pages/dns-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
-import { DatabasesSettings, GeoIPCard, SettingsLayout, SourcesSettings } from "@/pages/settings-page"
+import { DatabasesSettings, GeoIPCard, SettingsLayout, SourcesSettings, UsersSettings } from "@/pages/settings-page"
+import { ProfilePage } from "@/pages/profile-page"
 import { InternetLineCard, LocalNetworksCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
 import { ServiceNamesCard } from "@/components/service-names-card"
 
@@ -80,7 +81,9 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="retention" element={<WriteGate permission="settings:write"><RetentionCard /></WriteGate>} />
                     <Route path="databases" element={<DatabasesSettings />} />
                     <Route path="geoip" element={<WriteGate permission="settings:write"><GeoIPCard /></WriteGate>} />
+                    <Route path="users" element={<UsersSettings />} />
                   </Route>
+                  <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/hosts/*" element={<LocalHostPage />} />
                   <Route path="/devices/:mac" element={<DevicePage />} />
                   <Route path="/remote/:ip" element={<RemoteIPPage />} />

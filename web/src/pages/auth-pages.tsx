@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useLogout } from "@/hooks/use-logout"
+import { ChangePasswordForm } from "@/components/change-password-form"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
 
 function Screen({ children }: { children: ReactNode }) {
@@ -81,7 +83,30 @@ export function LoginPage() {
   )
 }
 
-type PostgresFields = Extract<DatabaseChoice, { driver: "postgres" }>
+/** After signing in with a one-time password: choose your own before anything else. */
+export function ChangePasswordPage({ username }: { username: string }) {
+  const out = useLogout()
+  return (
+    <Screen>
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle>Choose a new password</CardTitle>
+          <CardDescription>
+            {username}, you signed in with a one-time password. Choose your own to continue.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <ChangePasswordForm size="default" />
+          <Button variant="ghost" size="sm" onClick={() => out.mutate()}>
+            Log out instead
+          </Button>
+        </CardContent>
+      </Card>
+    </Screen>
+  )
+}
+
+type PostgresFields =Extract<DatabaseChoice, { driver: "postgres" }>
 
 const emptyPostgres: PostgresFields = {
   driver: "postgres",
