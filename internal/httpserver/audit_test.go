@@ -43,7 +43,8 @@ func find(t *testing.T, entries []auditEntryJSON, action, target string) auditEn
 }
 
 // Every write route in the registry leaves an entry when it succeeds, and reads leave
-// none, with no code in the route itself: the router does it.
+// none, with no code in the route itself: the router does it. Queries, POSTs that only
+// compute a preview, leave none either.
 func TestEveryWriteRouteLeavesAnAuditEntry(t *testing.T) {
 	s := newUsersServer(t)
 	stub := newRouter(s.rt.audit)
@@ -54,7 +55,12 @@ func TestEveryWriteRouteLeavesAnAuditEntry(t *testing.T) {
 		if !found {
 			continue
 		}
-		stub.handle(route.Permission, route.Pattern, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+		if route.Query {
+			stub.handleQuery(route.Permission, route.Pattern, ok)
+			continue
+		}
+		stub.handle(route.Permission, route.Pattern, ok)
 		if method != "GET" {
 			writes++
 			want = append(want, auditRoute(route.Permission, route.Pattern).action)

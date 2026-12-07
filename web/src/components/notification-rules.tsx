@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ListChecks, Pencil, Plus, Trash2 } from "lucide-react"
+import { ListChecks, MessageSquareText, Pencil, Plus, Trash2 } from "lucide-react"
 import { useState } from "react"
 
+import { MessageSheet } from "@/components/notification-message-editor"
 import { ChannelPicker, CooldownSelect } from "@/components/notification-pickers"
 import { RuleSheet } from "@/components/notification-rule-form"
 import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -31,6 +32,7 @@ function RuleCard({
   saving,
   now,
   onEdit,
+  onEditMessage,
   onDelete,
 }: {
   rule: NotificationRule
@@ -39,6 +41,7 @@ function RuleCard({
   saving: boolean
   now: number
   onEdit: () => void
+  onEditMessage: () => void
   onDelete: () => void
 }) {
   const reachable = channels.filter((c) => rule.recipients.includes(c.id) && c.enabled)
@@ -92,20 +95,25 @@ function RuleCard({
           <AlertDescription>{rule.problem}</AlertDescription>
         </Alert>
       )}
-      {(!rule.builtin || rule.params.length > 0) && (
-        <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="outline" onClick={onEditMessage}>
+          <MessageSquareText />
+          Message
+          {rule.kinds.some((k) => k.override.title || k.override.body) && <Badge variant="secondary">Edited</Badge>}
+        </Button>
+        {(!rule.builtin || rule.params.length > 0) && (
           <Button size="sm" variant="outline" onClick={onEdit}>
             <Pencil />
             Edit
           </Button>
-          {!rule.builtin && (
+        )}
+        {!rule.builtin && (
           <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete: ${rule.sentence}`} onClick={onDelete}>
             <Trash2 />
             Delete
           </Button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </li>
   )
 }
@@ -123,6 +131,8 @@ export function RulesTab() {
   const templates = useQuery({ queryKey: ["notification-templates"], queryFn: ({ signal }) => fetchRuleTemplates(signal), staleTime: Infinity })
   // "new", a Rule's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
+  // A Rule's id while its message is edited.
+  const [editingMessage, setEditingMessage] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: rulesKey })
   const remove = useMutation({ mutationFn: (id: string) => deleteNotificationRule(id), onSuccess: refresh })
   const save = useMutation({
@@ -135,6 +145,7 @@ export function RulesTab() {
   if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
   if (templates.isError) return <QueryError title="Couldn't load the Rule Templates" error={templates.error} />
   const editRule = rules.data.find((r) => r.id === editing)
+  const messageRule = rules.data.find((r) => r.id === editingMessage)
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
@@ -166,12 +177,16 @@ export function RulesTab() {
               save={(update) => save.mutate({ id: r.id, update })}
               now={rules.dataUpdatedAt}
               onEdit={() => setEditing(r.id)}
+              onEditMessage={() => setEditingMessage(r.id)}
               onDelete={() => {
                 if (confirm(`Delete this Rule?\n${r.sentence}\nIts earlier Events stay in Activity.`)) remove.mutate(r.id)
               }}
             />
           ))}
         </ul>
+      )}
+      {messageRule && (
+        <MessageSheet key={messageRule.id} rule={messageRule} open onClose={() => setEditingMessage(null)} onSaved={refresh} />
       )}
       <RuleSheet
         key={editing ?? "closed"}

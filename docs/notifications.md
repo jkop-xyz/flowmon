@@ -164,6 +164,27 @@ A webhook's `event` is an object:
 | `data` | The Event's own fields, such as `{"Device":{"MAC":"…","Name":"…","Vendor":"…"},"Address":"…","Seen":"…"}` for a new Device |
 | `batch` | Only when the message carries several Events: all of them, each shaped like this one |
 
+## Message Templates
+
+Each Rule can say something other than the built-in message: shorter pushes, more detail, another language. Notifications → Rules → **Message** on a Rule opens its editor, one tab per kind of message (a Rule that reports a problem and its recovery has two). The title and the body are Go [`text/template`](https://pkg.go.dev/text/template) templates, filled in from the Event's data. The editor lists the placeholders with an example each, such as `{{.Device.Label}}`, and shows a live preview, from the Rule's latest Event of that kind or, without one, from example data. The body is Markdown; each Channel turns it into what it needs.
+
+An empty part keeps the built-in text. **Reset to default** removes the Rule's own message for that kind.
+
+| Function | Does |
+|---|---|
+| `bytes` | A number of bytes as `1.5 GB` |
+| `rate` | Bytes per second as `8 Mbit/s` |
+| `duration` | Seconds, or a duration, as `12 minutes` |
+| `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout follows, `{{time .X "15:04"}}` |
+| `link` | The address of a Flowmon path, `{{link "/exporters"}}`; empty without a Public URL |
+
+Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, and `range` works only over a list placeholder such as `.Lines`, never over a number.
+
+- **A bad template is refused on save**, with the problem and its line, such as `the body: body:2: unclosed action`. Flowmon checks it by filling it in with the kind's example data, so a field that doesn't exist is caught.
+- **A message is never lost to a template.** If the Rule's template fails when the Event happens, for instance because it writes nothing, Flowmon sends the built-in message and Activity shows a note under it.
+- **Templates are limited.** A title is at most 500 characters and a body 4000, a template may write at most 1000 and 8000 bytes, and it is cut off after 250 ms.
+- The webhook's `event.data` is unchanged: it never depends on the template.
+
 ## Your own Rules
 
 Notifications → Rules → **New Rule** makes a Rule from a Rule Template. Each template is a sentence you fill in. A Rule made this way can be edited and deleted (its earlier Events stay in Activity as "Deleted rule"). Each Rule shows when it last fired.

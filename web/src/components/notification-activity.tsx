@@ -124,6 +124,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
         {isDevice && <MuteButton subject={e.subject} name={name} compact />}
       </div>
       <p className="whitespace-pre-line break-words text-sm">{e.body}</p>
+      {e.note && <p className="break-words text-sm text-warning-foreground">{e.note}</p>}
       {e.deliveries.length === 0 ? (
         <p className="text-sm text-muted-foreground">No Channel was told: the Rule has no Recipients.</p>
       ) : (

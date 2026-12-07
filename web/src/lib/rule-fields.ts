@@ -19,3 +19,11 @@ export const cooldowns = [
 export function cooldownLabel(seconds: number) {
   return cooldowns.find((c) => c.seconds === seconds)?.label ?? `${Math.round(seconds / 60)} minutes`
 }
+
+/** The override to store for an edited message: a part equal to the built-in text is stored as empty, so the Rule keeps following it. */
+export function overrideOf(builtin: { title: string; body: string }, edited: { title: string; body: string }) {
+  return {
+    title: edited.title.trim() === builtin.title.trim() ? "" : edited.title.trim(),
+    body: edited.body.trim() === builtin.body.trim() ? "" : edited.body.trim(),
+  }
+}

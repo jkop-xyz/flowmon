@@ -3,6 +3,8 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +17,13 @@ type KindView struct {
 	Kind     string `json:"kind"`
 	Label    string `json:"label"`
 	Recovery bool   `json:"recovery,omitempty"`
+	// Title and Body are the built-in Message Template; Override is the Rule's own, "" for
+	// a part it doesn't change.
+	Title    string          `json:"title"`
+	Body     string          `json:"body"`
+	Override MessageOverride `json:"override"`
+	// Placeholders are what the template can use, with an example each.
+	Placeholders []Placeholder `json:"placeholders"`
 }
 
 // RuleView is a Rule as the API describes it.
@@ -46,6 +55,9 @@ type RuleUpdate struct {
 	Enabled         *bool     `json:"enabled"`
 	Recipients      *[]string `json:"recipients"`
 	CooldownSeconds *int      `json:"cooldownSeconds"`
+	// Messages replaces the Rule's own titles and bodies, by Event kind. A kind left out,
+	// or with both parts empty, uses the built-in message.
+	Messages *map[string]MessageOverride `json:"messages"`
 	// Params replaces the parameters of a Rule that isn't built in.
 	Params *map[string]string `json:"params"`
 }
@@ -79,7 +91,8 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 			v.Params = []Field{}
 		}
 		for _, k := range t.Kinds {
-			v.Kinds = append(v.Kinds, KindView{k.Kind, k.Label, k.Recovery})
+			v.Kinds = append(v.Kinds, KindView{Kind: k.Kind, Label: k.Label, Recovery: k.Recovery, Title: k.Message.Title, Body: k.Message.Body,
+				Override: overridesOf(r)[k.Kind], Placeholders: placeholders(k.Sample)})
 		}
 		if at, ok := last[r.ID]; ok {
 			v.LastFired = &at
@@ -133,6 +146,12 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleV
 			return RuleView{}, err
 		}
 	}
+	if u.Messages != nil {
+		t, _ := templateByID(TemplateID(r.Template))
+		if r.Messages, err = e.messagesJSON(t, *u.Messages); err != nil {
+			return RuleView{}, err
+		}
+	}
 	if u.Params != nil {
 		if !isThresholdTemplate(TemplateID(r.Template)) {
 			return RuleView{}, invalid("params", "this Rule has no parameters to change")
@@ -166,6 +185,95 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleV
 	return RuleView{}, ErrNoRule
 }
 
+// messagesJSON checks each override against its kind's sample and returns what to store.
+func (e *Engine) messagesJSON(t RuleTemplate, in map[string]MessageOverride) (string, error) {
+	out := map[string]MessageOverride{}
+	for name, o := range in {
+		k, ok := t.kind(name)
+		if !ok {
+			return "", invalid("messages", "%s has no message called %q", t.Name, name)
+		}
+		o = MessageOverride{Title: strings.TrimSpace(o.Title), Body: strings.TrimSpace(o.Body)}
+		if o.empty() {
+			continue
+		}
+		if err := k.validate(o, messageFuncs(e.link)); err != nil {
+			var inv *InvalidError
+			if errors.As(err, &inv) {
+				inv.Field = name + "." + inv.Field
+			}
+			return "", err
+		}
+		out[name] = o
+	}
+	b, _ := json.Marshal(out)
+	return string(b), nil
+}
+
+// MessagePreviewInput is a Message Template the user is editing.
+type MessagePreviewInput struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+// MessagePreview is a template filled in. Source says which data it was filled in from:
+// "event" for the Rule's latest Event of the kind, "sample" for the example.
+type MessagePreview struct {
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Source string `json:"source"`
+	// Error is why the template can't be used, with its line; Field says which part.
+	Error string `json:"error,omitempty"`
+	Field string `json:"field,omitempty"`
+}
+
+// PreviewMessage fills in the template being edited from the Rule's latest Event of the
+// kind, or from the kind's example when there is none.
+func (e *Engine) PreviewMessage(ctx context.Context, ruleID string, in MessagePreviewInput) (MessagePreview, error) {
+	rule, ok, err := e.rule(ctx, ruleID)
+	if err != nil {
+		return MessagePreview{}, err
+	}
+	if !ok {
+		return MessagePreview{}, ErrNoRule
+	}
+	t, _ := templateByID(TemplateID(rule.Template))
+	k, ok := t.kind(in.Kind)
+	if !ok {
+		return MessagePreview{}, invalid("kind", "%s has no message called %q", t.Name, in.Kind)
+	}
+	data, source := k.Sample, "sample"
+	if logged, _, err := e.store.NotificationEvents(ctx, flowstore.NotificationEventQuery{Rule: rule.ID, Kind: k.Kind, Limit: 1}); err == nil && len(logged) > 0 {
+		v := reflect.New(reflect.TypeOf(k.Sample))
+		if json.Unmarshal([]byte(logged[0].Payload), v.Interface()) == nil {
+			data, source = v.Elem().Interface(), "event"
+		}
+	}
+	o := MessageOverride{Title: strings.TrimSpace(in.Title), Body: strings.TrimSpace(in.Body)}
+	p := MessagePreview{Source: source}
+	if err := k.validate(o, messageFuncs(e.link)); err != nil {
+		p.Error = err.Error()
+		var inv *InvalidError
+		if errors.As(err, &inv) {
+			p.Error, p.Field = inv.Msg, inv.Field
+		}
+	}
+	// Show what it does on this data even when the example passed, and the built-in text
+	// for a part that fails or is empty.
+	p.Title, p.Body, _ = k.Message.with(o).renderWith(messageFuncs(e.link), data)
+	if p.Error != "" || p.Title == "" || p.Body == "" {
+		bt, bb, _ := k.Message.render(data)
+		if p.Title == "" || p.Error != "" {
+			p.Title = bt
+		}
+		if p.Body == "" || p.Error != "" {
+			p.Body = bb
+		}
+	}
+	return p, nil
+}
+
 // DeliveryView is what became of an Event for one Channel.
 type DeliveryView struct {
 	Channel     string `json:"channel"`
@@ -183,16 +291,19 @@ type DeliveryView struct {
 
 // EventView is a logged Event as the API describes it.
 type EventView struct {
-	ID         string         `json:"id"`
-	Time       time.Time      `json:"time"`
-	Rule       string         `json:"rule"`
-	RuleName   string         `json:"ruleName"`
-	Kind       string         `json:"kind"`
-	KindLabel  string         `json:"kindLabel"`
-	Subject    string         `json:"subject"`
-	Title      string         `json:"title"`
-	Body       string         `json:"body"`
-	Link       string         `json:"link,omitempty"`
+	ID        string    `json:"id"`
+	Time      time.Time `json:"time"`
+	Rule      string    `json:"rule"`
+	RuleName  string    `json:"ruleName"`
+	Kind      string    `json:"kind"`
+	KindLabel string    `json:"kindLabel"`
+	Subject   string    `json:"subject"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	Link      string    `json:"link,omitempty"`
+	// Note says how the message was written when that isn't the usual way, such as that the
+	// Rule's own Message Template failed.
+	Note       string         `json:"note,omitempty"`
 	Deliveries []DeliveryView `json:"deliveries"`
 }
 
@@ -226,7 +337,7 @@ func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
 	page := EventPage{Events: make([]EventView, 0, len(logged)), Total: total}
 	for _, l := range logged {
 		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, KindLabel: l.Kind, RuleName: "Deleted rule", Subject: l.Subject,
-			Title: l.Title, Body: l.Body, Link: l.Link, Deliveries: []DeliveryView{}}
+			Title: l.Title, Body: l.Body, Link: l.Link, Note: l.Note, Deliveries: []DeliveryView{}}
 		if t, ok := templateByID(templateOf[l.Rule]); ok {
 			v.RuleName = t.Name
 			if k, ok := t.kind(l.Kind); ok {
