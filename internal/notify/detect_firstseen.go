@@ -179,7 +179,10 @@ func (d *FirstSeenDetector) emit(ctx context.Context, fresh []flowstore.Seen, kn
 		}
 		ref := d.Name(ctx, mac)
 		ev := Event{ID: fmt.Sprintf("firstseen:%s:%s:%d-%d", g.mac, g.rule, from.Unix(), to.Unix()), Rule: string(g.rule), Subject: g.mac,
-			Time: now, Learning: learning}
+			Time: now}
+		if learning {
+			ev.Hold = ReasonLearning
+		}
 		items := byGroup[g]
 		switch g.rule {
 		case TemplateNewDestination:

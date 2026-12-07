@@ -32,9 +32,10 @@ type Event struct {
 	Time time.Time
 	// Data is the typed value the kind's message is written from.
 	Data any
-	// Learning records the Event without sending it: it is about something a new install
-	// hasn't had time to learn is normal. It doesn't count toward a cooldown.
-	Learning bool
+	// Hold, when set, records the Event as suppressed for this reason instead of sending
+	// it, and it doesn't count toward the cooldown: ReasonLearning for something a new install
+	// hasn't had time to learn is normal, or a detector's own reason.
+	Hold string
 }
 
 // Emitter takes Events. *Engine implements it.
@@ -47,6 +48,10 @@ type EngineStore interface {
 	NotificationRules(ctx context.Context) ([]flowstore.NotificationRule, error)
 	AddNotificationRule(ctx context.Context, r flowstore.NotificationRule) (bool, error)
 	UpdateNotificationRule(ctx context.Context, r flowstore.NotificationRule) error
+	DeleteNotificationRule(ctx context.Context, id, statePrefix string) (bool, error)
+	LastNotificationMessages(ctx context.Context) (map[string]time.Time, error)
+	NotificationState(ctx context.Context, prefix string) (map[string]string, error)
+	SetNotificationState(ctx context.Context, values map[string]string) error
 	AddNotificationEvent(ctx context.Context, e flowstore.NotificationEvent, ds []flowstore.NotificationDelivery) error
 	LastCountedNotificationEvent(ctx context.Context, rule, subject string) (time.Time, string, bool, error)
 	OpenNotificationBatches(ctx context.Context, rule, subject string, now time.Time) (map[string]flowstore.OpenBatch, error)
@@ -78,6 +83,15 @@ type EngineOptions struct {
 	BatchWindow time.Duration
 	// Backoff overrides the waits before each retry, for tests.
 	Backoff []time.Duration
+	// Traffic answers Rule previews; nil turns previews off.
+	Traffic TrafficSource
+	// WAN reads the WAN load for Rules about it; nil means none is known.
+	WAN WANReader
+	// DeviceName names a Device in a Rule's sentence; nil uses its MAC.
+	DeviceName DeviceNamer
+	// Watermark is how long after a minute ends its Rollups may still change; previews
+	// stop that long before now. Nil is none.
+	Watermark func() time.Duration
 }
 
 // DefaultBackoff is how long a failed send waits before each retry. A send that fails
@@ -97,6 +111,10 @@ type Engine struct {
 	now       func() time.Time
 	window    time.Duration
 	backoff   []time.Duration
+	traffic   TrafficSource
+	wan       WANReader
+	name      DeviceNamer
+	watermark func() time.Duration
 
 	wake chan struct{}
 	// emitMu makes deciding and recording one Event atomic, so two Events of one batch
@@ -108,7 +126,7 @@ type Engine struct {
 // NewEngine returns an Engine. Seed creates the built-in Rules; Run starts sending.
 func NewEngine(opts EngineOptions) *Engine {
 	e := &Engine{store: opts.Store, channels: opts.Channels, publicURL: opts.PublicURL, logger: opts.Logger, now: opts.Now,
-		window: opts.BatchWindow, backoff: opts.Backoff, wake: make(chan struct{}, 1)}
+		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
 	if e.logger == nil {
 		e.logger = slog.Default()
 	}
@@ -264,7 +282,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	var open map[string]flowstore.OpenBatch
 	cooling := false
 	switch {
-	case muted, ev.Learning:
+	case muted, ev.Hold != "":
 	default:
 		if tpl.Batch && !kind.Recovery {
 			if open, err = e.store.OpenNotificationBatches(ctx, rule.ID, ev.Subject, now); err != nil {
@@ -303,8 +321,8 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 			d.Reason = "the channel is switched off"
 		case muted:
 			d.Reason = ReasonMuted
-		case ev.Learning:
-			d.Reason = ReasonLearning
+		case ev.Hold != "":
+			d.Reason = ev.Hold
 		case cooling:
 			d.Reason = ReasonCooldown
 		default:
@@ -319,7 +337,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 		}
 		deliveries = append(deliveries, d)
 	}
-	rec.Counted = !muted && !ev.Learning && !cooling && !joined
+	rec.Counted = !muted && !cooling && !joined && ev.Hold == ""
 	if err := e.store.AddNotificationEvent(ctx, rec, deliveries); err != nil {
 		return err
 	}

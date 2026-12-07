@@ -106,9 +106,52 @@ func (s *Store) AddNotificationRule(ctx context.Context, r NotificationRule) (bo
 
 // UpdateNotificationRule changes what a user can change of a Rule.
 func (s *Store) UpdateNotificationRule(ctx context.Context, r NotificationRule) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE notification_rules SET recipients = ?, cooldown_seconds = ?, enabled = ?, updated = ? WHERE id = ?`,
-		r.Recipients, int64(r.Cooldown/time.Second), r.Enabled, r.Updated.UTC(), r.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE notification_rules SET params = ?, recipients = ?, cooldown_seconds = ?, enabled = ?, updated = ? WHERE id = ?`,
+		r.Params, r.Recipients, int64(r.Cooldown/time.Second), r.Enabled, r.Updated.UTC(), r.ID)
 	return err
+}
+
+// DeleteNotificationRule removes a Rule that isn't built in, and the state detectors kept
+// for it under statePrefix. Events it recorded stay in the log. It says whether a Rule
+// was removed.
+func (s *Store) DeleteNotificationRule(ctx context.Context, id, statePrefix string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM notification_rules WHERE id = ? AND NOT builtin`, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM notification_state WHERE starts_with(key, ?)`, statePrefix); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// LastNotificationMessages returns when each Rule last started a message: the time of its
+// latest counted Event.
+func (s *Store) LastNotificationMessages(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT rule, max(occurred) FROM notification_events WHERE counted GROUP BY rule`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var id string
+		var at time.Time
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at.UTC()
+	}
+	return out, rows.Err()
 }
 
 // AddNotificationEvent records an Event and its deliveries together. An Event whose id

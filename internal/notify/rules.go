@@ -76,6 +76,10 @@ var templates = []RuleTemplate{
 	newDestinationTemplate,
 	newDomainTemplate,
 	newInboundPortTemplate,
+	trafficOverTemplate,
+	trafficWithTemplate,
+	sustainedTemplate,
+	lineBusyTemplate,
 }
 
 // Templates returns the Rule Templates.

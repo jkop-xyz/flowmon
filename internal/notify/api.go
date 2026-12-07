@@ -33,6 +33,12 @@ type RuleView struct {
 	CooldownSeconds int      `json:"cooldownSeconds"`
 	// Batches says Events of the Rule about one subject within ten minutes go out as one message.
 	Batches bool `json:"batches"`
+	// Values are the parameters of a Rule made from a Rule Template; the fields are the template's Params.
+	Values map[string]string `json:"values,omitempty"`
+	// Problem says why the Rule can't measure anything now, such as no WAN Interface.
+	Problem string `json:"problem,omitempty"`
+	// LastFired is when the Rule last started a message; nil if it never did.
+	LastFired *time.Time `json:"lastFired"`
 }
 
 // RuleUpdate is what a user changes of a Rule. Nil fields stay as they are.
@@ -40,6 +46,8 @@ type RuleUpdate struct {
 	Enabled         *bool     `json:"enabled"`
 	Recipients      *[]string `json:"recipients"`
 	CooldownSeconds *int      `json:"cooldownSeconds"`
+	// Params replaces the parameters of a Rule that isn't built in.
+	Params *map[string]string `json:"params"`
 }
 
 // MaxCooldown is the longest cooldown a Rule can have.
@@ -55,6 +63,10 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 	for _, c := range e.channels.List() {
 		exists[c.ID] = true
 	}
+	last, err := e.store.LastNotificationMessages(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]RuleView, 0, len(stored))
 	for _, r := range stored {
 		t, ok := templateByID(TemplateID(r.Template))
@@ -68,6 +80,18 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 		}
 		for _, k := range t.Kinds {
 			v.Kinds = append(v.Kinds, KindView{k.Kind, k.Label, k.Recovery})
+		}
+		if at, ok := last[r.ID]; ok {
+			v.LastFired = &at
+		}
+		if isThresholdTemplate(t.ID) {
+			v.Values = paramsOf(r)
+			if spec, _, err := parseThreshold(t.ID, v.Values); err == nil {
+				v.Sentence = spec.sentence(e.subjectName(ctx, spec))
+				if spec.kind() == kindWAN {
+					_, v.Problem, _ = wanValues(ctx, e.wan, spec, e.now().UTC().Truncate(time.Minute).Add(-time.Minute), 1)
+				}
+			}
 		}
 		var ids []string
 		_ = json.Unmarshal([]byte(r.Recipients), &ids)
@@ -100,28 +124,31 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleV
 		r.Enabled = *u.Enabled
 	}
 	if u.Recipients != nil {
-		exists := map[string]bool{}
-		for _, c := range e.channels.List() {
-			exists[c.ID] = true
+		if r.Recipients, err = e.recipientsJSON(*u.Recipients); err != nil {
+			return RuleView{}, err
 		}
-		ids := []string{}
-		for _, id := range *u.Recipients {
-			if !exists[id] {
-				return RuleView{}, invalid("recipients", "there is no channel %q", id)
-			}
-			if !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-		b, _ := json.Marshal(ids)
-		r.Recipients = string(b)
 	}
 	if u.CooldownSeconds != nil {
-		d := time.Duration(*u.CooldownSeconds) * time.Second
-		if d < 0 || d > MaxCooldown {
-			return RuleView{}, invalid("cooldownSeconds", "the cooldown is between 0 and %d days", int(MaxCooldown/(24*time.Hour)))
+		if r.Cooldown, err = cooldownOf(*u.CooldownSeconds); err != nil {
+			return RuleView{}, err
 		}
-		r.Cooldown = d
+	}
+	if u.Params != nil {
+		if !isThresholdTemplate(TemplateID(r.Template)) {
+			return RuleView{}, invalid("params", "this Rule has no parameters to change")
+		}
+		_, prepared, err := parseThreshold(TemplateID(r.Template), *u.Params)
+		if err != nil {
+			return RuleView{}, err
+		}
+		b, _ := json.Marshal(prepared)
+		if string(b) != r.Params {
+			r.Params = string(b)
+			// What it remembered was about the old limit.
+			if err := e.resetThresholdState(ctx, r.ID); err != nil {
+				return RuleView{}, err
+			}
+		}
 	}
 	r.Updated = e.now().UTC()
 	if err := e.store.UpdateNotificationRule(ctx, r); err != nil {
@@ -198,7 +225,7 @@ func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
 	}
 	page := EventPage{Events: make([]EventView, 0, len(logged)), Total: total}
 	for _, l := range logged {
-		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, KindLabel: l.Kind, RuleName: l.Rule, Subject: l.Subject,
+		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, KindLabel: l.Kind, RuleName: "Deleted rule", Subject: l.Subject,
 			Title: l.Title, Body: l.Body, Link: l.Link, Deliveries: []DeliveryView{}}
 		if t, ok := templateByID(templateOf[l.Rule]); ok {
 			v.RuleName = t.Name

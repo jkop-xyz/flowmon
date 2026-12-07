@@ -1,90 +1,46 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ListChecks } from "lucide-react"
-import { Link } from "react-router"
+import { ListChecks, Pencil, Plus, Trash2 } from "lucide-react"
+import { useState } from "react"
 
-import { EmptyState, QueryError, SectionSkeleton } from "@/components/page"
+import { ChannelPicker, CooldownSelect } from "@/components/notification-pickers"
+import { RuleSheet } from "@/components/notification-rule-form"
+import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import {
+  deleteNotificationRule,
   fetchChannels,
   fetchNotificationRules,
+  fetchRuleTemplates,
   updateNotificationRule,
   type Channel,
   type NotificationRule,
   type NotificationRuleUpdate,
 } from "@/lib/api"
+import { cooldownLabel } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
 const rulesKey = ["notification-rules"]
 
-const cooldowns = [
-  { seconds: 0, label: "No cooldown" },
-  { seconds: 600, label: "10 minutes" },
-  { seconds: 3600, label: "1 hour" },
-  { seconds: 6 * 3600, label: "6 hours" },
-  { seconds: 24 * 3600, label: "1 day" },
-]
-
-function cooldownLabel(seconds: number) {
-  return cooldowns.find((c) => c.seconds === seconds)?.label ?? `${Math.round(seconds / 60)} minutes`
-}
-
-/** Picks the Channels a Rule sends to: one toggle each, and a shortcut for all of them. */
-function Recipients({
+function RuleCard({
   rule,
   channels,
   save,
+  saving,
+  now,
+  onEdit,
+  onDelete,
 }: {
   rule: NotificationRule
   channels: Channel[]
   save: (u: NotificationRuleUpdate) => void
+  saving: boolean
+  now: number
+  onEdit: () => void
+  onDelete: () => void
 }) {
-  const chosen = new Set(rule.recipients)
-  const toggle = (id: string) => save({ recipients: channels.map((c) => c.id).filter((c) => (c === id ? !chosen.has(id) : chosen.has(c))) })
-  const all = channels.length > 0 && channels.every((c) => chosen.has(c.id))
-  return (
-    <div className="flex flex-col gap-2">
-      <span className="text-sm font-medium" id={`${rule.id}-recipients`}>
-        Tell
-      </span>
-      {channels.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No Channels yet.{" "}
-          <Link to="/notifications/channels" className="underline underline-offset-4">
-            Add one
-          </Link>{" "}
-          to get messages.
-        </p>
-      ) : (
-        <div role="group" aria-labelledby={`${rule.id}-recipients`} className="flex flex-wrap items-center gap-2">
-          {channels.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              aria-pressed={chosen.has(c.id)}
-              onClick={() => toggle(c.id)}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                chosen.has(c.id) ? "border-area bg-area/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {c.name}
-              {!c.enabled && <span className="text-xs text-muted-foreground">(off)</span>}
-            </button>
-          ))}
-          <Button size="sm" variant="ghost" disabled={all} onClick={() => save({ recipients: channels.map((c) => c.id) })}>
-            All Channels
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function RuleCard({ rule, channels, save, saving }: { rule: NotificationRule; channels: Channel[]; save: (u: NotificationRuleUpdate) => void; saving: boolean }) {
   const reachable = channels.filter((c) => rule.recipients.includes(c.id) && c.enabled)
   return (
     <li className={cn("flex flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground", !rule.enabled && "opacity-80")}>
@@ -96,13 +52,22 @@ function RuleCard({ rule, channels, save, saving }: { rule: NotificationRule; ch
             {!rule.enabled && <Badge variant="outline">Off</Badge>}
           </div>
           <p className="text-sm text-muted-foreground">{rule.sentence}</p>
+          <p className="text-xs text-muted-foreground">
+            {rule.lastFired ? (
+              <>
+                Last fired <TimeAgo iso={rule.lastFired} now={now} />
+              </>
+            ) : (
+              "Never fired"
+            )}
+          </p>
         </div>
         <label className="flex shrink-0 items-center gap-2 text-sm">
           <Switch checked={rule.enabled} disabled={saving} onCheckedChange={(enabled) => save({ enabled })} aria-label={`${rule.name} is on`} />
           <span className="sr-only sm:not-sr-only">{rule.enabled ? "On" : "Off"}</span>
         </label>
       </div>
-      <Recipients rule={rule} channels={channels} save={save} />
+      <ChannelPicker id={rule.id} channels={channels} chosen={rule.recipients} onChange={(recipients) => save({ recipients })} />
       {rule.enabled && channels.length > 0 && reachable.length === 0 && (
         <Alert variant="warning">
           <AlertDescription>
@@ -114,18 +79,7 @@ function RuleCard({ rule, channels, save, saving }: { rule: NotificationRule; ch
         <span className="font-medium" id={`${rule.id}-cooldown`}>
           Cooldown
         </span>
-        <Select value={String(rule.cooldownSeconds)} onValueChange={(v) => save({ cooldownSeconds: Number(v) })} disabled={saving}>
-          <SelectTrigger size="sm" className="w-40" aria-labelledby={`${rule.id}-cooldown`}>
-            <SelectValue>{cooldownLabel(rule.cooldownSeconds)}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {cooldowns.map((c) => (
-              <SelectItem key={c.seconds} value={String(c.seconds)}>
-                {c.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <CooldownSelect id={`${rule.id}-cooldown`} value={rule.cooldownSeconds} onChange={(cooldownSeconds) => save({ cooldownSeconds })} disabled={saving} />
         <span className="min-w-0 basis-full text-muted-foreground sm:flex-1 sm:basis-0">
           {rule.cooldownSeconds === 0
             ? "Every Event is sent."
@@ -133,55 +87,101 @@ function RuleCard({ rule, channels, save, saving }: { rule: NotificationRule; ch
           {rule.batches && " Several within 10 minutes go out as one message."}
         </span>
       </div>
+      {rule.problem && (
+        <Alert variant="warning">
+          <AlertDescription>{rule.problem}</AlertDescription>
+        </Alert>
+      )}
+      {(!rule.builtin || rule.params.length > 0) && (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="outline" onClick={onEdit}>
+            <Pencil />
+            Edit
+          </Button>
+          {!rule.builtin && (
+          <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete: ${rule.sentence}`} onClick={onDelete}>
+            <Trash2 />
+            Delete
+          </Button>
+          )}
+        </div>
+      )}
     </li>
   )
 }
 
 /**
- * The Rules tab: the built-in Rules as sentences, each with an on/off switch, the Channels
- * it tells and its cooldown. Wrapped in a WriteGate by the page, so a user who can't change
- * Rules sees them with every control disabled.
+ * The Rules tab: the Rules as sentences, each with an on/off switch, the Channels it tells,
+ * its cooldown and when it last fired, and New Rule to make one from a Rule Template.
+ * Wrapped in a WriteGate by the page, so a user who can't change Rules sees them with every
+ * control disabled.
  */
 export function RulesTab() {
   const queryClient = useQueryClient()
   const rules = useQuery({ queryKey: rulesKey, queryFn: ({ signal }) => fetchNotificationRules(signal) })
   const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => fetchChannels(signal) })
+  const templates = useQuery({ queryKey: ["notification-templates"], queryFn: ({ signal }) => fetchRuleTemplates(signal), staleTime: Infinity })
+  // "new", a Rule's id, or nothing for a closed sheet.
+  const [editing, setEditing] = useState<string | null>(null)
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: rulesKey })
+  const remove = useMutation({ mutationFn: (id: string) => deleteNotificationRule(id), onSuccess: refresh })
   const save = useMutation({
     mutationFn: ({ id, update }: { id: string; update: NotificationRuleUpdate }) => updateNotificationRule(id, update),
     onSuccess: (rule) => queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => old?.map((r) => (r.id === rule.id ? rule : r))),
   })
 
-  if (rules.isPending || channels.isPending) return <SectionSkeleton rows={3} />
+  if (rules.isPending || channels.isPending || templates.isPending) return <SectionSkeleton rows={3} />
   if (rules.isError) return <QueryError title="Couldn't load the Rules" error={rules.error} />
   if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
-  if (rules.data.length === 0) {
-    return (
-      <EmptyState icon={ListChecks} title="No Rules">
-        <p>The built-in Rules are created when Flowmon starts.</p>
-      </EmptyState>
-    )
-  }
+  if (templates.isError) return <QueryError title="Couldn't load the Rule Templates" error={templates.error} />
+  const editRule = rules.data.find((r) => r.id === editing)
   return (
     <div className="flex flex-col gap-4">
-      <p className="max-w-prose text-sm text-muted-foreground">
-        What Flowmon watches, and whom it tells. A Channel you add later isn't added to a Rule by itself: pick it here.
-      </p>
-      {save.isError && (
+      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+        <p className="max-w-prose text-sm text-muted-foreground">
+          What Flowmon watches, and whom it tells. A Channel you add later isn't added to a Rule by itself: pick it here.
+        </p>
+        <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}>
+          <Plus />
+          New Rule
+        </Button>
+      </div>
+      {(save.isError || remove.isError) && (
         <Alert variant="destructive">
-          <AlertDescription>{save.error.message}</AlertDescription>
+          <AlertDescription>{(save.error ?? remove.error)?.message}</AlertDescription>
         </Alert>
       )}
-      <ul className="flex flex-col gap-3">
-        {rules.data.map((r) => (
-          <RuleCard
-            key={r.id}
-            rule={r}
-            channels={channels.data}
-            saving={save.isPending && save.variables?.id === r.id}
-            save={(update) => save.mutate({ id: r.id, update })}
-          />
-        ))}
-      </ul>
+      {rules.data.length === 0 ? (
+        <EmptyState icon={ListChecks} title="No Rules">
+          <p>The built-in Rules are created when Flowmon starts.</p>
+        </EmptyState>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {rules.data.map((r) => (
+            <RuleCard
+              key={r.id}
+              rule={r}
+              channels={channels.data}
+              saving={save.isPending && save.variables?.id === r.id}
+              save={(update) => save.mutate({ id: r.id, update })}
+              now={rules.dataUpdatedAt}
+              onEdit={() => setEditing(r.id)}
+              onDelete={() => {
+                if (confirm(`Delete this Rule?\n${r.sentence}\nIts earlier Events stay in Activity.`)) remove.mutate(r.id)
+              }}
+            />
+          ))}
+        </ul>
+      )}
+      <RuleSheet
+        key={editing ?? "closed"}
+        templates={templates.data}
+        channels={channels.data}
+        rule={editRule}
+        open={editing !== null && (editing === "new" || !!editRule)}
+        onClose={() => setEditing(null)}
+        onSaved={refresh}
+      />
     </div>
   )
 }

@@ -16,6 +16,9 @@ type NotificationLog interface {
 	Events(ctx context.Context, q notify.EventQuery) (notify.EventPage, error)
 	Rules(ctx context.Context) ([]notify.RuleView, error)
 	UpdateRule(ctx context.Context, id string, u notify.RuleUpdate) (notify.RuleView, error)
+	CreateRule(ctx context.Context, c notify.RuleCreate) (notify.RuleView, error)
+	DeleteRule(ctx context.Context, id string) error
+	PreviewRule(ctx context.Context, in notify.PreviewInput) (notify.Preview, error)
 	Mutes(ctx context.Context) ([]notify.MuteView, error)
 	Mute(ctx context.Context, subject string, d notify.MuteFor, by string) (notify.MuteView, error)
 	Unmute(ctx context.Context, subject string) error
@@ -42,6 +45,8 @@ func registerNotificationLog(rt *router, opts Options) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": inv.Msg, "field": inv.Field})
 		case errors.Is(err, notify.ErrNoRule):
 			errorJSON(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, notify.ErrNoPreview):
+			errorJSON(w, http.StatusServiceUnavailable, err.Error())
 		default:
 			opts.Logger.Error(what, "err", err)
 			errorJSON(w, http.StatusInternalServerError, what+" failed")
@@ -106,6 +111,43 @@ func registerNotificationLog(rt *router, opts Options) {
 		}
 		opts.Logger.Info("notification rule saved", "rule", rule.ID, "enabled", rule.Enabled, "recipients", len(rule.Recipients), "by", currentUser(r.Context()))
 		writeJSON(w, http.StatusOK, rule)
+	})
+	rt.handle(auth.Read, "GET /api/notifications/templates", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, notify.UserTemplates())
+	})
+	rt.handle(auth.RulesWrite, "POST /api/notifications/rules", func(w http.ResponseWriter, r *http.Request) {
+		var req notify.RuleCreate
+		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		rule, err := opts.NotificationLog.CreateRule(r.Context(), req)
+		if fail(w, "creating a notification rule", err) {
+			return
+		}
+		opts.Logger.Info("notification rule created", "rule", rule.ID, "template", rule.Template, "by", currentUser(r.Context()))
+		writeJSON(w, http.StatusCreated, rule)
+	})
+	rt.handle(auth.RulesWrite, "POST /api/notifications/rules/preview", func(w http.ResponseWriter, r *http.Request) {
+		var req notify.PreviewInput
+		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		p, err := opts.NotificationLog.PreviewRule(r.Context(), req)
+		if fail(w, "previewing a notification rule", err) {
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
+	})
+	rt.handle(auth.RulesWrite, "DELETE /api/notifications/rules/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !available(w) {
+			return
+		}
+		id := r.PathValue("id")
+		if fail(w, "deleting a notification rule", opts.NotificationLog.DeleteRule(r.Context(), id)) {
+			return
+		}
+		opts.Logger.Info("notification rule deleted", "rule", id, "by", currentUser(r.Context()))
+		w.WriteHeader(http.StatusNoContent)
 	})
 	rt.handle(auth.Read, "GET /api/notifications/mutes", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {

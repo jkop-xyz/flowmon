@@ -1015,7 +1015,7 @@ export async function deleteSource(id: string) {
 export const testSource = (s: SourceInput & { id?: string }) =>
   postJSON<{ ok: boolean; message: string }>("/api/sources/test", s)
 
-export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list"
+export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device"
 
 /** One setting of a kind of Notification Channel; the form is rendered from these. */
 export type ChannelField = {
@@ -1136,9 +1136,60 @@ export type NotificationRule = {
   recipients: string[]
   cooldownSeconds: number
   batches: boolean
+  /** The parameters of a Rule made from a Rule Template; the fields are the template's. */
+  values?: Record<string, string>
+  /** The template's settings; empty for a Rule with none. */
+  params: RuleField[]
+  /** Why the Rule can't measure anything now, such as no WAN Interface. */
+  problem?: string
+  /** When the Rule last started a message; null if it never did. */
+  lastFired: string | null
 }
 
-export type NotificationRuleUpdate = { enabled?: boolean; recipients?: string[]; cooldownSeconds?: number }
+export type NotificationRuleUpdate = {
+  enabled?: boolean
+  recipients?: string[]
+  cooldownSeconds?: number
+  params?: Record<string, string>
+}
+
+/** One setting of a Rule Template; shown only while another field has one of some values (`when`). */
+export type RuleField = ChannelField & { when?: string }
+
+/** A Rule Template a Rule can be made from. */
+export type RuleTemplate = { id: string; name: string; sentence: string; params: RuleField[] }
+
+export const fetchRuleTemplates = (signal?: AbortSignal) => getJSON<RuleTemplate[]>("/api/notifications/templates", signal)
+
+export type NotificationRuleInput = {
+  template: string
+  params: Record<string, string>
+  recipients: string[]
+  cooldownSeconds: number
+  enabled?: boolean
+}
+
+export const createNotificationRule = (r: NotificationRuleInput) => postJSON<NotificationRule>("/api/notifications/rules", r)
+
+export async function deleteNotificationRule(id: string) {
+  const path = `/api/notifications/rules/${encodeURIComponent(id)}`
+  const response = await fetch(path, { method: "DELETE" })
+  if (!response.ok) await parse(path, response)
+}
+
+/** What a Rule would have done over the last 7 days. */
+export type RulePreview = {
+  sentence: string
+  from: string
+  to: string
+  sent: number
+  held: number
+  dataSince: string | null
+  fires: { time: string; subject: string; measured: string; held?: boolean }[]
+}
+
+export const previewNotificationRule = (r: { template: string; params: Record<string, string>; cooldownSeconds: number }) =>
+  postJSON<RulePreview>("/api/notifications/rules/preview", r)
 
 export const fetchNotificationRules = (signal?: AbortSignal) => getJSON<NotificationRule[]>("/api/notifications/rules", signal)
 

@@ -163,3 +163,32 @@ A webhook's `event` is an object:
 | `time` | When, RFC 3339 |
 | `data` | The Event's own fields, such as `{"Device":{"MAC":"…","Name":"…","Vendor":"…"},"Address":"…","Seen":"…"}` for a new Device |
 | `batch` | Only when the message carries several Events: all of them, each shaped like this one |
+
+## Your own Rules
+
+Notifications → Rules → **New Rule** makes a Rule from a Rule Template. Each template is a sentence you fill in. A Rule made this way can be edited and deleted (its earlier Events stay in Activity as "Deleted rule"). Each Rule shows when it last fired.
+
+| Template | Sentence |
+|---|---|
+| Traffic over a limit | When *any Device, a Device, a Local Host or the whole network* downloads, uploads or transfers more than *amount* (MB, GB, TB) in *window* |
+| Traffic with a country or ASN | The same, counting only traffic with a country (`CN`) or ASN (`15169`) |
+| Sustained rate | When the subject downloads, uploads or transfers faster than *rate* (kbit/s, Mbit/s, Gbit/s) for *minutes*: every minute of them must be above it |
+
+- Only traffic with the Internet counts, not traffic between Local Hosts. Amounts are decimal (1 GB is 10^9 bytes). A window or "for" is 1 minute to 24 hours.
+- "Any Device" checks every Device on its own, so one Rule can send one message per Device. Devices merged into one count as one.
+- Rules are evaluated once a minute, on the minute Rollups that the Watermark has passed. All Rules share one Rollup query per kind of subject.
+- **Quiet until it drops.** After a Rule fires, it stays quiet until the value is back under the limit and its cooldown, counted from the message, is over: whichever is later. A crossing inside the cooldown is recorded in Activity as suppressed with the reason `cooldown`. If the value is still over the limit when the cooldown ends, one Event is recorded as suppressed with the reason "still above the limit", and nothing is sent until it drops under.
+- **Preview** runs the Rule, as written in the form, over the last 7 days of minute Rollups and says how often it would have sent a message, and how often the cooldown would have held one back.
+- Events are about the Device's MAC (or the address, or `network`), so muting a Device mutes its Rules.
+- The Rule's `rule` in a webhook `event` is its id, and `kind` is `over`; `data` has `Subject`, `Device`, `Host`, `Headline`, `Rule`, `Measured` and `Limit`.
+
+### The WAN
+
+Two things read the WAN from SNMP Interface Counters instead of Flows, the same way the Overview's WAN load chart does (the WAN Interfaces of your SNMP Data Sources, against the line speed set in Settings, else the Interfaces' speed):
+
+- **Sustained rate** has "The WAN" as a subject.
+- **Line busy** is a built-in Rule, off by default: "When the WAN load is above *N* % of line speed for *M* minutes". The load is the busier of download and upload against its line speed; every minute of the *M* must be above *N* %. Edit *N* and *M* on its card.
+
+Without a WAN Interface, or without a line speed for Line busy, the Rule's card says so and the Rule records nothing.
+
+Not covered by these templates: a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source unhealthy" Rules cover it.
