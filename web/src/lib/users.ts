@@ -20,6 +20,8 @@ export type Account = {
   mustChangePassword: boolean
   lastLoginAt: string | null
   createdAt: string
+  /** How many unexpired API tokens they have. */
+  tokenCount: number
 }
 
 export const fetchUsers = (signal?: AbortSignal) => getJSON<{ users: Account[] }>("/api/users", signal)

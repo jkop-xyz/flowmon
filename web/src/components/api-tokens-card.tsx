@@ -1,0 +1,280 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react"
+import { useState, type FormEvent } from "react"
+
+import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import type { Permission } from "@/lib/auth"
+import {
+  createToken,
+  expiries,
+  fetchTokens,
+  isExpired,
+  permissionLabels,
+  permissionSummary,
+  presets,
+  revokeToken,
+  type ApiToken,
+  type TokenExpiry,
+} from "@/lib/tokens"
+
+/** Profile → API tokens: tokens for scripts and other tools, each limited to what you can do. */
+export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
+  const queryClient = useQueryClient()
+  const query = useQuery({ queryKey: ["api-tokens"], queryFn: ({ signal }) => fetchTokens(signal) })
+  const [creating, setCreating] = useState(false)
+  const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null)
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["api-tokens"] })
+  const revoke = useMutation({ mutationFn: (t: ApiToken) => revokeToken(t.id), onSuccess: refresh })
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>API tokens</CardTitle>
+        <CardDescription>
+          For scripts, Home Assistant, Grafana and other tools. A token can do at most what you can, and stops when
+          you are disabled or your role is lowered.
+        </CardDescription>
+        {!creating && (
+          <CardAction>
+            <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
+              <Plus />
+              Create token
+            </Button>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
+        {creating && (
+          <CreateTokenForm
+            own={permissions}
+            onDone={(i) => {
+              setCreating(false)
+              if (i) setIssued(i)
+            }}
+          />
+        )}
+        {query.isPending ? (
+          <SectionSkeleton rows={2} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load your tokens" error={query.error} />
+        ) : (
+          <TokenTable
+            tokens={query.data.tokens}
+            now={query.dataUpdatedAt}
+            pending={revoke.isPending}
+            onRevoke={(t) => {
+              if (confirm(`Revoke "${t.name}"? Anything using it stops working at once.`)) revoke.mutate(t)
+            }}
+          />
+        )}
+        <FormError error={revoke.error} />
+      </CardContent>
+    </Card>
+  )
+}
+
+/** The token just created, shown once. */
+function IssuedToken({ name, secret, onDone }: { name: string; secret: string; onDone: () => void }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(secret)
+      setCopied(true)
+    } catch {
+      // No clipboard access (plain HTTP, say): the token is selectable below.
+    }
+  }
+  return (
+    <Alert variant="warning">
+      <KeyRound />
+      <AlertTitle>Token "{name}" created</AlertTitle>
+      <AlertDescription>
+        <p className="font-medium text-foreground">Copy it now. You won't see it again.</p>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <code className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 font-mono text-sm break-all text-foreground select-all">
+            {secret}
+          </code>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={copy}>
+              {copied ? <Check /> : <Copy />}
+              {copied ? "Copied" : "Copy"}
+            </Button>
+            <Button size="sm" onClick={onDone}>
+              I've saved it
+            </Button>
+          </div>
+        </div>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?: { name: string; secret: string }) => void }) {
+  const queryClient = useQueryClient()
+  const [name, setName] = useState("")
+  const [expiry, setExpiry] = useState<TokenExpiry>("90d")
+  const [picked, setPicked] = useState<Permission[]>(() => own.filter((p) => p === "read"))
+  const save = useMutation({
+    mutationFn: () => createToken({ name: name.trim(), expiry, permissions: picked }),
+    onSuccess: async (r) => {
+      await queryClient.invalidateQueries({ queryKey: ["api-tokens"] })
+      onDone({ name: r.token.name, secret: r.secret })
+    },
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    save.mutate()
+  }
+  const toggle = (p: Permission, on: boolean) => setPicked(own.filter((q) => (q === p ? on : picked.includes(q))))
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+      <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
+        <Field id="token-name" label="Name" hint="What it is for, such as Home Assistant.">
+          <Input
+            id="token-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={64}
+            autoComplete="off"
+            autoFocus
+            required
+          />
+        </Field>
+        <Field id="token-expiry" label="Expires">
+          <Select value={expiry} onValueChange={(v) => setExpiry(v as TokenExpiry)}>
+            <SelectTrigger id="token-expiry" className="w-full">
+              <SelectValue>{expiries.find((e) => e.value === expiry)?.label}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {expiries.map((e) => (
+                <SelectItem key={e.value} value={e.value}>
+                  {e.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-sm font-medium">Permissions</legend>
+        <div className="flex flex-wrap gap-2">
+          {presets.map((p) => (
+            <Button key={p.label} type="button" size="sm" variant="outline" onClick={() => setPicked(p.pick(own))}>
+              {p.label}
+            </Button>
+          ))}
+        </div>
+        <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+          {own.map((p) => (
+            <label key={p} className="flex min-h-8 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={picked.includes(p)}
+                onChange={(e) => toggle(p, e.target.checked)}
+              />
+              {permissionLabels[p] ?? p}
+            </label>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">Only what your role allows is offered.</p>
+      </fieldset>
+      <FormError error={save.error} />
+      <FormActions>
+        <Button type="button" size="sm" variant="ghost" onClick={() => onDone()}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" disabled={save.isPending || !name.trim() || picked.length === 0}>
+          Create token
+        </Button>
+      </FormActions>
+    </form>
+  )
+}
+
+/** A list of tokens with a revoke button each; the Users page uses it too. */
+export function TokenTable({
+  tokens,
+  now,
+  pending,
+  onRevoke,
+}: {
+  tokens: ApiToken[]
+  now: number
+  pending: boolean
+  onRevoke: (t: ApiToken) => void
+}) {
+  if (tokens.length === 0) return <p className="text-sm text-muted-foreground">No API tokens.</p>
+  return (
+    <div className="overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Name</TableHead>
+            <TableHead>Can</TableHead>
+            <TableHead>Created</TableHead>
+            <TableHead>Expires</TableHead>
+            <TableHead>Last used</TableHead>
+            <TableHead className="sticky right-0 w-0 bg-card" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {tokens.map((t) => (
+            <TableRow key={t.id}>
+              <TableCell className="font-medium whitespace-nowrap">
+                {t.name}
+                <div className="font-mono text-xs font-normal text-muted-foreground">{t.prefix}…</div>
+              </TableCell>
+              <TableCell className="max-w-64 min-w-40 text-xs whitespace-normal text-muted-foreground">
+                {permissionSummary(t.permissions)}
+              </TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">
+                <TimeAgo iso={t.createdAt} now={now} />
+              </TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">
+                {t.expiresAt === null ? (
+                  "Never"
+                ) : isExpired(t, now) ? (
+                  <Badge variant="destructive">Expired</Badge>
+                ) : (
+                  <TimeAgo iso={t.expiresAt} now={now} />
+                )}
+              </TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">
+                {t.lastUsedAt ? (
+                  <>
+                    <TimeAgo iso={t.lastUsedAt} now={now} />
+                    {t.lastUsedIp && <div className="font-mono text-xs">{t.lastUsedIp}</div>}
+                  </>
+                ) : (
+                  "Never"
+                )}
+              </TableCell>
+              <TableCell className="sticky right-0 bg-card">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`Revoke ${t.name}`}
+                  title="Revoke"
+                  disabled={pending}
+                  onClick={() => onRevoke(t)}
+                >
+                  <Trash2 />
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}

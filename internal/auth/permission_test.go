@@ -48,3 +48,23 @@ func TestParseRole(t *testing.T) {
 		t.Error("unknown role accepted")
 	}
 }
+
+// A token narrows its owner's role and never widens it.
+func TestPrincipalWithTokenHoldsTheIntersection(t *testing.T) {
+	tok := &TokenGrant{Permissions: []Permission{Read, Backup}}
+	for _, c := range []struct {
+		role Role
+		perm Permission
+		want bool
+	}{
+		{RoleAdmin, Read, true},
+		{RoleAdmin, Backup, true},
+		{RoleAdmin, UsersAdmin, false},
+		{RoleViewer, Backup, false},
+		{RoleViewer, PreferencesWrite, false},
+	} {
+		if got := (Principal{Role: c.role, Token: tok}).Can(c.perm); got != c.want {
+			t.Errorf("%s with token can %s = %v, want %v", c.role, c.perm, got, c.want)
+		}
+	}
+}

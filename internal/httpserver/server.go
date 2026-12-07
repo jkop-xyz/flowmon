@@ -145,6 +145,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerOverviewLayout(rt, opts)
 	registerUsers(rt, opts)
 	registerMe(rt, opts)
+	registerTokens(rt, opts)
 	registerServices(rt, opts)
 	registerFlows(rt, opts)
 	registerSettings(rt, opts)

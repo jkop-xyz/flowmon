@@ -50,6 +50,10 @@ var writePermissions = map[string]auth.Permission{
 	"PUT /api/users/{id}":                                    auth.UsersAdmin,
 	"POST /api/users/{id}/password":                          auth.UsersAdmin,
 	"DELETE /api/users/{id}":                                 auth.UsersAdmin,
+	"GET /api/users/{id}/tokens":                             auth.UsersAdmin,
+	"DELETE /api/users/{id}/tokens/{tokenId}":                auth.UsersAdmin,
+	"POST /api/me/tokens":                                    auth.PreferencesWrite,
+	"DELETE /api/me/tokens/{tokenId}":                        auth.PreferencesWrite,
 	"PUT /api/me":                                            auth.PreferencesWrite,
 	"POST /api/me/password":                                  auth.PreferencesWrite,
 	"DELETE /api/me/sessions":                                auth.PreferencesWrite,
@@ -129,7 +133,7 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 			method, path = "GET", route.Pattern
 		}
 		path = strings.NewReplacer("{address}", "192.168.88.1", "{mac}", "aa:bb:cc:dd:ee:ff", "{ip}", "192.168.88.2",
-			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff").Replace(path)
+			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff", "{tokenId}", "1").Replace(path)
 		for role, c := range clients {
 			code := serve(c, method, path)
 			if forbidden, want := code == http.StatusForbidden, !role.Can(route.Permission); forbidden != want {

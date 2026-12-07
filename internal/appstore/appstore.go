@@ -296,6 +296,21 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN email TEXT;
 	ALTER TABLE users ADD COLUMN last_login_at BIGINT;
 	ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`,
+	// 9: personal API tokens. Only the SHA-256 of a token is stored; prefix is its first
+	// characters, for telling tokens apart. permissions is a comma-separated list.
+	`CREATE TABLE api_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		token_hash TEXT NOT NULL UNIQUE,
+		prefix TEXT NOT NULL,
+		permissions TEXT NOT NULL,
+		created_at BIGINT NOT NULL,
+		expires_at BIGINT,
+		last_used_at BIGINT,
+		last_used_ip TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX api_tokens_user ON api_tokens (user_id)`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

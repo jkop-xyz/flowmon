@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
+import { ApiTokensCard } from "@/components/api-tokens-card"
 import { ChangePasswordForm } from "@/components/change-password-form"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
@@ -31,6 +32,7 @@ export function ProfilePage() {
               <ChangePasswordForm />
             </CardContent>
           </Card>
+          <ApiTokensCard permissions={query.data.profile.permissions} />
           <SessionsCard />
         </>
       )}

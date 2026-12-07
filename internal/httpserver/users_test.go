@@ -17,12 +17,13 @@ const goodPassword = "long enough password"
 // usersServer is a set-up server with its own clock and an admin signed in.
 type usersServer struct {
 	t     *testing.T
+	dir   string
 	h     http.Handler
 	now   time.Time
 	admin *client
 }
 
-func newUsersServer(t *testing.T) *usersServer {
+func newUsersServer(t *testing.T, configure ...func(*Options)) *usersServer {
 	t.Helper()
 	dir := t.TempDir()
 	holder := &appstore.Holder{}
@@ -31,11 +32,15 @@ func newUsersServer(t *testing.T) *usersServer {
 			s.Close()
 		}
 	})
-	srv := &usersServer{t: t, now: time.Now()}
+	srv := &usersServer{t: t, dir: dir, now: time.Now()}
 	clock := func() time.Time { return srv.now }
 	m := auth.NewManager(holder.Get, auth.Options{Now: clock})
 	ctrl := setup.New(setup.Options{Holder: holder, Auth: m, BootstrapPath: filepath.Join(dir, "bootstrap.json"), DefaultSQLitePath: filepath.Join(dir, "flowmon.db"), Now: clock})
-	srv.h = New(Options{UI: builtUI, Auth: m, Setup: ctrl, AppStore: holder, Now: clock})
+	opts := Options{UI: builtUI, Auth: m, Setup: ctrl, AppStore: holder, Now: clock}
+	for _, f := range configure {
+		f(&opts)
+	}
+	srv.h = New(opts)
 	srv.admin = &client{t: t, h: srv.h}
 	if w := srv.admin.do("POST", "/api/setup/database", `{"token":"`+ctrl.Token()+`","database":{"driver":"sqlite"}}`); w.Code != http.StatusOK {
 		t.Fatalf("database step: %d %s", w.Code, w.Body.String())
