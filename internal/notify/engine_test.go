@@ -243,7 +243,13 @@ func TestSeedCreatesBuiltinRulesOnceForTheChannelsThatExist(t *testing.T) {
 	a := newSink(t, 200)
 	r := newRig(t, "", a)
 	rules, err := r.eng.Rules(ctx)
-	if err != nil || len(rules) != len(templates) {
+	builtin := 0
+	for _, tpl := range templates {
+		if tpl.Builtin {
+			builtin++
+		}
+	}
+	if err != nil || len(rules) != builtin {
 		t.Fatalf("rules = %v, %v", rules, err)
 	}
 	for _, v := range rules {

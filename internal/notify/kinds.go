@@ -2,6 +2,7 @@ package notify
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -25,6 +26,10 @@ const (
 	// FieldList is several values, one per line or separated by commas, such as addresses.
 	// It is stored as typed.
 	FieldList FieldType = "list"
+	// FieldDecimal is a number above zero that may have a fraction, such as 1.5.
+	FieldDecimal FieldType = "decimal"
+	// FieldDevice is the MAC address of a Device; the UI offers the known Devices by name.
+	FieldDevice FieldType = "device"
 )
 
 // Option is one choice of a select field.
@@ -45,6 +50,9 @@ type Field struct {
 	Help        string    `json:"help,omitempty"`
 	// Multiline asks for a text area.
 	Multiline bool `json:"multiline,omitempty"`
+	// When shows the field only while another one has one of some values, such as
+	// "subject=device,host". Rule Templates use it; a hidden field is not required.
+	When string `json:"when,omitempty"`
 }
 
 // KindSpec is everything Flowmon knows about a kind of Channel.
@@ -132,6 +140,16 @@ func (s KindSpec) prepare(settings, secrets map[string]string) (map[string]strin
 			if n, err := strconv.Atoi(v); err != nil || n < 0 {
 				return nil, nil, invalid(f.Key, "%s must be a whole number", f.Label)
 			}
+		case FieldDecimal:
+			if n, err := strconv.ParseFloat(v, 64); err != nil || n <= 0 || n > 1e15 {
+				return nil, nil, invalid(f.Key, "%s must be a number above zero", f.Label)
+			}
+		case FieldDevice:
+			hw, err := net.ParseMAC(v)
+			if err != nil || len(hw) != 6 {
+				return nil, nil, invalid(f.Key, "%s must be a MAC address such as 02:00:00:00:00:01", f.Label)
+			}
+			v = hw.String()
 		case FieldSelect:
 			if !slices.ContainsFunc(f.Options, func(o Option) bool { return o.Value == v }) {
 				return nil, nil, invalid(f.Key, "%s is not one of the choices", f.Label)
