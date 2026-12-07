@@ -40,6 +40,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
 	"github.com/jkop-xyz/flowmon/internal/notify"
+	"github.com/jkop-xyz/flowmon/internal/oui"
 	"github.com/jkop-xyz/flowmon/internal/reprocess"
 	"github.com/jkop-xyz/flowmon/internal/routeros"
 	"github.com/jkop-xyz/flowmon/internal/secret"
@@ -477,6 +478,31 @@ func serve(stderr io.Writer) int {
 	}, localDNS)
 	go autoMergeDevices(pipelineCtx, logger, store, hostDirectory)
 
+	// Events become messages: detectors report what changed, the engine records, holds
+	// back and sends them (ADR 0006). Both keep their state in the Flow Store.
+	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: logger,
+		PublicURL: func() string { return collectionSettings.Current().PublicURL }})
+	if err := engine.Seed(ctx); err != nil {
+		logger.Error("creating the built-in notification rules", "err", err)
+	}
+	go engine.Run(pipelineCtx)
+	nameDevice := deviceNamer(holder)
+	go notify.RunDetectors(pipelineCtx, logger, notify.DetectInterval, time.Now,
+		&notify.FlowsDetector{State: store, Emit: engine, WarnAfter: cfg.NoFlowsWarning,
+			Status: func() collector.Status { return httpserver.CollectionStatus(coll, registry) }},
+		&notify.DevicesDetector{State: store, Emit: engine, Devices: store, Name: nameDevice},
+		&notify.SourcesDetector{State: store, Emit: engine, Sources: sources.List, KindTitle: func(kind string) string {
+			for _, k := range sources.Kinds() {
+				if k.Name == kind {
+					return k.Title
+				}
+			}
+			return kind
+		}},
+		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: store.DNSUses, Name: nameDevice,
+			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
+			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }})
+
 	srv := httpserver.NewServer(cfg.HTTPAddr, httpserver.New(httpserver.Options{
 		Version:   version,
 		UI:        web.Dist(),
@@ -510,6 +536,7 @@ func serve(stderr io.Writer) int {
 		Settings:          collectionSettings,
 		Sources:           sources,
 		Notifications:     notifications,
+		NotificationLog:   engine,
 		Devices:           store,
 		InterfaceCounters: store,
 		Usage:             store,
@@ -831,4 +858,17 @@ func deviceNeighbors(ns []snmp.Neighbor, local []netip.Prefix, a *devices.Assign
 		}
 	}
 	return out
+}
+
+// deviceNamer names a Device in a message by its label, else its vendor, and always its MAC.
+func deviceNamer(holder *appstore.Holder) notify.DeviceNamer {
+	return func(ctx context.Context, mac flow.MAC) notify.DeviceRef {
+		ref := notify.DeviceRef{MAC: mac.String(), Vendor: oui.Vendor(net.HardwareAddr(mac[:]))}
+		if s := holder.Usable(); s != nil {
+			if labels, err := s.DeviceLabels(ctx); err == nil {
+				ref.Name = labels[ref.MAC]
+			}
+		}
+		return ref
+	}
 }

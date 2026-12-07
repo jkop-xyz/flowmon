@@ -110,6 +110,7 @@ export type RouteMeta = {
 export function routeMeta(pathname: string): RouteMeta {
   const item = navItems.find((i) => i.path === pathname)
   if (item) return { ...within(item.path), filters: item.ready ? item.filters : none }
+  if (pathname === "/notifications/activity") return { ...within("/notifications"), filters: { exporter: false, timeRange: true } }
   if (pathname.startsWith("/notifications/")) return { ...within("/notifications"), filters: none }
   if (pathname.startsWith("/settings/")) return { ...within("/settings"), filters: none }
   if (pathname.startsWith("/hosts/")) return { ...within("/hosts", "Local Host"), filters: { exporter: true, timeRange: true } }

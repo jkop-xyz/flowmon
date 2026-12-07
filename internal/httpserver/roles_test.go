@@ -54,6 +54,9 @@ var writePermissions = map[string]auth.Permission{
 	"POST /api/me/password":                                  auth.PreferencesWrite,
 	"DELETE /api/me/sessions":                                auth.PreferencesWrite,
 	"DELETE /api/me/sessions/{id}":                           auth.PreferencesWrite,
+	"PUT /api/notifications/rules/{id}":                      auth.RulesWrite,
+	"POST /api/notifications/mutes":                          auth.NotificationsMute,
+	"DELETE /api/notifications/mutes/{subject}":              auth.NotificationsMute,
 	"PUT /api/service-names/{protocol}/{port}":               auth.LabelsWrite,
 	"DELETE /api/service-names/{protocol}/{port}":            auth.LabelsWrite,
 	"PUT /api/settings":                                      auth.SettingsWrite,
@@ -126,7 +129,7 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 			method, path = "GET", route.Pattern
 		}
 		path = strings.NewReplacer("{address}", "192.168.88.1", "{mac}", "aa:bb:cc:dd:ee:ff", "{ip}", "192.168.88.2",
-			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1").Replace(path)
+			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff").Replace(path)
 		for role, c := range clients {
 			code := serve(c, method, path)
 			if forbidden, want := code == http.StatusForbidden, !role.Can(route.Permission); forbidden != want {

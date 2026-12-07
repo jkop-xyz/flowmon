@@ -1,0 +1,318 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
+)
+
+// Event is something that happened, which a Rule may turn into a message. Detectors
+// build them and pass them to Engine.Emit.
+type Event struct {
+	// ID, when set, makes Emit safe to repeat: an Event with an id that is recorded
+	// already is dropped. Detectors set it from the transition they saw, so a crash
+	// between emitting and saving what they saw doesn't send twice.
+	ID string
+	// Rule is the id of the Rule it is for; a built-in Rule's id is its template's.
+	Rule string
+	// Kind is one of the Rule Template's kinds.
+	Kind string
+	// Subject is what it is about, such as a Device's MAC, a Data Source's id or
+	// CollectionSubject. Cooldowns, batches and mutes work per subject.
+	Subject string
+	// Time is when it happened; zero is now.
+	Time time.Time
+	// Data is the typed value the kind's message is written from.
+	Data any
+}
+
+// Emitter takes Events. *Engine implements it.
+type Emitter interface {
+	Emit(ctx context.Context, ev Event) error
+}
+
+// EngineStore keeps Rules, Events, deliveries and mutes. *flowstore.Store implements it.
+type EngineStore interface {
+	NotificationRules(ctx context.Context) ([]flowstore.NotificationRule, error)
+	AddNotificationRule(ctx context.Context, r flowstore.NotificationRule) (bool, error)
+	UpdateNotificationRule(ctx context.Context, r flowstore.NotificationRule) error
+	AddNotificationEvent(ctx context.Context, e flowstore.NotificationEvent, ds []flowstore.NotificationDelivery) error
+	LastCountedNotificationEvent(ctx context.Context, rule, subject string) (time.Time, string, bool, error)
+	OpenNotificationBatches(ctx context.Context, rule, subject string, now time.Time) (map[string]flowstore.OpenBatch, error)
+	DueNotificationDeliveries(ctx context.Context, now time.Time) ([]flowstore.DueDelivery, error)
+	NextNotificationDelivery(ctx context.Context) (time.Time, bool, error)
+	UpdateNotificationDeliveries(ctx context.Context, ds []flowstore.NotificationDelivery) error
+	NotificationEvents(ctx context.Context, q flowstore.NotificationEventQuery) ([]flowstore.LoggedEvent, int, error)
+	PruneNotificationEvents(ctx context.Context, before time.Time) (int64, error)
+	NotificationMutes(ctx context.Context) ([]flowstore.NotificationMute, error)
+	PutNotificationMute(ctx context.Context, m flowstore.NotificationMute) error
+	DeleteNotificationMute(ctx context.Context, subject string) error
+}
+
+// Channels are the destinations messages go to. *Manager implements it.
+type Channels interface {
+	List() []Status
+	SendMessage(ctx context.Context, id string, m Message) error
+}
+
+// EngineOptions configure an Engine.
+type EngineOptions struct {
+	Store    EngineStore
+	Channels Channels
+	// PublicURL returns the Public URL in effect, "" when unset; messages link there.
+	PublicURL func() string
+	Logger    *slog.Logger
+	Now       func() time.Time
+	// BatchWindow overrides BatchWindow, for tests.
+	BatchWindow time.Duration
+	// Backoff overrides the waits before each retry, for tests.
+	Backoff []time.Duration
+}
+
+// DefaultBackoff is how long a failed send waits before each retry. A send that fails
+// after the last is marked failed.
+var DefaultBackoff = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute}
+
+// Retention is how long the log keeps Events.
+const Retention = 90 * 24 * time.Hour
+
+// Engine records Events, decides whether each is sent, and sends them. State lives in
+// the Flow Store, so a restart loses nothing (ADR 0006).
+type Engine struct {
+	store     EngineStore
+	channels  Channels
+	publicURL func() string
+	logger    *slog.Logger
+	now       func() time.Time
+	window    time.Duration
+	backoff   []time.Duration
+
+	wake chan struct{}
+	// emitMu makes deciding and recording one Event atomic, so two Events of one batch
+	// can't both start it; deliverMu lets one send pass run at a time.
+	emitMu    sync.Mutex
+	deliverMu sync.Mutex
+}
+
+// NewEngine returns an Engine. Seed creates the built-in Rules; Run starts sending.
+func NewEngine(opts EngineOptions) *Engine {
+	e := &Engine{store: opts.Store, channels: opts.Channels, publicURL: opts.PublicURL, logger: opts.Logger, now: opts.Now,
+		window: opts.BatchWindow, backoff: opts.Backoff, wake: make(chan struct{}, 1)}
+	if e.logger == nil {
+		e.logger = slog.Default()
+	}
+	if e.now == nil {
+		e.now = time.Now
+	}
+	if e.publicURL == nil {
+		e.publicURL = func() string { return "" }
+	}
+	if e.window == 0 {
+		e.window = BatchWindow
+	}
+	if e.backoff == nil {
+		e.backoff = DefaultBackoff
+	}
+	return e
+}
+
+// Seed creates the built-in Rules that don't exist, on, sending to every Channel that
+// exists now. A Rule that exists is left as the user set it, so Seed is safe to run at
+// every start.
+func (e *Engine) Seed(ctx context.Context) error {
+	ids := []string{}
+	for _, c := range e.channels.List() {
+		ids = append(ids, c.ID)
+	}
+	recipients, _ := json.Marshal(ids)
+	now := e.now().UTC()
+	for _, t := range templates {
+		if !t.Builtin {
+			continue
+		}
+		added, err := e.store.AddNotificationRule(ctx, flowstore.NotificationRule{ID: string(t.ID), Template: string(t.ID), Params: "{}",
+			Recipients: string(recipients), Cooldown: DefaultCooldown, Enabled: t.Enabled, Builtin: true, Created: now, Updated: now})
+		if err != nil {
+			return fmt.Errorf("creating the built-in Rule %s: %w", t.ID, err)
+		}
+		if added {
+			e.logger.Info("built-in notification rule created", "rule", t.ID, "enabled", t.Enabled, "channels", len(ids))
+		}
+	}
+	return nil
+}
+
+func (e *Engine) rule(ctx context.Context, id string) (flowstore.NotificationRule, bool, error) {
+	rules, err := e.store.NotificationRules(ctx)
+	if err != nil {
+		return flowstore.NotificationRule{}, false, err
+	}
+	for _, r := range rules {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return flowstore.NotificationRule{}, false, nil
+}
+
+// reasons deliveries are suppressed.
+const (
+	ReasonMuted    = "muted"
+	ReasonCooldown = "cooldown"
+)
+
+// Emit records ev and queues it for the Rule's Recipients, unless the Rule is off. A
+// repeat within the Rule's cooldown, or about a muted subject, is recorded and marked
+// suppressed instead. An alert of a Rule that batches waits for the batch window and goes
+// out with the others of its Rule and subject.
+func (e *Engine) Emit(ctx context.Context, ev Event) error {
+	rule, ok, err := e.rule(ctx, ev.Rule)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		e.logger.Warn("an event is for a rule that doesn't exist", "rule", ev.Rule, "kind", ev.Kind)
+		return nil
+	}
+	if !rule.Enabled {
+		return nil
+	}
+	tpl, ok := templateByID(TemplateID(rule.Template))
+	if !ok {
+		return fmt.Errorf("rule %s uses the unknown template %q", rule.ID, rule.Template)
+	}
+	kind, ok := tpl.kind(ev.Kind)
+	if !ok {
+		return fmt.Errorf("template %s has no event kind %q", tpl.ID, ev.Kind)
+	}
+	title, body, err := kind.Message.render(ev.Data)
+	if err != nil {
+		return err
+	}
+	link := ""
+	if kind.Link != nil {
+		if path := kind.Link(ev.Data); path != "" {
+			link = e.link(path)
+		}
+	}
+	payload, err := json.Marshal(ev.Data)
+	if err != nil {
+		return err
+	}
+
+	e.emitMu.Lock()
+	defer e.emitMu.Unlock()
+	now := e.now().UTC()
+	at := ev.Time.UTC()
+	if ev.Time.IsZero() || at.After(now) {
+		at = now
+	}
+	id := ev.ID
+	if id == "" {
+		id = newID()
+	}
+	rec := flowstore.NotificationEvent{ID: id, At: at, Rule: rule.ID, Kind: ev.Kind, Subject: ev.Subject, Title: title, Body: body, Link: link,
+		Payload: string(payload)}
+
+	muted, err := e.isMuted(ctx, ev.Subject, now)
+	if err != nil {
+		return err
+	}
+	var open map[string]flowstore.OpenBatch
+	cooling := false
+	switch {
+	case muted:
+	default:
+		if tpl.Batch && !kind.Recovery {
+			if open, err = e.store.OpenNotificationBatches(ctx, rule.ID, ev.Subject, now); err != nil {
+				return err
+			}
+		}
+		if len(open) == 0 && !kind.Recovery && rule.Cooldown > 0 {
+			last, lastKind, found, err := e.store.LastCountedNotificationEvent(ctx, rule.ID, ev.Subject)
+			if err != nil {
+				return err
+			}
+			// An alert after a recovery is a new problem, not a repeat.
+			if prev, known := tpl.kind(lastKind); found && known && !prev.Recovery && at.Sub(last) < rule.Cooldown {
+				cooling = true
+			}
+		}
+	}
+
+	var recipients []string
+	_ = json.Unmarshal([]byte(rule.Recipients), &recipients)
+	known := map[string]Status{}
+	for _, c := range e.channels.List() {
+		known[c.ID] = c
+	}
+	joined := false
+	var deliveries []flowstore.NotificationDelivery
+	for _, cid := range slices.Compact(slices.Sorted(slices.Values(recipients))) {
+		d := flowstore.NotificationDelivery{Event: id, Channel: cid, State: flowstore.DeliverySuppressed, Batch: id}
+		ch, exists := known[cid]
+		switch {
+		case !exists:
+			d.Reason = "the channel was deleted"
+		case ch.Problem != "":
+			d.Reason = "the channel can't be used: " + ch.Problem
+		case !ch.Enabled:
+			d.Reason = "the channel is switched off"
+		case muted:
+			d.Reason = ReasonMuted
+		case cooling:
+			d.Reason = ReasonCooldown
+		default:
+			d.State, d.Next = flowstore.DeliveryPending, now
+			if tpl.Batch && !kind.Recovery {
+				d.Next = now.Add(e.window)
+				if b, ok := open[cid]; ok {
+					d.Batch, d.Next = b.Lead, b.Due
+					joined = true
+				}
+			}
+		}
+		deliveries = append(deliveries, d)
+	}
+	rec.Counted = !muted && !cooling && !joined
+	if err := e.store.AddNotificationEvent(ctx, rec, deliveries); err != nil {
+		return err
+	}
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (e *Engine) link(path string) string {
+	base := strings.TrimRight(e.publicURL(), "/")
+	if base == "" {
+		return ""
+	}
+	return base + path
+}
+
+func (e *Engine) isMuted(ctx context.Context, subject string, now time.Time) (bool, error) {
+	mutes, err := e.store.NotificationMutes(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range mutes {
+		if m.Subject == subject && (m.Until.IsZero() || m.Until.After(now)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ErrNoRule is an id that isn't a Rule.
+var ErrNoRule = errors.New("no such rule")

@@ -1,7 +1,9 @@
-import { BellRing, CalendarClock, ListChecks } from "lucide-react"
+import { CalendarClock } from "lucide-react"
 import { NavLink, Navigate, useLocation, useParams } from "react-router"
 
+import { ActivityTab } from "@/components/notification-activity"
 import { ChannelsTab } from "@/components/notification-channels"
+import { RulesTab } from "@/components/notification-rules"
 import { EmptyState, Page, WriteGate } from "@/components/page"
 import { cn } from "@/lib/utils"
 
@@ -9,24 +11,8 @@ type Tab = { id: string; title: string; content: React.ReactNode }
 
 /** The four tabs. The URL carries the tab (/notifications/channels), so links to one work. */
 const tabs: Tab[] = [
-  {
-    id: "activity",
-    title: "Activity",
-    content: (
-      <EmptyState icon={BellRing} title="Activity is coming">
-        <p>Every Event Flowmon recorded, such as a new Device or Flows that stopped, with filters by kind and Device.</p>
-      </EmptyState>
-    ),
-  },
-  {
-    id: "rules",
-    title: "Rules",
-    content: (
-      <EmptyState icon={ListChecks} title="Rules are coming">
-        <p>What to watch and whom to tell, such as a Device that sends more than 5 GB in an hour.</p>
-      </EmptyState>
-    ),
-  },
+  { id: "activity", title: "Activity", content: <ActivityTab /> },
+  { id: "rules", title: "Rules", content: <WriteGate permission="rules:write"><RulesTab /></WriteGate> },
   {
     id: "reports",
     title: "Reports",

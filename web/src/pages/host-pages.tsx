@@ -7,6 +7,7 @@ import { BarList, BarRow } from "@/components/bar-list"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
 import { HostLink } from "@/components/host"
+import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, Stat, TimeAgo } from "@/components/page"
 import { CoverageNote, RemoteIPLink } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
@@ -924,12 +925,15 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
           {device.data?.vendor && <span>{device.data.vendor}</span>}
           {device.data?.privateMac && <span>No vendor: randomized MAC addresses carry none.</span>}
         </CardDescription>
-        {!editing && canLabel && !device.data?.router && (
-          <CardAction>
-            <Button size="sm" variant="outline" onClick={() => setEditing(true)} aria-label={label ? "Rename" : "Name it"}>
-              {label ? <Pencil /> : <Plus />}
-              <span className="hidden sm:inline">{label ? "Rename" : "Name it"}</span>
-            </Button>
+        {!device.data?.router && (
+          <CardAction className="flex gap-2">
+            <MuteButton subject={mac} name={title} compact />
+            {!editing && canLabel && (
+              <Button size="sm" variant="outline" onClick={() => setEditing(true)} aria-label={label ? "Rename" : "Name it"}>
+                {label ? <Pencil /> : <Plus />}
+                <span className="hidden sm:inline">{label ? "Rename" : "Name it"}</span>
+              </Button>
+            )}
           </CardAction>
         )}
       </CardHeader>

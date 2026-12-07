@@ -94,7 +94,7 @@ Any `2xx` answer counts as delivered. Anything else is an error, and the message
 | `priority` | string | `low`, `normal`, `high` or `urgent` |
 | `link` | string | Absolute URL of the Flowmon page the message is about; `""` without a Public URL |
 | `tags` | array of strings | Short labels, `[]` for none |
-| `event` | object or `null` | The Event behind the message, as structured data; `null` for a test |
+| `event` | object or `null` | The Event behind the message, as structured data; `null` for a test. See [Events](#events) |
 
 New fields may be added within version 1, so ignore ones you don't know.
 
@@ -115,3 +115,38 @@ def valid(secret: bytes, body: bytes, header: str) -> bool:
     expected = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, header)
 ```
+
+## Rules and Events
+
+Rules say what to watch and whom to tell. Four are built in and start on, sending to every Channel that exists when Flowmon first starts. A Channel you add later is not added to them: open Notifications → Rules and pick it, or use **All Channels**. You can switch a Rule off, change its Recipients and its cooldown, but not delete it.
+
+| Rule | Tells you when |
+|---|---|
+| New Device | A Device is seen for the first time. The Devices known when Flowmon first looked don't count, a Private Address merged into a known Device doesn't count, and a Private Address waits 11 minutes for that merge |
+| Flows stopped or resumed | Approved Exporters sent no Flows for `FLOWMON_NO_FLOWS_WARNING` (the banner's condition), and when one arrives again |
+| Data Source unhealthy or recovered | A Data Source has been failing for 2 minutes, and when it works again |
+| DNS that bypasses AdGuard Home | A Device sends DNS (port 53, or 853) to a server that isn't an AdGuard Home Data Source or an Exporter. Needs an AdGuard Home source. Reported again only after the Device stopped using that server for a day |
+
+Messages name a Device by its label, else its vendor and MAC, and link to its page through the Public URL.
+
+### Noise control
+
+- **Cooldown**: after a Rule sent a message about a subject (a Device, a Data Source), repeats within its cooldown, one hour by default, are recorded but not sent. A "resumed" or "recovered" message is always sent, and an alert after it counts as new.
+- **Batching**: for DNS bypass, Events about one Device within 10 minutes go out as one message.
+- **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. Muted Events are recorded and marked as suppressed.
+
+The Activity tab lists every Event with what happened for each Channel: sent, pending (with when it tries again), failed with the Channel's answer, or suppressed with the reason. A failed send is tried again after 1, 5 and 30 minutes, then marked failed. If Flowmon stops while messages are pending, it sends them after it starts. A crash in the moment between a Channel accepting a message and Flowmon recording it can send that message twice.
+
+### Events
+
+A webhook's `event` is an object:
+
+| Field | Meaning |
+|---|---|
+| `id` | The Event's id |
+| `rule` | The Rule's id: `new_device`, `flows_stopped`, `source_unhealthy` or `dns_bypass` |
+| `kind` | What happened: `new_device`, `stopped`, `resumed`, `unhealthy`, `recovered` or `bypass` |
+| `subject` | What it is about: a Device's MAC, a Data Source's id, or `collection` |
+| `time` | When, RFC 3339 |
+| `data` | The Event's own fields, such as `{"Device":{"MAC":"…","Name":"…","Vendor":"…"},"Address":"…","Seen":"…"}` for a new Device |
+| `batch` | Only when the message carries several Events: all of them, each shaped like this one |

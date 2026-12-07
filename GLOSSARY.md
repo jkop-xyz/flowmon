@@ -43,6 +43,26 @@ _Avoid_: Integration, plugin, input
 A configured destination for messages: one ntfy topic or one webhook URL. Each has a kind, its own settings, secrets sealed in the Flow Store and a Send test button on the Notifications page.
 _Avoid_: Integration, notifier, target
 
+**Event** _(v2)_:
+Something that happened, recorded once in the log on the Notifications page's Activity tab: a new Device, Flows stopped, a Data Source that failed. An Event has a kind, a subject (usually a Device) and the delivery of its message to each Recipient, with why it was held back or failed.
+_Avoid_: Alert, notification (those are the message, not the record)
+
+**Rule Template** _(v2)_:
+A kind of Rule defined in code: the Events it reports, its parameters and how each Event reads. "New Device" and "Flows stopped or resumed" are Rule Templates.
+_Avoid_: Rule type, detector
+
+**Rule** _(v2)_:
+A Rule Template with its parameters filled in, its Recipients, a cooldown and an on/off switch. The built-in Rules exist from the first start and can be switched off, not deleted.
+_Avoid_: Alert rule, trigger
+
+**Message Template** _(v2)_:
+The title and body a message is written from, with placeholders such as `{{.Device.Label}}`. Each Rule Template ships one for each kind of Event.
+_Avoid_: Notification text
+
+**Recipient** _(v2)_:
+A Notification Channel a Rule sends to. Users become Recipients later, and then get messages through their own address.
+_Avoid_: Subscriber, target
+
 **Public URL** _(v2)_:
 The address people reach Flowmon at, such as `https://flowmon.example.net`. Messages link to Flowmon pages through it; without one they go without links.
 _Avoid_: Base URL, external URL

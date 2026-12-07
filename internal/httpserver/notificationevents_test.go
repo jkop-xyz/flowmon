@@ -1,0 +1,90 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/notify"
+	"github.com/jkop-xyz/flowmon/internal/secret"
+)
+
+func TestNotificationActivityRulesAndMutes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	box, _ := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer far.Close()
+	m := notify.New(notify.Options{Store: store, Box: box, Version: "test"})
+	ch, err := m.Create(ctx, notify.Input{Kind: "webhook", Name: "Hook", Enabled: true, Settings: map[string]string{"url": far.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := notify.NewEngine(notify.EngineOptions{Store: store, Channels: m})
+	if err := eng.Seed(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := &client{t: t, h: New(Options{UI: builtUI, Notifications: m, NotificationLog: eng})}
+
+	for _, mac := range []string{"aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"} {
+		err := eng.Emit(ctx, notify.Event{Rule: "new_device", Kind: notify.KindNewDevice, Subject: mac,
+			Data: notify.NewDeviceData{Device: notify.DeviceRef{MAC: mac, Name: "Dev " + mac[len(mac)-1:]}, Seen: "now"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := c.do("GET", "/api/notifications/events?subject=aa:bb:cc:00:00:02", "")
+	var page notify.EventPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || page.Total != 1 || page.Events[0].Title != "New Device: Dev 2" ||
+		len(page.Events[0].Deliveries) != 1 || page.Events[0].Deliveries[0].ChannelName != "Hook" || page.Events[0].Deliveries[0].State != "pending" {
+		t.Fatalf("events: %d %s", rec.Code, rec.Body)
+	}
+	if rec = c.do("GET", "/api/notifications/events?kind=nothing", ""); !strings.Contains(rec.Body.String(), `"events":[]`) {
+		t.Errorf("no match: %s", rec.Body)
+	}
+	if rec = c.do("GET", "/api/notifications/events?from=yesterday", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad from: %d", rec.Code)
+	}
+
+	rec = c.do("GET", "/api/notifications/rules", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"flows_stopped"`) || !strings.Contains(rec.Body.String(), `"recipients":["`+ch.ID+`"]`) {
+		t.Fatalf("rules: %d %s", rec.Code, rec.Body)
+	}
+	rec = c.do("PUT", "/api/notifications/rules/new_device", `{"enabled":false,"recipients":[],"cooldownSeconds":600}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":false`) || !strings.Contains(rec.Body.String(), `"cooldownSeconds":600`) {
+		t.Errorf("update: %d %s", rec.Code, rec.Body)
+	}
+	if rec = c.do("PUT", "/api/notifications/rules/new_device", `{"recipients":["gone"]}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"recipients"`) {
+		t.Errorf("bad recipient: %d %s", rec.Code, rec.Body)
+	}
+	if rec = c.do("PUT", "/api/notifications/rules/nope", `{}`); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown rule: %d", rec.Code)
+	}
+
+	if rec = c.do("POST", "/api/notifications/mutes", `{"subject":"aa:bb:cc:00:00:01","duration":"1d"}`); rec.Code != http.StatusOK {
+		t.Fatalf("mute: %d %s", rec.Code, rec.Body)
+	}
+	if rec = c.do("POST", "/api/notifications/mutes", `{"subject":"x","duration":"2y"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad duration: %d", rec.Code)
+	}
+	if rec = c.do("GET", "/api/notifications/mutes", ""); !strings.Contains(rec.Body.String(), "aa:bb:cc:00:00:01") {
+		t.Errorf("mutes: %s", rec.Body)
+	}
+	if rec = c.do("DELETE", "/api/notifications/mutes/aa:bb:cc:00:00:01", ""); rec.Code != http.StatusNoContent {
+		t.Errorf("unmute: %d", rec.Code)
+	}
+	if rec = c.do("GET", "/api/notifications/mutes", ""); rec.Body.String() != "[]\n" {
+		t.Errorf("mutes after: %q", rec.Body)
+	}
+}
