@@ -21,6 +21,45 @@ A message links to the Flowmon page it is about, built from the Public URL (Sett
 
 Flowmon publishes as JSON with `POST <server>`. The priority maps to ntfy's: low 2, normal 3, high 4, urgent 5. The link is the notification's `click` action, the tags are ntfy tags, and the body is formatted as Markdown.
 
+## Email
+
+| Setting | Meaning |
+|---|---|
+| SMTP server, Port | Where to send. Usually 587 with STARTTLS, 465 with TLS, 25 with None |
+| Security | STARTTLS, TLS, or None. None sends everything in the clear and is accepted only for a server on a private, loopback or link-local address |
+| Username, Password | Secret password. Both or neither. PLAIN, or LOGIN for a server that only offers it |
+| From address, From name | The sender |
+| To | One or more addresses, one per line or separated by commas |
+| Server certificate | Checked by default. "Skip the certificate check" accepts any certificate, for a server on your own network with a self-signed one |
+
+Each message is `multipart/alternative`: the Markdown as plain text, and a small HTML card with inline styles and no remote images. It carries `Message-ID` and `Date`. Messages about the same Rule and subject carry the same `In-Reply-To` and `References`, so mail apps keep them in one conversation. A refusal shows as the server said it, such as `email: 535 5.7.8 Authentication failed`.
+
+## Discord
+
+| Setting | Meaning |
+|---|---|
+| Webhook URL | Secret, because it holds a token. Channel settings, Integrations, Webhooks |
+
+Flowmon sends one embed: the title (cut at 256 characters), the body as the description (cut at 4096), a colour by priority, the link as the embed's address, and the footer "Flowmon". Messages never ping `@everyone` or roles. When Discord answers 429 with a wait, Flowmon waits that long (at most 30 seconds) and tries once more.
+
+## Telegram
+
+| Setting | Meaning |
+|---|---|
+| Bot token | Secret. From @BotFather |
+| Chat ID | Your own, a group's, or `@channelname`. Send your bot a message and read `chat.id` from `https://api.telegram.org/bot<token>/getUpdates` |
+
+Flowmon sends with `parse_mode: HTML` and converts the Markdown to Telegram's HTML subset, escaping everything else. The link is an "Open in Flowmon" button. A low priority message is sent silently. A 429 is retried once after the wait Telegram gives, at most 30 seconds.
+
+## Gotify
+
+| Setting | Meaning |
+|---|---|
+| Server | Your Gotify server |
+| App token | Secret. Sent as `X-Gotify-Key` |
+
+The priority maps to Gotify's: low 2, normal 5, high 8, urgent 10. The body is displayed as Markdown (`client::display`) and the link opens when the notification is tapped (`client::notification`).
+
 ## Webhook
 
 | Setting | Meaning |
