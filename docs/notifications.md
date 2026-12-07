@@ -128,7 +128,7 @@ Rules say what to watch and whom to tell. Seven are built in, six of them on, se
 | DNS that bypasses AdGuard Home | A Device sends DNS (port 53, or 853) to a server that isn't an AdGuard Home Data Source or an Exporter. Needs an AdGuard Home source. Reported again only after the Device stopped using that server for a day |
 | New ASN Owner or country | A Device talks to an ASN Owner or a country it never has. Several from one Device within 10 minutes go out as one message |
 | New Registrable Domain | A Device uses a Registrable Domain it never has. Off, because phones and laptops make it noisy |
-| New inbound Service Port | An internet host connects to a Device on a Service Port it never received on before: the Flow's Service Port is the Device's own port. Outbound browsing doesn't count. This is read from raw Flows, so its first-run backfill covers only what raw retention holds (7 days by default) |
+| New inbound Service Port | An internet host connects to a Device on a Service Port it never received on before: the Flow's Service Port is the Device's own port. Outbound browsing doesn't count, and neither do ports from 32768 up, where operating systems pick ports for their own outgoing connections (calls and peer-to-peer traffic use those at both ends). This is read from raw Flows, so its first-run backfill covers only what raw retention holds (7 days by default) |
 
 Messages name a Device by its label, else its vendor and MAC, and link to its page through the Public URL.
 

@@ -56,6 +56,9 @@ func (s Seen) key() [3]string { return [3]string{s.MAC, string(s.Dimension), s.V
 const deviceOf = `CASE WHEN r.local_mac <> '' AND r.local_mac NOT IN (SELECT mac FROM router_macs)
 	THEN coalesce(dm.into_mac, r.local_mac) ELSE '' END`
 
+// ephemeralPortsFrom is the lowest port an operating system picks for an outgoing connection.
+const ephemeralPortsFrom = 32768
+
 // protocolName is a Service Port's protocol as written in a first-seen value.
 const protocolName = `CASE r.protocol WHEN 6 THEN 'tcp' WHEN 17 THEN 'udp' WHEN 132 THEN 'sctp' ELSE cast(r.protocol AS VARCHAR) END`
 
@@ -130,9 +133,11 @@ func (s *Store) observeInboundPorts(ctx context.Context, from, to time.Time) ([]
 	for i, t := range tables {
 		// Directions 1 and 2 are Flows between a Local Host and the internet. By
 		// flow.ServicePort the Device's port is the Service Port exactly when it is
-		// non-zero and the lower of the two.
+		// non-zero and the lower of the two. Ports from 32768 up are where Linux, Windows
+		// and macOS pick ephemeral ports, so between two of those (peer-to-peer, WebRTC)
+		// neither end is a service and the lower one is noise.
 		union[i] = `SELECT local_mac, protocol, local_port, end_ts FROM ` + t + ` WHERE end_ts >= $1 AND end_ts < $2 AND direction IN (1, 2)
-			AND local_mac <> '' AND local_port > 0 AND local_port < peer_port`
+			AND local_mac <> '' AND local_port > 0 AND local_port < peer_port AND local_port < ` + strconv.Itoa(ephemeralPortsFrom)
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (SELECT `+deviceOf+` AS mac, cast(r.local_port AS VARCHAR) || '/' || `+protocolName+` AS value,
 		date_trunc('minute', min(r.end_ts)) AS first, date_trunc('minute', max(r.end_ts)) AS last

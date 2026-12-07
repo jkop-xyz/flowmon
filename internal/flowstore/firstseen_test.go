@@ -119,7 +119,10 @@ func TestInboundPortsComeFromTheDevicesOwnPort(t *testing.T) {
 	in.LocalMAC, in.LocalPort, in.PeerPort = mac, 22, 40000
 	answer := mkFlow(flow.DirectionOutbound, t0.Add(time.Minute), t0.Add(time.Minute+time.Second), 100)
 	answer.LocalMAC, answer.LocalPort, answer.PeerPort = mac, 22, 40000
-	if err := s.Write(ctx, []flow.Flow{browse, reply, in, answer}); err != nil {
+	// A video call: ephemeral ports at both ends.
+	call := mkFlow(flow.DirectionInbound, t0.Add(2*time.Minute), t0.Add(2*time.Minute+time.Second), 100)
+	call.LocalMAC, call.LocalPort, call.PeerPort = mac, 45000, 61000
+	if err := s.Write(ctx, []flow.Flow{browse, reply, in, answer, call}); err != nil {
 		t.Fatal(err)
 	}
 	obs, err := s.ObserveSeen(ctx, SeenFromFlows, Minute, t0, t0.Add(time.Hour))
