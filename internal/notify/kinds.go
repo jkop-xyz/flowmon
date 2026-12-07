@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +20,11 @@ const (
 	FieldURL    FieldType = "url"
 	FieldSecret FieldType = "secret"
 	FieldSelect FieldType = "select"
+	// FieldNumber is a whole number, such as a port.
+	FieldNumber FieldType = "number"
+	// FieldList is several values, one per line or separated by commas, such as addresses.
+	// It is stored as typed.
+	FieldList FieldType = "list"
 )
 
 // Option is one choice of a select field.
@@ -55,8 +61,12 @@ type KindSpec struct {
 
 // kinds is the registry. Adding a kind is one file and one line here.
 var kinds = map[Kind]KindSpec{
-	"ntfy":    ntfySpec,
-	"webhook": webhookSpec,
+	"ntfy":     ntfySpec,
+	"webhook":  webhookSpec,
+	"email":    emailSpec,
+	"discord":  discordSpec,
+	"telegram": telegramSpec,
+	"gotify":   gotifySpec,
 }
 
 // KindInfo is a kind as the API describes it.
@@ -117,6 +127,10 @@ func (s KindSpec) prepare(settings, secrets map[string]string) (map[string]strin
 		case FieldURL:
 			if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return nil, nil, invalid(f.Key, "%s must be an address starting with http:// or https://", f.Label)
+			}
+		case FieldNumber:
+			if n, err := strconv.Atoi(v); err != nil || n < 0 {
+				return nil, nil, invalid(f.Key, "%s must be a whole number", f.Label)
 			}
 		case FieldSelect:
 			if !slices.ContainsFunc(f.Options, func(o Option) bool { return o.Value == v }) {

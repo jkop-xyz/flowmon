@@ -1008,7 +1008,7 @@ export async function deleteSource(id: string) {
 export const testSource = (s: SourceInput & { id?: string }) =>
   postJSON<{ ok: boolean; message: string }>("/api/sources/test", s)
 
-export type ChannelFieldType = "text" | "url" | "secret" | "select"
+export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list"
 
 /** One setting of a kind of Notification Channel; the form is rendered from these. */
 export type ChannelField = {
