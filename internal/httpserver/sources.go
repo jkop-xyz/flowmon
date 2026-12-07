@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
@@ -49,7 +50,7 @@ func sourceError(w http.ResponseWriter, opts Options, what string, err error) bo
 	return true
 }
 
-func registerSources(mux *http.ServeMux, opts Options) {
+func registerSources(rt *router, opts Options) {
 	available := func(w http.ResponseWriter) bool {
 		if opts.Sources == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "data sources are not available")
@@ -57,13 +58,13 @@ func registerSources(mux *http.ServeMux, opts Options) {
 		}
 		return true
 	}
-	mux.HandleFunc("GET /api/sources", func(w http.ResponseWriter, _ *http.Request) {
+	rt.handle(auth.Read, "GET /api/sources", func(w http.ResponseWriter, _ *http.Request) {
 		if !available(w) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"kinds": opts.Sources.Kinds(), "sources": opts.Sources.List()})
 	})
-	mux.HandleFunc("POST /api/sources", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.SourcesWrite, "POST /api/sources", func(w http.ResponseWriter, r *http.Request) {
 		var req sourceJSON
 		if !available(w) || !readJSON(w, r, &req) {
 			return
@@ -75,7 +76,7 @@ func registerSources(mux *http.ServeMux, opts Options) {
 		opts.Logger.Info("data source added", "source", st.ID, "kind", st.Kind, "name", st.Name, "enabled", st.Enabled, "by", currentUser(r.Context()))
 		writeJSON(w, http.StatusOK, st)
 	})
-	mux.HandleFunc("PUT /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.SourcesWrite, "PUT /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var req sourceJSON
 		if !available(w) || !readJSON(w, r, &req) {
 			return
@@ -87,7 +88,7 @@ func registerSources(mux *http.ServeMux, opts Options) {
 		opts.Logger.Info("data source saved", "source", st.ID, "kind", st.Kind, "name", st.Name, "enabled", st.Enabled, "by", currentUser(r.Context()))
 		writeJSON(w, http.StatusOK, st)
 	})
-	mux.HandleFunc("DELETE /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.SourcesWrite, "DELETE /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -100,7 +101,7 @@ func registerSources(mux *http.ServeMux, opts Options) {
 	})
 	// Test checks settings before they are saved; with an id, empty passwords mean the
 	// stored ones.
-	mux.HandleFunc("POST /api/sources/test", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.SourcesWrite, "POST /api/sources/test", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID string `json:"id"`
 			sourceJSON

@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 
 	"github.com/jkop-xyz/flowmon/internal/geoip"
@@ -15,15 +16,15 @@ type GeoIP interface {
 	RetryNow()
 }
 
-func registerGeoIP(mux *http.ServeMux, opts Options) {
-	mux.HandleFunc("GET /api/geoip", func(w http.ResponseWriter, _ *http.Request) {
+func registerGeoIP(rt *router, opts Options) {
+	rt.handle(auth.Read, "GET /api/geoip", func(w http.ResponseWriter, _ *http.Request) {
 		if opts.GeoIP == nil {
 			writeJSON(w, http.StatusOK, geoip.Status{Databases: []geoip.DatabaseStatus{}, Warnings: []string{}})
 			return
 		}
 		writeJSON(w, http.StatusOK, opts.GeoIP.Status())
 	})
-	mux.HandleFunc("PUT /api/geoip", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.SettingsWrite, "PUT /api/geoip", func(w http.ResponseWriter, r *http.Request) {
 		if opts.GeoIP == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "GeoIP is not available")
 			return
@@ -49,7 +50,7 @@ func registerGeoIP(mux *http.ServeMux, opts Options) {
 			writeJSON(w, http.StatusOK, opts.GeoIP.Status())
 		}
 	})
-	mux.HandleFunc("POST /api/geoip/refresh", func(w http.ResponseWriter, _ *http.Request) {
+	rt.handle(auth.SettingsWrite, "POST /api/geoip/refresh", func(w http.ResponseWriter, _ *http.Request) {
 		if opts.GeoIP == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "GeoIP is not available")
 			return

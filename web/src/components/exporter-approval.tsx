@@ -16,6 +16,7 @@ import {
   type Counting,
   type ExporterStatus,
 } from "@/lib/api"
+import { useCan } from "@/hooks/use-can"
 import { formatNumber } from "@/lib/format"
 import { parseSubnets } from "@/lib/subnets"
 
@@ -121,7 +122,8 @@ export function ExporterActions({ exporter }: { exporter: ExporterStatus }) {
   const invalidate = useInvalidate()
   const ignore = useMutation({ mutationFn: () => ignoreExporter(exporter.address), onSuccess: invalidate })
   const forget = useMutation({ mutationFn: () => forgetExporter(exporter.address), onSuccess: invalidate })
-  if (exporter.approval === "pending") return null
+  const allowed = useCan("exporters:write")
+  if (exporter.approval === "pending" || !allowed) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

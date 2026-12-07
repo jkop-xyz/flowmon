@@ -1,7 +1,6 @@
 package httpserver
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,8 +48,21 @@ func errorJSON(w http.ResponseWriter, status int, msg string) {
 }
 
 type userJSON struct {
-	Username string `json:"username"`
-	IsAdmin  bool   `json:"isAdmin"`
+	Username    string            `json:"username"`
+	Role        auth.Role         `json:"role"`
+	Permissions []auth.Permission `json:"permissions"`
+}
+
+// principalOf is who a stored user acts as. A role this version doesn't know (a newer
+// Flowmon wrote it) grants nothing.
+func principalOf(u appstore.User) auth.Principal {
+	role, _ := auth.ParseRole(u.Role)
+	return auth.Principal{UserID: u.ID, Username: u.Username, Role: role}
+}
+
+func sessionUser(u appstore.User) map[string]userJSON {
+	p := principalOf(u)
+	return map[string]userJSON{"user": {p.Username, p.Role, p.Role.Permissions()}}
 }
 
 // registerAuth adds setup and login endpoints. They are reachable without a session.
@@ -150,7 +162,7 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 		var rl auth.RateLimitError
 		switch {
 		case err == nil:
-			writeJSON(w, http.StatusOK, map[string]userJSON{"user": {user.Username, user.IsAdmin}})
+			writeJSON(w, http.StatusOK, sessionUser(user))
 		case errors.As(err, &rl):
 			w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
 			errorJSON(w, http.StatusTooManyRequests, "too many failed logins; try again later")
@@ -177,7 +189,7 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			unauthenticated(w, opts, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]userJSON{"user": {user.Username, user.IsAdmin}})
+		writeJSON(w, http.StatusOK, sessionUser(user))
 	})
 }
 
@@ -199,7 +211,11 @@ func unauthenticated(w http.ResponseWriter, opts Options, err error) {
 // requireSession lets requests through only with a valid session.
 func requireSession(next http.Handler, opts Options) http.Handler {
 	if opts.Auth == nil {
-		return next
+		// Tests only: with no auth configured the API is open.
+		open := auth.Principal{Username: "unknown", Role: auth.RoleAdmin}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), open)))
+		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, err := opts.Auth.Authenticate(r.Context(), r)
@@ -207,6 +223,6 @@ func requireSession(next http.Handler, opts Options) http.Handler {
 			unauthenticated(w, opts, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)))
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principalOf(user))))
 	})
 }

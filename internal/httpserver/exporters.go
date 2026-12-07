@@ -3,23 +3,21 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
 )
 
-type userKey struct{}
-
-// currentUser is the logged-in user, set by requireSession.
+// currentUser is the logged-in user's name, set by requireSession.
 func currentUser(ctx context.Context) string {
-	if u, ok := ctx.Value(userKey{}).(appstore.User); ok {
-		return u.Username
+	if p, ok := auth.PrincipalFrom(ctx); ok {
+		return p.Username
 	}
 	return "unknown"
 }
@@ -66,7 +64,7 @@ type ExporterOption struct {
 	Name    string `json:"name"`
 }
 
-func registerExporters(mux *http.ServeMux, opts Options) {
+func registerExporters(rt *router, opts Options) {
 	reg := opts.Exporters
 	if reg == nil {
 		return
@@ -93,7 +91,7 @@ func registerExporters(mux *http.ServeMux, opts Options) {
 		}
 	}
 
-	mux.HandleFunc("GET /api/exporters/options", func(w http.ResponseWriter, _ *http.Request) {
+	rt.handle(auth.Read, "GET /api/exporters/options", func(w http.ResponseWriter, _ *http.Request) {
 		out := []ExporterOption{}
 		for _, c := range reg.Configs() {
 			if c.Status == exporters.StatusApproved {
@@ -102,7 +100,7 @@ func registerExporters(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
-	mux.HandleFunc("POST /api/exporters/{address}/approve", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "POST /api/exporters/{address}/approve", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -125,7 +123,7 @@ func registerExporters(mux *http.ServeMux, opts Options) {
 		}
 		decided(w, c, err)
 	})
-	mux.HandleFunc("POST /api/exporters/{address}/ignore", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "POST /api/exporters/{address}/ignore", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -136,7 +134,7 @@ func registerExporters(mux *http.ServeMux, opts Options) {
 		}
 		decided(w, c, err)
 	})
-	mux.HandleFunc("PUT /api/exporters/{address}/counting", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "PUT /api/exporters/{address}/counting", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -167,7 +165,7 @@ func registerExporters(mux *http.ServeMux, opts Options) {
 		}
 		decided(w, c, err)
 	})
-	mux.HandleFunc("PUT /api/exporters/{address}/sampling", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "PUT /api/exporters/{address}/sampling", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -205,7 +203,7 @@ func registerExporters(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, c)
 	})
-	mux.HandleFunc("DELETE /api/exporters/{address}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "DELETE /api/exporters/{address}", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return

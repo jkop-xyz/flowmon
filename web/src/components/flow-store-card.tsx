@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle, Download, HardDrive } from "lucide-react"
 
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
+import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -47,6 +48,7 @@ const day = 86_400_000
 
 function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
   const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  const canBackup = useCan("backup")
   const rawRetentionDays = settings.data ? Math.round(settings.data.retention.raw.seconds / 86400) : undefined
   const cap = info.cap
   // The cap drops a day at a time, so while it limits history it drops about daily.
@@ -147,12 +149,14 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
         <SectionHeading
           title="Backup"
           aside={
-            <Button asChild size="sm" variant="outline">
-              <a href={flowStoreBackupURL} download>
-                <Download />
-                Download a backup
-              </a>
-            </Button>
+            canBackup && (
+              <Button asChild size="sm" variant="outline">
+                <a href={flowStoreBackupURL} download>
+                  <Download />
+                  Download a backup
+                </a>
+              </Button>
+            )
           }
         />
         <p className="text-sm text-muted-foreground">

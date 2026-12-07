@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -46,7 +47,7 @@ func hostGroups(ctx context.Context, opts Options) []netip.Prefix {
 	return opts.Hosts.Directory.Groups(ctx)
 }
 
-func registerHosts(mux *http.ServeMux, opts Options) {
+func registerHosts(rt *router, opts Options) {
 	ho := opts.Hosts
 	directory := func(w http.ResponseWriter) bool {
 		if ho == nil || ho.Directory == nil {
@@ -71,7 +72,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		}
 	}
 
-	mux.HandleFunc("GET /api/host-labels", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/host-labels", func(w http.ResponseWriter, r *http.Request) {
 		if !directory(w) {
 			return
 		}
@@ -85,7 +86,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		Prefix string `json:"prefix"`
 		Name   string `json:"name"`
 	}
-	mux.HandleFunc("POST /api/host-labels", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "POST /api/host-labels", func(w http.ResponseWriter, r *http.Request) {
 		var req labelRequest
 		if !directory(w) || !readJSON(w, r, &req) {
 			return
@@ -97,7 +98,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusCreated, toLabelJSON(l))
 	})
-	mux.HandleFunc("PUT /api/host-labels/{id}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "PUT /api/host-labels/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var req labelRequest
 		if !directory(w) || !readJSON(w, r, &req) {
 			return
@@ -109,7 +110,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, toLabelJSON(l))
 	})
-	mux.HandleFunc("DELETE /api/host-labels/{id}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "DELETE /api/host-labels/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !directory(w) {
 			return
 		}
@@ -120,7 +121,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	mux.HandleFunc("GET /api/host-names", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/host-names", func(w http.ResponseWriter, r *http.Request) {
 		if !directory(w) {
 			return
 		}
@@ -165,7 +166,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		return flowstore.HostQuery{Host: key, MAC: mac, From: bq.From, To: bq.To, Exporter: bq.Exporter,
 			HostGroups: hostGroups(r.Context(), opts)}, true
 	}
-	mux.HandleFunc("GET /api/local-hosts/summary", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/local-hosts/summary", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := hostQuery(w, r)
 		if !ok {
 			return
@@ -176,7 +177,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
-	mux.HandleFunc("GET /api/local-hosts/traffic", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/local-hosts/traffic", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := hostQuery(w, r)
 		if !ok {
 			return
@@ -187,7 +188,7 @@ func registerHosts(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
-	mux.HandleFunc("GET /api/local-hosts/remote-ips", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/local-hosts/remote-ips", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := hostQuery(w, r)
 		if !ok {
 			return

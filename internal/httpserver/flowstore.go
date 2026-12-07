@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -79,12 +80,12 @@ func flowStoreStatus(ctx context.Context, opts Options) *flowStoreStatusJSON {
 	return &flowStoreStatusJSON{UsedBytes: d.Used, MaxBytes: fo.MaxBytes, OverCap: fo.Store.CapStatus().Over}
 }
 
-func registerFlowStore(public, mux *http.ServeMux, opts Options) {
+func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 	fo := opts.FlowStore
 	if fo == nil || fo.Store == nil {
 		return
 	}
-	mux.HandleFunc("GET /api/flow-store", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/flow-store", func(w http.ResponseWriter, r *http.Request) {
 		d, err := fo.Store.Disk(r.Context())
 		if queryError(w, opts.Logger, "flow store disk", err) {
 			return
@@ -110,9 +111,9 @@ func registerFlowStore(public, mux *http.ServeMux, opts Options) {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	session := requireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	session := requireSession(requirePermission(auth.Backup, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveBackup(w, r, opts, currentUser(r.Context()))
-	}), opts)
+	})), opts)
 	public.Handle("GET /api/flow-store/backup", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if fo.BackupToken == "" || !isBearer {

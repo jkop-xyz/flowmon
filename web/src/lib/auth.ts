@@ -1,6 +1,22 @@
 import { ApiError, postJSON } from "@/lib/api"
 
-export type User = { username: string; isAdmin: boolean }
+export type Role = "admin" | "operator" | "viewer"
+
+/** What the API lets a user do. The API enforces it; the UI only avoids dead buttons. */
+export type Permission =
+  | "read"
+  | "preferences:write"
+  | "labels:write"
+  | "notifications:mute"
+  | "rules:write"
+  | "channels:write"
+  | "exporters:write"
+  | "sources:write"
+  | "settings:write"
+  | "backup"
+  | "users:admin"
+
+export type User = { username: string; role: Role; permissions: Permission[] }
 
 export type SetupStep = "database" | "admin" | "done"
 

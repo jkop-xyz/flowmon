@@ -10,6 +10,7 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ApiError } from "@/lib/api"
 import { navItems } from "@/lib/navigation"
+import { WriteGate } from "@/components/page"
 import { ExportersPage } from "@/pages/exporters-page"
 import { FlowExplorerPage } from "@/pages/flow-explorer-page"
 import { DevicePage, LocalHostPage, LocalHostsPage } from "@/pages/host-pages"
@@ -67,14 +68,14 @@ createRoot(document.getElementById("root")!).render(
                     ))}
                   <Route path="/settings" element={<SettingsLayout />}>
                     <Route index element={<Navigate to="local-networks" replace />} />
-                    <Route path="local-networks" element={<LocalNetworksCard />} />
-                    <Route path="internet-line" element={<InternetLineCard />} />
-                    <Route path="service-names" element={<ServiceNamesCard />} />
+                    <Route path="local-networks" element={<WriteGate permission="settings:write"><LocalNetworksCard /></WriteGate>} />
+                    <Route path="internet-line" element={<WriteGate permission="settings:write"><InternetLineCard /></WriteGate>} />
+                    <Route path="service-names" element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
                     <Route path="collector" element={<Navigate to="/exporters" replace />} />
-                    <Route path="sources/:kind" element={<SourcesSettings />} />
-                    <Route path="retention" element={<RetentionCard />} />
+                    <Route path="sources/:kind" element={<WriteGate permission="sources:write"><SourcesSettings /></WriteGate>} />
+                    <Route path="retention" element={<WriteGate permission="settings:write"><RetentionCard /></WriteGate>} />
                     <Route path="databases" element={<DatabasesSettings />} />
-                    <Route path="geoip" element={<GeoIPCard />} />
+                    <Route path="geoip" element={<WriteGate permission="settings:write"><GeoIPCard /></WriteGate>} />
                   </Route>
                   <Route path="/hosts/*" element={<LocalHostPage />} />
                   <Route path="/devices/:mac" element={<DevicePage />} />

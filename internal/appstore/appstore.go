@@ -287,6 +287,10 @@ var migrations = []string{
 		updated_at BIGINT NOT NULL,
 		PRIMARY KEY (user_id, name)
 	)`,
+	// 7: roles. role replaces is_admin as what is read; is_admin stays, written as
+	// role = 'admin', so a downgrade to the version before roles still has its admins.
+	`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer';
+	UPDATE users SET role = 'admin' WHERE is_admin = 1`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

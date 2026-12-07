@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"sort"
 	"strconv"
@@ -46,7 +47,7 @@ func snmpSource(opts Options, id string) (datasource.Status, bool) {
 	return datasource.Status{}, false
 }
 
-func registerSNMPDevices(mux *http.ServeMux, opts Options) {
+func registerSNMPDevices(rt *router, opts Options) {
 	is := opts.InterfaceCounters
 	available := func(w http.ResponseWriter) bool {
 		if is == nil {
@@ -56,7 +57,7 @@ func registerSNMPDevices(mux *http.ServeMux, opts Options) {
 		return true
 	}
 	// An SNMP device: its source and every interface with its current load.
-	mux.HandleFunc("GET /api/snmp-devices/{id}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/snmp-devices/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -100,7 +101,7 @@ func registerSNMPDevices(mux *http.ServeMux, opts Options) {
 		writeJSON(w, http.StatusOK, res)
 	})
 	// One interface's counters over a range: bits per second, errors and discards.
-	mux.HandleFunc("GET /api/snmp-devices/{id}/interfaces/{index}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/snmp-devices/{id}/interfaces/{index}", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -130,7 +131,7 @@ func registerSNMPDevices(mux *http.ServeMux, opts Options) {
 		writeJSON(w, http.StatusOK, map[string]any{"points": pts, "stepSeconds": seriesStep(bq.From, bq.To), "restarts": restarts})
 	})
 	// The device's health over a range: each reading's mean per bucket, and its restarts.
-	mux.HandleFunc("GET /api/snmp-devices/{id}/health", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/snmp-devices/{id}/health", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}

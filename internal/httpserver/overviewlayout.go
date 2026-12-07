@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"regexp"
 
@@ -47,11 +48,11 @@ func (l overviewLayout) validate() error {
 
 // registerOverviewLayout adds the logged-in user's own Overview layout. Every handler
 // acts on the session's user only.
-func registerOverviewLayout(mux *http.ServeMux, opts Options) {
+func registerOverviewLayout(rt *router, opts Options) {
 	// own finds the session's user and the App Store, answering the request itself when it can't.
 	own := func(w http.ResponseWriter, r *http.Request) (*appstore.Store, string, bool) {
-		u, ok := r.Context().Value(userKey{}).(appstore.User)
-		if !ok {
+		u, ok := auth.PrincipalFrom(r.Context())
+		if !ok || u.UserID == "" {
 			errorJSON(w, http.StatusUnauthorized, "unauthenticated")
 			return nil, "", false
 		}
@@ -63,14 +64,14 @@ func registerOverviewLayout(mux *http.ServeMux, opts Options) {
 			errorJSON(w, http.StatusServiceUnavailable, "the App Store is unavailable, so the layout can't be read or saved")
 			return nil, "", false
 		}
-		return st, u.ID, true
+		return st, u.UserID, true
 	}
 	fail := func(w http.ResponseWriter, what string, err error) {
 		opts.Logger.Error("overview layout", "what", what, "err", err)
 		errorJSON(w, http.StatusInternalServerError, what+" failed")
 	}
 
-	mux.HandleFunc("GET /api/me/overview-layout", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/me/overview-layout", func(w http.ResponseWriter, r *http.Request) {
 		st, uid, ok := own(w, r)
 		if !ok {
 			return
@@ -91,7 +92,7 @@ func registerOverviewLayout(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, l)
 	})
-	mux.HandleFunc("PUT /api/me/overview-layout", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.PreferencesWrite, "PUT /api/me/overview-layout", func(w http.ResponseWriter, r *http.Request) {
 		st, uid, ok := own(w, r)
 		if !ok {
 			return
@@ -111,7 +112,7 @@ func registerOverviewLayout(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, l)
 	})
-	mux.HandleFunc("DELETE /api/me/overview-layout", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.PreferencesWrite, "DELETE /api/me/overview-layout", func(w http.ResponseWriter, r *http.Request) {
 		st, uid, ok := own(w, r)
 		if !ok {
 			return

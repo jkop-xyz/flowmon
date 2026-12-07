@@ -16,6 +16,7 @@ import { SortableHead } from "@/components/sortable-head"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { useCan } from "@/hooks/use-can"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -284,6 +285,7 @@ export function LocalHostsPage() {
 
 /** Every Host Label, with a form to add one. */
 function HostLabelsCard() {
+  const canLabel = useCan("labels:write")
   const labels = useHostLabels()
   const [adding, setAdding] = useState(false)
   const [sort, onSort] = useSort<"name" | "prefix" | "changed">({ key: "name", asc: true }, ["name", "prefix"])
@@ -300,7 +302,7 @@ function HostLabelsCard() {
           Name a Local Host, or a prefix so that a host's rotating addresses count as one Local Host. A Host Label wins over
           reverse DNS; the longest matching prefix wins over a shorter one.
         </CardDescription>
-        {!adding && (
+        {!adding && canLabel && (
           <CardAction>
             <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
               <Plus />
@@ -345,6 +347,7 @@ function HostLabelsCard() {
 }
 
 function LabelRow({ label, now }: { label: HostLabel; now: number }) {
+  const canLabel = useCan("labels:write")
   const { search } = useLocation()
   const [editing, setEditing] = useState(false)
   const invalidate = useLabelInvalidation()
@@ -372,7 +375,7 @@ function LabelRow({ label, now }: { label: HostLabel; now: number }) {
         <TimeAgo iso={label.updatedAt} now={now} />
       </TableCell>
       <TableCell>
-        <div className="flex justify-end gap-1">
+        <div className={canLabel ? "flex justify-end gap-1" : "hidden"}>
           <Button size="icon-sm" variant="ghost" aria-label={`Edit ${label.name}`} onClick={() => setEditing(true)}>
             <Pencil />
           </Button>
@@ -615,6 +618,7 @@ function ExplorerLink({ host }: { host: string }) {
 
 /** The Local Host's Host Name, where it came from, and its Host Label. */
 function IdentityCard({ host, name }: { host: string; name?: HostName }) {
+  const canLabel = useCan("labels:write")
   const { search } = useLocation()
   const [editing, setEditing] = useState(false)
   const invalidate = useLabelInvalidation()
@@ -666,7 +670,7 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
           {origin}
           {!host.includes("/") && <DeviceOfAddress address={host} />}
         </CardDescription>
-        {!editing && (
+        {!editing && canLabel && (
           <CardAction className="flex gap-1">
             {/* Icons alone on a phone, so the Host Name keeps the width. */}
             <Button
@@ -894,6 +898,7 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
 
 /** A Device's identity: its name, MAC, maker, and every address it used. */
 function DeviceIdentityCard({ mac }: { mac: string }) {
+  const canLabel = useCan("labels:write")
   const { search } = useLocation()
   const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), refetchInterval: 60_000 })
   const addresses = device.data?.addresses ?? []
@@ -919,7 +924,7 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
           {device.data?.vendor && <span>{device.data.vendor}</span>}
           {device.data?.privateMac && <span>No vendor: randomized MAC addresses carry none.</span>}
         </CardDescription>
-        {!editing && !device.data?.router && (
+        {!editing && canLabel && !device.data?.router && (
           <CardAction>
             <Button size="sm" variant="outline" onClick={() => setEditing(true)} aria-label={label ? "Rename" : "Name it"}>
               {label ? <Pencil /> : <Plus />}
@@ -1084,6 +1089,7 @@ function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; 
  * Private Addresses rotate, so one device can show up under several.
  */
 function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Device["merged"]>; now: number }) {
+  const canLabel = useCan("labels:write")
   const queryClient = useQueryClient()
   const [other, setOther] = useState("")
   const refresh = () => {
@@ -1125,28 +1131,32 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
                 <TimeAgo iso={m.mergedAt} now={now} />
               </TableCell>
               <TableCell className="text-right">
-                <Button size="sm" variant="ghost" disabled={split.isPending} onClick={() => split.mutate(m.mac)}>
-                  Undo
-                </Button>
+                {canLabel && (
+                  <Button size="sm" variant="ghost" disabled={split.isPending} onClick={() => split.mutate(m.mac)}>
+                    Undo
+                  </Button>
+                )}
               </TableCell>
             </TableRow>
           ))}
         </DataTable>
       )}
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
-        <Field id={`merge-${mac}`} label="Merge another MAC address into this Device">
-          <Input
-            id={`merge-${mac}`}
-            value={other}
-            onChange={(e) => setOther(e.target.value)}
-            placeholder="aa:bb:cc:dd:ee:ff"
-            className="w-56 font-mono"
-          />
-        </Field>
-        <Button type="submit" size="sm" variant="outline" disabled={merge.isPending || !other.trim()}>
-          Merge
-        </Button>
-      </form>
+      {canLabel && (
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+          <Field id={`merge-${mac}`} label="Merge another MAC address into this Device">
+            <Input
+              id={`merge-${mac}`}
+              value={other}
+              onChange={(e) => setOther(e.target.value)}
+              placeholder="aa:bb:cc:dd:ee:ff"
+              className="w-56 font-mono"
+            />
+          </Field>
+          <Button type="submit" size="sm" variant="outline" disabled={merge.isPending || !other.trim()}>
+            Merge
+          </Button>
+        </form>
+      )}
       <p className="-mt-1 text-xs text-muted-foreground">For one device that shows up under several MACs: Private Addresses rotate.</p>
       <FormError error={merge.error ?? split.error} />
     </div>

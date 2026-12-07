@@ -109,7 +109,7 @@ func setup(t *testing.T) (*Manager, *appstore.Store, *time.Time) {
 	}
 	t.Cleanup(func() { s.Close() })
 	hash, _ := HashPassword("correct horse battery")
-	if _, err := s.CreateUser(context.Background(), "admin", hash, true, t0); err != nil {
+	if _, err := s.CreateUser(context.Background(), "admin", hash, "admin", t0); err != nil {
 		t.Fatal(err)
 	}
 	now := t0

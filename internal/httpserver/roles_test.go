@@ -1,0 +1,170 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/appstore"
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/exporters"
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	"github.com/jkop-xyz/flowmon/internal/setup"
+)
+
+// writePermissions is what each route that isn't plain reading needs, written down
+// separately from the registrations so a wrong choice there fails. Every other route
+// needs Read.
+var writePermissions = map[string]auth.Permission{
+	"PUT /api/device-labels/{mac}":                           auth.LabelsWrite,
+	"POST /api/devices/{mac}/merge":                          auth.LabelsWrite,
+	"DELETE /api/devices/{mac}/merge":                        auth.LabelsWrite,
+	"DELETE /api/exporters/{address}":                        auth.ExportersWrite,
+	"POST /api/exporters/{address}/approve":                  auth.ExportersWrite,
+	"PUT /api/exporters/{address}/classification":            auth.ExportersWrite,
+	"DELETE /api/exporters/{address}/classification-changes": auth.ExportersWrite,
+	"PUT /api/exporters/{address}/counting":                  auth.ExportersWrite,
+	"POST /api/exporters/{address}/ignore":                   auth.ExportersWrite,
+	"PUT /api/exporters/{address}/interfaces/{index}":        auth.ExportersWrite,
+	"POST /api/exporters/{address}/reprocess":                auth.ExportersWrite,
+	"PUT /api/exporters/{address}/sampling":                  auth.ExportersWrite,
+	"PUT /api/geoip":                                         auth.SettingsWrite,
+	"POST /api/geoip/refresh":                                auth.SettingsWrite,
+	"POST /api/host-labels":                                  auth.LabelsWrite,
+	"PUT /api/host-labels/{id}":                              auth.LabelsWrite,
+	"DELETE /api/host-labels/{id}":                           auth.LabelsWrite,
+	"PUT /api/me/overview-layout":                            auth.PreferencesWrite,
+	"DELETE /api/me/overview-layout":                         auth.PreferencesWrite,
+	"PUT /api/service-names/{protocol}/{port}":               auth.LabelsWrite,
+	"DELETE /api/service-names/{protocol}/{port}":            auth.LabelsWrite,
+	"PUT /api/settings":                                      auth.SettingsWrite,
+	"POST /api/sources":                                      auth.SourcesWrite,
+	"POST /api/sources/test":                                 auth.SourcesWrite,
+	"PUT /api/sources/{id}":                                  auth.SourcesWrite,
+	"DELETE /api/sources/{id}":                               auth.SourcesWrite,
+}
+
+// Every route under /api/ behind a session answers 403 exactly when the caller's role
+// lacks the permission the route registered, for real sessions of each role.
+func TestRoutePermissionsPerRole(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	holder := &appstore.Holder{}
+	t.Cleanup(func() {
+		if s := holder.Get(); s != nil {
+			s.Close()
+		}
+	})
+	m := auth.NewManager(holder.Get, auth.Options{})
+	ctrl := setup.New(setup.Options{Holder: holder, Auth: m, BootstrapPath: filepath.Join(dir, "bootstrap.json"), DefaultSQLitePath: filepath.Join(dir, "flowmon.db")})
+
+	fs, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	reg, _ := exporters.Load(ctx, exporters.Options{Persister: fs})
+	ifs, _ := interfaces.Load(ctx, fs)
+	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now,
+		FlowStore:  &FlowStoreOptions{Store: fs},
+		Interfaces: &InterfaceOptions{Registry: ifs, Stats: fakeStats{}, Changes: fs, RawRetention: func() time.Duration { return time.Hour }}})
+
+	admin := &client{t: t, h: h}
+	if w := admin.do("POST", "/api/setup/database", `{"token":"`+ctrl.Token()+`","database":{"driver":"sqlite"}}`); w.Code != http.StatusOK {
+		t.Fatalf("database step: %d %s", w.Code, w.Body.String())
+	}
+	if w := admin.do("POST", "/api/setup/admin", `{"token":"`+ctrl.Token()+`","username":"admin","password":"long enough password"}`); w.Code != http.StatusOK {
+		t.Fatalf("admin step: %d %s", w.Code, w.Body.String())
+	}
+	hash, _ := auth.HashPassword("long enough password")
+	clients := map[auth.Role]*client{auth.RoleAdmin: admin}
+	for _, role := range []auth.Role{auth.RoleOperator, auth.RoleViewer} {
+		if _, err := holder.Get().CreateUser(ctx, string(role), hash, string(role), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		c := &client{t: t, h: h}
+		if w := c.do("POST", "/api/auth/login", `{"username":"`+string(role)+`","password":"long enough password"}`); w.Code != http.StatusOK {
+			t.Fatalf("login %s: %d %s", role, w.Code, w.Body.String())
+		}
+		clients[role] = c
+	}
+
+	if len(rt.routes) < 60 {
+		t.Fatalf("only %d routes registered; the walk would prove little", len(rt.routes))
+	}
+	registered := map[string]bool{}
+	for _, route := range rt.routes {
+		registered[route.Pattern] = true
+		wantPerm, ok := writePermissions[route.Pattern]
+		if !ok {
+			wantPerm = auth.Read
+		}
+		if route.Permission != wantPerm {
+			t.Errorf("%s needs %s, want %s", route.Pattern, route.Permission, wantPerm)
+		}
+		method, path, _ := strings.Cut(route.Pattern, " ")
+		if path == "" { // the /api/ fallback has no method
+			method, path = "GET", route.Pattern
+		}
+		path = strings.NewReplacer("{address}", "192.168.88.1", "{mac}", "aa:bb:cc:dd:ee:ff", "{ip}", "192.168.88.2",
+			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1").Replace(path)
+		for role, c := range clients {
+			code := serve(c, method, path)
+			if forbidden, want := code == http.StatusForbidden, !role.Can(route.Permission); forbidden != want {
+				t.Errorf("%s %s as %s: status %d, want 403=%v (needs %s)", method, path, role, code, want, route.Permission)
+			}
+		}
+	}
+
+	for pattern := range writePermissions {
+		if !registered[pattern] {
+			t.Errorf("%s is not registered", pattern)
+		}
+	}
+
+	// The session-authenticated backup download needs Backup; it is not on the router.
+	for role, want := range map[auth.Role]bool{auth.RoleViewer: true, auth.RoleOperator: true, auth.RoleAdmin: false} {
+		if got := serve(clients[role], "GET", "/api/flow-store/backup") == http.StatusForbidden; got != want {
+			t.Errorf("backup as %s: forbidden=%v, want %v", role, got, want)
+		}
+	}
+}
+
+// serve sends a request and returns the status, treating a handler panic (a route that
+// needs a dependency this test leaves out) as having passed the permission check.
+func serve(c *client, method, path string) (code int) {
+	defer func() {
+		if recover() != nil {
+			code = http.StatusInternalServerError
+		}
+	}()
+	body := ""
+	if method != "GET" && method != "DELETE" {
+		body = "{}"
+	}
+	return c.do(method, path, body).Code
+}
+
+func TestSessionReportsRoleAndPermissions(t *testing.T) {
+	c, ctrl := newAuthServer(t)
+	c.do("POST", "/api/setup/database", `{"token":"`+ctrl.Token()+`","database":{"driver":"sqlite"}}`)
+	c.do("POST", "/api/setup/admin", `{"token":"`+ctrl.Token()+`","username":"admin","password":"long enough password"}`)
+	w := c.do("GET", "/api/auth/session", "")
+	var got struct {
+		User struct {
+			Role        string
+			Permissions []string
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.User.Role != "admin" || len(got.User.Permissions) != len(auth.RoleAdmin.Permissions()) {
+		t.Errorf("%s, %v", w.Body.String(), err)
+	}
+	if strings.Contains(w.Body.String(), "isAdmin") {
+		t.Error("isAdmin is gone")
+	}
+}

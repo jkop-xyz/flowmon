@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"time"
@@ -52,7 +53,7 @@ func (r reconStore) FlowBytesByInterface(ctx context.Context, exporter netip.Add
 	return r.so.Store.FlowBytesByInterface(ctx, exporter, index, from, to)
 }
 
-func registerSNMP(mux *http.ServeMux, opts Options) {
+func registerSNMP(rt *router, opts Options) {
 	so := opts.SNMP
 	if so == nil || so.SourceFor == nil {
 		return
@@ -67,7 +68,7 @@ func registerSNMP(mux *http.ServeMux, opts Options) {
 	}
 
 	// The SNMP Data Source polling an Exporter, or none.
-	mux.HandleFunc("GET /api/exporters/{address}/snmp", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/exporters/{address}/snmp", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -78,7 +79,7 @@ func registerSNMP(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
-	mux.HandleFunc("GET /api/exporters/{address}/reconciliation", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/exporters/{address}/reconciliation", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return

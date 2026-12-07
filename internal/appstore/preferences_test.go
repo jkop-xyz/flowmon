@@ -8,11 +8,11 @@ import (
 
 func TestUserPreferences(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
-		u, err := s.CreateUser(ctx, "alice", "h", false, t0)
+		u, err := s.CreateUser(ctx, "alice", "h", "viewer", t0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		other, err := s.CreateUser(ctx, "bob", "h", false, t0)
+		other, err := s.CreateUser(ctx, "bob", "h", "viewer", t0)
 		if err != nil {
 			t.Fatal(err)
 		}

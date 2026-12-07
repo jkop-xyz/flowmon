@@ -7,7 +7,7 @@ import { ClassificationHistory } from "@/components/classification-history"
 import { InterfacesSection } from "@/components/interfaces-section"
 import { CollectorCard } from "@/components/collector-card"
 import { CountingSection } from "@/components/counting-section"
-import { EmptyState, Page, QueryError, Section, SectionHeading, Stat, TimeAgo } from "@/components/page"
+import { EmptyState, Page, QueryError, Section, SectionHeading, Stat, TimeAgo, WriteGate } from "@/components/page"
 import { SamplingSection } from "@/components/sampling-section"
 import { SNMPSection } from "@/components/snmp-section"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -198,7 +198,11 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
       </CardHeader>
       {/* The same sections in the same order for every Exporter. */}
       <CardContent className="flex flex-col gap-6">
-        {!approved && <ApprovalPanel exporter={exporter} />}
+        {!approved && (
+          <WriteGate permission="exporters:write">
+            <ApprovalPanel exporter={exporter} />
+          </WriteGate>
+        )}
         {exporter.findings.length > 0 && <Findings findings={exporter.findings} />}
 
         <Section>
@@ -214,14 +218,16 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
         {exporter.timing && <Timing timing={exporter.timing} />}
         {exporter.deviations.length > 0 && <Deviations deviations={exporter.deviations} now={now} />}
         {approved && (
-          <CountingSection
-            key={`${exporter.role}|${(exporter.subnets ?? []).join(",")}|${exporter.multiplePoints}`}
-            exporter={exporter}
-          />
+          <WriteGate permission="exporters:write">
+            <CountingSection
+              key={`${exporter.role}|${(exporter.subnets ?? []).join(",")}|${exporter.multiplePoints}`}
+              exporter={exporter}
+            />
+            <SamplingSection key={exporter.samplingRate} exporter={exporter} />
+            <InterfacesSection address={exporter.address} />
+            <ClassificationHistory address={exporter.address} />
+          </WriteGate>
         )}
-        {approved && <SamplingSection key={exporter.samplingRate} exporter={exporter} />}
-        {approved && <InterfacesSection address={exporter.address} />}
-        {approved && <ClassificationHistory address={exporter.address} />}
         {approved && <SNMPSection address={exporter.address} />}
 
         <Section>

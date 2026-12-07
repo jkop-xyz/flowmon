@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -56,7 +57,7 @@ type InterfacesResponse struct {
 	ReprocessFrom       time.Time           `json:"reprocessFrom"`
 }
 
-func registerInterfaces(mux *http.ServeMux, opts Options) {
+func registerInterfaces(rt *router, opts Options) {
 	io := opts.Interfaces
 	if io == nil || io.Registry == nil || opts.Exporters == nil {
 		return
@@ -113,12 +114,12 @@ func registerInterfaces(mux *http.ServeMux, opts Options) {
 		}
 	}
 
-	mux.HandleFunc("GET /api/exporters/{address}/interfaces", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/exporters/{address}/interfaces", func(w http.ResponseWriter, r *http.Request) {
 		if a, ok := address(w, r); ok {
 			writeJSON(w, http.StatusOK, view(a))
 		}
 	})
-	mux.HandleFunc("PUT /api/exporters/{address}/interfaces/{index}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "PUT /api/exporters/{address}/interfaces/{index}", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -149,7 +150,7 @@ func registerInterfaces(mux *http.ServeMux, opts Options) {
 		_ = changed
 		writeJSON(w, http.StatusOK, view(a))
 	})
-	mux.HandleFunc("PUT /api/exporters/{address}/classification", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "PUT /api/exporters/{address}/classification", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -193,7 +194,7 @@ func registerInterfaces(mux *http.ServeMux, opts Options) {
 	})
 	// Classification history: every recorded change, newest first. Removing one only
 	// removes its chart marker; the Flows keep the classification they got.
-	mux.HandleFunc("GET /api/exporters/{address}/classification-changes", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/exporters/{address}/classification-changes", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok {
 			return
@@ -211,7 +212,7 @@ func registerInterfaces(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"changes": out})
 	})
-	mux.HandleFunc("DELETE /api/exporters/{address}/classification-changes", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "DELETE /api/exporters/{address}/classification-changes", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok || io.Changes == nil {
 			return
@@ -234,7 +235,7 @@ func registerInterfaces(mux *http.ServeMux, opts Options) {
 		opts.Logger.Info("classification change removed", "exporter", a.String(), "at", at, "by", currentUser(r.Context()))
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("POST /api/exporters/{address}/reprocess", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.ExportersWrite, "POST /api/exporters/{address}/reprocess", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := address(w, r)
 		if !ok || io.Reprocess == nil {
 			return

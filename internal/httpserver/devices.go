@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net"
 	"net/http"
 	"net/netip"
@@ -69,7 +70,7 @@ func describeMAC(m flow.MAC) deviceJSON {
 	return deviceJSON{MAC: m.String(), Vendor: oui.Vendor(hw), PrivateMac: oui.Private(hw), Addresses: []deviceAddressJSON{}}
 }
 
-func registerDevices(mux *http.ServeMux, opts Options) {
+func registerDevices(rt *router, opts Options) {
 	ds := opts.Devices
 	available := func(w http.ResponseWriter) bool {
 		if ds == nil {
@@ -79,7 +80,7 @@ func registerDevices(mux *http.ServeMux, opts Options) {
 		return true
 	}
 	// A Device's identity and every address it used.
-	mux.HandleFunc("GET /api/devices/{mac}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/devices/{mac}", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -125,7 +126,7 @@ func registerDevices(mux *http.ServeMux, opts Options) {
 	})
 	// Devices neighbor tables saw in a range that no Flow had: quiet ones, for the
 	// Devices list.
-	mux.HandleFunc("GET /api/devices/quiet", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/devices/quiet", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -142,7 +143,7 @@ func registerDevices(mux *http.ServeMux, opts Options) {
 	})
 	// Names given to Devices, by MAC. Kept in the App Store: when it is unavailable there
 	// are none, and they can't be changed.
-	mux.HandleFunc("GET /api/device-labels", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/device-labels", func(w http.ResponseWriter, r *http.Request) {
 		labels := map[string]string{}
 		if opts.AppStore != nil {
 			if st := opts.AppStore.Get(); st != nil && opts.AppStore.Health().Available {
@@ -156,7 +157,7 @@ func registerDevices(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"labels": labels})
 	})
-	mux.HandleFunc("PUT /api/device-labels/{mac}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "PUT /api/device-labels/{mac}", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Name string `json:"name"`
 		}
@@ -198,7 +199,7 @@ func registerDevices(mux *http.ServeMux, opts Options) {
 		}
 		return m, true
 	}
-	mux.HandleFunc("POST /api/devices/{mac}/merge", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "POST /api/devices/{mac}/merge", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Into string `json:"into"`
 		}
@@ -224,7 +225,7 @@ func registerDevices(mux *http.ServeMux, opts Options) {
 		opts.Logger.Info("devices merged", "mac", m.String(), "into", into.String(), "by", currentUser(r.Context()))
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("DELETE /api/devices/{mac}/merge", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "DELETE /api/devices/{mac}/merge", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -239,7 +240,7 @@ func registerDevices(mux *http.ServeMux, opts Options) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	// The Devices that used an address, most recently first: a Local Host page's links.
-	mux.HandleFunc("GET /api/devices", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/devices", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}

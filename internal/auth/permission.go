@@ -1,0 +1,85 @@
+package auth
+
+import (
+	"context"
+	"fmt"
+	"slices"
+)
+
+// Permission is one thing a caller may do. Routes ask for a permission, never for a role.
+type Permission string
+
+// Permissions. Every /api route declares exactly one.
+const (
+	Read              Permission = "read"
+	PreferencesWrite  Permission = "preferences:write"
+	LabelsWrite       Permission = "labels:write"
+	NotificationsMute Permission = "notifications:mute"
+	RulesWrite        Permission = "rules:write"
+	ChannelsWrite     Permission = "channels:write"
+	ExportersWrite    Permission = "exporters:write"
+	SourcesWrite      Permission = "sources:write"
+	SettingsWrite     Permission = "settings:write"
+	Backup            Permission = "backup"
+	UsersAdmin        Permission = "users:admin"
+)
+
+// Role is a named set of permissions.
+type Role string
+
+// Roles.
+const (
+	RoleAdmin    Role = "admin"
+	RoleOperator Role = "operator"
+	RoleViewer   Role = "viewer"
+)
+
+// rolePermissions is the one place that says what each role may do.
+var rolePermissions = map[Role][]Permission{
+	RoleViewer:   {Read, PreferencesWrite},
+	RoleOperator: {Read, PreferencesWrite, LabelsWrite, NotificationsMute, RulesWrite},
+	RoleAdmin: {Read, PreferencesWrite, LabelsWrite, NotificationsMute, RulesWrite,
+		ChannelsWrite, ExportersWrite, SourcesWrite, SettingsWrite, Backup, UsersAdmin},
+}
+
+// ParseRole reads a role name as stored in the App Store.
+func ParseRole(s string) (Role, error) {
+	r := Role(s)
+	if _, ok := rolePermissions[r]; !ok {
+		return "", fmt.Errorf("auth: unknown role %q", s)
+	}
+	return r, nil
+}
+
+// Can reports whether the role grants the permission. An unknown role grants nothing.
+func (r Role) Can(p Permission) bool {
+	return slices.Contains(rolePermissions[r], p)
+}
+
+// Permissions lists what the role grants, in a stable order.
+func (r Role) Permissions() []Permission {
+	return slices.Clone(rolePermissions[r])
+}
+
+// Principal is who a request acts as.
+type Principal struct {
+	UserID   string
+	Username string
+	Role     Role
+}
+
+// Can reports whether the Principal holds the permission.
+func (p Principal) Can(perm Permission) bool { return p.Role.Can(perm) }
+
+type principalKey struct{}
+
+// WithPrincipal returns ctx carrying p.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
+// PrincipalFrom returns the Principal a request acts as.
+func PrincipalFrom(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalKey{}).(Principal)
+	return p, ok
+}

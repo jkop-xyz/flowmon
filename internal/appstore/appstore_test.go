@@ -66,15 +66,15 @@ func TestUsers(t *testing.T) {
 		if n, _ := s.CountUsers(ctx); n != 0 {
 			t.Fatalf("%d users before any were created", n)
 		}
-		u, err := s.CreateUser(ctx, " Admin ", "hash1", true, t0)
+		u, err := s.CreateUser(ctx, " Admin ", "hash1", "admin", t0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.CreateUser(ctx, "admin", "hash2", false, t0); !errors.Is(err, ErrExists) {
+		if _, err := s.CreateUser(ctx, "admin", "hash2", "viewer", t0); !errors.Is(err, ErrExists) {
 			t.Errorf("duplicate username: %v", err)
 		}
 		got, err := s.UserByUsername(ctx, "ADMIN")
-		if err != nil || got.ID != u.ID || got.Username != "admin" || !got.IsAdmin || got.PasswordHash != "hash1" || !got.CreatedAt.Equal(t0) {
+		if err != nil || got.ID != u.ID || got.Username != "admin" || got.Role != "admin" || got.PasswordHash != "hash1" || !got.CreatedAt.Equal(t0) {
 			t.Errorf("by username: %+v %v", got, err)
 		}
 		if _, err := s.UserByUsername(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
@@ -91,7 +91,7 @@ func TestUsers(t *testing.T) {
 
 func TestSessionsAndPasswordReset(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
-		u, _ := s.CreateUser(ctx, "admin", "old", true, t0)
+		u, _ := s.CreateUser(ctx, "admin", "old", "admin", t0)
 		sess := Session{TokenHash: "abc", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0, ClientIP: "192.168.10.44", UserAgent: "test"}
 		if err := s.CreateSession(ctx, sess); err != nil {
 			t.Fatal(err)
@@ -132,7 +132,7 @@ func TestSessionsAndPasswordReset(t *testing.T) {
 
 func TestIdentities(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
-		u, _ := s.CreateUser(ctx, "jakob", "", false, t0)
+		u, _ := s.CreateUser(ctx, "jakob", "", "viewer", t0)
 		if err := s.AddIdentity(ctx, "oidc:authentik", "sub-123", u.ID, t0); err != nil {
 			t.Fatal(err)
 		}

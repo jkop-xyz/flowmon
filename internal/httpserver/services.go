@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"slices"
 	"time"
@@ -34,7 +35,7 @@ func toServiceNameJSON(n appstore.ServiceName) serviceNameJSON {
 	return out
 }
 
-func registerServices(mux *http.ServeMux, opts Options) {
+func registerServices(rt *router, opts Options) {
 	dir := opts.Services
 	available := func(w http.ResponseWriter) bool {
 		if dir == nil {
@@ -65,7 +66,7 @@ func registerServices(mux *http.ServeMux, opts Options) {
 		}
 	}
 
-	mux.HandleFunc("GET /api/service-names", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/service-names", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -77,7 +78,7 @@ func registerServices(mux *http.ServeMux, opts Options) {
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})
 	// Names for the ports on screen: ?port=6/443&port=17/53.
-	mux.HandleFunc("GET /api/service-names/lookup", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/service-names/lookup", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -102,7 +103,7 @@ func registerServices(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})
-	mux.HandleFunc("PUT /api/service-names/{protocol}/{port}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "PUT /api/service-names/{protocol}/{port}", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Name string `json:"name"`
 		}
@@ -120,7 +121,7 @@ func registerServices(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, toServiceNameJSON(n))
 	})
-	mux.HandleFunc("DELETE /api/service-names/{protocol}/{port}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.LabelsWrite, "DELETE /api/service-names/{protocol}/{port}", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}

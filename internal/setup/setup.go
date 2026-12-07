@@ -219,7 +219,7 @@ func (c *Controller) CreateAdmin(ctx context.Context, w http.ResponseWriter, r *
 	if err != nil {
 		return err
 	}
-	user, err := store.CreateUser(ctx, username, hash, true, c.opts.Now())
+	user, err := store.CreateUser(ctx, username, hash, string(auth.RoleAdmin), c.opts.Now())
 	if err != nil {
 		return err
 	}
@@ -243,6 +243,6 @@ func SeedAdmin(ctx context.Context, store *appstore.Store, username, password st
 	if err != nil {
 		return false, err
 	}
-	_, err = store.CreateUser(ctx, username, hash, true, now)
+	_, err = store.CreateUser(ctx, username, hash, string(auth.RoleAdmin), now)
 	return err == nil, err
 }
