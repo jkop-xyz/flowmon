@@ -29,6 +29,20 @@ const MinPasswordLength = 10
 // ErrWeakPassword is returned for passwords shorter than MinPasswordLength.
 var ErrWeakPassword = fmt.Errorf("password must be at least %d characters", MinPasswordLength)
 
+// ValidUsername reports whether name is 1 to 64 letters, digits, dots, dashes or
+// underscores.
+func ValidUsername(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // HashPassword returns a PHC-format argon2id hash.
 func HashPassword(password string) (string, error) {
 	if len([]rune(password)) < MinPasswordLength {

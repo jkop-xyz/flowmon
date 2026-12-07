@@ -1,4 +1,4 @@
-import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, Settings, Signpost, type LucideIcon } from "lucide-react"
+import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, Settings, Signpost, UserRound, type LucideIcon } from "lucide-react"
 
 /** Each area of the app has its own colour (index.css, [data-area]). */
 export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "exporters" | "notifications" | "settings"
@@ -117,6 +117,7 @@ export function routeMeta(pathname: string): RouteMeta {
   if (pathname.startsWith("/remote/")) return { ...within("/remote", "Remote IP"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/snmp/")) return { ...within("/exporters", "SNMP device"), filters: { exporter: false, timeRange: true } }
   if (pathname.startsWith("/dns/")) return { ...within("/dns", "Domain"), filters: { exporter: false, timeRange: true } }
+  if (pathname === "/profile") return { title: "Profile", area: "settings", icon: UserRound, activePath: "", filters: none }
   if (pathname === "/guide/mikrotik") return { ...within("/exporters", "MikroTik setup guide"), filters: none }
   if (pathname === "/guide/classification") return { ...within("/exporters", "Classification guide"), filters: none }
   return { title: "Page not found", area: "overview", icon: CircleHelp, activePath: "", filters: none }

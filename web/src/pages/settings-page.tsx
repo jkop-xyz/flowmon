@@ -1,11 +1,13 @@
 import { AlertTriangle } from "lucide-react"
-import { NavLink, Outlet, useLocation, useParams } from "react-router"
+import { Navigate, NavLink, Outlet, useLocation, useParams } from "react-router"
 
 import { AppStoreCard } from "@/components/app-store-card"
 import { FlowStoreCard } from "@/components/flow-store-card"
 import { DBIPAttribution } from "@/components/geoip"
 import { GeoIPSettings } from "@/components/geoip-settings"
 import { SourceKindPanel } from "@/components/source-kind-panel"
+import { UsersCard } from "@/components/users-card"
+import { useCan } from "@/hooks/use-can"
 import { kindPlural, useSources } from "@/lib/sources"
 import { Page, QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -24,6 +26,7 @@ type SettingsLink = { to: string; title: string; detail?: string }
 /** The pages of Settings, in groups: fixed ones, plus one per kind of Data Source. */
 function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
   const sources = useSources()
+  const canAdminUsers = useCan("users:admin")
   const kinds = sources.data?.kinds ?? []
   return [
     {
@@ -52,6 +55,7 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
         { to: "geoip", title: "GeoIP" },
       ],
     },
+    ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }] }] : []),
   ]
 }
 
@@ -108,6 +112,12 @@ export function DatabasesSettings() {
       <FlowStoreCard />
     </>
   )
+}
+
+/** Users are for admins; anyone else who opens the address lands on Settings. */
+export function UsersSettings() {
+  const allowed = useCan("users:admin")
+  return allowed ? <UsersCard /> : <Navigate to="/settings" replace />
 }
 
 export function SourcesSettings() {

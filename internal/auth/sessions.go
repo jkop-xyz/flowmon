@@ -149,6 +149,10 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	m.IPLimiter.Reset(ip)
 	m.UserLimiter.Reset(username)
+	if err := store.RecordLogin(ctx, user.ID, now); err != nil {
+		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	user.LastLoginAt = now
 	return user, m.StartSession(ctx, w, r, user)
 }
 
@@ -232,6 +236,10 @@ func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (appstore.U
 		return outage(err)
 	}
 	user, err := store.UserByID(ctx, sess.UserID)
+	if errors.Is(err, appstore.ErrNotFound) {
+		m.forget(key)
+		return appstore.User{}, ErrNoSession
+	}
 	if err != nil {
 		return outage(err)
 	}
@@ -254,6 +262,63 @@ func (m *Manager) forget(key string) {
 	m.mu.Lock()
 	delete(m.cache, key)
 	m.mu.Unlock()
+}
+
+// Revoke drops every cached session of a user, so a changed role, a disabled account
+// or a new password takes effect on their next request instead of when the cache
+// expires. The App Store must already have ended or changed their sessions.
+func (m *Manager) Revoke(userID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, c := range m.cache {
+		if c.user.ID == userID {
+			delete(m.cache, key)
+		}
+	}
+}
+
+// TokenHash returns the key of the request's session, or "" without a cookie.
+func (m *Manager) TokenHash(r *http.Request) string {
+	c, err := r.Cookie(CookieName)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	return hashToken(c.Value)
+}
+
+// EndSession ends the session with the given token hash.
+func (m *Manager) EndSession(ctx context.Context, tokenHash string) error {
+	m.forget(tokenHash)
+	if store := m.store(); store != nil {
+		return store.DeleteSession(ctx, tokenHash)
+	}
+	return ErrNoStore
+}
+
+// EndOtherSessions ends all of a user's sessions but one.
+func (m *Manager) EndOtherSessions(ctx context.Context, userID, keepTokenHash string) error {
+	store := m.store()
+	if store == nil {
+		return ErrNoStore
+	}
+	if err := store.DeleteOtherSessions(ctx, userID, keepTokenHash); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, c := range m.cache {
+		if c.user.ID == userID && key != keepTokenHash {
+			delete(m.cache, key)
+		}
+	}
+	return nil
+}
+
+// SessionID is the opaque name the browser uses for a session. It is derived one way
+// from the token hash, so it can't be used to sign in or to find the token.
+func SessionID(tokenHash string) string {
+	sum := sha256.Sum256([]byte("flowmon session id:" + tokenHash))
+	return hex.EncodeToString(sum[:8])
 }
 
 // Logout ends the request's session and clears the cookie.

@@ -291,6 +291,11 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer';
 	UPDATE users SET role = 'admin' WHERE is_admin = 1;
 	ALTER TABLE users DROP COLUMN is_admin`,
+	// 8: an optional email address, the last sign-in, and one-time passwords that must
+	// be changed at the next sign-in.
+	`ALTER TABLE users ADD COLUMN email TEXT;
+	ALTER TABLE users ADD COLUMN last_login_at BIGINT;
+	ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

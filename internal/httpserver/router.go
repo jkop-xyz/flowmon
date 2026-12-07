@@ -22,20 +22,29 @@ type apiRoute struct {
 
 func newRouter() *router { return &router{mux: http.NewServeMux()} }
 
+// changePasswordPattern is the one route a user with a one-time password may call
+// (besides the session and logout endpoints, which sit outside the router).
+const changePasswordPattern = "POST /api/me/password"
+
 // handle registers h for pattern; the request's Principal must hold perm.
 func (rt *router) handle(perm auth.Permission, pattern string, h http.HandlerFunc) {
 	rt.routes = append(rt.routes, apiRoute{pattern, perm})
-	rt.mux.Handle(pattern, requirePermission(perm, h))
+	rt.mux.Handle(pattern, requirePermission(perm, pattern == changePasswordPattern, h))
 }
 
 // requirePermission answers 403 unless the request's Principal holds perm. A request
-// with no Principal is refused too.
-func requirePermission(perm auth.Permission, next http.Handler) http.Handler {
+// with no Principal is refused too. A Principal that must change its password is
+// refused everywhere but on the route that does it.
+func requirePermission(perm auth.Permission, changesPassword bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if p, ok := auth.PrincipalFrom(r.Context()); !ok || !p.Can(perm) {
+		p, ok := auth.PrincipalFrom(r.Context())
+		switch {
+		case !ok || !p.Can(perm):
 			errorJSON(w, http.StatusForbidden, "forbidden")
-			return
+		case p.MustChangePassword && !changesPassword:
+			errorJSON(w, http.StatusForbidden, "password change required")
+		default:
+			next.ServeHTTP(w, r)
 		}
-		next.ServeHTTP(w, r)
 	})
 }

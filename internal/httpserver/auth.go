@@ -51,18 +51,20 @@ type userJSON struct {
 	Username    string            `json:"username"`
 	Role        auth.Role         `json:"role"`
 	Permissions []auth.Permission `json:"permissions"`
+	// MustChangePassword sends the user to the change-password screen.
+	MustChangePassword bool `json:"mustChangePassword"`
 }
 
 // principalOf is who a stored user acts as. A role this version doesn't know (a newer
 // Flowmon wrote it) grants nothing.
 func principalOf(u appstore.User) auth.Principal {
 	role, _ := auth.ParseRole(u.Role)
-	return auth.Principal{UserID: u.ID, Username: u.Username, Role: role}
+	return auth.Principal{UserID: u.ID, Username: u.Username, Role: role, MustChangePassword: u.MustChangePassword}
 }
 
 func sessionUser(u appstore.User) map[string]userJSON {
 	p := principalOf(u)
-	return map[string]userJSON{"user": {p.Username, p.Role, p.Role.Permissions()}}
+	return map[string]userJSON{"user": {p.Username, p.Role, p.Role.Permissions(), p.MustChangePassword}}
 }
 
 // registerAuth adds setup and login endpoints. They are reachable without a session.

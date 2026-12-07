@@ -66,6 +66,9 @@ type Principal struct {
 	UserID   string
 	Username string
 	Role     Role
+	// MustChangePassword is set while the user signed in with a one-time password. The
+	// router refuses every route but the password change until they choose their own.
+	MustChangePassword bool
 }
 
 // Can reports whether the Principal holds the permission.

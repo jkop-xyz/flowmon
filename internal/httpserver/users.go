@@ -1,0 +1,194 @@
+package httpserver
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/appstore"
+	"github.com/jkop-xyz/flowmon/internal/auth"
+)
+
+// appStoreFor returns the usable App Store, or answers 503 itself.
+func appStoreFor(w http.ResponseWriter, opts Options, doing string) *appstore.Store {
+	if opts.AppStore != nil && opts.AppStore.Health().Available {
+		if st := opts.AppStore.Get(); st != nil {
+			return st
+		}
+	}
+	errorJSON(w, http.StatusServiceUnavailable, "the App Store is unavailable, so "+doing+" isn't possible right now")
+	return nil
+}
+
+// accountJSON is a user as the Users page shows them.
+type accountJSON struct {
+	ID                 string     `json:"id"`
+	Username           string     `json:"username"`
+	Role               string     `json:"role"`
+	SignIn             string     `json:"signIn"`
+	Email              string     `json:"email,omitempty"`
+	Disabled           bool       `json:"disabled"`
+	MustChangePassword bool       `json:"mustChangePassword"`
+	LastLoginAt        *time.Time `json:"lastLoginAt"`
+	CreatedAt          time.Time  `json:"createdAt"`
+}
+
+func toAccountJSON(u appstore.User) accountJSON {
+	a := accountJSON{ID: u.ID, Username: u.Username, Role: u.Role, SignIn: "password", Email: u.Email, Disabled: u.Disabled,
+		MustChangePassword: u.MustChangePassword, CreatedAt: u.CreatedAt}
+	if !u.LastLoginAt.IsZero() {
+		a.LastLoginAt = &u.LastLoginAt
+	}
+	return a
+}
+
+// registerUsers adds user administration. Everything here needs users:admin.
+func registerUsers(rt *router, opts Options) {
+	if opts.Auth == nil {
+		return
+	}
+	fail := func(w http.ResponseWriter, err error) {
+		switch {
+		case errors.Is(err, appstore.ErrNotFound):
+			errorJSON(w, http.StatusNotFound, "no such user")
+		case errors.Is(err, appstore.ErrLastAdmin):
+			errorJSON(w, http.StatusConflict, "that would leave no active admin")
+		case errors.Is(err, appstore.ErrExists):
+			errorJSON(w, http.StatusConflict, "that username is taken")
+		case errors.Is(err, auth.ErrWeakPassword):
+			errorJSON(w, http.StatusBadRequest, err.Error())
+		default:
+			opts.Logger.Error("users", "err", err)
+			errorJSON(w, http.StatusInternalServerError, "that failed; see Flowmon's logs")
+		}
+	}
+
+	rt.handle(auth.UsersAdmin, "GET /api/users", func(w http.ResponseWriter, r *http.Request) {
+		st := appStoreFor(w, opts, "listing users")
+		if st == nil {
+			return
+		}
+		users, err := st.ListUsers(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out := make([]accountJSON, len(users))
+		for i, u := range users {
+			out[i] = toAccountJSON(u)
+		}
+		writeJSON(w, http.StatusOK, map[string][]accountJSON{"users": out})
+	})
+
+	rt.handle(auth.UsersAdmin, "POST /api/users", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Username string `json:"username"`
+			Role     string `json:"role"`
+			Password string `json:"password"`
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		username := strings.TrimSpace(req.Username)
+		if !auth.ValidUsername(username) {
+			errorJSON(w, http.StatusBadRequest, "username must be 1–64 letters, digits, dots, dashes or underscores")
+			return
+		}
+		role, err := auth.ParseRole(req.Role)
+		if err != nil {
+			errorJSON(w, http.StatusBadRequest, "role must be admin, operator or viewer")
+			return
+		}
+		hash, err := auth.HashPassword(req.Password)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		st := appStoreFor(w, opts, "adding a user")
+		if st == nil {
+			return
+		}
+		u, err := st.CreateUserOneTime(r.Context(), username, hash, string(role), true, opts.Now())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]accountJSON{"user": toAccountJSON(u)})
+	})
+
+	rt.handle(auth.UsersAdmin, "PUT /api/users/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Role     *string `json:"role"`
+			Disabled *bool   `json:"disabled"`
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if req.Role != nil {
+			if _, err := auth.ParseRole(*req.Role); err != nil {
+				errorJSON(w, http.StatusBadRequest, "role must be admin, operator or viewer")
+				return
+			}
+		}
+		st := appStoreFor(w, opts, "changing a user")
+		if st == nil {
+			return
+		}
+		id := r.PathValue("id")
+		if err := st.UpdateUser(r.Context(), id, appstore.UserChange{Role: req.Role, Disabled: req.Disabled}); err != nil {
+			fail(w, err)
+			return
+		}
+		opts.Auth.Revoke(id)
+		u, err := st.UserByID(r.Context(), id)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]accountJSON{"user": toAccountJSON(u)})
+	})
+
+	rt.handle(auth.UsersAdmin, "POST /api/users/{id}/password", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Password string `json:"password"`
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		hash, err := auth.HashPassword(req.Password)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		st := appStoreFor(w, opts, "resetting a password")
+		if st == nil {
+			return
+		}
+		id := r.PathValue("id")
+		if err := st.SetOneTimePassword(r.Context(), id, hash); err != nil {
+			fail(w, err)
+			return
+		}
+		opts.Auth.Revoke(id)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+
+	rt.handle(auth.UsersAdmin, "DELETE /api/users/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if p, _ := auth.PrincipalFrom(r.Context()); p.UserID == id {
+			errorJSON(w, http.StatusConflict, "you can't delete your own account")
+			return
+		}
+		st := appStoreFor(w, opts, "deleting a user")
+		if st == nil {
+			return
+		}
+		if err := st.DeleteUser(r.Context(), id); err != nil {
+			fail(w, err)
+			return
+		}
+		opts.Auth.Revoke(id)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+}

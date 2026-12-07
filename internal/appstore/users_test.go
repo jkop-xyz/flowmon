@@ -1,0 +1,188 @@
+package appstore
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func newSession(t *testing.T, s *Store, userID, token string) {
+	t.Helper()
+	if err := s.CreateSession(ctx, Session{TokenHash: token, UserID: userID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func hasSession(s *Store, token string) bool {
+	_, err := s.SessionByTokenHash(ctx, token, t0)
+	return err == nil
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// The last active Admin can't be demoted, disabled or deleted, however it is tried.
+func TestLastAdminIsProtected(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		boss, _ := s.CreateUser(ctx, "boss", "h", "admin", t0)
+		second, _ := s.CreateUser(ctx, "second", "h", "admin", t0)
+		viewer, _ := s.CreateUser(ctx, "viewer", "h", "viewer", t0)
+		newSession(t, s, boss.ID, "boss-session")
+
+		// With two active Admins, one may go.
+		if err := s.UpdateUser(ctx, second.ID, UserChange{Disabled: ptr(true)}); err != nil {
+			t.Fatalf("disabling one of two admins: %v", err)
+		}
+		for name, err := range map[string]error{
+			"demote":  s.UpdateUser(ctx, boss.ID, UserChange{Role: ptr("operator")}),
+			"disable": s.UpdateUser(ctx, boss.ID, UserChange{Disabled: ptr(true)}),
+			"delete":  s.DeleteUser(ctx, boss.ID),
+		} {
+			if !errors.Is(err, ErrLastAdmin) {
+				t.Errorf("%s the last active admin: %v", name, err)
+			}
+		}
+		if u, _ := s.UserByID(ctx, boss.ID); u.Role != "admin" || u.Disabled {
+			t.Errorf("a refused change must leave the user alone: %+v", u)
+		}
+		if !hasSession(s, "boss-session") {
+			t.Error("a refused change must not end sessions")
+		}
+
+		// A disabled admin doesn't count, so a re-enabled one makes room.
+		if err := s.UpdateUser(ctx, second.ID, UserChange{Disabled: ptr(false)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateUser(ctx, boss.ID, UserChange{Role: ptr("viewer")}); err != nil {
+			t.Errorf("demoting one of two admins: %v", err)
+		}
+		// Changing someone who isn't an active admin is never blocked.
+		if err := s.DeleteUser(ctx, viewer.ID); err != nil {
+			t.Errorf("deleting a viewer: %v", err)
+		}
+		if err := s.DeleteUser(ctx, "nobody"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("deleting a missing user: %v", err)
+		}
+	})
+}
+
+// A new role or a disabled account ends the user's sessions; a change that changes
+// nothing does not.
+func TestRoleChangeAndDisableEndSessions(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		_, _ = s.CreateUser(ctx, "boss", "h", "admin", t0)
+		u, _ := s.CreateUser(ctx, "ops", "h", "operator", t0)
+		newSession(t, s, u.ID, "a")
+
+		if err := s.UpdateUser(ctx, u.ID, UserChange{Role: ptr("operator")}); err != nil || !hasSession(s, "a") {
+			t.Fatalf("no-op change: %v, session kept %v", err, hasSession(s, "a"))
+		}
+		if err := s.UpdateUser(ctx, u.ID, UserChange{Role: ptr("viewer")}); err != nil {
+			t.Fatal(err)
+		}
+		if hasSession(s, "a") {
+			t.Error("a role change must end the user's sessions")
+		}
+		if got, _ := s.UserByID(ctx, u.ID); got.Role != "viewer" {
+			t.Errorf("role %q", got.Role)
+		}
+
+		newSession(t, s, u.ID, "b")
+		if err := s.UpdateUser(ctx, u.ID, UserChange{Disabled: ptr(true)}); err != nil {
+			t.Fatal(err)
+		}
+		if hasSession(s, "b") {
+			t.Error("disabling must end the user's sessions")
+		}
+		if got, _ := s.UserByID(ctx, u.ID); !got.Disabled {
+			t.Error("user not disabled")
+		}
+	})
+}
+
+func TestOneTimePasswordsAndProfileFields(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		u, err := s.CreateUserOneTime(ctx, "new", "h1", "viewer", true, t0)
+		if err != nil || !u.MustChangePassword {
+			t.Fatalf("%+v %v", u, err)
+		}
+		got, _ := s.UserByID(ctx, u.ID)
+		if !got.MustChangePassword || got.Email != "" || !got.LastLoginAt.IsZero() {
+			t.Errorf("fresh user: %+v", got)
+		}
+		if err := s.SetPassword(ctx, u.ID, "h2"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.UserByID(ctx, u.ID); got.MustChangePassword {
+			t.Error("choosing a password clears the flag")
+		}
+		if err := s.SetOneTimePassword(ctx, u.ID, "h3"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.UserByID(ctx, u.ID); !got.MustChangePassword {
+			t.Error("a reset password must be changed")
+		}
+		if err := s.SetEmail(ctx, u.ID, "new@example.org"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordLogin(ctx, u.ID, t0.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		got, _ = s.UserByID(ctx, u.ID)
+		if got.Email != "new@example.org" || !got.LastLoginAt.Equal(t0.Add(time.Hour)) {
+			t.Errorf("%+v", got)
+		}
+		if err := s.SetEmail(ctx, u.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.UserByID(ctx, u.ID); got.Email != "" {
+			t.Errorf("email not cleared: %q", got.Email)
+		}
+		if users, err := s.ListUsers(ctx); err != nil || len(users) != 1 || users[0].Username != "new" {
+			t.Errorf("list: %+v %v", users, err)
+		}
+	})
+}
+
+func TestUserSessionsListAndEndOthers(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		u, _ := s.CreateUser(ctx, "u", "h", "viewer", t0)
+		other, _ := s.CreateUser(ctx, "other", "h", "viewer", t0)
+		newSession(t, s, u.ID, "mine")
+		newSession(t, s, u.ID, "elsewhere")
+		newSession(t, s, other.ID, "theirs")
+		list, err := s.UserSessions(ctx, u.ID, t0)
+		if err != nil || len(list) != 2 {
+			t.Fatalf("%+v %v", list, err)
+		}
+		if err := s.DeleteOtherSessions(ctx, u.ID, "mine"); err != nil {
+			t.Fatal(err)
+		}
+		if !hasSession(s, "mine") || hasSession(s, "elsewhere") || !hasSession(s, "theirs") {
+			t.Error("must end only the user's other sessions")
+		}
+	})
+}
+
+// An install at schema 7 gets the new columns and keeps its users.
+func TestUserColumnsMigration(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		for _, stmt := range []string{
+			`DELETE FROM schema_migrations WHERE version = 8`,
+			`ALTER TABLE users DROP COLUMN email`,
+			`ALTER TABLE users DROP COLUMN last_login_at`,
+			`ALTER TABLE users DROP COLUMN must_change_password`,
+			`INSERT INTO users (id, username, password_hash, role, disabled, created_at) VALUES ('1', 'old', 'h', 'admin', 0, 0)`,
+		} {
+			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+				t.Fatalf("%s: %v", stmt, err)
+			}
+		}
+		if err := s.migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		u, err := s.UserByUsername(ctx, "old")
+		if err != nil || u.Email != "" || !u.LastLoginAt.IsZero() || u.MustChangePassword || u.Role != "admin" {
+			t.Errorf("%+v %v", u, err)
+		}
+	})
+}

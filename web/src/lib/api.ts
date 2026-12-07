@@ -26,7 +26,7 @@ async function parse<T>(path: string, response: Response): Promise<T> {
   return (await response.json()) as T
 }
 
-async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
+export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
   return parse<T>(path, await fetch(path, { signal }))
 }
 
@@ -35,6 +35,10 @@ export async function postJSON<T>(path: string, body: unknown): Promise<T> {
     path,
     await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   )
+}
+
+export async function deleteJSON<T>(path: string): Promise<T> {
+  return parse<T>(path, await fetch(path, { method: "DELETE" }))
 }
 
 export function fetchHealth(signal?: AbortSignal) {
@@ -421,7 +425,7 @@ export function fetchInterfaces(address: string, signal?: AbortSignal) {
   return getJSON<InterfacesResponse>(`${exporterPath(address)}/interfaces`, signal)
 }
 
-async function putJSON<T>(path: string, body: unknown): Promise<T> {
+export async function putJSON<T>(path: string, body: unknown): Promise<T> {
   return parse<T>(
     path,
     await fetch(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
