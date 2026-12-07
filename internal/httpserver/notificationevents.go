@@ -128,7 +128,7 @@ func registerNotificationLog(rt *router, opts Options) {
 		opts.Logger.Info("notification rule created", "rule", rule.ID, "template", rule.Template, "by", currentUser(r.Context()))
 		writeJSON(w, http.StatusCreated, rule)
 	})
-	rt.handle(auth.RulesWrite, "POST /api/notifications/rules/preview", func(w http.ResponseWriter, r *http.Request) {
+	rt.handleQuery(auth.RulesWrite, "POST /api/notifications/rules/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req notify.PreviewInput
 		if !available(w) || !readJSON(w, r, &req) {
 			return
@@ -139,7 +139,7 @@ func registerNotificationLog(rt *router, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, p)
 	})
-	rt.handle(auth.RulesWrite, "POST /api/notifications/rules/{id}/message/preview", func(w http.ResponseWriter, r *http.Request) {
+	rt.handleQuery(auth.RulesWrite, "POST /api/notifications/rules/{id}/message/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req notify.MessagePreviewInput
 		if !available(w) || !readJSON(w, r, &req) {
 			return

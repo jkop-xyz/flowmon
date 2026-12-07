@@ -128,54 +128,113 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	return w.b.Write(p)
 }
 
-// check rejects what the functions above can't keep safe: sub-templates, and loops over a
-// number written in the template, which could run for as long as the author likes.
-func check(t *template.Template) error {
+// check rejects what the functions above can't keep safe: sub-templates, numbers
+// assigned to variables, and loops over anything but a list or map. A loop over a
+// number (`{{range .Bytes}}`) writes nothing, so the output limit doesn't stop it, and a
+// running template can't be interrupted. So range is allowed only over a field the data
+// type proves is a slice, array or map. dot is the type of the data the template runs on.
+func check(t *template.Template, dot reflect.Type) error {
 	if len(t.Templates()) > 1 {
 		return errors.New("define is not available")
 	}
 	var err error
-	var walk func(n parse.Node)
-	pipe := func(p *parse.PipeNode, loop bool) {
-		if p == nil || (!loop && len(p.Decl) == 0) {
+	fail := func(e error) {
+		if err == nil {
+			err = e
+		}
+	}
+	decl := func(p *parse.PipeNode) {
+		if p == nil || len(p.Decl) == 0 {
 			return
 		}
 		for _, c := range p.Cmds {
 			for _, a := range c.Args {
 				if _, ok := a.(*parse.NumberNode); ok {
-					err = errors.New("a number can't be assigned to a variable or looped over")
+					fail(errors.New("a number can't be assigned to a variable"))
 				}
 			}
 		}
 	}
-	walk = func(n parse.Node) {
+	var walk func(n parse.Node, dot reflect.Type)
+	walk = func(n parse.Node, dot reflect.Type) {
 		switch n := n.(type) {
 		case *parse.ListNode:
 			if n != nil {
 				for _, c := range n.Nodes {
-					walk(c)
+					walk(c, dot)
 				}
 			}
 		case *parse.ActionNode:
-			pipe(n.Pipe, false)
+			decl(n.Pipe)
 		case *parse.IfNode:
-			pipe(n.Pipe, false)
-			walk(n.List)
-			walk(n.ElseList)
+			decl(n.Pipe)
+			walk(n.List, dot)
+			walk(n.ElseList, dot)
 		case *parse.WithNode:
-			pipe(n.Pipe, false)
-			walk(n.List)
-			walk(n.ElseList)
+			decl(n.Pipe)
+			walk(n.List, fieldType(dot, n.Pipe))
+			walk(n.ElseList, dot)
 		case *parse.RangeNode:
-			pipe(n.Pipe, true)
-			walk(n.List)
-			walk(n.ElseList)
+			list := fieldType(dot, n.Pipe)
+			if list == nil {
+				fail(errors.New("range works only over a list field, such as {{range .Lines}}"))
+				return
+			}
+			switch list.Kind() {
+			case reflect.Slice, reflect.Array, reflect.Map:
+				walk(n.List, list.Elem())
+			default:
+				fail(fmt.Errorf("range works only over a list, and this is a %s", list.Kind()))
+				return
+			}
+			walk(n.ElseList, dot)
 		case *parse.TemplateNode:
-			err = errors.New("template and block are not available")
+			fail(errors.New("template and block are not available"))
 		}
 	}
-	walk(t.Tree.Root)
+	walk(t.Tree.Root, dot)
 	return err
+}
+
+// fieldType is the type a pipeline of one field reference on dot, such as .Device.Label,
+// evaluates to, or nil when it isn't that or dot's type isn't known.
+func fieldType(dot reflect.Type, p *parse.PipeNode) reflect.Type {
+	if dot == nil || p == nil || len(p.Cmds) != 1 || len(p.Cmds[0].Args) != 1 {
+		return nil
+	}
+	var idents []string
+	switch a := p.Cmds[0].Args[0].(type) {
+	case *parse.FieldNode:
+		idents = a.Ident
+	case *parse.DotNode:
+	default:
+		return nil
+	}
+	t := dot
+	for _, id := range idents {
+		for t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface {
+			if t.Kind() == reflect.Interface {
+				return nil
+			}
+			t = t.Elem()
+		}
+		if m, ok := t.MethodByName(id); ok {
+			if m.Type.NumIn() != 1 || m.Type.NumOut() == 0 {
+				return nil
+			}
+			t = m.Type.Out(0)
+			continue
+		}
+		if t.Kind() != reflect.Struct {
+			return nil
+		}
+		f, ok := t.FieldByName(id)
+		if !ok {
+			return nil
+		}
+		t = f.Type
+	}
+	return t
 }
 
 // execute fills in one part of a message. name is "title" or "body", for the error.
@@ -184,7 +243,7 @@ func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (s
 	if err != nil {
 		return "", fmt.Errorf("the %s: %s", name, strings.TrimPrefix(err.Error(), "template: "))
 	}
-	if err := check(t); err != nil {
+	if err := check(t, reflect.TypeOf(data)); err != nil {
 		return "", fmt.Errorf("the %s: %w", name, err)
 	}
 	w := &limitedWriter{max: maxOut}

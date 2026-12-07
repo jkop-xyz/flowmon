@@ -178,7 +178,7 @@ An empty part keeps the built-in text. **Reset to default** removes the Rule's o
 | `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout follows, `{{time .X "15:04"}}` |
 | `link` | The address of a Flowmon path, `{{link "/exporters"}}`; empty without a Public URL |
 
-Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, and a loop over a number written in the template is refused.
+Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, and `range` works only over a list placeholder such as `.Lines`, never over a number.
 
 - **A bad template is refused on save**, with the problem and its line, such as `the body: body:2: unclosed action`. Flowmon checks it by filling it in with the kind's example data, so a field that doesn't exist is caught.
 - **A message is never lost to a template.** If the Rule's template fails when the Event happens, for instance because it writes nothing, Flowmon sends the built-in message and Activity shows a note under it.

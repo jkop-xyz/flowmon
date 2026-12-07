@@ -20,6 +20,9 @@ type router struct {
 type apiRoute struct {
 	Pattern    string
 	Permission auth.Permission
+	// Query marks a POST that only computes an answer, such as a preview: it changes
+	// nothing, so it leaves no audit entry.
+	Query bool
 }
 
 func newRouter(audit *auditLog) *router { return &router{mux: http.NewServeMux(), audit: audit} }
@@ -30,8 +33,16 @@ const changePasswordPattern = "POST /api/me/password"
 
 // handle registers h for pattern; the request's Principal must hold perm.
 func (rt *router) handle(perm auth.Permission, pattern string, h http.HandlerFunc) {
-	rt.routes = append(rt.routes, apiRoute{pattern, perm})
+	rt.routes = append(rt.routes, apiRoute{Pattern: pattern, Permission: perm})
 	rt.mux.Handle(pattern, requirePermission(perm, pattern == changePasswordPattern, rt.audit.audited(perm, pattern, h)))
+}
+
+// handleQuery registers a POST that changes nothing, such as a preview that renders
+// what the request sends. It needs perm like any route but isn't audited: an editor
+// may call it on every pause in typing.
+func (rt *router) handleQuery(perm auth.Permission, pattern string, h http.HandlerFunc) {
+	rt.routes = append(rt.routes, apiRoute{Pattern: pattern, Permission: perm, Query: true})
+	rt.mux.Handle(pattern, requirePermission(perm, false, h))
 }
 
 // requirePermission answers 403 unless the request's Principal holds perm. A request

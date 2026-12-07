@@ -57,16 +57,17 @@ func TestBadTemplateIsRefusedOnSaveWithItsLine(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, "")
 	for name, o := range map[string]MessageOverride{
-		"syntax":   {Body: "line one\nline {{.Device.Label"},
-		"field":    {Title: "{{.Nope}}"},
-		"function": {Title: "{{upper .Address}}"},
-		"template": {Body: `{{define "a"}}x{{end}}{{template "a"}}`},
-		"range":    {Body: "{{range 1000000000}}{{end}}x"},
-		"variable": {Body: "{{$n := 1000000000}}{{range $n}}{{end}}x"},
-		"printf":   {Body: `{{printf "%999999999d" 1}}`},
-		"too long": {Body: strings.Repeat("a", MaxBodySource+1)},
-		"output":   {Title: strings.Repeat("{{.Seen}}", 100)},
-		"call":     {Body: "{{call .Device.Label}}"},
+		"syntax":      {Body: "line one\nline {{.Device.Label"},
+		"field":       {Title: "{{.Nope}}"},
+		"function":    {Title: "{{upper .Address}}"},
+		"template":    {Body: `{{define "a"}}x{{end}}{{template "a"}}`},
+		"range":       {Body: "{{range 1000000000}}{{end}}x"},
+		"variable":    {Body: "{{$n := 1000000000}}{{range $n}}{{end}}x"},
+		"range field": {Body: "{{range .Seen}}{{end}}x"},
+		"printf":      {Body: `{{printf "%999999999d" 1}}`},
+		"too long":    {Body: strings.Repeat("a", MaxBodySource+1)},
+		"output":      {Title: strings.Repeat("{{.Seen}}", 100)},
+		"call":        {Body: "{{call .Device.Label}}"},
 	} {
 		msgs := map[string]MessageOverride{KindNewDevice: o}
 		_, err := r.eng.UpdateRule(ctx, string(TemplateNewDevice), RuleUpdate{Messages: &msgs})
@@ -124,6 +125,31 @@ func TestHelpersAndLimits(t *testing.T) {
 	_, _, err = MessageTemplate{Title: "x", Body: `{{range $i := $}}{{range $j := $}}{{range $k := $}}{{range $l := $}}{{end}}{{end}}{{end}}{{end}}`}.renderWith(f, make([]int, 2000))
 	if err == nil || time.Since(start) > 3*time.Second {
 		t.Errorf("err = %v after %s", err, time.Since(start))
+	}
+}
+
+// A loop writes nothing, so only the data's type can keep it short: range is allowed over
+// a list field, never over a number from the Event.
+func TestRangeOnlyOverListFields(t *testing.T) {
+	type data struct {
+		Bytes int64
+		Lines []string
+		Peer  struct{ Ports []int }
+	}
+	for body, ok := range map[string]bool{
+		"{{range .Lines}}{{.}}{{end}}":                      true,
+		"{{range $i, $l := .Lines}}{{$i}}{{end}}":           true,
+		"{{with .Peer}}{{range .Ports}}{{.}}{{end}}{{end}}": true,
+		"{{range .Bytes}}{{end}}":                           false,
+		"{{with .Lines}}{{range .}}{{end}}{{end}}":          true,
+		"{{range $}}{{end}}":                                false,
+		"{{range .Lines}}{{range .}}{{end}}{{end}}":         false,
+	} {
+		_, _, err := MessageTemplate{Title: "x", Body: body}.renderWith(messageFuncs(nil), data{Bytes: 1 << 40, Lines: []string{"a"}})
+		// Refused before it runs, not cut off by the time limit.
+		if (err == nil) != ok || (!ok && !strings.Contains(err.Error(), "range works only")) {
+			t.Errorf("%s: err = %v", body, err)
+		}
 	}
 }
 
