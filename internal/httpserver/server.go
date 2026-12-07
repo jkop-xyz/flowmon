@@ -99,6 +99,13 @@ type Options struct {
 // else. Everything under /api/ except health, setup and login needs a session. Unsafe
 // cross-origin browser requests are rejected (CSRF protection).
 func New(opts Options) http.Handler {
+	h, _ := build(opts)
+	return h
+}
+
+// build returns the root handler and the router behind the session, so a test can walk
+// every route.
+func build(opts Options) (http.Handler, *router) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
@@ -113,31 +120,31 @@ func New(opts Options) http.Handler {
 	registerAuth(public, opts)
 	registerMetrics(public, opts)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/exporters", func(w http.ResponseWriter, _ *http.Request) {
+	rt := newRouter()
+	rt.handle(auth.Read, "GET /api/exporters", func(w http.ResponseWriter, _ *http.Request) {
 		st, ps := collectorStatus(opts)
 		writeJSON(w, http.StatusOK, struct {
 			collector.Status
 			Pipeline *ingest.Stats `json:"pipeline,omitempty"`
 		}{st, ps})
 	})
-	registerExporters(mux, opts)
-	registerInterfaces(mux, opts)
-	registerSNMP(mux, opts)
-	registerRemote(mux, opts)
-	registerHosts(mux, opts)
-	registerDomains(mux, opts)
-	registerDevices(mux, opts)
-	registerSNMPDevices(mux, opts)
-	registerOverview(mux, opts)
-	registerRouterOS(mux, opts)
-	registerOverviewLayout(mux, opts)
-	registerServices(mux, opts)
-	registerFlows(mux, opts)
-	registerSettings(mux, opts)
-	registerSources(mux, opts)
-	registerFlowStore(public, mux, opts)
-	mux.HandleFunc("GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
+	registerExporters(rt, opts)
+	registerInterfaces(rt, opts)
+	registerSNMP(rt, opts)
+	registerRemote(rt, opts)
+	registerHosts(rt, opts)
+	registerDomains(rt, opts)
+	registerDevices(rt, opts)
+	registerSNMPDevices(rt, opts)
+	registerOverview(rt, opts)
+	registerRouterOS(rt, opts)
+	registerOverviewLayout(rt, opts)
+	registerServices(rt, opts)
+	registerFlows(rt, opts)
+	registerSettings(rt, opts)
+	registerSources(rt, opts)
+	registerFlowStore(public, rt, opts)
+	rt.handle(auth.Read, "GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "flow store not available"})
 			return
@@ -154,7 +161,7 @@ func New(opts Options) http.Handler {
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts),
 			Changes: classificationChanges(r, opts, q.From, q.To, q.Exporter)})
 	})
-	mux.HandleFunc("GET /api/overview/top", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/overview/top", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "flow store not available"})
 			return
@@ -194,13 +201,13 @@ func New(opts Options) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
-	registerGeoIP(mux, opts)
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+	registerGeoIP(rt, opts)
+	rt.handle(auth.Read, "/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
-	public.Handle("/api/", requireSession(mux, opts))
+	public.Handle("/api/", requireSession(rt.mux, opts))
 	public.Handle("/", spaHandler(opts.UI, opts.Logger))
-	return http.NewCrossOriginProtection().Handler(public)
+	return http.NewCrossOriginProtection().Handler(public), rt
 }
 
 // NewServer wraps the handler with timeouts suitable for a small self-hosted dashboard.

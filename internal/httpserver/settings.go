@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -62,8 +63,8 @@ func toSettingsJSON(m *settings.Manager) settingsJSON {
 	}
 }
 
-func registerSettings(mux *http.ServeMux, opts Options) {
-	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
+func registerSettings(rt *router, opts Options) {
+	rt.handle(auth.Read, "GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		out := map[string]any{}
 		if opts.AppStore != nil {
 			h := opts.AppStore.Health()
@@ -88,14 +89,14 @@ func registerSettings(mux *http.ServeMux, opts Options) {
 	})
 
 	m := opts.Settings
-	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, _ *http.Request) {
+	rt.handle(auth.Read, "GET /api/settings", func(w http.ResponseWriter, _ *http.Request) {
 		if m == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "settings are not available")
 			return
 		}
 		writeJSON(w, http.StatusOK, toSettingsJSON(m))
 	})
-	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.SettingsWrite, "PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		if m == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "settings are not available")
 			return

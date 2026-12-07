@@ -7,6 +7,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useCan } from "@/hooks/use-can"
+import type { Permission } from "@/lib/auth"
 import { formatAgo, formatDateTime } from "@/lib/format"
 import { routeMeta } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
@@ -90,6 +92,20 @@ export function SectionHeading({ title, aside }: { title: ReactNode; aside?: Rea
       <h3 className="flex items-center gap-1 text-sm font-medium">{title}</h3>
       {aside && <div className="text-xs text-muted-foreground">{aside}</div>}
     </div>
+  )
+}
+
+/**
+ * Shows a form but disables everything in it for a user who lacks the permission, so
+ * the data stays readable and no button leads to a 403. The API enforces; this only
+ * avoids dead buttons.
+ */
+export function WriteGate({ permission, children }: { permission: Permission; children: ReactNode }) {
+  const allowed = useCan(permission)
+  return (
+    <fieldset disabled={!allowed} className="contents">
+      {children}
+    </fieldset>
   )
 }
 

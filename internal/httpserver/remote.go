@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -47,7 +48,7 @@ type geoInfo struct {
 	ASNOrg  string `json:"asnOrg,omitempty"`
 }
 
-func registerRemote(mux *http.ServeMux, opts Options) {
+func registerRemote(rt *router, opts Options) {
 	ro := opts.Remote
 	unavailable := func(w http.ResponseWriter) bool {
 		if ro == nil || ro.Store == nil {
@@ -85,7 +86,7 @@ func registerRemote(mux *http.ServeMux, opts Options) {
 		return ip.Unmap(), true
 	}
 
-	mux.HandleFunc("GET /api/remote-ips", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/remote-ips", func(w http.ResponseWriter, r *http.Request) {
 		if unavailable(w) {
 			return
 		}
@@ -99,7 +100,7 @@ func registerRemote(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
-	mux.HandleFunc("GET /api/remote-ips/{ip}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/remote-ips/{ip}", func(w http.ResponseWriter, r *http.Request) {
 		if unavailable(w) {
 			return
 		}
@@ -123,7 +124,7 @@ func registerRemote(mux *http.ServeMux, opts Options) {
 		writeJSON(w, http.StatusOK, withIncomplete{Result: out, IncompleteFrom: incompleteFrom(opts)})
 	})
 
-	mux.HandleFunc("GET /api/reverse-dns", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/reverse-dns", func(w http.ResponseWriter, r *http.Request) {
 		if ro == nil || ro.Names == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "reverse DNS not available"})
 			return
@@ -150,7 +151,7 @@ func registerRemote(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})
-	mux.HandleFunc("GET /api/remote-ips/{ip}/rdap", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/remote-ips/{ip}/rdap", func(w http.ResponseWriter, r *http.Request) {
 		if ro == nil || ro.RDAP == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "RDAP not available"})
 			return

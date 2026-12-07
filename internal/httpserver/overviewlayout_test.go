@@ -45,7 +45,7 @@ func TestOverviewLayoutEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := holder.Get().CreateUser(context.Background(), "bob", hash, false, time.Now()); err != nil {
+	if _, err := holder.Get().CreateUser(context.Background(), "bob", hash, "viewer", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	bob := &client{t: t, h: h}

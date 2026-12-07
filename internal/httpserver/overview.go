@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -106,8 +107,8 @@ type interfaceProblemJSON struct {
 	Discards uint64 `json:"discards"`
 }
 
-func registerOverview(mux *http.ServeMux, opts Options) {
-	mux.HandleFunc("GET /api/overview/now", func(w http.ResponseWriter, r *http.Request) {
+func registerOverview(rt *router, opts Options) {
+	rt.handle(auth.Read, "GET /api/overview/now", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Usage == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "flow store not available")
 			return
@@ -119,7 +120,7 @@ func registerOverview(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, res)
 	})
-	mux.HandleFunc("GET /api/overview/network", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/overview/network", func(w http.ResponseWriter, r *http.Request) {
 		bq, err := bandwidthQuery(r, opts.Now())
 		if err != nil {
 			errorJSON(w, http.StatusBadRequest, err.Error())

@@ -49,7 +49,7 @@ func TestAdminResetPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash, _ := auth.HashPassword("old password here")
-	u, _ := s.CreateUser(ctx, "admin", hash, true, time.Now())
+	u, _ := s.CreateUser(ctx, "admin", hash, "admin", time.Now())
 	s.Close()
 
 	var out, errOut bytes.Buffer

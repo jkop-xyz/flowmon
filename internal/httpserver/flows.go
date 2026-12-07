@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -203,7 +204,7 @@ func parseFlowQuery(r *http.Request, opts Options) (flowstore.FlowQuery, error) 
 	return q, nil
 }
 
-func registerFlows(mux *http.ServeMux, opts Options) {
+func registerFlows(rt *router, opts Options) {
 	available := func(w http.ResponseWriter) bool {
 		if opts.Explorer == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "flow store not available")
@@ -211,7 +212,7 @@ func registerFlows(mux *http.ServeMux, opts Options) {
 		}
 		return true
 	}
-	mux.HandleFunc("GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/flows", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -237,7 +238,7 @@ func registerFlows(mux *http.ServeMux, opts Options) {
 			Host *hostMatch `json:"hostMatch,omitempty"`
 		}{page, match})
 	})
-	mux.HandleFunc("GET /api/flows/{id}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/flows/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}

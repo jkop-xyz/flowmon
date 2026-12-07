@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"sort"
 	"time"
@@ -41,10 +42,10 @@ type softwareJSON struct {
 // mikrotikWait bounds how long the Overview waits for MikroTik.
 const mikrotikWait = 8 * time.Second
 
-func registerRouterOS(mux *http.ServeMux, opts Options) {
+func registerRouterOS(rt *router, opts Options) {
 	// What each SNMP device runs, the newest RouterOS on its update channel, and
 	// MikroTik's security notices when any device runs RouterOS.
-	mux.HandleFunc("GET /api/overview/routeros", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/overview/routeros", func(w http.ResponseWriter, r *http.Request) {
 		out := []softwareJSON{}
 		res := map[string]any{"devices": out, "notices": []routeros.Notice{}}
 		if opts.InterfaceCounters == nil || opts.Sources == nil {

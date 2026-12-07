@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -33,7 +34,7 @@ type DomainOptions struct {
 // the address, whatever range the page shows.
 const remoteNamesWindow = 7 * 24 * time.Hour
 
-func registerDomains(mux *http.ServeMux, opts Options) {
+func registerDomains(rt *router, opts Options) {
 	do := opts.Domains
 	available := func(w http.ResponseWriter) bool {
 		if do == nil || do.Store == nil {
@@ -42,7 +43,7 @@ func registerDomains(mux *http.ServeMux, opts Options) {
 		}
 		return true
 	}
-	mux.HandleFunc("GET /api/domains", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/domains", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -84,7 +85,7 @@ func registerDomains(mux *http.ServeMux, opts Options) {
 		writeJSON(w, http.StatusOK, map[string]any{"result": res, "dnsSources": sources})
 	})
 	// The DNS views: the whole network, one Local Host (host=) or one domain (domain=).
-	mux.HandleFunc("GET /api/dns", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/dns", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -123,7 +124,7 @@ func registerDomains(mux *http.ServeMux, opts Options) {
 	})
 	// The DNS servers a Local Host or Device (host=) sent to, each marked as one of the DNS
 	// Data Sources, an Exporter, or other: lookups to "other" ones bypass AdGuard Home.
-	mux.HandleFunc("GET /api/dns-servers", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/dns-servers", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
@@ -169,7 +170,7 @@ func registerDomains(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"servers": out, "dnsSources": len(known)})
 	})
-	mux.HandleFunc("GET /api/remote-ips/{ip}/names", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.Read, "GET /api/remote-ips/{ip}/names", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}

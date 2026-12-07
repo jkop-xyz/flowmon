@@ -21,9 +21,10 @@ type User struct {
 	ID           string
 	Username     string
 	PasswordHash string
-	IsAdmin      bool
-	Disabled     bool
-	CreatedAt    time.Time
+	// Role is the role name (admin, operator or viewer); the auth package parses it.
+	Role      string
+	Disabled  bool
+	CreatedAt time.Time
 }
 
 func newID() string {
@@ -32,23 +33,16 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 func isUniqueViolation(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate key")
 }
 
 // CreateUser adds a user. Usernames are unique, compared case-insensitively.
-func (s *Store) CreateUser(ctx context.Context, username, passwordHash string, isAdmin bool, now time.Time) (User, error) {
-	u := User{ID: newID(), Username: strings.ToLower(strings.TrimSpace(username)), PasswordHash: passwordHash, IsAdmin: isAdmin, CreatedAt: now.UTC().Truncate(time.Millisecond)}
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO users (id, username, password_hash, is_admin, disabled, created_at) VALUES (?, ?, ?, ?, 0, ?)`),
-		u.ID, u.Username, u.PasswordHash, boolInt(isAdmin), u.CreatedAt.UnixMilli())
+func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role string, now time.Time) (User, error) {
+	u := User{ID: newID(), Username: strings.ToLower(strings.TrimSpace(username)), PasswordHash: passwordHash, Role: role, CreatedAt: now.UTC().Truncate(time.Millisecond)}
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO users (id, username, password_hash, role, disabled, created_at) VALUES (?, ?, ?, ?, 0, ?)`),
+		u.ID, u.Username, u.PasswordHash, role, u.CreatedAt.UnixMilli())
 	if err != nil {
 		if isUniqueViolation(err) {
 			return User{}, ErrExists
@@ -67,19 +61,19 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 
 func (s *Store) scanUser(row *sql.Row) (User, error) {
 	var u User
-	var admin, disabled int
+	var disabled int
 	var created int64
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &admin, &disabled, &created); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
 		return User{}, err
 	}
-	u.IsAdmin, u.Disabled, u.CreatedAt = admin != 0, disabled != 0, time.UnixMilli(created).UTC()
+	u.Disabled, u.CreatedAt = disabled != 0, time.UnixMilli(created).UTC()
 	return u, nil
 }
 
-const userColumns = `id, username, password_hash, is_admin, disabled, created_at`
+const userColumns = `id, username, password_hash, role, disabled, created_at`
 
 // UserByUsername looks a user up by username (case-insensitive).
 func (s *Store) UserByUsername(ctx context.Context, username string) (User, error) {
@@ -123,7 +117,7 @@ func (s *Store) AddIdentity(ctx context.Context, provider, subject, userID strin
 
 // UserByIdentity finds the user an external login belongs to.
 func (s *Store) UserByIdentity(ctx context.Context, provider, subject string) (User, error) {
-	return s.scanUser(s.db.QueryRowContext(ctx, s.q(`SELECT u.id, u.username, u.password_hash, u.is_admin, u.disabled, u.created_at
+	return s.scanUser(s.db.QueryRowContext(ctx, s.q(`SELECT u.id, u.username, u.password_hash, u.role, u.disabled, u.created_at
 		FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?`), provider, subject))
 }
 
