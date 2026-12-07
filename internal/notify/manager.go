@@ -102,6 +102,7 @@ type Manager struct {
 
 	mu      sync.Mutex
 	entries map[string]*entry
+	created func(ctx context.Context, id string)
 }
 
 // New returns a Manager with no Channels; Load reads the stored ones.
@@ -171,6 +172,13 @@ func (m *Manager) List() []Status {
 	return out
 }
 
+// OnCreate makes f run after each Channel is created.
+func (m *Manager) OnCreate(f func(ctx context.Context, id string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.created = f
+}
+
 // Create validates and stores a new Channel.
 func (m *Manager) Create(ctx context.Context, in Input) (Status, error) {
 	settings, secrets, err := checkInput(in, nil)
@@ -180,7 +188,17 @@ func (m *Manager) Create(ctx context.Context, in Input) (Status, error) {
 	now := m.now().UTC()
 	e := &entry{id: newID(), name: strings.TrimSpace(in.Name), kind: in.Kind, enabled: in.Enabled,
 		settings: settings, secrets: secrets, created: now, updated: now}
-	return m.save(ctx, e)
+	st, err := m.save(ctx, e)
+	if err != nil {
+		return Status{}, err
+	}
+	m.mu.Lock()
+	created := m.created
+	m.mu.Unlock()
+	if created != nil {
+		created(ctx, e.id)
+	}
+	return st, nil
 }
 
 // Update replaces a Channel's name, enabled flag and settings. Secrets in Input.Secrets

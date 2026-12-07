@@ -1082,6 +1082,81 @@ export const testChannel = (id: string) =>
 export const testChannelInput = (c: ChannelInput & { id?: string }) =>
   postJSON<{ ok: boolean; message: string }>("/api/notifications/channels/test", c)
 
+/** What became of an Event for one Channel. */
+export type NotificationDelivery = {
+  channel: string
+  channelName: string
+  state: "pending" | "sent" | "failed" | "suppressed"
+  attempts: number
+  next?: string
+  sentAt?: string
+  error?: string
+  /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
+  reason?: string
+  /** The id of the Event whose message carried this one, when it was batched. */
+  batch?: string
+}
+
+export type NotificationEvent = {
+  id: string
+  time: string
+  rule: string
+  ruleName: string
+  kind: string
+  kindLabel: string
+  /** What it is about: a Device's MAC, a Data Source's id, or "collection". */
+  subject: string
+  title: string
+  body: string
+  link?: string
+  deliveries: NotificationDelivery[]
+}
+
+export type NotificationEventQuery = { kind?: string; subject?: string; from?: string; to?: string; limit?: number; offset?: number }
+
+export function fetchNotificationEvents(q: NotificationEventQuery, signal?: AbortSignal) {
+  const params = new URLSearchParams()
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v))
+  return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
+}
+
+export type NotificationRule = {
+  id: string
+  template: string
+  name: string
+  /** What the Rule does, in words. */
+  sentence: string
+  kinds: { kind: string; label: string; recovery?: boolean }[]
+  builtin: boolean
+  enabled: boolean
+  /** Channel ids. */
+  recipients: string[]
+  cooldownSeconds: number
+  batches: boolean
+}
+
+export type NotificationRuleUpdate = { enabled?: boolean; recipients?: string[]; cooldownSeconds?: number }
+
+export const fetchNotificationRules = (signal?: AbortSignal) => getJSON<NotificationRule[]>("/api/notifications/rules", signal)
+
+export const updateNotificationRule = (id: string, u: NotificationRuleUpdate) =>
+  putJSON<NotificationRule>(`/api/notifications/rules/${encodeURIComponent(id)}`, u)
+
+export type MuteLength = "1h" | "1d" | "1w" | "forever"
+
+export type NotificationMute = { subject: string; until: string | null; created: string; by?: string }
+
+export const fetchNotificationMutes = (signal?: AbortSignal) => getJSON<NotificationMute[]>("/api/notifications/mutes", signal)
+
+export const muteNotifications = (subject: string, duration: MuteLength) =>
+  postJSON<NotificationMute>("/api/notifications/mutes", { subject, duration })
+
+export async function unmuteNotifications(subject: string) {
+  const path = `/api/notifications/mutes/${encodeURIComponent(subject)}`
+  const response = await fetch(path, { method: "DELETE" })
+  if (!response.ok) await parse(path, response)
+}
+
 export type DNSPoint = { t: string; queries: number; blocked: number }
 export type DNSName = { name: string; queries: number; blocked: number; clients: number; last: string }
 export type DNSClient = { client: string; clientName?: string; queries: number; blocked: number; last: string }

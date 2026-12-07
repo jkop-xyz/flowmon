@@ -1,0 +1,202 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
+)
+
+// maxErrorText cuts what is stored of a send's error.
+const maxErrorText = 500
+
+// Run sends due messages until ctx ends: one pass now, then whenever the next one is
+// due or Emit queues another. After a restart the first pass picks up what was pending.
+func (e *Engine) Run(ctx context.Context) {
+	prune := time.NewTicker(6 * time.Hour)
+	defer prune.Stop()
+	for {
+		e.Deliver(ctx)
+		wait := time.Minute
+		if next, ok, err := e.store.NextNotificationDelivery(ctx); err == nil && ok {
+			wait = min(wait, max(next.Sub(e.now()), time.Second))
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-prune.C:
+			if n, err := e.store.PruneNotificationEvents(ctx, e.now().Add(-Retention)); err != nil && ctx.Err() == nil {
+				e.logger.Warn("pruning old notification events", "err", err)
+			} else if n > 0 {
+				e.logger.Debug("old notification events pruned", "events", n)
+			}
+		case <-e.wake:
+		case <-t.C:
+		}
+		t.Stop()
+	}
+}
+
+// group is the deliveries one message carries: a batch's Events for one Channel.
+type group struct {
+	channel string
+	batch   string
+	items   []flowstore.DueDelivery
+}
+
+// Deliver makes one pass: it sends every message that is due and records what came of
+// it. A delivery is marked sent only after its Channel took the message, so a crash
+// between the two sends it again rather than losing it. A failed send is tried again
+// after the next backoff, and marked failed after the last.
+func (e *Engine) Deliver(ctx context.Context) {
+	e.deliverMu.Lock()
+	defer e.deliverMu.Unlock()
+	now := e.now().UTC()
+	due, err := e.store.DueNotificationDeliveries(ctx, now)
+	if err != nil {
+		if ctx.Err() == nil {
+			e.logger.Error("reading due notifications", "err", err)
+		}
+		return
+	}
+	var groups []*group
+	for _, d := range due {
+		i := slices.IndexFunc(groups, func(g *group) bool { return g.channel == d.Channel && g.batch == d.Batch })
+		if i < 0 {
+			groups = append(groups, &group{channel: d.Channel, batch: d.Batch})
+			i = len(groups) - 1
+		}
+		groups[i].items = append(groups[i].items, d)
+	}
+	for _, g := range groups {
+		if ctx.Err() != nil {
+			return
+		}
+		e.send(ctx, g, now)
+	}
+}
+
+func (e *Engine) send(ctx context.Context, g *group, now time.Time) {
+	msg, err := e.compose(ctx, g)
+	attempts := g.items[0].Attempts + 1
+	if err == nil {
+		err = e.channels.SendMessage(ctx, g.channel, msg)
+		if ctx.Err() != nil {
+			return
+		}
+	}
+	update := make([]flowstore.NotificationDelivery, len(g.items))
+	for i, it := range g.items {
+		u := flowstore.NotificationDelivery{Event: it.Event.ID, Channel: g.channel, Attempts: attempts, Batch: it.Batch}
+		switch {
+		case err == nil:
+			u.State, u.SentAt = flowstore.DeliverySent, now
+		case permanent(err) || attempts > len(e.backoff):
+			u.State, u.Error = flowstore.DeliveryFailed, truncate(err.Error())
+		default:
+			u.State, u.Error = flowstore.DeliveryPending, truncate(err.Error())
+			u.Next = now.Add(e.backoff[attempts-1])
+		}
+		update[i] = u
+	}
+	if serr := e.store.UpdateNotificationDeliveries(ctx, update); serr != nil && ctx.Err() == nil {
+		e.logger.Error("saving the outcome of a notification", "channel", g.channel, "sent", err == nil, "err", serr)
+		return
+	}
+	switch u := update[0]; {
+	case err == nil:
+		e.logger.Info("notification sent", "channel", g.channel, "events", len(g.items), "title", msg.Title)
+	case u.State == flowstore.DeliveryFailed:
+		e.logger.Warn("notification failed", "channel", g.channel, "events", len(g.items), "attempts", attempts, "err", err)
+	default:
+		e.logger.Warn("notification not sent; will try again", "channel", g.channel, "attempts", attempts, "retry", u.Next, "err", err)
+	}
+}
+
+// permanent is an error retrying can't fix.
+func permanent(err error) bool {
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrChannelUnusable)
+}
+
+func truncate(s string) string {
+	if utf8.RuneCountInString(s) > maxErrorText {
+		return string([]rune(s)[:maxErrorText]) + "…"
+	}
+	return s
+}
+
+// eventJSON is the Event a webhook receives in its "event" field.
+type eventJSON struct {
+	ID      string          `json:"id"`
+	Rule    string          `json:"rule"`
+	Kind    string          `json:"kind"`
+	Subject string          `json:"subject"`
+	Time    time.Time       `json:"time"`
+	Data    json.RawMessage `json:"data"`
+	// Batch lists every Event the message carries, when it carries several.
+	Batch []eventJSON `json:"batch,omitempty"`
+}
+
+func eventOf(ev flowstore.NotificationEvent) eventJSON {
+	data := json.RawMessage(ev.Payload)
+	if !json.Valid(data) {
+		data = json.RawMessage("null")
+	}
+	return eventJSON{ID: ev.ID, Rule: ev.Rule, Kind: ev.Kind, Subject: ev.Subject, Time: ev.At, Data: data}
+}
+
+// compose writes the message of a group. One Event is its own message; several of one
+// Rule and subject are one message with each Event's text.
+func (e *Engine) compose(ctx context.Context, g *group) (Message, error) {
+	events := make([]flowstore.NotificationEvent, len(g.items))
+	for i, it := range g.items {
+		events[i] = it.Event
+	}
+	slices.SortStableFunc(events, func(a, b flowstore.NotificationEvent) int { return a.At.Compare(b.At) })
+	lead := events[0]
+	msg := Message{Title: lead.Title, Body: lead.Body, Link: lead.Link}
+	if rule, ok, err := e.rule(ctx, lead.Rule); err == nil && ok {
+		if tpl, ok := templateByID(TemplateID(rule.Template)); ok {
+			for _, ev := range events {
+				if k, ok := tpl.kind(ev.Kind); ok {
+					msg.Priority = max(msg.Priority, k.Priority)
+					for _, t := range k.Tags {
+						if !slices.Contains(msg.Tags, t) {
+							msg.Tags = append(msg.Tags, t)
+						}
+					}
+				}
+			}
+		}
+	}
+	ej := eventOf(lead)
+	if len(events) > 1 {
+		bodies := make([]string, len(events))
+		same := true
+		for i, ev := range events {
+			bodies[i] = ev.Body
+			ej.Batch = append(ej.Batch, eventOf(ev))
+			same = same && ev.Title == lead.Title
+		}
+		msg.Body = strings.Join(bodies, "\n\n")
+		if same {
+			msg.Title = fmt.Sprintf("%s (%d)", lead.Title, len(events))
+		} else {
+			msg.Title = fmt.Sprintf("%s and %d more", lead.Title, len(events)-1)
+		}
+	}
+	raw, err := json.Marshal(ej)
+	if err != nil {
+		return Message{}, err
+	}
+	msg.Event = raw
+	return msg, nil
+}

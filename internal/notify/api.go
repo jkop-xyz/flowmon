@@ -1,0 +1,313 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
+)
+
+// KindView is an Event kind of a Rule, as the UI shows it.
+type KindView struct {
+	Kind     string `json:"kind"`
+	Label    string `json:"label"`
+	Recovery bool   `json:"recovery,omitempty"`
+}
+
+// RuleView is a Rule as the API describes it.
+type RuleView struct {
+	ID       string     `json:"id"`
+	Template TemplateID `json:"template"`
+	Name     string     `json:"name"`
+	// Sentence says what the Rule does, in words.
+	Sentence string     `json:"sentence"`
+	Kinds    []KindView `json:"kinds"`
+	Params   []Field    `json:"params"`
+	Builtin  bool       `json:"builtin"`
+	Enabled  bool       `json:"enabled"`
+	// Recipients are the ids of the Channels it sends to; ones that were deleted are left out.
+	Recipients      []string `json:"recipients"`
+	CooldownSeconds int      `json:"cooldownSeconds"`
+	// Batches says Events of the Rule about one subject within ten minutes go out as one message.
+	Batches bool `json:"batches"`
+}
+
+// RuleUpdate is what a user changes of a Rule. Nil fields stay as they are.
+type RuleUpdate struct {
+	Enabled         *bool     `json:"enabled"`
+	Recipients      *[]string `json:"recipients"`
+	CooldownSeconds *int      `json:"cooldownSeconds"`
+}
+
+// MaxCooldown is the longest cooldown a Rule can have.
+const MaxCooldown = 30 * 24 * time.Hour
+
+// Rules returns the Rules, in the order of their Rule Templates, then oldest first.
+func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
+	stored, err := e.store.NotificationRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	exists := map[string]bool{}
+	for _, c := range e.channels.List() {
+		exists[c.ID] = true
+	}
+	out := make([]RuleView, 0, len(stored))
+	for _, r := range stored {
+		t, ok := templateByID(TemplateID(r.Template))
+		if !ok {
+			continue
+		}
+		v := RuleView{ID: r.ID, Template: t.ID, Name: t.Name, Sentence: t.Sentence, Params: t.Params, Builtin: r.Builtin, Enabled: r.Enabled,
+			Recipients: []string{}, CooldownSeconds: int(r.Cooldown / time.Second), Batches: t.Batch, Kinds: []KindView{}}
+		if v.Params == nil {
+			v.Params = []Field{}
+		}
+		for _, k := range t.Kinds {
+			v.Kinds = append(v.Kinds, KindView{k.Kind, k.Label, k.Recovery})
+		}
+		var ids []string
+		_ = json.Unmarshal([]byte(r.Recipients), &ids)
+		for _, id := range ids {
+			if exists[id] {
+				v.Recipients = append(v.Recipients, id)
+			}
+		}
+		out = append(out, v)
+	}
+	order := func(r RuleView) int {
+		return slices.IndexFunc(templates, func(t RuleTemplate) bool { return t.ID == r.Template })
+	}
+	slices.SortStableFunc(out, func(a, b RuleView) int { return order(a) - order(b) })
+	return out, nil
+}
+
+// UpdateRule changes a Rule's on/off switch, Recipients or cooldown.
+func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleView, error) {
+	stored, err := e.store.NotificationRules(ctx)
+	if err != nil {
+		return RuleView{}, err
+	}
+	i := slices.IndexFunc(stored, func(r flowstore.NotificationRule) bool { return r.ID == id })
+	if i < 0 {
+		return RuleView{}, ErrNoRule
+	}
+	r := stored[i]
+	if u.Enabled != nil {
+		r.Enabled = *u.Enabled
+	}
+	if u.Recipients != nil {
+		exists := map[string]bool{}
+		for _, c := range e.channels.List() {
+			exists[c.ID] = true
+		}
+		ids := []string{}
+		for _, id := range *u.Recipients {
+			if !exists[id] {
+				return RuleView{}, invalid("recipients", "there is no channel %q", id)
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		b, _ := json.Marshal(ids)
+		r.Recipients = string(b)
+	}
+	if u.CooldownSeconds != nil {
+		d := time.Duration(*u.CooldownSeconds) * time.Second
+		if d < 0 || d > MaxCooldown {
+			return RuleView{}, invalid("cooldownSeconds", "the cooldown is between 0 and %d days", int(MaxCooldown/(24*time.Hour)))
+		}
+		r.Cooldown = d
+	}
+	r.Updated = e.now().UTC()
+	if err := e.store.UpdateNotificationRule(ctx, r); err != nil {
+		return RuleView{}, err
+	}
+	views, err := e.Rules(ctx)
+	if err != nil {
+		return RuleView{}, err
+	}
+	for _, v := range views {
+		if v.ID == id {
+			return v, nil
+		}
+	}
+	return RuleView{}, ErrNoRule
+}
+
+// DeliveryView is what became of an Event for one Channel.
+type DeliveryView struct {
+	Channel     string `json:"channel"`
+	ChannelName string `json:"channelName"`
+	// State is pending, sent, failed or suppressed.
+	State    string     `json:"state"`
+	Attempts int        `json:"attempts"`
+	Next     *time.Time `json:"next,omitempty"`
+	SentAt   *time.Time `json:"sentAt,omitempty"`
+	Error    string     `json:"error,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
+	// Batched says the message was sent with another Event's, which has the id Batch.
+	Batch string `json:"batch,omitempty"`
+}
+
+// EventView is a logged Event as the API describes it.
+type EventView struct {
+	ID         string         `json:"id"`
+	Time       time.Time      `json:"time"`
+	Rule       string         `json:"rule"`
+	RuleName   string         `json:"ruleName"`
+	Kind       string         `json:"kind"`
+	KindLabel  string         `json:"kindLabel"`
+	Subject    string         `json:"subject"`
+	Title      string         `json:"title"`
+	Body       string         `json:"body"`
+	Link       string         `json:"link,omitempty"`
+	Deliveries []DeliveryView `json:"deliveries"`
+}
+
+// EventPage is a page of the log.
+type EventPage struct {
+	Events []EventView `json:"events"`
+	Total  int         `json:"total"`
+}
+
+// EventQuery filters the log; see flowstore.NotificationEventQuery.
+type EventQuery = flowstore.NotificationEventQuery
+
+// Events returns the log, newest first.
+func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
+	logged, total, err := e.store.NotificationEvents(ctx, q)
+	if err != nil {
+		return EventPage{}, err
+	}
+	names := map[string]string{}
+	for _, c := range e.channels.List() {
+		names[c.ID] = c.Name
+	}
+	rules, err := e.store.NotificationRules(ctx)
+	if err != nil {
+		return EventPage{}, err
+	}
+	templateOf := map[string]TemplateID{}
+	for _, r := range rules {
+		templateOf[r.ID] = TemplateID(r.Template)
+	}
+	page := EventPage{Events: make([]EventView, 0, len(logged)), Total: total}
+	for _, l := range logged {
+		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, KindLabel: l.Kind, RuleName: l.Rule, Subject: l.Subject,
+			Title: l.Title, Body: l.Body, Link: l.Link, Deliveries: []DeliveryView{}}
+		if t, ok := templateByID(templateOf[l.Rule]); ok {
+			v.RuleName = t.Name
+			if k, ok := t.kind(l.Kind); ok {
+				v.KindLabel = k.Label
+			}
+		}
+		for _, d := range l.Deliveries {
+			dv := DeliveryView{Channel: d.Channel, ChannelName: names[d.Channel], State: d.State, Attempts: d.Attempts, Error: d.Error, Reason: d.Reason}
+			if dv.ChannelName == "" {
+				dv.ChannelName = "Deleted channel"
+			}
+			if !d.Next.IsZero() && d.State == flowstore.DeliveryPending {
+				t := d.Next
+				dv.Next = &t
+			}
+			if !d.SentAt.IsZero() {
+				t := d.SentAt
+				dv.SentAt = &t
+			}
+			if d.Batch != d.Event {
+				dv.Batch = d.Batch
+			}
+			v.Deliveries = append(v.Deliveries, dv)
+		}
+		slices.SortFunc(v.Deliveries, func(a, b DeliveryView) int {
+			if c := strings.Compare(a.ChannelName, b.ChannelName); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Channel, b.Channel)
+		})
+		page.Events = append(page.Events, v)
+	}
+	return page, nil
+}
+
+// MuteFor is how long a mute lasts.
+type MuteFor string
+
+// The lengths a user can pick.
+const (
+	MuteHour    MuteFor = "1h"
+	MuteDay     MuteFor = "1d"
+	MuteWeek    MuteFor = "1w"
+	MuteForever MuteFor = "forever"
+)
+
+// MuteView is a mute as the API describes it.
+type MuteView struct {
+	Subject string `json:"subject"`
+	// Until is when it ends; nil lasts until it is removed.
+	Until   *time.Time `json:"until"`
+	Created time.Time  `json:"created"`
+	By      string     `json:"by,omitempty"`
+}
+
+// Mutes returns the mutes in effect.
+func (e *Engine) Mutes(ctx context.Context) ([]MuteView, error) {
+	stored, err := e.store.NotificationMutes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := e.now()
+	out := []MuteView{}
+	for _, m := range stored {
+		if !m.Until.IsZero() && !m.Until.After(now) {
+			continue
+		}
+		v := MuteView{Subject: m.Subject, Created: m.Created, By: m.By}
+		if !m.Until.IsZero() {
+			t := m.Until
+			v.Until = &t
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// Mute silences a subject, replacing an earlier mute of it. Events about it are recorded
+// and marked suppressed while it lasts.
+func (e *Engine) Mute(ctx context.Context, subject string, d MuteFor, by string) (MuteView, error) {
+	subject = strings.TrimSpace(subject)
+	if subject == "" || len(subject) > 200 {
+		return MuteView{}, invalid("subject", "say what to mute")
+	}
+	now := e.now().UTC()
+	m := flowstore.NotificationMute{Subject: subject, Created: now, By: by}
+	switch d {
+	case MuteHour:
+		m.Until = now.Add(time.Hour)
+	case MuteDay:
+		m.Until = now.Add(24 * time.Hour)
+	case MuteWeek:
+		m.Until = now.Add(7 * 24 * time.Hour)
+	case MuteForever:
+	default:
+		return MuteView{}, invalid("duration", "the duration is 1h, 1d, 1w or forever")
+	}
+	if err := e.store.PutNotificationMute(ctx, m); err != nil {
+		return MuteView{}, err
+	}
+	v := MuteView{Subject: subject, Created: now, By: by}
+	if !m.Until.IsZero() {
+		v.Until = &m.Until
+	}
+	return v, nil
+}
+
+// Unmute lifts a mute. A subject that isn't muted is not an error.
+func (e *Engine) Unmute(ctx context.Context, subject string) error {
+	return e.store.DeleteNotificationMute(ctx, subject)
+}

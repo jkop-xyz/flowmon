@@ -355,6 +355,28 @@ var migrations = []migration{
 	// secrets is a JSON object whose values are sealed with secret.key.
 	stmt(`CREATE TABLE IF NOT EXISTS notification_channels (id VARCHAR PRIMARY KEY, kind VARCHAR NOT NULL, name VARCHAR NOT NULL,
 		enabled BOOLEAN NOT NULL, settings VARCHAR NOT NULL, secrets VARCHAR NOT NULL, created TIMESTAMP NOT NULL, updated TIMESTAMP NOT NULL)`),
+	// 25: Notification Rules, Events, deliveries and mutes, and what the detectors last
+	// saw (see notificationevents.go, ADR 0006).
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`CREATE TABLE IF NOT EXISTS notification_rules (id VARCHAR PRIMARY KEY, template VARCHAR NOT NULL, params VARCHAR NOT NULL,
+				recipients VARCHAR NOT NULL, cooldown_seconds BIGINT NOT NULL, enabled BOOLEAN NOT NULL, builtin BOOLEAN NOT NULL,
+				created TIMESTAMP NOT NULL, updated TIMESTAMP NOT NULL)`,
+			`CREATE TABLE IF NOT EXISTS notification_events (id VARCHAR PRIMARY KEY, occurred TIMESTAMP NOT NULL, rule VARCHAR NOT NULL,
+				kind VARCHAR NOT NULL, subject VARCHAR NOT NULL, title VARCHAR NOT NULL, body VARCHAR NOT NULL, link VARCHAR NOT NULL,
+				payload VARCHAR NOT NULL, counted BOOLEAN NOT NULL)`,
+			`CREATE TABLE IF NOT EXISTS notification_deliveries (event VARCHAR NOT NULL, channel VARCHAR NOT NULL, state VARCHAR NOT NULL,
+				attempts INTEGER NOT NULL, next_attempt TIMESTAMP, sent_at TIMESTAMP, error VARCHAR NOT NULL, reason VARCHAR NOT NULL,
+				batch VARCHAR NOT NULL, PRIMARY KEY (event, channel))`,
+			`CREATE TABLE IF NOT EXISTS notification_mutes (subject VARCHAR PRIMARY KEY, expires TIMESTAMP, created TIMESTAMP NOT NULL, muted_by VARCHAR NOT NULL)`,
+			`CREATE TABLE IF NOT EXISTS notification_state (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL)`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }
 
 func (s *Store) migrate(ctx context.Context) error {

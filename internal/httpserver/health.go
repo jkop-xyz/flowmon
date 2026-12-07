@@ -25,11 +25,7 @@ type MetricsOptions struct {
 // collectorStatus is the Exporters page's data: the collector, its Exporters with their
 // approvals, and the write pipeline's counters.
 func collectorStatus(opts Options) (collector.Status, *ingest.Stats) {
-	st := collector.Status{Listeners: []collector.ListenerStatus{}, Exporters: []collector.ExporterStatus{}}
-	if opts.Collector != nil {
-		st = opts.Collector.Status()
-	}
-	mergeExporterStatus(&st, opts.Exporters)
+	st := CollectionStatus(opts.Collector, opts.Exporters)
 	if opts.Timing != nil {
 		for i := range st.Exporters {
 			if addr, err := netip.ParseAddr(st.Exporters[i].Address); err == nil {
@@ -66,14 +62,10 @@ func collectionHealth(opts Options) collectionJSON {
 			out.ApprovedExporters++
 		}
 	}
-	if opts.NoFlowsWarning <= 0 || out.ApprovedExporters == 0 || opts.Collector == nil {
+	if opts.Collector == nil {
 		return out
 	}
-	since := st.Started
-	if st.LastAccepted != nil {
-		since = *st.LastAccepted
-	}
-	out.Quiet = opts.Now().Sub(since) > opts.NoFlowsWarning
+	_, out.Quiet = st.Quiet(opts.Now(), opts.NoFlowsWarning)
 	return out
 }
 

@@ -414,3 +414,20 @@ func (c *Collector) Status() Status {
 	sort.Slice(st.Exporters, func(i, j int) bool { return st.Exporters[i].Address < st.Exporters[j].Address })
 	return st
 }
+
+// Quiet says whether approved Exporters exist but no Flows arrived for warnAfter, counting
+// from start-up when none arrived since, and returns the time it counts from. It is false
+// when warnAfter is 0, which turns the check off.
+func (s Status) Quiet(now time.Time, warnAfter time.Duration) (since time.Time, quiet bool) {
+	approved := 0
+	for _, e := range s.Exporters {
+		if e.Approval == "approved" {
+			approved++
+		}
+	}
+	since = s.Started
+	if s.LastAccepted != nil {
+		since = *s.LastAccepted
+	}
+	return since, warnAfter > 0 && approved > 0 && now.Sub(since) > warnAfter
+}
