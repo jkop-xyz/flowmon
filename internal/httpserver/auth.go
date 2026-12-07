@@ -149,6 +149,8 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			setupError(w, r, err)
 			return
 		}
+		opts.audit.record(r, appstore.AuditEntry{Username: strings.ToLower(strings.TrimSpace(req.Username)), Action: "setup admin",
+			TargetKind: "users", Target: strings.ToLower(strings.TrimSpace(req.Username)), Summary: "first admin created in setup"})
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 
@@ -164,11 +166,14 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 		var rl auth.RateLimitError
 		switch {
 		case err == nil:
+			opts.audit.record(r, appstore.AuditEntry{UserID: user.ID, Username: user.Username, Action: "auth login", Summary: "signed in with a password"})
 			writeJSON(w, http.StatusOK, sessionUser(user))
 		case errors.As(err, &rl):
+			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "blocked: too many failed sign-ins"})
 			w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
 			errorJSON(w, http.StatusTooManyRequests, "too many failed logins; try again later")
 		case errors.Is(err, auth.ErrBadCredentials):
+			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "wrong username or password"})
 			errorJSON(w, http.StatusUnauthorized, "wrong username or password")
 		case errors.Is(err, auth.ErrNoStore):
 			errorJSON(w, http.StatusServiceUnavailable, "the App Store isn't available")
@@ -180,6 +185,10 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 		}
 	})
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		// Who is signing out has to be read before the session ends.
+		if user, err := opts.Auth.Authenticate(r.Context(), r); err == nil {
+			opts.audit.record(r, appstore.AuditEntry{UserID: user.ID, Username: user.Username, Action: "auth logout", Summary: "signed out"})
+		}
 		if err := opts.Auth.Logout(r.Context(), w, r); err != nil {
 			opts.Logger.Warn("logout", "err", err)
 		}

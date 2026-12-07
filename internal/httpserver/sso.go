@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
@@ -86,10 +87,14 @@ func registerSSO(public *http.ServeMux, rt *router, opts Options) {
 				pageError(w, r, "/profile", err)
 				return
 			}
+			opts.audit.record(r, appstore.AuditEntry{UserID: out.User.ID, Username: out.User.Username, Action: "auth sso link",
+				TargetKind: "users", Target: out.User.Username, Summary: "linked single sign-on"})
 			http.Redirect(w, r, m.AppURL("/profile")+"?sso=linked", http.StatusFound)
 			return
 		}
 		if err != nil {
+			// Who was trying is only known when the provider got as far as naming them.
+			opts.audit.record(r, appstore.AuditEntry{Username: out.User.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "single sign-on: " + ssoReason(err)})
 			pageError(w, r, "/login", err)
 			return
 		}
@@ -97,6 +102,11 @@ func registerSSO(public *http.ServeMux, rt *router, opts Options) {
 		if err := opts.Auth.StartSession(r.Context(), w, r, out.User); err != nil {
 			pageError(w, r, "/login", err)
 			return
+		}
+		opts.audit.record(r, appstore.AuditEntry{UserID: out.User.ID, Username: out.User.Username, Action: "auth login", Summary: "signed in with single sign-on"})
+		if len(out.Changes) > 0 {
+			opts.audit.record(r, appstore.AuditEntry{UserID: out.User.ID, Username: out.User.Username, Action: "auth sso account",
+				TargetKind: "users", Target: out.User.Username, Summary: strings.Join(out.Changes, "; ")})
 		}
 		http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "1", Path: "/", HttpOnly: true, Secure: opts.Auth.SecureCookie(r),
 			SameSite: http.SameSiteLaxMode, Expires: opts.Now().Add(30 * 24 * time.Hour)})
@@ -239,6 +249,7 @@ func registerSSO(public *http.ServeMux, rt *router, opts Options) {
 			serverError(w, err)
 			return
 		}
+		auditSet(r, "users", p.Username, "unlinked single sign-on")
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 }
@@ -261,4 +272,14 @@ func signIns(ctx context.Context, st *appstore.Store, users []appstore.User) (ma
 		}
 	}
 	return out, nil
+}
+
+// ssoReason is why a single sign-on failed, in words safe to keep: the message meant
+// for the user, or a generic one.
+func ssoReason(err error) string {
+	var ue *sso.UserError
+	if errors.As(err, &ue) {
+		return ue.Msg
+	}
+	return "the sign-in didn't work"
 }

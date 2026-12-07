@@ -100,6 +100,9 @@ type Options struct {
 	Services *services.Directory
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
+
+	// audit writes the audit log; build sets it.
+	audit *auditLog
 }
 
 // New returns the root handler: the API under /api/ and the single-page UI everywhere
@@ -119,6 +122,7 @@ func build(opts Options) (http.Handler, *router) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	opts.audit = &auditLog{opts: opts}
 
 	public := http.NewServeMux()
 	public.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -127,7 +131,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerAuth(public, opts)
 	registerMetrics(public, opts)
 
-	rt := newRouter()
+	rt := newRouter(opts.audit)
 	rt.handle(auth.Read, "GET /api/exporters", func(w http.ResponseWriter, _ *http.Request) {
 		st, ps := collectorStatus(opts)
 		writeJSON(w, http.StatusOK, struct {
@@ -153,6 +157,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerServices(rt, opts)
 	registerFlows(rt, opts)
 	registerSettings(rt, opts)
+	registerAudit(rt, opts)
 	registerSources(rt, opts)
 	registerNotifications(rt, opts)
 	registerNotificationLog(rt, opts)

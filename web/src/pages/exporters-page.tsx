@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router"
 import { AlertTriangle, Cable, ChevronRight, Info } from "lucide-react"
 
+import { AuditHistoryLink } from "@/components/audit-log-card"
 import { ApprovalPanel, ExporterActions } from "@/components/exporter-approval"
 import { ClassificationHistory } from "@/components/classification-history"
 import { InterfacesSection } from "@/components/interfaces-section"
@@ -183,6 +184,7 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
             </Badge>
           )}
           <ExporterActions exporter={exporter} />
+          <AuditHistoryLink filter={{ target: exporter.address }} />
         </div>
         <CardDescription>
           {exporter.seen ? (

@@ -73,6 +73,10 @@ func admin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if err := store.AppendAudit(ctx, appstore.AuditEntry{Username: appstore.AuditSystem, Action: "system reset-password",
+		TargetKind: "users", Target: user.Username, Summary: "password changed from the command line; sessions ended"}); err != nil {
+		fmt.Fprintln(stderr, "writing the audit log:", err)
+	}
 	fmt.Fprintf(stdout, "Password for %s changed; their sessions were ended.\n", user.Username)
 	return 0
 }

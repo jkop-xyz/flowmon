@@ -3,6 +3,7 @@ package httpserver
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -127,6 +128,7 @@ func registerUsers(rt *router, opts Options) {
 			fail(w, err)
 			return
 		}
+		auditSet(r, "users", u.Username, "created with role "+string(role)+" and a one-time password")
 		writeJSON(w, http.StatusCreated, map[string]accountJSON{"user": toAccountJSON(u, "password")})
 	})
 
@@ -149,10 +151,23 @@ func registerUsers(rt *router, opts Options) {
 			return
 		}
 		id := r.PathValue("id")
+		before, err := st.UserByID(r.Context(), id)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 		if err := st.UpdateUser(r.Context(), id, appstore.UserChange{Role: req.Role, Disabled: req.Disabled}); err != nil {
 			fail(w, err)
 			return
 		}
+		var changes []string
+		if req.Role != nil && *req.Role != before.Role {
+			changes = append(changes, "role: "+before.Role+" → "+*req.Role)
+		}
+		if req.Disabled != nil && *req.Disabled != before.Disabled {
+			changes = append(changes, "disabled: "+strconv.FormatBool(before.Disabled)+" → "+strconv.FormatBool(*req.Disabled))
+		}
+		auditSet(r, "users", before.Username, strings.Join(changes, "; "))
 		opts.Auth.Revoke(id)
 		u, err := st.UserByID(r.Context(), id)
 		if err != nil {
@@ -184,10 +199,16 @@ func registerUsers(rt *router, opts Options) {
 			return
 		}
 		id := r.PathValue("id")
+		target, err := st.UserByID(r.Context(), id)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 		if err := st.SetOneTimePassword(r.Context(), id, hash); err != nil {
 			fail(w, err)
 			return
 		}
+		auditSet(r, "users", target.Username, "password reset to a one-time password; sessions ended")
 		opts.Auth.Revoke(id)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
@@ -202,10 +223,16 @@ func registerUsers(rt *router, opts Options) {
 		if st == nil {
 			return
 		}
+		target, err := st.UserByID(r.Context(), id)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 		if err := st.DeleteUser(r.Context(), id); err != nil {
 			fail(w, err)
 			return
 		}
+		auditSet(r, "users", target.Username, "deleted")
 		opts.Auth.Revoke(id)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})

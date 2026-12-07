@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { KeyRound, Plus, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { AuditHistoryLink } from "@/components/audit-log-card"
 import { UserTokensSheet } from "@/components/user-tokens-sheet"
 import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -163,7 +164,8 @@ export function UsersCard() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="flex justify-end gap-1">
+                        <div className="flex items-center justify-end gap-1">
+                          <AuditHistoryLink filter={{ user: u.username }} label="History" className="h-7" />
                           <Button
                             size="icon-sm"
                             variant="ghost"

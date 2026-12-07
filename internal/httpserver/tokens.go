@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -72,6 +73,14 @@ func registerTokens(rt *router, opts Options) {
 		if st == nil {
 			return
 		}
+		var name string
+		if list, err := st.ListAPITokens(r.Context(), userID); err == nil {
+			for _, t := range list {
+				if t.ID == r.PathValue("tokenId") {
+					name = t.Name
+				}
+			}
+		}
 		err := st.DeleteAPIToken(r.Context(), userID, r.PathValue("tokenId"))
 		switch {
 		case errors.Is(err, appstore.ErrNotFound):
@@ -79,6 +88,11 @@ func registerTokens(rt *router, opts Options) {
 		case err != nil:
 			serverError(w, err)
 		default:
+			owner := userID
+			if u, err := st.UserByID(r.Context(), userID); err == nil {
+				owner = u.Username
+			}
+			auditSet(r, "tokens", name, "revoked token "+strconv.Quote(name)+" of "+owner+" (id "+r.PathValue("tokenId")+")")
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		}
 	}
@@ -144,6 +158,11 @@ func registerTokens(rt *router, opts Options) {
 		case err != nil:
 			serverError(w, err)
 		default:
+			expiry := "never expires"
+			if !rec.ExpiresAt.IsZero() {
+				expiry = "expires " + rec.ExpiresAt.Format("2006-01-02")
+			}
+			auditSet(r, "tokens", name, "created token "+strconv.Quote(name)+" for "+u.Username+" with "+strings.Join(req.Permissions, ", ")+"; "+expiry)
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, http.StatusCreated, map[string]any{"token": toTokenJSON(rec), "secret": secret})
 		}
