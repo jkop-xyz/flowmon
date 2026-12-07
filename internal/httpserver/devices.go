@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +27,24 @@ type DeviceStore interface {
 	SplitDevice(ctx context.Context, mac flow.MAC) error
 	NeighborsOf(ctx context.Context, mac flow.MAC) ([]flowstore.Neighbor, error)
 	QuietDevices(ctx context.Context, from, to time.Time) ([]flowstore.QuietDevice, error)
+	SeenOf(ctx context.Context, mac string, limit int) ([]flowstore.Seen, error)
+	ASNName(asn uint32) string
 }
+
+// seenJSON is something a Device did for the first time.
+type seenJSON struct {
+	// Dimension is asn, country, domain or inbound_port.
+	Dimension string `json:"dimension"`
+	// Value is the ASN number, the country code, the Registrable Domain or "22/tcp".
+	Value string `json:"value"`
+	// Owner is the ASN Owner's name, for asn.
+	Owner     string `json:"owner,omitempty"`
+	FirstSeen string `json:"firstSeen"`
+	LastSeen  string `json:"lastSeen"`
+}
+
+// maxSeenListed bounds the first-seen list of one Device.
+const maxSeenListed = 1000
 
 // neighborJSON is where a Device was seen in an SNMP source's neighbor table.
 type neighborJSON struct {
@@ -123,6 +141,32 @@ func registerDevices(rt *router, opts Options) {
 			out.Neighbors = append(out.Neighbors, neighborJSON{Neighbor: n, SourceName: names[n.Source]})
 		}
 		writeJSON(w, http.StatusOK, out)
+	})
+	// What a Device did for the first time, newest first (notifications' first-time
+	// detection fills it, whether or not a Rule sends it).
+	rt.handle(auth.Read, "GET /api/devices/{mac}/first-seen", func(w http.ResponseWriter, r *http.Request) {
+		if !available(w) {
+			return
+		}
+		m, err := flow.ParseMAC(strings.ToLower(r.PathValue("mac")))
+		if err != nil || m.IsZero() {
+			errorJSON(w, http.StatusBadRequest, "not a MAC address such as aa:bb:cc:dd:ee:ff")
+			return
+		}
+		seen, err := ds.SeenOf(r.Context(), m.String(), maxSeenListed)
+		if queryError(w, opts.Logger, "first seen", err) {
+			return
+		}
+		items := make([]seenJSON, len(seen))
+		for i, o := range seen {
+			items[i] = seenJSON{Dimension: string(o.Dimension), Value: o.Value, FirstSeen: o.FirstSeen.Format(timeLayout), LastSeen: o.LastSeen.Format(timeLayout)}
+			if o.Dimension == flowstore.SeenASN {
+				if n, err := strconv.ParseUint(o.Value, 10, 32); err == nil {
+					items[i].Owner = ds.ASNName(uint32(n))
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": items})
 	})
 	// Devices neighbor tables saw in a range that no Flow had: quiet ones, for the
 	// Devices list.

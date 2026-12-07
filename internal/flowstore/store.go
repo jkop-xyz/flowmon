@@ -377,6 +377,9 @@ var migrations = []migration{
 		}
 		return nil
 	},
+	// 26: First-seen: when each Device first did something, by dimension (see firstseen.go).
+	stmt(`CREATE TABLE IF NOT EXISTS first_seen (mac VARCHAR NOT NULL, dimension VARCHAR NOT NULL, value VARCHAR NOT NULL,
+		first_seen TIMESTAMP NOT NULL, last_seen TIMESTAMP NOT NULL, PRIMARY KEY (mac, dimension, value))`),
 }
 
 func (s *Store) migrate(ctx context.Context) error {

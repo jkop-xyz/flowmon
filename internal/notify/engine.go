@@ -32,6 +32,9 @@ type Event struct {
 	Time time.Time
 	// Data is the typed value the kind's message is written from.
 	Data any
+	// Learning records the Event without sending it: it is about something a new install
+	// hasn't had time to learn is normal. It doesn't count toward a cooldown.
+	Learning bool
 }
 
 // Emitter takes Events. *Engine implements it.
@@ -198,6 +201,7 @@ func (e *Engine) rule(ctx context.Context, id string) (flowstore.NotificationRul
 const (
 	ReasonMuted    = "muted"
 	ReasonCooldown = "cooldown"
+	ReasonLearning = "learning"
 )
 
 // Emit records ev and queues it for the Rule's Recipients, unless the Rule is off. A
@@ -260,7 +264,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	var open map[string]flowstore.OpenBatch
 	cooling := false
 	switch {
-	case muted:
+	case muted, ev.Learning:
 	default:
 		if tpl.Batch && !kind.Recovery {
 			if open, err = e.store.OpenNotificationBatches(ctx, rule.ID, ev.Subject, now); err != nil {
@@ -299,6 +303,8 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 			d.Reason = "the channel is switched off"
 		case muted:
 			d.Reason = ReasonMuted
+		case ev.Learning:
+			d.Reason = ReasonLearning
 		case cooling:
 			d.Reason = ReasonCooldown
 		default:
@@ -313,7 +319,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 		}
 		deliveries = append(deliveries, d)
 	}
-	rec.Counted = !muted && !cooling && !joined
+	rec.Counted = !muted && !ev.Learning && !cooling && !joined
 	if err := e.store.AddNotificationEvent(ctx, rec, deliveries); err != nil {
 		return err
 	}

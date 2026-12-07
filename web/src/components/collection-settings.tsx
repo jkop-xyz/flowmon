@@ -326,6 +326,69 @@ function PublicURLForm({ setting }: { setting: Settings["publicUrl"] }) {
   )
 }
 
+/** How long a new install learns what is normal before it sends first-time messages. */
+export function LearningPeriodCard() {
+  const query = useSettings()
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Learning period</CardTitle>
+        <CardDescription>
+          A new Flowmon sees everything for the first time, so for this long after its first Flows, first-time Events (a
+          Device talking to a new ASN Owner, country or Registrable Domain, or receiving on a new Service Port) are recorded
+          in Activity but not sent. A Flowmon that already holds history is past it. 0 sends them at once.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {query.isPending ? (
+          <SectionSkeleton rows={1} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load the settings" error={query.error} />
+        ) : (
+          <LearningPeriodForm key={query.data.learningDays} days={query.data.learningDays} />
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function LearningPeriodForm({ days }: { days: number }) {
+  const [value, setValue] = useState(String(days))
+  const save = useSave()
+  const changed = value.trim() !== String(days)
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    save.mutate({ learningDays: Math.round(Number(value) || 0) })
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      <Field id="learning-days" label="Days">
+        <Input
+          id="learning-days"
+          type="number"
+          min={0}
+          max={365}
+          inputMode="numeric"
+          className="max-w-32"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </Field>
+      <FormError error={save.error} />
+      <FormActions>
+        {changed && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setValue(String(days))}>
+            Cancel
+          </Button>
+        )}
+        <Button type="submit" size="sm" disabled={!changed || save.isPending}>
+          Save
+        </Button>
+      </FormActions>
+    </form>
+  )
+}
+
 const mbps = (bps: number) => (bps > 0 ? String(bps / 1_000_000) : "")
 
 function InternetLineForm({ settings }: { settings: Settings }) {

@@ -42,4 +42,8 @@ A new Device is announced once, ever. The Devices known when the detector first 
 
 - The App Store being down doesn't stop detection or sending. It stops names (labels) only.
 - Webhook receivers get an `event` object with the Event's typed data, so they can act on it without parsing the text.
-- Learning periods for first-time Events (a new ASN Owner for a Device) and editable Message Templates come with their own tickets and use the same tables.
+- Editable Message Templates come with their own ticket and use the same tables.
+
+## First-time detection
+
+The `first_seen` table, `(mac, dimension, value) -> first_seen, last_seen`, holds what each Device did first: `asn`, `country`, `domain`, `inbound_port`. A detector fills it from minute Rollups only behind the Watermark, backfills once from hour Rollups, and emits Events for what is new to a Device that is more than a day old. A learning period (Settings, default 7 days from the oldest Rollup) records Events without sending them. Rollups carry no Remote IP, and their Service Port ignores which end it is on (ADR 0004), so `asn`, `country` and `domain` come from Rollups but `inbound_port` comes from raw Flows: a Flow with an internet peer whose Service Port is the Device's own port. Its backfill covers only what raw retention holds (7 days by default).

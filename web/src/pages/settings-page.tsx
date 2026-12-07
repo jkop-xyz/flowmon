@@ -48,6 +48,7 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
         }),
       ],
     },
+    { title: "Notifications", links: [{ to: "learning-period", title: "Learning period" }] },
     {
       title: "Storage",
       links: [

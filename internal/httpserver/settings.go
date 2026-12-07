@@ -38,6 +38,7 @@ type publicURLJSON struct {
 
 type settingsJSON struct {
 	PublicURL     publicURLJSON            `json:"publicUrl"`
+	LearningDays  int                      `json:"learningDays"`
 	Line          lineJSON                 `json:"line"`
 	LocalNetworks localNetworksJSON        `json:"localNetworks"`
 	Retention     map[string]retentionJSON `json:"retention"`
@@ -56,8 +57,9 @@ func prefixStrings(ps []netip.Prefix) []string {
 func toSettingsJSON(m *settings.Manager) settingsJSON {
 	v, l := m.Current(), m.Locks()
 	return settingsJSON{
-		PublicURL: publicURLJSON{Value: v.PublicURL, Locked: l.PublicURL, Env: "FLOWMON_PUBLIC_URL"},
-		Line:      lineJSON{v.Line.Down, v.Line.Up},
+		PublicURL:    publicURLJSON{Value: v.PublicURL, Locked: l.PublicURL, Env: "FLOWMON_PUBLIC_URL"},
+		LearningDays: v.LearningDays,
+		Line:         lineJSON{v.Line.Down, v.Line.Up},
 		LocalNetworks: localNetworksJSON{Value: prefixStrings(v.LocalNetworks), Defaults: prefixStrings(m.DefaultLocalNetworks()),
 			Locked: l.LocalNetworks, Env: "FLOWMON_LOCAL_NETWORKS"},
 		Retention: map[string]retentionJSON{
@@ -114,11 +116,12 @@ func registerSettings(rt *router, opts Options) {
 			Retention     map[string]float64 `json:"retentionDays"`
 			Line          *lineJSON          `json:"line"`
 			PublicURL     *string            `json:"publicUrl"`
+			LearningDays  *int               `json:"learningDays"`
 		}
 		if !readJSON(w, r, &req) {
 			return
 		}
-		u := settings.Update{PublicURL: req.PublicURL}
+		u := settings.Update{PublicURL: req.PublicURL, LearningDays: req.LearningDays}
 		if req.Line != nil {
 			u.Line = &settings.Line{Down: req.Line.DownBps, Up: req.Line.UpBps}
 		}

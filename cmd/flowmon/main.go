@@ -510,7 +510,10 @@ func serve(stderr io.Writer) int {
 		}},
 		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: store.DNSUses, Name: nameDevice,
 			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
-			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }})
+			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},
+		&notify.FirstSeenDetector{State: store, Emit: engine, Seen: store, Name: nameDevice, ASNOwner: store.ASNName,
+			Watermark:    pipeline.MaxWatermark,
+			LearningDays: func() int { return collectionSettings.Current().LearningDays }})
 
 	srv := httpserver.NewServer(cfg.HTTPAddr, httpserver.New(httpserver.Options{
 		Version:   version,

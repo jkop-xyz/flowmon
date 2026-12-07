@@ -928,6 +928,8 @@ export type RetentionSetting = { seconds: number; locked: boolean; env: string }
 export type Settings = {
   /** Where Flowmon is reached, for links in notifications; empty when not set. */
   publicUrl: { value: string; locked: boolean; env: string }
+  /** Days after a new install's first Flows that first-time Events are recorded but not sent. */
+  learningDays: number
   /** The internet line's speed in bits per second; 0 when not set. */
   line: { downBps: number; upBps: number }
   localNetworks: { value: string[]; defaults: string[]; locked: boolean; env: string }
@@ -945,6 +947,7 @@ export const saveSettings = (change: {
   retentionDays?: Partial<Record<"raw" | "minute" | "hour" | "dns", number>>
   line?: { downBps: number; upBps: number }
   publicUrl?: string
+  learningDays?: number
 }) => putJSON<Settings>("/api/settings", change)
 
 /** How a Data Source setting is entered: secret ones are never sent back. */
@@ -1242,6 +1245,22 @@ async function postJSONNoContent(path: string, body: unknown) {
 
 export function fetchDevice(mac: string, signal?: AbortSignal) {
   return getJSON<Device>(`/api/devices/${encodeURIComponent(mac)}`, signal)
+}
+
+/** Something a Device did for the first time. */
+export type FirstSeen = {
+  dimension: "asn" | "country" | "domain" | "inbound_port"
+  /** The ASN number, country code, Registrable Domain, or Service Port such as "22/tcp". */
+  value: string
+  /** The ASN Owner's name, for an ASN. */
+  owner?: string
+  firstSeen: string
+  lastSeen: string
+}
+
+/** What a Device did for the first time, newest first. */
+export function fetchFirstSeen(mac: string, signal?: AbortSignal) {
+  return getJSON<{ items: FirstSeen[] }>(`/api/devices/${encodeURIComponent(mac)}/first-seen`, signal)
 }
 
 /** The Devices that used an address, most recently first. */

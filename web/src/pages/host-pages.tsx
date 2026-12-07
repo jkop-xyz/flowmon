@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   fetchDevice,
+  fetchFirstSeen,
   fetchDevicesAt,
   fetchQuietDevices,
   setDeviceLabel,
@@ -39,6 +40,7 @@ import {
   type HostItem,
   type HostLabel,
   type Device,
+  type FirstSeen,
   type HostName,
 } from "@/lib/api"
 import { countryName } from "@/lib/countries"
@@ -473,6 +475,7 @@ export function DevicePage() {
   return (
     <Page>
       <DeviceIdentityCard mac={mac.toLowerCase()} />
+      <FirstSeenCard mac={mac.toLowerCase()} />
       <HostBody host={`device:${mac.toLowerCase()}`} />
     </Page>
   )
@@ -1023,6 +1026,88 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
 }
 
 /** On a single address's page: the Device that uses it, if Flowmon knows one. */
+const firstSeenKinds: Record<FirstSeen["dimension"], string> = {
+  asn: "ASN Owner",
+  country: "Country",
+  domain: "Registrable Domain",
+  inbound_port: "Inbound Service Port",
+}
+
+const firstSeenCollapsed = 10
+
+function firstSeenName(it: FirstSeen) {
+  switch (it.dimension) {
+    case "asn":
+      return `AS${it.value}${it.owner ? ` ${it.owner}` : ""}`
+    case "country":
+      return `${countryName(it.value)} (${it.value})`
+    default:
+      return it.value
+  }
+}
+
+/** What the Device did for the first time: new ASN Owners, countries, domains and inbound ports. */
+function FirstSeenCard({ mac }: { mac: string }) {
+  const [all, setAll] = useState(false)
+  const query = useQuery({ queryKey: ["device-first-seen", mac], queryFn: ({ signal }) => fetchFirstSeen(mac, signal), refetchInterval: 60_000 })
+  const items = query.data?.items ?? []
+  const shown = all ? items : items.slice(0, firstSeenCollapsed)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>First seen</CardTitle>
+        <CardDescription>
+          The first time this Device talked to an ASN Owner or country, used a Registrable Domain, or received traffic on a
+          Service Port, newest first. Flowmon notices these a few minutes after they happen.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {query.isPending ? (
+          <SectionSkeleton rows={3} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load what it did first" error={query.error} />
+        ) : items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <DataTable
+              head={
+                <>
+                  <TableHead>What</TableHead>
+                  <TableHead>First seen</TableHead>
+                  <TableHead className="hidden sm:table-cell">Last seen</TableHead>
+                </>
+              }
+            >
+              {shown.map((it) => (
+                <TableRow key={`${it.dimension}/${it.value}`}>
+                  <TableCell>
+                    <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
+                      <span className="text-xs text-muted-foreground sm:w-40 sm:shrink-0">{firstSeenKinds[it.dimension]}</span>
+                      <span className="truncate font-medium">{firstSeenName(it)}</span>
+                    </div>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <TimeAgo iso={it.firstSeen} now={query.dataUpdatedAt} />
+                  </TableCell>
+                  <TableCell className="hidden whitespace-nowrap sm:table-cell">
+                    <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </DataTable>
+            {items.length > firstSeenCollapsed && (
+              <Button type="button" size="sm" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
+                {all ? "Show fewer" : `Show all ${items.length}`}
+              </Button>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 function DeviceOfAddress({ address }: { address: string }) {
   const { search } = useLocation()
   const query = useQuery({ queryKey: ["devices-at", address], queryFn: ({ signal }) => fetchDevicesAt(address, signal) })
