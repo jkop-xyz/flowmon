@@ -33,13 +33,6 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 func isUniqueViolation(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate key")
@@ -48,8 +41,8 @@ func isUniqueViolation(err error) bool {
 // CreateUser adds a user. Usernames are unique, compared case-insensitively.
 func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role string, now time.Time) (User, error) {
 	u := User{ID: newID(), Username: strings.ToLower(strings.TrimSpace(username)), PasswordHash: passwordHash, Role: role, CreatedAt: now.UTC().Truncate(time.Millisecond)}
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO users (id, username, password_hash, role, is_admin, disabled, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)`),
-		u.ID, u.Username, u.PasswordHash, role, boolInt(role == "admin"), u.CreatedAt.UnixMilli())
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO users (id, username, password_hash, role, disabled, created_at) VALUES (?, ?, ?, ?, 0, ?)`),
+		u.ID, u.Username, u.PasswordHash, role, u.CreatedAt.UnixMilli())
 	if err != nil {
 		if isUniqueViolation(err) {
 			return User{}, ErrExists

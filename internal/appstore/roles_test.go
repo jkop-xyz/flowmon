@@ -9,6 +9,7 @@ func TestRoleMigration(t *testing.T) {
 		for _, stmt := range []string{
 			`DELETE FROM schema_migrations WHERE version = 7`,
 			`ALTER TABLE users DROP COLUMN role`,
+			`ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`,
 			`INSERT INTO users (id, username, password_hash, is_admin, disabled, created_at) VALUES ('1', 'boss', '', 1, 0, 0)`,
 			`INSERT INTO users (id, username, password_hash, is_admin, disabled, created_at) VALUES ('2', 'guest', '', 0, 0, 0)`,
 		} {
@@ -25,13 +26,9 @@ func TestRoleMigration(t *testing.T) {
 				t.Errorf("%s: role %q, %v; want %q", name, u.Role, err, want)
 			}
 		}
-		// A new admin also sets is_admin, so a downgrade still sees it.
-		if _, err := s.CreateUser(ctx, "new", "", "admin", t0); err != nil {
-			t.Fatal(err)
-		}
 		var n int
-		if err := s.db.QueryRowContext(ctx, `SELECT is_admin FROM users WHERE username = 'new'`).Scan(&n); err != nil || n != 1 {
-			t.Errorf("is_admin %d, %v", n, err)
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("admins %d, %v", n, err)
 		}
 	})
 }
