@@ -63,7 +63,7 @@ type seenSource struct {
 	src  flowstore.SeenSource
 }
 
-var seenSources = []seenSource{{"rollups", flowstore.SeenFromRollups}, {"domains", flowstore.SeenFromDomains}}
+var seenSources = []seenSource{{"rollups", flowstore.SeenFromRollups}, {"domains", flowstore.SeenFromDomains}, {"flows", flowstore.SeenFromFlows}}
 
 // Check reads what became settled since the last check.
 func (d *FirstSeenDetector) Check(ctx context.Context, now time.Time) error {

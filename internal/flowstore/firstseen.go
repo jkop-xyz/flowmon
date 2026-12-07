@@ -32,6 +32,9 @@ type SeenSource string
 const (
 	SeenFromRollups SeenSource = "rollups"
 	SeenFromDomains SeenSource = "domains"
+	// SeenFromFlows reads raw Flows, for what Rollups can't say: which end's port is the
+	// service. Only inbound_port comes from it, and only as far back as raw retention.
+	SeenFromFlows SeenSource = "flows"
 )
 
 // Seen is one thing a Device did, in a range or in storage.
@@ -57,10 +60,13 @@ const deviceOf = `CASE WHEN r.local_mac <> '' AND r.local_mac NOT IN (SELECT mac
 const protocolName = `CASE r.protocol WHEN 6 THEN 'tcp' WHEN 17 THEN 'udp' WHEN 132 THEN 'sctp' ELSE cast(r.protocol AS VARCHAR) END`
 
 // ObserveSeen returns what each Device did in the buckets of granularity g in [from, to),
-// with the first and last bucket it did it in. Inbound means traffic from the internet that
-// the Device received: Rollups don't say who opened the connection (ADR 0004).
+// with the first and last bucket it did it in. SeenFromFlows reads raw Flows over [from, to)
+// whatever g is.
 func (s *Store) ObserveSeen(ctx context.Context, src SeenSource, g Granularity, from, to time.Time) ([]Seen, error) {
 	from, to = from.UTC(), to.UTC()
+	if src == SeenFromFlows {
+		return s.observeInboundPorts(ctx, from, to)
+	}
 	var tables []string
 	if src == SeenFromDomains {
 		s.mu.Lock()
@@ -92,8 +98,6 @@ func (s *Store) ObserveSeen(ctx context.Context, src SeenSource, g Granularity, 
 			LATERAL (
 				SELECT 'asn' AS dim, cast(r.peer_asn AS VARCHAR) AS value WHERE r.peer_kind = 1 AND r.peer_asn <> 0
 				UNION ALL SELECT 'country', r.peer_country WHERE r.peer_kind = 1 AND r.peer_country <> ''
-				UNION ALL SELECT 'inbound_port', cast(r.service_port AS VARCHAR) || '/' || ` + protocolName + `
-					WHERE r.peer_kind = 1 AND r.bytes_rx > 0 AND r.service_port <> 0
 			) d GROUP BY 1, 2, 3`
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (`+query+`) WHERE mac <> '' ORDER BY 1, 2, 3`, from, to)
@@ -109,6 +113,42 @@ func (s *Store) ObserveSeen(ctx context.Context, src SeenSource, g Granularity, 
 			return nil, err
 		}
 		o.Dimension, o.FirstSeen, o.LastSeen = SeenDimension(dim), o.FirstSeen.UTC(), o.LastSeen.UTC()
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// observeInboundPorts finds Service Ports a Device received connections on: Flows with an
+// internet peer whose Service Port is the Device's own port. Rollups can't tell, because
+// their Service Port ignores which end it is on, so a Device browsing HTTPS has 443 there too.
+func (s *Store) observeInboundPorts(ctx context.Context, from, to time.Time) ([]Seen, error) {
+	tables := s.tablesFor(from, to)
+	if len(tables) == 0 {
+		return nil, nil
+	}
+	union := make([]string, len(tables))
+	for i, t := range tables {
+		// Directions 1 and 2 are Flows between a Local Host and the internet. By
+		// flow.ServicePort the Device's port is the Service Port exactly when it is
+		// non-zero and the lower of the two.
+		union[i] = `SELECT local_mac, protocol, local_port, end_ts FROM ` + t + ` WHERE end_ts >= $1 AND end_ts < $2 AND direction IN (1, 2)
+			AND local_mac <> '' AND local_port > 0 AND local_port < peer_port`
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (SELECT `+deviceOf+` AS mac, cast(r.local_port AS VARCHAR) || '/' || `+protocolName+` AS value,
+		date_trunc('minute', min(r.end_ts)) AS first, date_trunc('minute', max(r.end_ts)) AS last
+		FROM (`+strings.Join(union, ` UNION ALL `)+`) r LEFT JOIN device_merges dm ON dm.mac = r.local_mac
+		GROUP BY 1, 2) WHERE mac <> '' ORDER BY 1, 2`, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("first-seen inbound ports: %w", err)
+	}
+	defer rows.Close()
+	var out []Seen
+	for rows.Next() {
+		o := Seen{Dimension: SeenInboundPort}
+		if err := rows.Scan(&o.MAC, &o.Value, &o.FirstSeen, &o.LastSeen); err != nil {
+			return nil, err
+		}
+		o.FirstSeen, o.LastSeen = o.FirstSeen.UTC(), o.LastSeen.UTC()
 		out = append(out, o)
 	}
 	return out, rows.Err()

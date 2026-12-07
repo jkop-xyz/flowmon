@@ -33,7 +33,6 @@ func TestObserveAndRecordSeen(t *testing.T) {
 	}
 	want := map[string]time.Time{
 		"asn=64500": start, "country=DE": start, "asn=64501": start.Add(5 * time.Minute), "country=NL": start.Add(5 * time.Minute),
-		"inbound_port=22/tcp": start.Add(5 * time.Minute),
 	}
 	if len(got) != len(want) {
 		t.Fatalf("observed %v, want %v", got, want)
@@ -58,7 +57,7 @@ func TestObserveAndRecordSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 	unseen, known, err = s.UnseenOf(ctx, obs, start.Add(time.Hour))
-	if err != nil || len(unseen) != 3 || !known[mac.String()] {
+	if err != nil || len(unseen) != 2 || !known[mac.String()] {
 		t.Fatalf("after recording: %d unseen, known %v, %v", len(unseen), known, err)
 	}
 	// Recording again moves the last time on, never the first.
@@ -104,6 +103,38 @@ func TestObserveSeenFollowsMergesAndSkipsRouters(t *testing.T) {
 	}
 	if len(obs) == 0 {
 		t.Error("nothing observed")
+	}
+}
+
+func TestInboundPortsComeFromTheDevicesOwnPort(t *testing.T) {
+	s := open(t)
+	mac := flow.MAC{0x3c, 0x5a, 0xb4, 0, 0, 1}
+	// Browsing: the Device's ephemeral port to the peer's 443, and the reply, both ways.
+	browse := mkFlow(flow.DirectionOutbound, t0, t0.Add(time.Second), 100)
+	browse.LocalMAC, browse.LocalPort, browse.PeerPort = mac, 50000, 443
+	reply := mkFlow(flow.DirectionInbound, t0, t0.Add(time.Second), 100)
+	reply.LocalMAC, reply.LocalPort, reply.PeerPort = mac, 50000, 443
+	// Someone connects to its port 22, and it answers.
+	in := mkFlow(flow.DirectionInbound, t0.Add(time.Minute), t0.Add(time.Minute+time.Second), 100)
+	in.LocalMAC, in.LocalPort, in.PeerPort = mac, 22, 40000
+	answer := mkFlow(flow.DirectionOutbound, t0.Add(time.Minute), t0.Add(time.Minute+time.Second), 100)
+	answer.LocalMAC, answer.LocalPort, answer.PeerPort = mac, 22, 40000
+	if err := s.Write(ctx, []flow.Flow{browse, reply, in, answer}); err != nil {
+		t.Fatal(err)
+	}
+	obs, err := s.ObserveSeen(ctx, SeenFromFlows, Minute, t0, t0.Add(time.Hour))
+	if err != nil || len(obs) != 1 || obs[0].Dimension != SeenInboundPort || obs[0].Value != "22/tcp" || obs[0].MAC != mac.String() ||
+		!obs[0].FirstSeen.Equal(t0.Add(time.Minute)) {
+		t.Errorf("observed %+v, %v", obs, err)
+	}
+	rollups, err := s.ObserveSeen(ctx, SeenFromRollups, Minute, t0, t0.Add(time.Hour))
+	for _, o := range rollups {
+		if o.Dimension == SeenInboundPort {
+			t.Errorf("Rollups gave %+v", o)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

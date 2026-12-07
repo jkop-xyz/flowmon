@@ -156,7 +156,7 @@ var newDomainTemplate = RuleTemplate{
 var newInboundPortTemplate = RuleTemplate{
 	ID:       TemplateNewInboundPort,
 	Name:     "New inbound Service Port",
-	Sentence: "When a Device receives traffic from the internet on a Service Port it has never received on before.",
+	Sentence: "When an internet host connects to a Device on a Service Port the Device has never received on before.",
 	Batch:    true,
 	Builtin:  true,
 	Enabled:  true,
