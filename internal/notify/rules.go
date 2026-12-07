@@ -1,11 +1,7 @@
 package notify
 
 import (
-	"bytes"
-	"fmt"
 	"slices"
-	"strings"
-	"text/template"
 	"time"
 )
 
@@ -101,28 +97,3 @@ const (
 	// DefaultCooldown is how long a Rule stays quiet about a subject after it notified.
 	DefaultCooldown = time.Hour
 )
-
-// render fills in a message template.
-func (m MessageTemplate) render(data any) (title, body string, err error) {
-	title, err = execute("title", m.Title, data)
-	if err != nil {
-		return "", "", err
-	}
-	body, err = execute("body", m.Body, data)
-	if err != nil {
-		return "", "", err
-	}
-	return strings.TrimSpace(title), strings.TrimSpace(body), nil
-}
-
-func execute(name, text string, data any) (string, error) {
-	t, err := template.New(name).Option("missingkey=error").Parse(text)
-	if err != nil {
-		return "", fmt.Errorf("message template %s: %w", name, err)
-	}
-	var b bytes.Buffer
-	if err := t.Execute(&b, data); err != nil {
-		return "", fmt.Errorf("message template %s: %w", name, err)
-	}
-	return b.String(), nil
-}

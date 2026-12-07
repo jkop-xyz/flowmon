@@ -56,7 +56,7 @@ A Rule Template with its parameters filled in, its Recipients, a cooldown and an
 _Avoid_: Alert rule, trigger
 
 **Message Template** _(v2)_:
-The title and body a message is written from, with placeholders such as `{{.Device.Label}}`. Each Rule Template ships one for each kind of Event.
+The title and body a message is written from, with placeholders such as `{{.Device.Label}}`. Each Rule Template ships one for each kind of Event, and a Rule can replace the title or the body of any of them.
 _Avoid_: Notification text
 
 **Recipient** _(v2)_:

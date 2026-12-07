@@ -64,6 +64,7 @@ var writePermissions = map[string]auth.Permission{
 	"PUT /api/notifications/rules/{id}":                      auth.RulesWrite,
 	"POST /api/notifications/rules":                          auth.RulesWrite,
 	"POST /api/notifications/rules/preview":                  auth.RulesWrite,
+	"POST /api/notifications/rules/{id}/message/preview":     auth.RulesWrite,
 	"DELETE /api/notifications/rules/{id}":                   auth.RulesWrite,
 	"POST /api/notifications/mutes":                          auth.NotificationsMute,
 	"DELETE /api/notifications/mutes/{subject}":              auth.NotificationsMute,

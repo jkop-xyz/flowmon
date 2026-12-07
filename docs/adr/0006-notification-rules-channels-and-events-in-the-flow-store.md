@@ -42,7 +42,7 @@ A new Device is announced once, ever. The Devices known when the detector first 
 
 - The App Store being down doesn't stop detection or sending. It stops names (labels) only.
 - Webhook receivers get an `event` object with the Event's typed data, so they can act on it without parsing the text.
-- Editable Message Templates come with their own ticket and use the same tables.
+- Editable Message Templates use the same tables: a Rule's own titles and bodies are a JSON column on `notification_rules`, and an Event notes when its message fell back to the built-in one.
 
 ## First-time detection
 

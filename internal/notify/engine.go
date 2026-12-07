@@ -246,7 +246,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	if !ok {
 		return fmt.Errorf("template %s has no event kind %q", tpl.ID, ev.Kind)
 	}
-	title, body, err := kind.Message.render(ev.Data)
+	title, body, note, err := e.compose1(rule, kind, ev.Data)
 	if err != nil {
 		return err
 	}
@@ -273,7 +273,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 		id = newID()
 	}
 	rec := flowstore.NotificationEvent{ID: id, At: at, Rule: rule.ID, Kind: ev.Kind, Subject: ev.Subject, Title: title, Body: body, Link: link,
-		Payload: string(payload)}
+		Payload: string(payload), Note: note}
 
 	muted, err := e.isMuted(ctx, ev.Subject, now)
 	if err != nil {
@@ -346,6 +346,31 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	default:
 	}
 	return nil
+}
+
+// compose1 writes an Event's message: from the Rule's own Message Template when it has one
+// for the kind, and from the built-in one when it hasn't or when the user's fails. A
+// message is never lost to a template mistake; note says what went wrong.
+func (e *Engine) compose1(rule flowstore.NotificationRule, kind EventKind, data any) (title, body, note string, err error) {
+	if ov, ok := overridesOf(rule)[kind.Kind]; ok && !ov.empty() {
+		title, body, err = kind.Message.with(ov).renderWith(messageFuncs(e.link), data)
+		if err == nil && (title == "" || body == "") {
+			err = errors.New("it wrote nothing")
+		}
+		if err == nil {
+			return title, body, "", nil
+		}
+		e.logger.Warn("a message template failed; the built-in one is used", "rule", rule.ID, "kind", kind.Kind, "err", err)
+		note = "Your message template failed (" + err.Error() + "), so the built-in message was used."
+	}
+	title, body, err = kind.Message.render(data)
+	return title, body, note, err
+}
+
+func overridesOf(r flowstore.NotificationRule) map[string]MessageOverride {
+	out := map[string]MessageOverride{}
+	_ = json.Unmarshal([]byte(r.Messages), &out)
+	return out
 }
 
 func (e *Engine) link(path string) string {

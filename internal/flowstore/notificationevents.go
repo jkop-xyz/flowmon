@@ -15,11 +15,14 @@ type NotificationRule struct {
 	Template   string
 	Params     string
 	Recipients string
-	Cooldown   time.Duration
-	Enabled    bool
-	Builtin    bool
-	Created    time.Time
-	Updated    time.Time
+	// Messages is JSON: the user's title and body for each Event kind, by kind name.
+	// The notify package reads and writes it.
+	Messages string
+	Cooldown time.Duration
+	Enabled  bool
+	Builtin  bool
+	Created  time.Time
+	Updated  time.Time
 }
 
 // NotificationEvent is one Event in the log. Counted says the Event started a message or
@@ -35,6 +38,9 @@ type NotificationEvent struct {
 	Link    string
 	Payload string
 	Counted bool
+	// Note says something about how the message was written, such as that the user's
+	// Message Template failed and the built-in one was used. Empty for nothing to say.
+	Note string
 }
 
 // Delivery states.
@@ -71,9 +77,16 @@ type NotificationMute struct {
 	By      string
 }
 
+func messagesOrEmpty(s string) string {
+	if s == "" {
+		return "{}"
+	}
+	return s
+}
+
 // NotificationRules returns every Rule, oldest first.
 func (s *Store) NotificationRules(ctx context.Context) ([]NotificationRule, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, template, params, recipients, cooldown_seconds, enabled, builtin, created, updated
+	rows, err := s.db.QueryContext(ctx, `SELECT id, template, params, recipients, messages, cooldown_seconds, enabled, builtin, created, updated
 		FROM notification_rules ORDER BY created, id`)
 	if err != nil {
 		return nil, err
@@ -83,7 +96,7 @@ func (s *Store) NotificationRules(ctx context.Context) ([]NotificationRule, erro
 	for rows.Next() {
 		var r NotificationRule
 		var secs int64
-		if err := rows.Scan(&r.ID, &r.Template, &r.Params, &r.Recipients, &secs, &r.Enabled, &r.Builtin, &r.Created, &r.Updated); err != nil {
+		if err := rows.Scan(&r.ID, &r.Template, &r.Params, &r.Recipients, &r.Messages, &secs, &r.Enabled, &r.Builtin, &r.Created, &r.Updated); err != nil {
 			return nil, err
 		}
 		r.Cooldown = time.Duration(secs) * time.Second
@@ -95,8 +108,9 @@ func (s *Store) NotificationRules(ctx context.Context) ([]NotificationRule, erro
 
 // AddNotificationRule stores r unless a Rule with its id exists, and says whether it did.
 func (s *Store) AddNotificationRule(ctx context.Context, r NotificationRule) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO notification_rules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		r.ID, r.Template, r.Params, r.Recipients, int64(r.Cooldown/time.Second), r.Enabled, r.Builtin, r.Created.UTC(), r.Updated.UTC())
+	res, err := s.db.ExecContext(ctx, `INSERT INTO notification_rules (id, template, params, recipients, messages, cooldown_seconds, enabled, builtin, created, updated)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		r.ID, r.Template, r.Params, r.Recipients, messagesOrEmpty(r.Messages), int64(r.Cooldown/time.Second), r.Enabled, r.Builtin, r.Created.UTC(), r.Updated.UTC())
 	if err != nil {
 		return false, err
 	}
@@ -106,8 +120,8 @@ func (s *Store) AddNotificationRule(ctx context.Context, r NotificationRule) (bo
 
 // UpdateNotificationRule changes what a user can change of a Rule.
 func (s *Store) UpdateNotificationRule(ctx context.Context, r NotificationRule) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE notification_rules SET params = ?, recipients = ?, cooldown_seconds = ?, enabled = ?, updated = ? WHERE id = ?`,
-		r.Params, r.Recipients, int64(r.Cooldown/time.Second), r.Enabled, r.Updated.UTC(), r.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE notification_rules SET params = ?, recipients = ?, messages = ?, cooldown_seconds = ?, enabled = ?, updated = ? WHERE id = ?`,
+		r.Params, r.Recipients, messagesOrEmpty(r.Messages), int64(r.Cooldown/time.Second), r.Enabled, r.Updated.UTC(), r.ID)
 	return err
 }
 
@@ -162,8 +176,9 @@ func (s *Store) AddNotificationEvent(ctx context.Context, e NotificationEvent, d
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `INSERT INTO notification_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		e.ID, e.At.UTC(), e.Rule, e.Kind, e.Subject, e.Title, e.Body, e.Link, e.Payload, e.Counted)
+	res, err := tx.ExecContext(ctx, `INSERT INTO notification_events (id, occurred, rule, kind, subject, title, body, link, payload, counted, note)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		e.ID, e.At.UTC(), e.Rule, e.Kind, e.Subject, e.Title, e.Body, e.Link, e.Payload, e.Counted, e.Note)
 	if err != nil {
 		return err
 	}
@@ -349,7 +364,7 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, occurred, rule, kind, subject, title, body, link, payload, counted FROM notification_events`+cond+
+	rows, err := s.db.QueryContext(ctx, `SELECT id, occurred, rule, kind, subject, title, body, link, payload, counted, note FROM notification_events`+cond+
 		fmt.Sprintf(` ORDER BY occurred DESC, rowid DESC LIMIT %d OFFSET %d`, limit, max(q.Offset, 0)), args...)
 	if err != nil {
 		return nil, 0, err
@@ -360,7 +375,7 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	var ids []any
 	for rows.Next() {
 		var e LoggedEvent
-		if err := rows.Scan(&e.ID, &e.At, &e.Rule, &e.Kind, &e.Subject, &e.Title, &e.Body, &e.Link, &e.Payload, &e.Counted); err != nil {
+		if err := rows.Scan(&e.ID, &e.At, &e.Rule, &e.Kind, &e.Subject, &e.Title, &e.Body, &e.Link, &e.Payload, &e.Counted, &e.Note); err != nil {
 			return nil, 0, err
 		}
 		e.At = e.At.UTC()

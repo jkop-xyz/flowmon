@@ -19,6 +19,7 @@ type NotificationLog interface {
 	CreateRule(ctx context.Context, c notify.RuleCreate) (notify.RuleView, error)
 	DeleteRule(ctx context.Context, id string) error
 	PreviewRule(ctx context.Context, in notify.PreviewInput) (notify.Preview, error)
+	PreviewMessage(ctx context.Context, rule string, in notify.MessagePreviewInput) (notify.MessagePreview, error)
 	Mutes(ctx context.Context) ([]notify.MuteView, error)
 	Mute(ctx context.Context, subject string, d notify.MuteFor, by string) (notify.MuteView, error)
 	Unmute(ctx context.Context, subject string) error
@@ -134,6 +135,17 @@ func registerNotificationLog(rt *router, opts Options) {
 		}
 		p, err := opts.NotificationLog.PreviewRule(r.Context(), req)
 		if fail(w, "previewing a notification rule", err) {
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
+	})
+	rt.handle(auth.RulesWrite, "POST /api/notifications/rules/{id}/message/preview", func(w http.ResponseWriter, r *http.Request) {
+		var req notify.MessagePreviewInput
+		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		p, err := opts.NotificationLog.PreviewMessage(r.Context(), r.PathValue("id"), req)
+		if fail(w, "previewing a message", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, p)

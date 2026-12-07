@@ -30,10 +30,10 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T>
   return parse<T>(path, await fetch(path, { signal }))
 }
 
-export async function postJSON<T>(path: string, body: unknown): Promise<T> {
+export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   return parse<T>(
     path,
-    await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }),
   )
 }
 
@@ -1112,6 +1112,8 @@ export type NotificationEvent = {
   title: string
   body: string
   link?: string
+  /** Set when the message isn't the usual one, such as when the Rule's own template failed. */
+  note?: string
   deliveries: NotificationDelivery[]
 }
 
@@ -1123,13 +1125,30 @@ export function fetchNotificationEvents(q: NotificationEventQuery, signal?: Abor
   return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
 }
 
+/** A thing a Message Template can use, such as `.Device.Name`, with its value in the example. */
+export type MessagePlaceholder = { name: string; example: string; list?: boolean }
+
+/** The user's own title and body for one kind of Event; an empty part keeps the built-in one. */
+export type MessageOverride = { title: string; body: string }
+
+/** One kind of Event a Rule reports, with its built-in message (a Go text/template) and the Rule's own. */
+export type NotificationKind = {
+  kind: string
+  label: string
+  recovery?: boolean
+  title: string
+  body: string
+  override: MessageOverride
+  placeholders: MessagePlaceholder[]
+}
+
 export type NotificationRule = {
   id: string
   template: string
   name: string
   /** What the Rule does, in words. */
   sentence: string
-  kinds: { kind: string; label: string; recovery?: boolean }[]
+  kinds: NotificationKind[]
   builtin: boolean
   enabled: boolean
   /** Channel ids. */
@@ -1151,6 +1170,8 @@ export type NotificationRuleUpdate = {
   recipients?: string[]
   cooldownSeconds?: number
   params?: Record<string, string>
+  /** Replaces all the Rule's own messages, by kind; a kind left out uses the built-in one. */
+  messages?: Record<string, MessageOverride>
 }
 
 /** One setting of a Rule Template; shown only while another field has one of some values (`when`). */
@@ -1195,6 +1216,12 @@ export const fetchNotificationRules = (signal?: AbortSignal) => getJSON<Notifica
 
 export const updateNotificationRule = (id: string, u: NotificationRuleUpdate) =>
   putJSON<NotificationRule>(`/api/notifications/rules/${encodeURIComponent(id)}`, u)
+
+/** A template filled in. `source` is the Rule's latest Event of the kind, or the example when it has none. */
+export type MessagePreview = { title: string; body: string; source: "event" | "sample"; error?: string; field?: string }
+
+export const previewMessage = (rule: string, m: { kind: string; title: string; body: string }, signal?: AbortSignal) =>
+  postJSON<MessagePreview>(`/api/notifications/rules/${encodeURIComponent(rule)}/message/preview`, m, signal)
 
 export type MuteLength = "1h" | "1d" | "1w" | "forever"
 
