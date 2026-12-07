@@ -196,7 +196,14 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 }
 
 func unauthenticated(w http.ResponseWriter, opts Options, err error) {
+	var rl auth.RateLimitError
 	switch {
+	case errors.As(err, &rl):
+		w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
+		errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
+	case errors.Is(err, auth.ErrBadToken):
+		w.Header().Set("WWW-Authenticate", `Bearer realm="flowmon"`)
+		errorJSON(w, http.StatusUnauthorized, "invalid or expired API token")
 	case errors.Is(err, auth.ErrNoSession):
 		errorJSON(w, http.StatusUnauthorized, "unauthenticated")
 	case errors.Is(err, auth.ErrNoStore):
@@ -220,6 +227,20 @@ func requireSession(next http.Handler, opts Options) http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			user, grant, err := opts.Auth.AuthenticateToken(r.Context(), r, bearer)
+			if err != nil {
+				unauthenticated(w, opts, err)
+				return
+			}
+			// A token is its own credential: it keeps working after an admin resets
+			// its owner's password. Their role is read fresh, so it still limits it.
+			p := principalOf(user)
+			p.MustChangePassword = false
+			p.Token = &grant
+			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
+			return
+		}
 		user, err := opts.Auth.Authenticate(r.Context(), r)
 		if err != nil {
 			unauthenticated(w, opts, err)

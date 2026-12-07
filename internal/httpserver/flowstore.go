@@ -116,7 +116,7 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 	})), opts)
 	public.Handle("GET /api/flow-store/backup", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if fo.BackupToken == "" || !isBearer {
+		if fo.BackupToken == "" || !isBearer || auth.IsTokenBearer(r.Header.Get("Authorization")) {
 			session.ServeHTTP(w, r)
 			return
 		}

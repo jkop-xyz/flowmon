@@ -69,10 +69,27 @@ type Principal struct {
 	// MustChangePassword is set while the user signed in with a one-time password. The
 	// router refuses every route but the password change until they choose their own.
 	MustChangePassword bool
+	// Token is set when the request carried a personal API token. The Principal then
+	// holds only what both its role and the token grant.
+	Token *TokenGrant
 }
 
-// Can reports whether the Principal holds the permission.
-func (p Principal) Can(perm Permission) bool { return p.Role.Can(perm) }
+// TokenGrant is what a personal API token was created to allow.
+type TokenGrant struct {
+	ID          string
+	Name        string
+	Permissions []Permission
+}
+
+// Can reports whether the Principal holds the permission: its role grants it, and so
+// does its token, if the request came with one. The role is the owner's current one,
+// so lowering it limits their tokens at once.
+func (p Principal) Can(perm Permission) bool {
+	if !p.Role.Can(perm) {
+		return false
+	}
+	return p.Token == nil || slices.Contains(p.Token.Permissions, perm)
+}
 
 type principalKey struct{}
 

@@ -32,6 +32,8 @@ type accountJSON struct {
 	MustChangePassword bool       `json:"mustChangePassword"`
 	LastLoginAt        *time.Time `json:"lastLoginAt"`
 	CreatedAt          time.Time  `json:"createdAt"`
+	// TokenCount is how many unexpired API tokens the user has.
+	TokenCount int `json:"tokenCount"`
 }
 
 func toAccountJSON(u appstore.User) accountJSON {
@@ -74,9 +76,15 @@ func registerUsers(rt *router, opts Options) {
 			fail(w, err)
 			return
 		}
+		counts, err := st.APITokenCounts(r.Context(), opts.Now())
+		if err != nil {
+			fail(w, err)
+			return
+		}
 		out := make([]accountJSON, len(users))
 		for i, u := range users {
 			out[i] = toAccountJSON(u)
+			out[i].TokenCount = counts[u.ID]
 		}
 		writeJSON(w, http.StatusOK, map[string][]accountJSON{"users": out})
 	})

@@ -32,7 +32,7 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_PUBLIC_URL` | none | The address you open Flowmon at, such as `https://flowmon.example.net`. Links in notifications are built from it; empty, messages go without links. An absolute `http` or `https` address without a query. Can also be set in Settings → Public URL; set here, it is locked (see [Notifications](notifications.md)) |
 | `FLOWMON_NO_FLOWS_WARNING` | `5m` | Warn in the UI when no Flows arrive for this long; `off` disables it |
 | `FLOWMON_METRICS_TOKEN` (or `_FILE`) | none | Bearer token required on `/metrics`; without it, `/metrics` is open |
-| `FLOWMON_BACKUP_TOKEN` (or `_FILE`) | none | Bearer token that downloads Flow Store backups from `/api/flow-store/backup` without logging in, for scheduled backups |
+| `FLOWMON_BACKUP_TOKEN` (or `_FILE`) | none | Bearer token that downloads Flow Store backups from `/api/flow-store/backup` without logging in, for scheduled backups. A user's [API token](api-tokens.md) with the `backup` permission works too, while the App Store is up |
 | `FLOWMON_GEOIP_DIR` | `/data/geoip` | Your own GeoIP MMDB files (country, city or ASN, from MaxMind or DB-IP). They win over downloads |
 | `FLOWMON_GEOIP_DOWNLOAD` | `true` | Download GeoIP databases weekly: MaxMind GeoLite2 with an account, DB-IP Lite otherwise. `false` uses only your own files. Can also be switched in Settings; set here, it is locked |
 | `FLOWMON_MAXMIND_ACCOUNT_ID`, `FLOWMON_MAXMIND_LICENSE_KEY` (or `_FILE`) | none | Your free MaxMind account, for GeoLite2 instead of DB-IP Lite. Usually entered in Settings → GeoIP instead; set here, it is locked |

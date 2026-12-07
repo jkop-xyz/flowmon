@@ -167,7 +167,8 @@ func TestUserSessionsListAndEndOthers(t *testing.T) {
 func TestUserColumnsMigration(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		for _, stmt := range []string{
-			`DELETE FROM schema_migrations WHERE version = 8`,
+			`DELETE FROM schema_migrations WHERE version >= 8`,
+			`DROP TABLE api_tokens`,
 			`ALTER TABLE users DROP COLUMN email`,
 			`ALTER TABLE users DROP COLUMN last_login_at`,
 			`ALTER TABLE users DROP COLUMN must_change_password`,
@@ -183,6 +184,48 @@ func TestUserColumnsMigration(t *testing.T) {
 		u, err := s.UserByUsername(ctx, "old")
 		if err != nil || u.Email != "" || !u.LastLoginAt.IsZero() || u.MustChangePassword || u.Role != "admin" {
 			t.Errorf("%+v %v", u, err)
+		}
+	})
+}
+
+func TestAPITokens(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		u, _ := s.CreateUser(ctx, "owner", "h", "admin", t0)
+		other, _ := s.CreateUser(ctx, "other", "h", "viewer", t0)
+		tok, err := s.CreateAPIToken(ctx, APIToken{UserID: u.ID, Name: "ha", TokenHash: "hash1", Prefix: "fmt_abcd", Permissions: "read", CreatedAt: t0, ExpiresAt: t0.Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateAPIToken(ctx, APIToken{UserID: u.ID, Name: "forever", TokenHash: "hash2", Prefix: "fmt_wxyz", Permissions: "read,backup", CreatedAt: t0}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateAPIToken(ctx, APIToken{UserID: u.ID, Name: "dup", TokenHash: "hash1", CreatedAt: t0}); err == nil {
+			t.Error("a duplicate hash was accepted")
+		}
+		got, err := s.APITokenByHash(ctx, "hash1")
+		if err != nil || got.Name != "ha" || !got.ExpiresAt.Equal(t0.Add(time.Hour)) || !got.LastUsedAt.IsZero() {
+			t.Errorf("%+v %v", got, err)
+		}
+		if err := s.TouchAPIToken(ctx, tok.ID, t0.Add(time.Minute), "192.0.2.7"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ = s.APITokenByHash(ctx, "hash1"); got.LastUsedIP != "192.0.2.7" || !got.LastUsedAt.Equal(t0.Add(time.Minute)) {
+			t.Errorf("after use: %+v", got)
+		}
+		if counts, _ := s.APITokenCounts(ctx, t0); counts[u.ID] != 2 {
+			t.Errorf("counts %v", counts)
+		}
+		if counts, _ := s.APITokenCounts(ctx, t0.Add(2*time.Hour)); counts[u.ID] != 1 {
+			t.Errorf("counts after expiry %v", counts)
+		}
+		if err := s.DeleteAPIToken(ctx, other.ID, tok.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("deleting someone else's token: %v", err)
+		}
+		if err := s.DeleteAPIToken(ctx, u.ID, tok.ID); err != nil {
+			t.Fatal(err)
+		}
+		if list, _ := s.ListAPITokens(ctx, u.ID); len(list) != 1 || list[0].Name != "forever" {
+			t.Errorf("list %+v", list)
 		}
 	})
 }

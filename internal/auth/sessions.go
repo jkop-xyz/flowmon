@@ -53,10 +53,14 @@ type Manager struct {
 
 	mu    sync.Mutex
 	cache map[string]cached
+	// touched is when each API token's last use was written.
+	touched map[string]time.Time
 
 	// IPLimiter and UserLimiter limit failed logins per client address and per username.
 	IPLimiter   *Limiter
 	UserLimiter *Limiter
+	// TokenLimiter limits failed API token attempts per client address.
+	TokenLimiter *Limiter
 }
 
 type cached struct {
@@ -85,9 +89,10 @@ func NewManager(store func() *appstore.Store, opts Options) *Manager {
 		opts.Now = time.Now
 	}
 	return &Manager{
-		opts: opts, store: store, cache: map[string]cached{},
-		IPLimiter:   NewLimiter(10, 15*time.Minute),
-		UserLimiter: NewLimiter(5, 15*time.Minute),
+		opts: opts, store: store, cache: map[string]cached{}, touched: map[string]time.Time{},
+		IPLimiter:    NewLimiter(10, 15*time.Minute),
+		UserLimiter:  NewLimiter(5, 15*time.Minute),
+		TokenLimiter: NewLimiter(10, 15*time.Minute),
 	}
 }
 

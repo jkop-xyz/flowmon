@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { KeyRound, Plus, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { UserTokensSheet } from "@/components/user-tokens-sheet"
 import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -33,6 +34,7 @@ export function UsersCard() {
   const me = useQuery({ queryKey: ["session"], queryFn: ({ signal }) => fetchSession(signal) }).data?.username
   const [form, setForm] = useState<"add" | Account | null>(null)
   const [issued, setIssued] = useState<Issued | null>(null)
+  const [tokensOf, setTokensOf] = useState<Account | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] })
 
   const change = useMutation({
@@ -102,6 +104,7 @@ export function UsersCard() {
                   <TableHead>Role</TableHead>
                   <TableHead>Sign-in</TableHead>
                   <TableHead>Last sign-in</TableHead>
+                  <TableHead>API tokens</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="w-0" />
                 </TableRow>
@@ -136,6 +139,21 @@ export function UsersCard() {
                       <TableCell className="text-muted-foreground capitalize">{u.signIn}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">
                         {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "Never"}
+                      </TableCell>
+                      <TableCell>
+                        {u.tokenCount > 0 ? (
+                          <Button
+                            size="sm"
+                            variant="link"
+                            className="h-auto p-0"
+                            aria-label={`Show the API tokens of ${u.username}`}
+                            onClick={() => setTokensOf(u)}
+                          >
+                            {u.tokenCount}
+                          </Button>
+                        ) : (
+                          <span className="text-muted-foreground">0</span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
@@ -188,6 +206,7 @@ export function UsersCard() {
           </div>
         )}
         <FormError error={change.error ?? remove.error} />
+        <UserTokensSheet user={tokensOf} onClose={() => setTokensOf(null)} />
         <dl className="grid gap-x-6 gap-y-1 text-xs text-muted-foreground sm:grid-cols-3">
           {roles.map((r) => (
             <div key={r.value}>

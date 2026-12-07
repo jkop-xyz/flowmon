@@ -8,6 +8,7 @@ func TestRoleMigration(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		for _, stmt := range []string{
 			`DELETE FROM schema_migrations WHERE version >= 7`,
+			`DROP TABLE api_tokens`,
 			`ALTER TABLE users DROP COLUMN email`,
 			`ALTER TABLE users DROP COLUMN last_login_at`,
 			`ALTER TABLE users DROP COLUMN must_change_password`,

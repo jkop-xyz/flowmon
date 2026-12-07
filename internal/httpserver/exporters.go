@@ -17,6 +17,9 @@ import (
 // currentUser is the logged-in user's name, set by requireSession.
 func currentUser(ctx context.Context) string {
 	if p, ok := auth.PrincipalFrom(ctx); ok {
+		if p.Token != nil {
+			return p.Username + " (token " + p.Token.Name + ")"
+		}
 		return p.Username
 	}
 	return "unknown"
