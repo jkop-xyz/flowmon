@@ -16,13 +16,14 @@ import { FlowExplorerPage } from "@/pages/flow-explorer-page"
 import { DevicePage, LocalHostPage, LocalHostsPage } from "@/pages/host-pages"
 import { MikroTikGuidePage } from "@/pages/mikrotik-guide-page"
 import { ClassificationGuidePage } from "@/pages/classification-guide-page"
+import { NotificationsPage } from "@/pages/notifications-page"
 import { OverviewPage } from "@/pages/overview-page"
 import { NotFoundPage, PlaceholderPage } from "@/pages/placeholder-page"
 import { RemoteIPPage, RemoteIPsPage } from "@/pages/remote-pages"
 import { DNSDomainPage, DNSPage } from "@/pages/dns-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
 import { DatabasesSettings, GeoIPCard, SettingsLayout, SourcesSettings } from "@/pages/settings-page"
-import { InternetLineCard, LocalNetworksCard, RetentionCard } from "@/components/collection-settings"
+import { InternetLineCard, LocalNetworksCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
 import { ServiceNamesCard } from "@/components/service-names-card"
 
 /** Screens that exist; every other navigation item shows a placeholder. */
@@ -58,7 +59,7 @@ createRoot(document.getElementById("root")!).render(
               <Routes>
                 <Route element={<AppLayout />}>
                   {navItems
-                    .filter((item) => item.path !== "/settings")
+                    .filter((item) => item.path !== "/settings" && item.path !== "/notifications")
                     .map((item) => (
                       <Route
                         key={item.path}
@@ -66,10 +67,13 @@ createRoot(document.getElementById("root")!).render(
                         element={screens[item.path] ?? <PlaceholderPage item={item} />}
                       />
                     ))}
+                  <Route path="/notifications" element={<Navigate to="/notifications/channels" replace />} />
+                  <Route path="/notifications/:tab" element={<NotificationsPage />} />
                   <Route path="/settings" element={<SettingsLayout />}>
                     <Route index element={<Navigate to="local-networks" replace />} />
                     <Route path="local-networks" element={<WriteGate permission="settings:write"><LocalNetworksCard /></WriteGate>} />
                     <Route path="internet-line" element={<WriteGate permission="settings:write"><InternetLineCard /></WriteGate>} />
+                    <Route path="public-url" element={<WriteGate permission="settings:write"><PublicURLCard /></WriteGate>} />
                     <Route path="service-names" element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
                     <Route path="collector" element={<Navigate to="/exporters" replace />} />
                     <Route path="sources/:kind" element={<WriteGate permission="sources:write"><SourcesSettings /></WriteGate>} />

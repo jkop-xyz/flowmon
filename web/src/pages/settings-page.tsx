@@ -31,6 +31,7 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
       links: [
         { to: "local-networks", title: "Local Networks" },
         { to: "internet-line", title: "Internet line" },
+        { to: "public-url", title: "Public URL" },
         { to: "service-names", title: "Service names" },
       ],
     },

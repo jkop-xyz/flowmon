@@ -39,6 +39,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/httpserver"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	"github.com/jkop-xyz/flowmon/internal/notify"
 	"github.com/jkop-xyz/flowmon/internal/reprocess"
 	"github.com/jkop-xyz/flowmon/internal/routeros"
 	"github.com/jkop-xyz/flowmon/internal/secret"
@@ -338,6 +339,13 @@ func serve(stderr io.Writer) int {
 	moveExporterSNMP(ctx, logger, store, snmp.NewSettings(store, box), sources, registry)
 	sources.Start(pipelineCtx)
 
+	notifications := notify.New(notify.Options{Store: store, Box: box, Version: version, Logger: logger,
+		PublicURL: func() string { return collectionSettings.Current().PublicURL }})
+	if err := notifications.Load(ctx); err != nil {
+		// Notifications are optional; Flow collection starts regardless.
+		logger.Error("stored notification channels unavailable", "err", err)
+	}
+
 	wanInterfaces := func(a netip.Addr) map[string]uint32 {
 		out := map[string]uint32{}
 		for _, i := range ifaceRegistry.Current(a) {
@@ -501,6 +509,7 @@ func serve(stderr io.Writer) int {
 		Explorer:          store,
 		Settings:          collectionSettings,
 		Sources:           sources,
+		Notifications:     notifications,
 		Devices:           store,
 		InterfaceCounters: store,
 		Usage:             store,

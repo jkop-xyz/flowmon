@@ -1,0 +1,430 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Bell, CircleCheck, CircleX, Plus, Send, Trash2 } from "lucide-react"
+import { useState, type FormEvent } from "react"
+import { Link } from "react-router"
+
+import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  createChannel,
+  deleteChannel,
+  fetchChannelKinds,
+  fetchChannels,
+  fetchSettings,
+  testChannel,
+  testChannelInput,
+  updateChannel,
+  type Channel,
+  type ChannelField,
+  type ChannelInput,
+  type ChannelKind,
+} from "@/lib/api"
+
+const channelsKey = ["notification-channels"]
+
+/** Where a Channel sends to, for its row: the URL, or the server and topic. */
+function target(c: Channel) {
+  const s = c.settings
+  if (s.server && s.topic) return `${s.server.replace(/\/+$/, "")}/${s.topic}`
+  return s.url ?? ""
+}
+
+function inputOf(c: Channel, enabled = c.enabled): ChannelInput {
+  return { kind: c.kind, name: c.name, enabled, settings: c.settings, secrets: {} }
+}
+
+/** The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one. */
+export function ChannelsTab() {
+  const queryClient = useQueryClient()
+  const channels = useQuery({ queryKey: channelsKey, queryFn: ({ signal }) => fetchChannels(signal) })
+  const kinds = useQuery({ queryKey: ["notification-kinds"], queryFn: ({ signal }) => fetchChannelKinds(signal), staleTime: Infinity })
+  const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  // "new", a Channel's id, or nothing for a closed sheet.
+  const [editing, setEditing] = useState<string | null>(null)
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: channelsKey })
+  const toggle = useMutation({
+    mutationFn: (c: Channel) => updateChannel(c.id, inputOf(c, !c.enabled)),
+    onSuccess: refresh,
+  })
+  const test = useMutation({ mutationFn: (c: Channel) => testChannel(c.id), onSettled: refresh })
+
+  if (channels.isPending || kinds.isPending) return <SectionSkeleton rows={3} />
+  if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
+  if (kinds.isError) return <QueryError title="Couldn't load the kinds of Channel" error={kinds.error} />
+  const now = channels.dataUpdatedAt
+  const editChannel = channels.data.find((c) => c.id === editing)
+  const publicUrlMissing = settings.data && !settings.data.publicUrl.value
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+        <p className="max-w-prose text-sm text-muted-foreground">
+          Where messages go. Each Channel has its own Send test button, so you know it works before a Rule needs it.
+        </p>
+        <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}>
+          <Plus />
+          Add Channel
+        </Button>
+      </div>
+      {publicUrlMissing && (
+        <p className="text-sm text-muted-foreground">
+          No Public URL is set, so messages go without links.{" "}
+          <Link to="/settings/public-url" className="underline underline-offset-4">
+            Set it in Settings
+          </Link>
+          .
+        </p>
+      )}
+      {channels.data.length === 0 ? (
+        <EmptyState
+          icon={Bell}
+          title="No Channels yet"
+          action={
+            <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
+              <Plus />
+              Add a Channel
+            </Button>
+          }
+        >
+          <p>Add an ntfy topic or a webhook, then send it a test message.</p>
+        </EmptyState>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {channels.data.map((c) => (
+            <li key={c.id} className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground">
+              <div className="flex items-start gap-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{c.name}</span>
+                    <Badge variant="secondary">{c.kindName}</Badge>
+                    {!c.enabled && <Badge variant="outline">Off</Badge>}
+                  </div>
+                  <p className="truncate font-mono text-xs text-muted-foreground" title={target(c)}>
+                    {target(c)}
+                  </p>
+                </div>
+                <label className="flex shrink-0 items-center gap-2 text-sm">
+                  <Switch
+                    checked={c.enabled}
+                    disabled={toggle.isPending || !!c.problem}
+                    onCheckedChange={() => toggle.mutate(c)}
+                    aria-label={`${c.name} is on`}
+                  />
+                  <span className="sr-only sm:not-sr-only">{c.enabled ? "On" : "Off"}</span>
+                </label>
+              </div>
+              {c.problem && (
+                <Alert variant="warning">
+                  <AlertDescription>{c.problem}</AlertDescription>
+                </Alert>
+              )}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <LastTest channel={c} now={now} sending={test.isPending && test.variables?.id === c.id} />
+                <div className="ml-auto flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={test.isPending || !!c.problem}
+                    onClick={() => test.mutate(c)}
+                  >
+                    <Send />
+                    {test.isPending && test.variables?.id === c.id ? "Sending…" : "Send test"}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setEditing(c.id)}>
+                    Edit
+                  </Button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <FormError error={toggle.error ?? test.error} />
+      <ChannelSheet
+        key={editing ?? "closed"}
+        kinds={kinds.data}
+        channel={editChannel}
+        open={editing !== null && (editing === "new" || !!editChannel)}
+        onClose={() => setEditing(null)}
+        onSaved={refresh}
+      />
+    </div>
+  )
+}
+
+function LastTest({ channel: c, now, sending }: { channel: Channel; now: number; sending: boolean }) {
+  if (sending) return <p className="text-sm text-muted-foreground">Sending a test…</p>
+  const t = c.lastTest
+  if (!t) return <p className="text-sm text-muted-foreground">Not tested since Flowmon started.</p>
+  return (
+    <p className={`flex min-w-0 items-start gap-2 text-sm ${t.ok ? "" : "text-destructive"}`}>
+      {t.ok ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-area" /> : <CircleX className="mt-0.5 size-4 shrink-0" />}
+      <span className="min-w-0 break-words">
+        {t.ok ? "Test sent" : t.message} <span className="text-muted-foreground">· <TimeAgo iso={t.at} now={now} /></span>
+      </span>
+    </p>
+  )
+}
+
+/** A select's value for "none": Radix selects can't hold an empty string. */
+const NONE = "__none__"
+
+/**
+ * Adds a Channel, or edits channel. The form is rendered from the kind's fields. A secret
+ * you leave empty keeps its stored value; Clear removes it.
+ */
+function ChannelSheet({
+  kinds,
+  channel,
+  open,
+  onClose,
+  onSaved,
+}: {
+  kinds: ChannelKind[]
+  channel?: Channel
+  open: boolean
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [kindName, setKindName] = useState(channel?.kind ?? kinds[0]?.kind ?? "")
+  const kind = kinds.find((k) => k.kind === kindName)
+  return (
+    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>{channel ? `Edit ${channel.name}` : "Add a Channel"}</SheetTitle>
+          <SheetDescription>
+            {channel ? `A ${channel.kindName} Channel.` : "Pick where messages should go."}
+          </SheetDescription>
+        </SheetHeader>
+        {kind && (
+          <ChannelForm
+            // A new form for each kind, so one kind's values never leak into another's.
+            key={kind.kind}
+            kinds={kinds}
+            kind={kind}
+            channel={channel}
+            onKind={setKindName}
+            onClose={onClose}
+            onSaved={onSaved}
+          />
+        )}
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+function ChannelForm({
+  kinds,
+  kind,
+  channel,
+  onKind,
+  onClose,
+  onSaved,
+}: {
+  kinds: ChannelKind[]
+  kind: ChannelKind
+  channel?: Channel
+  onKind: (k: string) => void
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [name, setName] = useState(channel?.name ?? kind.name)
+  const [enabled, setEnabled] = useState(channel?.enabled ?? true)
+  const [settings, setSettings] = useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {}
+    for (const f of kind.fields) if (f.type !== "secret") out[f.key] = channel?.settings[f.key] ?? f.default ?? ""
+    return out
+  })
+  // Secrets typed in this form, and stored ones it clears. Anything else is left out of the request.
+  const [typed, setTyped] = useState<Record<string, string>>({})
+  const [cleared, setCleared] = useState<string[]>([])
+  const stored = (f: ChannelField) => !!channel?.secretsSet.includes(f.key)
+
+  const input = (): ChannelInput => {
+    const secrets: Record<string, string> = {}
+    for (const f of kind.fields) {
+      if (f.type !== "secret") continue
+      if (cleared.includes(f.key)) secrets[f.key] = ""
+      else if (typed[f.key]?.trim()) secrets[f.key] = typed[f.key]
+    }
+    return { kind: kind.kind, name, enabled, settings, secrets }
+  }
+  const save = useMutation({
+    mutationFn: () => (channel ? updateChannel(channel.id, input()) : createChannel(input())),
+    onSuccess: () => {
+      onSaved()
+      onClose()
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () => deleteChannel(channel!.id),
+    onSuccess: () => {
+      onSaved()
+      onClose()
+    },
+  })
+  const test = useMutation({ mutationFn: () => testChannelInput({ ...input(), id: channel?.id }) })
+  const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    save.mutate()
+  }
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+        {!channel && (
+          <Field id={id("kind")} label="Kind">
+            <Select value={kind.kind} onValueChange={onKind}>
+              <SelectTrigger id={id("kind")} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {kinds.map((k) => (
+                  <SelectItem key={k.kind} value={k.kind}>
+                    {k.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
+        <Field id={id("name")} label="Name">
+          <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
+        </Field>
+        {kind.fields.map((f) => {
+          if (f.type === "select") {
+            return (
+              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+                <Select
+                  value={settings[f.key] || NONE}
+                  onValueChange={(v) => setSettings({ ...settings, [f.key]: v === NONE ? "" : v })}
+                >
+                  <SelectTrigger id={id(f.key)} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(f.options ?? []).map((o) => (
+                      <SelectItem key={o.value || NONE} value={o.value || NONE}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )
+          }
+          if (f.type === "secret") {
+            const isCleared = cleared.includes(f.key)
+            const placeholder = isCleared
+              ? "Will be removed when you save"
+              : stored(f)
+                ? "Set. Leave empty to keep it."
+                : (f.placeholder ?? "")
+            const props = {
+              id: id(f.key),
+              value: typed[f.key] ?? "",
+              placeholder,
+              autoComplete: "off",
+              disabled: isCleared,
+              onChange: (e: { target: { value: string } }) => setTyped({ ...typed, [f.key]: e.target.value }),
+            }
+            return (
+              <Field
+                key={f.key}
+                id={id(f.key)}
+                label={f.label}
+                hint={
+                  <>
+                    {f.help}
+                    {stored(f) && (
+                      <>
+                        {f.help && " "}
+                        <button
+                          type="button"
+                          className="underline underline-offset-4"
+                          onClick={() =>
+                            setCleared(isCleared ? cleared.filter((k) => k !== f.key) : [...cleared, f.key])
+                          }
+                        >
+                          {isCleared ? "Keep it" : "Remove it"}
+                        </button>
+                      </>
+                    )}
+                  </>
+                }
+              >
+                {f.multiline ? (
+                  <Textarea {...props} rows={3} className="font-mono" spellCheck={false} />
+                ) : (
+                  <Input {...props} type="password" />
+                )}
+              </Field>
+            )
+          }
+          return (
+            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+              <Input
+                id={id(f.key)}
+                type={f.type === "url" ? "url" : "text"}
+                autoComplete="off"
+                className={f.type === "url" ? "font-mono" : undefined}
+                required={f.required}
+                placeholder={f.placeholder}
+                value={settings[f.key] ?? ""}
+                onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
+              />
+            </Field>
+          )
+        })}
+        <label htmlFor={id("enabled")} className="flex items-center gap-3 text-sm">
+          <Switch id={id("enabled")} checked={enabled} onCheckedChange={setEnabled} />
+          Send messages to it
+        </label>
+        {test.data && (
+          <p className={`flex items-start gap-2 text-sm ${test.data.ok ? "" : "text-destructive"}`}>
+            {test.data.ok ? (
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-area" />
+            ) : (
+              <CircleX className="mt-0.5 size-4 shrink-0" />
+            )}
+            <span className="min-w-0 break-words">{test.data.ok ? "Test sent. Check the other end." : test.data.message}</span>
+          </p>
+        )}
+        <FormError error={test.error ?? save.error ?? remove.error} />
+      </div>
+      <div className="border-t p-4">
+        <FormActions>
+          {channel && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="mr-auto text-destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (confirm(`Delete ${channel.name}? Rules that send to it will have nowhere to go.`)) remove.mutate()
+              }}
+            >
+              <Trash2 />
+              Delete
+            </Button>
+          )}
+          <Button type="button" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
+            {test.isPending ? "Sending…" : "Send test"}
+          </Button>
+          <Button type="submit" disabled={save.isPending}>
+            {channel ? "Save" : "Add"}
+          </Button>
+        </FormActions>
+      </div>
+    </form>
+  )
+}

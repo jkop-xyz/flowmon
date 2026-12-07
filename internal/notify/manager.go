@@ -1,0 +1,405 @@
+package notify
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/secret"
+)
+
+// Store keeps Channels. *flowstore.Store implements it.
+type Store interface {
+	NotificationChannels(ctx context.Context) ([]flowstore.NotificationChannel, error)
+	PutNotificationChannel(ctx context.Context, c flowstore.NotificationChannel) error
+	DeleteNotificationChannel(ctx context.Context, id string) error
+}
+
+// ErrNotFound is returned for an id that isn't a Channel.
+var ErrNotFound = errors.New("no such notification channel")
+
+// Options configure a Manager.
+type Options struct {
+	Store Store
+	Box   *secret.Box
+	// Version fills the User-Agent, "flowmon/<version>".
+	Version string
+	// PublicURL returns the Public URL in effect, "" when unset.
+	PublicURL func() string
+	// Client sends every message; nil gets a client with a 10 second timeout.
+	Client *http.Client
+	Logger *slog.Logger
+	Now    func() time.Time
+}
+
+// Input is a Channel as the user edits it.
+type Input struct {
+	Kind     Kind
+	Name     string
+	Enabled  bool
+	Settings map[string]string
+	// Secrets are the secret fields to change. A secret that is absent keeps its stored
+	// value; an empty one clears it.
+	Secrets map[string]string
+}
+
+// TestResult is the outcome of the last test of a Channel since Flowmon started.
+type TestResult struct {
+	At      time.Time `json:"at"`
+	OK      bool      `json:"ok"`
+	Message string    `json:"message"`
+}
+
+// Status is a Channel as shown to the user. Secrets are never in it.
+type Status struct {
+	ID       string            `json:"id"`
+	Kind     Kind              `json:"kind"`
+	KindName string            `json:"kindName"`
+	Name     string            `json:"name"`
+	Enabled  bool              `json:"enabled"`
+	Settings map[string]string `json:"settings"`
+	// SecretsSet lists the secret fields that have a value.
+	SecretsSet []string `json:"secretsSet"`
+	// Problem says why the Channel can't be used, such as undecryptable secrets.
+	Problem  string      `json:"problem,omitempty"`
+	LastTest *TestResult `json:"lastTest,omitempty"`
+	Created  time.Time   `json:"created"`
+	Updated  time.Time   `json:"updated"`
+}
+
+type entry struct {
+	id, name         string
+	kind             Kind
+	enabled          bool
+	settings         map[string]string
+	secrets          map[string]string
+	problem          string
+	lastTest         *TestResult
+	created, updated time.Time
+}
+
+// Manager stores Channels and tests them. Channels are built for each send from the
+// stored settings, so there is nothing to start or stop.
+type Manager struct {
+	store     Store
+	box       *secret.Box
+	logger    *slog.Logger
+	now       func() time.Time
+	client    *http.Client
+	userAgent string
+	publicURL func() string
+
+	mu      sync.Mutex
+	entries map[string]*entry
+}
+
+// New returns a Manager with no Channels; Load reads the stored ones.
+func New(opts Options) *Manager {
+	m := &Manager{store: opts.Store, box: opts.Box, logger: opts.Logger, now: opts.Now, client: opts.Client,
+		publicURL: opts.PublicURL, userAgent: "flowmon/" + opts.Version, entries: map[string]*entry{}}
+	if m.logger == nil {
+		m.logger = slog.Default()
+	}
+	if m.now == nil {
+		m.now = time.Now
+	}
+	if m.client == nil {
+		m.client = NewClient()
+	}
+	if m.publicURL == nil {
+		m.publicURL = func() string { return "" }
+	}
+	return m
+}
+
+// Load reads the stored Channels. A Channel whose secrets can't be decrypted (secret.key
+// was replaced) or of a kind this version doesn't know is kept, disabled, with a problem.
+func (m *Manager) Load(ctx context.Context) error {
+	stored, err := m.store.NotificationChannels(ctx)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range stored {
+		e := &entry{id: c.ID, name: c.Name, kind: Kind(c.Kind), enabled: c.Enabled, created: c.Created, updated: c.Updated}
+		if _, known := kinds[e.kind]; !known {
+			e.enabled, e.problem = false, fmt.Sprintf("This version of Flowmon doesn't know %q channels.", c.Kind)
+		}
+		if err := json.Unmarshal([]byte(c.Settings), &e.settings); err != nil {
+			e.enabled, e.problem = false, "Its settings are unreadable."
+			m.logger.Error("notification channel settings are unreadable", "channel", c.ID, "err", err)
+		}
+		if e.secrets, err = m.open(c.Secrets); err != nil {
+			e.enabled, e.problem = false, "Its secrets can't be decrypted (secret.key changed). Enter them again."
+			e.secrets = nil
+			m.logger.Error("notification channel secrets can't be decrypted; it is off until they are entered again", "channel", c.ID, "err", err)
+		}
+		m.entries[c.ID] = e
+	}
+	return nil
+}
+
+// Kinds describes the kinds a Channel can be.
+func (m *Manager) Kinds() []KindInfo { return Kinds() }
+
+// List returns every Channel, oldest first.
+func (m *Manager) List() []Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Status, 0, len(m.entries))
+	for _, e := range m.entries {
+		out = append(out, e.status())
+	}
+	slices.SortFunc(out, func(a, b Status) int {
+		if c := a.Created.Compare(b.Created); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// Create validates and stores a new Channel.
+func (m *Manager) Create(ctx context.Context, in Input) (Status, error) {
+	settings, secrets, err := checkInput(in, nil)
+	if err != nil {
+		return Status{}, err
+	}
+	now := m.now().UTC()
+	e := &entry{id: newID(), name: strings.TrimSpace(in.Name), kind: in.Kind, enabled: in.Enabled,
+		settings: settings, secrets: secrets, created: now, updated: now}
+	return m.save(ctx, e)
+}
+
+// Update replaces a Channel's name, enabled flag and settings. Secrets in Input.Secrets
+// replace or clear stored ones; the rest are kept. The kind can't change.
+func (m *Manager) Update(ctx context.Context, id string, in Input) (Status, error) {
+	m.mu.Lock()
+	old, ok := m.entries[id]
+	if !ok {
+		m.mu.Unlock()
+		return Status{}, ErrNotFound
+	}
+	stored := old.secrets
+	kind, created := old.kind, old.created
+	m.mu.Unlock()
+	if in.Kind != "" && in.Kind != kind {
+		return Status{}, invalid("kind", "the kind of a channel can't change; add a new one")
+	}
+	in.Kind = kind
+	settings, secrets, err := checkInput(in, stored)
+	if err != nil {
+		return Status{}, err
+	}
+	e := &entry{id: id, name: strings.TrimSpace(in.Name), kind: kind, enabled: in.Enabled,
+		settings: settings, secrets: secrets, created: created, updated: m.now().UTC()}
+	return m.save(ctx, e)
+}
+
+// Delete removes a Channel.
+func (m *Manager) Delete(ctx context.Context, id string) error {
+	m.mu.Lock()
+	_, ok := m.entries[id]
+	m.mu.Unlock()
+	if !ok {
+		return ErrNotFound
+	}
+	if err := m.store.DeleteNotificationChannel(ctx, id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	delete(m.entries, id)
+	m.mu.Unlock()
+	return nil
+}
+
+// Test sends "Test from Flowmon" through a stored Channel, enabled or not, and keeps the
+// result. The error is the far end's answer, or why the send couldn't be made.
+func (m *Manager) Test(ctx context.Context, id string) error {
+	m.mu.Lock()
+	e, ok := m.entries[id]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	problem, kind, settings, secrets := e.problem, e.kind, maps.Clone(e.settings), maps.Clone(e.secrets)
+	m.mu.Unlock()
+	var err error
+	if problem != "" {
+		err = errors.New(problem)
+	} else {
+		err = m.send(ctx, kind, settings, secrets)
+	}
+	res := &TestResult{At: m.now().UTC(), OK: err == nil, Message: "Sent."}
+	if err != nil {
+		res.Message = err.Error()
+	}
+	m.mu.Lock()
+	if e, ok := m.entries[id]; ok {
+		e.lastTest = res
+	}
+	m.mu.Unlock()
+	return err
+}
+
+// TestInput sends the test through settings that aren't saved. With an id, secrets that
+// are absent from in come from that Channel.
+func (m *Manager) TestInput(ctx context.Context, id string, in Input) error {
+	var stored map[string]string
+	if id != "" {
+		m.mu.Lock()
+		e, ok := m.entries[id]
+		if ok {
+			stored = e.secrets
+			if in.Kind == "" {
+				in.Kind = e.kind
+			}
+		}
+		m.mu.Unlock()
+		if !ok {
+			return ErrNotFound
+		}
+	}
+	settings, secrets, err := checkInput(in, stored)
+	if err != nil {
+		return err
+	}
+	return m.send(ctx, in.Kind, settings, secrets)
+}
+
+func (m *Manager) send(ctx context.Context, kind Kind, settings, secrets map[string]string) error {
+	pub := m.publicURL()
+	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub})
+	if err != nil {
+		return err
+	}
+	msg := Message{Title: "Test from Flowmon", Body: "If you can read this, this channel works.", Priority: Normal}
+	if pub != "" {
+		msg.Link = pub + "/notifications"
+	}
+	return ch.Send(ctx, msg)
+}
+
+// checkInput validates in against its kind and merges its secrets over stored ones.
+func checkInput(in Input, stored map[string]string) (map[string]string, map[string]string, error) {
+	spec, ok := kinds[in.Kind]
+	if !ok {
+		return nil, nil, invalid("kind", "unknown kind %q", in.Kind)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, nil, invalid("name", "give the channel a name")
+	}
+	if len([]rune(name)) > 80 {
+		return nil, nil, invalid("name", "the name is at most 80 characters")
+	}
+	for k := range in.Secrets {
+		if spec.field(k).Type != FieldSecret {
+			return nil, nil, invalid(k, "%s has no secret %q", spec.Name, k)
+		}
+	}
+	merged := maps.Clone(stored)
+	if merged == nil {
+		merged = map[string]string{}
+	}
+	for k, v := range in.Secrets {
+		if strings.TrimSpace(v) == "" {
+			delete(merged, k)
+		} else {
+			merged[k] = v
+		}
+	}
+	// A stored secret of a field the kind no longer has would fail the check below.
+	for k := range merged {
+		if spec.field(k).Type != FieldSecret {
+			delete(merged, k)
+		}
+	}
+	return spec.prepare(in.Settings, merged)
+}
+
+// save stores e, sealing its secrets, and makes it current.
+func (m *Manager) save(ctx context.Context, e *entry) (Status, error) {
+	settings, err := json.Marshal(e.settings)
+	if err != nil {
+		return Status{}, err
+	}
+	sealed := make(map[string]string, len(e.secrets))
+	for k, v := range e.secrets {
+		if sealed[k], err = m.box.Seal(v); err != nil {
+			return Status{}, err
+		}
+	}
+	secrets, err := json.Marshal(sealed)
+	if err != nil {
+		return Status{}, err
+	}
+	err = m.store.PutNotificationChannel(ctx, flowstore.NotificationChannel{ID: e.id, Kind: string(e.kind), Name: e.name,
+		Enabled: e.enabled, Settings: string(settings), Secrets: string(secrets), Created: e.created, Updated: e.updated})
+	if err != nil {
+		return Status{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if old, ok := m.entries[e.id]; ok {
+		e.lastTest = old.lastTest
+	}
+	m.entries[e.id] = e
+	return e.status(), nil
+}
+
+func (m *Manager) open(sealed string) (map[string]string, error) {
+	var raw map[string]string
+	if err := json.Unmarshal([]byte(sealed), &raw); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		plain, err := m.box.Open(v)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = plain
+	}
+	return out, nil
+}
+
+func (e *entry) status() Status {
+	set := make([]string, 0, len(e.secrets))
+	for k := range e.secrets {
+		set = append(set, k)
+	}
+	slices.Sort(set)
+	name := string(e.kind)
+	if spec, ok := kinds[e.kind]; ok {
+		name = spec.Name
+	}
+	st := Status{ID: e.id, Kind: e.kind, KindName: name, Name: e.name, Enabled: e.enabled, Settings: maps.Clone(e.settings),
+		SecretsSet: set, Problem: e.problem, Created: e.created, Updated: e.updated}
+	if st.Settings == nil {
+		st.Settings = map[string]string{}
+	}
+	if e.lastTest != nil {
+		t := *e.lastTest
+		st.LastTest = &t
+	}
+	return st
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

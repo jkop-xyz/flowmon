@@ -263,6 +263,69 @@ export function InternetLineCard() {
   )
 }
 
+/** Where Flowmon is reached, which notification links are built from. */
+export function PublicURLCard() {
+  const query = useSettings()
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Public URL</CardTitle>
+        <CardDescription>
+          The address you open Flowmon at, such as https://flowmon.example.net. Notifications link to it, so a tap on a
+          message opens the right page. Empty, messages are sent without links.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {query.isPending ? (
+          <SectionSkeleton rows={1} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load the settings" error={query.error} />
+        ) : (
+          <PublicURLForm key={query.data.publicUrl.value} setting={query.data.publicUrl} />
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function PublicURLForm({ setting }: { setting: Settings["publicUrl"] }) {
+  const [value, setValue] = useState(setting.value)
+  const save = useSave()
+  const changed = value.trim() !== setting.value
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    save.mutate({ publicUrl: value.trim() })
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      <Field id="public-url" label="Address" hint={setting.locked ? <EnvLock env={setting.env} /> : undefined}>
+        <Input
+          id="public-url"
+          type="url"
+          className="font-mono"
+          placeholder="https://flowmon.example.net"
+          disabled={setting.locked}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </Field>
+      <FormError error={save.error} />
+      {!setting.locked && (
+        <FormActions>
+          {changed && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => setValue(setting.value)}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" size="sm" disabled={!changed || save.isPending}>
+            Save
+          </Button>
+        </FormActions>
+      )}
+    </form>
+  )
+}
+
 const mbps = (bps: number) => (bps > 0 ? String(bps / 1_000_000) : "")
 
 function InternetLineForm({ settings }: { settings: Settings }) {

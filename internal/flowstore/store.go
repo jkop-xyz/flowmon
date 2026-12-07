@@ -351,6 +351,10 @@ var migrations = []migration{
 	// 23: Device Software (v2.4): what each SNMP device last said it runs (see health.go).
 	stmt(`CREATE TABLE IF NOT EXISTS snmp_software (source VARCHAR PRIMARY KEY, version VARCHAR NOT NULL, board VARCHAR NOT NULL,
 		firmware VARCHAR NOT NULL, firmware_upgrade VARCHAR NOT NULL, seen TIMESTAMP NOT NULL)`),
+	// 24: Notification Channels (see notificationchannels.go). settings is a JSON object;
+	// secrets is a JSON object whose values are sealed with secret.key.
+	stmt(`CREATE TABLE IF NOT EXISTS notification_channels (id VARCHAR PRIMARY KEY, kind VARCHAR NOT NULL, name VARCHAR NOT NULL,
+		enabled BOOLEAN NOT NULL, settings VARCHAR NOT NULL, secrets VARCHAR NOT NULL, created TIMESTAMP NOT NULL, updated TIMESTAMP NOT NULL)`),
 }
 
 func (s *Store) migrate(ctx context.Context) error {

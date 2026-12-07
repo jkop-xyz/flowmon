@@ -1,7 +1,7 @@
-import { Activity, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, Settings, Signpost, type LucideIcon } from "lucide-react"
+import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, Settings, Signpost, type LucideIcon } from "lucide-react"
 
 /** Each area of the app has its own colour (index.css, [data-area]). */
-export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "exporters" | "settings"
+export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "exporters" | "notifications" | "settings"
 
 export type NavItem = {
   title: string
@@ -76,13 +76,22 @@ export const navItems: NavItem[] = [
     summary: "Each Exporter's health, Templates, Interfaces and decode counters.",
   },
   {
+    title: "Notifications",
+    path: "/notifications",
+    area: "notifications",
+    ready: true,
+    filters: none,
+    icon: Bell,
+    summary: "What Flowmon recorded, the Rules that watch for it, scheduled Reports and where messages go.",
+  },
+  {
     title: "Settings",
     path: "/settings",
     area: "settings",
     ready: true,
     filters: none,
     icon: Settings,
-    summary: "Local Networks, Data Sources, retention, databases and GeoIP.",
+    summary: "Local Networks, Data Sources, the Public URL, retention, databases and GeoIP.",
   },
 ]
 
@@ -101,6 +110,7 @@ export type RouteMeta = {
 export function routeMeta(pathname: string): RouteMeta {
   const item = navItems.find((i) => i.path === pathname)
   if (item) return { ...within(item.path), filters: item.ready ? item.filters : none }
+  if (pathname.startsWith("/notifications/")) return { ...within("/notifications"), filters: none }
   if (pathname.startsWith("/settings/")) return { ...within("/settings"), filters: none }
   if (pathname.startsWith("/hosts/")) return { ...within("/hosts", "Local Host"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/devices/")) return { ...within("/hosts", "Device"), filters: { exporter: true, timeRange: true } }

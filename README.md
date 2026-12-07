@@ -151,6 +151,7 @@ The Flow Store holds Flows, Rollups, DNS Queries and Interface Counters on the `
 |---|---|
 | [Running Flowmon](docs/deploy.md) | Docker, Podman, host networking, GeoIP, reverse DNS, AdGuard Home, backups and updates |
 | [Configuration](docs/configuration.md) | Every environment variable, SNMP and Reconciliation, supported exports, debug capture |
+| [Notifications](docs/notifications.md) | Channels for ntfy and webhooks, the webhook body and its signature, the Public URL |
 | [MikroTik setup](docs/mikrotik-setup.md) | Traffic Flow, Interface Roles and SNMP on RouterOS |
 | [Internal Exporters](docs/internal-exporters.md) | Adding a hypervisor's traffic without counting anything twice |
 | [Glossary](GLOSSARY.md) | What Flow, Exporter, Local Host, Device and the other terms mean here |

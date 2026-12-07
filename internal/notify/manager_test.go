@@ -1,0 +1,242 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/secret"
+)
+
+type env struct {
+	dir   string
+	store *flowstore.Store
+	box   *secret.Box
+	m     *Manager
+	pub   string
+}
+
+func newEnv(t *testing.T, dir string) *env {
+	t.Helper()
+	ctx := context.Background()
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	store, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	box, err := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{dir: dir, store: store, box: box}
+	e.m = New(Options{Store: store, Box: box, Version: "test", PublicURL: func() string { return e.pub }})
+	if err := e.m.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestSecretsAreSealedAndSurviveReopen(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	srv, got := receiver(t, 200, "")
+	store, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
+	m := New(Options{Store: store, Box: box, Version: "1.2.3"})
+	st, err := m.Create(ctx, Input{Kind: "ntfy", Name: "Phone", Enabled: true,
+		Settings: map[string]string{"server": srv.URL, "topic": "t"}, Secrets: map[string]string{"token": "tk_very_secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(st); strings.Contains(string(b), "tk_very_secret") || len(st.SecretsSet) != 1 || st.SecretsSet[0] != "token" {
+		t.Errorf("status = %s", b)
+	}
+
+	// The stored row holds no plain secret.
+	rows, err := store.NotificationChannels(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %v, %v", rows, err)
+	}
+	if strings.Contains(rows[0].Secrets, "tk_very_secret") || strings.Contains(rows[0].Settings, "tk_very_secret") || !strings.Contains(rows[0].Secrets, "enc:v1:") {
+		t.Errorf("stored secrets = %s", rows[0].Secrets)
+	}
+	store.Close()
+	raw, _ := rawTable(t, filepath.Join(dir, "f.duckdb"))
+	if strings.Contains(raw, "tk_very_secret") {
+		t.Error("the secret is in the Flow Store file in plain text")
+	}
+
+	// After a restart the Channel is there and still sends with its secret.
+	e := newEnv(t, dir)
+	list := e.m.List()
+	if len(list) != 1 || list[0].Name != "Phone" || !list[0].Enabled || list[0].Problem != "" {
+		t.Fatalf("after reopen: %+v", list)
+	}
+	if err := e.m.Test(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got.Header.Get("Authorization") != "Bearer tk_very_secret" || got.Header.Get("User-Agent") != "flowmon/test" {
+		t.Errorf("headers = %v", got.Header)
+	}
+}
+
+// rawTable reads the whole file as text, so a plain secret anywhere in it would show.
+func rawTable(t *testing.T, path string) (string, error) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	return string(b), err
+}
+
+func TestUndecryptableSecretsLoadDisabledWithAProblem(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	st, err := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Enabled: true,
+		Settings: map[string]string{"url": "http://hook.example"}, Secrets: map[string]string{"signingSecret": "abc"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new key, as if secret.key were replaced.
+	other, _ := secret.LoadOrCreate(filepath.Join(t.TempDir(), "other.key"))
+	m := New(Options{Store: e.store, Box: other})
+	if err := m.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := m.List()[0]
+	if got.Enabled || got.Problem == "" || got.ID != st.ID || len(got.SecretsSet) != 0 {
+		t.Errorf("channel = %+v", got)
+	}
+	if err := m.Test(ctx, st.ID); err == nil || !strings.Contains(err.Error(), "decrypted") {
+		t.Errorf("test err = %v", err)
+	}
+	// Entering the secrets again repairs it.
+	fixed, err := m.Update(ctx, st.ID, Input{Name: "Hook", Enabled: true,
+		Settings: map[string]string{"url": "http://hook.example"}, Secrets: map[string]string{"signingSecret": "abc"}})
+	if err != nil || fixed.Problem != "" || !fixed.Enabled {
+		t.Errorf("fixed = %+v, %v", fixed, err)
+	}
+}
+
+func TestUpdateKeepsOrClearsSecrets(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	st, err := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Enabled: true,
+		Settings: map[string]string{"url": "http://a.example"},
+		Secrets:  map[string]string{"headers": "X-Key: 1", "signingSecret": "abc"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Omitted: kept. Empty: cleared.
+	st, err = e.m.Update(ctx, st.ID, Input{Name: "Hook 2", Enabled: false,
+		Settings: map[string]string{"url": "http://b.example"}, Secrets: map[string]string{"headers": ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.SecretsSet) != 1 || st.SecretsSet[0] != "signingSecret" || st.Name != "Hook 2" || st.Enabled || st.Settings["url"] != "http://b.example" {
+		t.Errorf("status = %+v", st)
+	}
+	if _, err := e.m.Update(ctx, st.ID, Input{Kind: "ntfy", Name: "x", Settings: map[string]string{"topic": "t"}}); err == nil {
+		t.Error("the kind changed")
+	}
+	if _, err := e.m.Update(ctx, "nope", Input{Name: "x"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestTestResultAndPublicLink(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	st, _ := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}})
+
+	// Without a Public URL the test goes without a link.
+	if err := e.m.Test(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	_ = json.Unmarshal(got.Body, &body)
+	if body["title"] != "Test from Flowmon" || body["link"] != "" {
+		t.Errorf("body = %s", got.Body)
+	}
+	e.pub = "https://flowmon.example.net"
+	_ = e.m.Test(ctx, st.ID)
+	_ = json.Unmarshal(got.Body, &body)
+	if body["link"] != "https://flowmon.example.net/notifications" {
+		t.Errorf("link = %v", body["link"])
+	}
+	if l := e.m.List()[0].LastTest; l == nil || !l.OK {
+		t.Errorf("last test = %+v", l)
+	}
+
+	// A failing far end is the error, and the last result says so.
+	bad, _ := receiver(t, 403, "forbidden here")
+	st2, _ := e.m.Create(ctx, Input{Kind: "webhook", Name: "Bad", Settings: map[string]string{"url": bad.URL}})
+	if err := e.m.Test(ctx, st2.ID); err == nil || err.Error() != "webhook: 403 Forbidden: forbidden here" {
+		t.Errorf("err = %v", err)
+	}
+	for _, s := range e.m.List() {
+		if s.ID == st2.ID && (s.LastTest == nil || s.LastTest.OK || !strings.Contains(s.LastTest.Message, "403")) {
+			t.Errorf("last test = %+v", s.LastTest)
+		}
+	}
+}
+
+func TestTestInputUsesStoredSecretsForAnId(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	st, _ := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "abc"}})
+	if err := e.m.TestInput(ctx, st.ID, Input{Name: "Hook", Settings: map[string]string{"url": srv.URL + "/new"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Path != "/new" || got.Header.Get(SignatureHeader) != Sign("abc", got.Body) {
+		t.Errorf("path = %s, signature = %q", got.Path, got.Header.Get(SignatureHeader))
+	}
+	if err := e.m.TestInput(ctx, "", Input{Kind: "webhook", Name: "x", Settings: map[string]string{"url": srv.URL}}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Header.Get(SignatureHeader) != "" {
+		t.Error("an unsaved test used a stored secret")
+	}
+	if len(e.m.List()) != 1 {
+		t.Error("testing saved a channel")
+	}
+}
+
+func TestDelete(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	st, _ := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": "http://a.example"}})
+	if err := e.m.Delete(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := e.store.NotificationChannels(ctx); len(rows) != 0 || len(e.m.List()) != 0 {
+		t.Error("the channel is still there")
+	}
+	if err := e.m.Delete(ctx, st.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A misspelled secret is refused, not dropped: a webhook saved with "signingsecret"
+// would otherwise look signed and send unsigned.
+func TestUnknownSecretIsRefused(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	_, err := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": "http://a.example"},
+		Secrets: map[string]string{"signingsecret": "abc"}})
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "signingsecret" {
+		t.Fatalf("err = %v", err)
+	}
+}
