@@ -79,6 +79,7 @@ var templates = []RuleTemplate{
 	trafficOverTemplate,
 	trafficWithTemplate,
 	sustainedTemplate,
+	lineBusyTemplate,
 }
 
 // Templates returns the Rule Templates.

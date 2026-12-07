@@ -95,6 +95,9 @@ func (e *Engine) resetThresholdState(ctx context.Context, id string) error {
 
 // CreateRule makes a Rule from a Rule Template.
 func (e *Engine) CreateRule(ctx context.Context, c RuleCreate) (RuleView, error) {
+	if t, ok := templateByID(c.Template); ok && t.Builtin {
+		return RuleView{}, invalid("template", "%s is a built-in Rule; change it in the list", t.Name)
+	}
 	_, prepared, err := parseThreshold(c.Template, c.Params)
 	if err != nil {
 		return RuleView{}, err
@@ -211,7 +214,7 @@ func (e *Engine) PreviewRule(ctx context.Context, in PreviewInput) (Preview, err
 	if err != nil {
 		return Preview{}, err
 	}
-	if e.traffic == nil {
+	if e.traffic == nil && spec.kind() != kindWAN {
 		return Preview{}, ErrNoPreview
 	}
 	cooldown := DefaultCooldown
@@ -227,24 +230,46 @@ func (e *Engine) PreviewRule(ctx context.Context, in PreviewInput) (Preview, err
 	to := e.now().Add(-wm).UTC().Truncate(time.Minute)
 	from := to.Add(-PreviewRange)
 	win := spec.window()
-	rows, err := e.traffic.MinuteTraffic(ctx, spec.kind(), from.Add(-win), to, spec.byPeer(), spec.only)
-	if err != nil {
-		return Preview{}, err
-	}
-	out := Preview{Sentence: spec.sentence(e.subjectName(ctx, spec)), From: from, To: to, Fires: []PreviewFire{}}
-	bySubject := map[string][]flowstore.TrafficRow{}
-	for _, r := range rows {
-		bySubject[r.Subject] = append(bySubject[r.Subject], r)
-		if out.DataSince == nil || r.Bucket.Before(*out.DataSince) {
-			t := r.Bucket
-			out.DataSince = &t
-		}
-	}
 	begin := from.Add(-win)
 	n := int(to.Sub(begin) / time.Minute)
+	out := Preview{Sentence: spec.sentence(e.subjectName(ctx, spec)), From: from, To: to, Fires: []PreviewFire{}}
+	series := map[string][]float64{}
+	if spec.kind() == kindWAN {
+		vals, problem, err := wanValues(ctx, e.wan, spec, begin, n)
+		if err != nil {
+			return Preview{}, err
+		}
+		if problem != "" {
+			return Preview{}, invalid("", "%s", problem)
+		}
+		series["wan"] = vals
+		for i, v := range vals {
+			if v > 0 {
+				t := begin.Add(time.Duration(i) * time.Minute)
+				out.DataSince = &t
+				break
+			}
+		}
+	} else {
+		rows, err := e.traffic.MinuteTraffic(ctx, spec.kind(), begin, to, spec.byPeer(), spec.only)
+		if err != nil {
+			return Preview{}, err
+		}
+		bySubject := map[string][]flowstore.TrafficRow{}
+		for _, r := range rows {
+			bySubject[r.Subject] = append(bySubject[r.Subject], r)
+			if out.DataSince == nil || r.Bucket.Before(*out.DataSince) {
+				t := r.Bucket
+				out.DataSince = &t
+			}
+		}
+		for subject, rs := range bySubject {
+			series[subject] = spec.minuteValues(rs, begin, n)
+		}
+	}
 	var fires []PreviewFire
-	for subject, rs := range bySubject {
-		ser := newSeries(spec, spec.minuteValues(rs, begin, n))
+	for subject, vals := range series {
+		ser := newSeries(spec, vals)
 		var st thresholdState
 		for i := spec.minutes - 1; i < n; i++ {
 			var act thresholdAction

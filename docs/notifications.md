@@ -182,4 +182,13 @@ Notifications → Rules → **New Rule** makes a Rule from a Rule Template. Each
 - Events are about the Device's MAC (or the address, or `network`), so muting a Device mutes its Rules.
 - The Rule's `rule` in a webhook `event` is its id, and `kind` is `over`; `data` has `Subject`, `Device`, `Host`, `Headline`, `Rule`, `Measured` and `Limit`.
 
-Not covered by these templates: Line busy (SNMP) and a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source unhealthy" Rules cover the last.
+### The WAN
+
+Two things read the WAN from SNMP Interface Counters instead of Flows, the same way the Overview's WAN load chart does (the WAN Interfaces of your SNMP Data Sources, against the line speed set in Settings, else the Interfaces' speed):
+
+- **Sustained rate** has "The WAN" as a subject.
+- **Line busy** is a built-in Rule, off by default: "When the WAN load is above *N* % of line speed for *M* minutes". The load is the busier of download and upload against its line speed; every minute of the *M* must be above *N* %. Edit *N* and *M* on its card.
+
+Without a WAN Interface, or without a line speed for Line busy, the Rule's card says so and the Rule records nothing.
+
+Not covered by these templates: a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source unhealthy" Rules cover it.

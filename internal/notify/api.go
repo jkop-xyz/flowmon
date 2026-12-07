@@ -35,6 +35,8 @@ type RuleView struct {
 	Batches bool `json:"batches"`
 	// Values are the parameters of a Rule made from a Rule Template; the fields are the template's Params.
 	Values map[string]string `json:"values,omitempty"`
+	// Problem says why the Rule can't measure anything now, such as no WAN Interface.
+	Problem string `json:"problem,omitempty"`
 	// LastFired is when the Rule last started a message; nil if it never did.
 	LastFired *time.Time `json:"lastFired"`
 }
@@ -82,10 +84,13 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 		if at, ok := last[r.ID]; ok {
 			v.LastFired = &at
 		}
-		if !r.Builtin {
+		if isThresholdTemplate(t.ID) {
 			v.Values = paramsOf(r)
 			if spec, _, err := parseThreshold(t.ID, v.Values); err == nil {
 				v.Sentence = spec.sentence(e.subjectName(ctx, spec))
+				if spec.kind() == kindWAN {
+					_, v.Problem, _ = wanValues(ctx, e.wan, spec, e.now().UTC().Truncate(time.Minute).Add(-time.Minute), 1)
+				}
 			}
 		}
 		var ids []string
@@ -129,8 +134,8 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleV
 		}
 	}
 	if u.Params != nil {
-		if r.Builtin {
-			return RuleView{}, invalid("params", "a built-in Rule has no parameters to change")
+		if !isThresholdTemplate(TemplateID(r.Template)) {
+			return RuleView{}, invalid("params", "this Rule has no parameters to change")
 		}
 		_, prepared, err := parseThreshold(TemplateID(r.Template), *u.Params)
 		if err != nil {

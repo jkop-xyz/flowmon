@@ -1138,6 +1138,10 @@ export type NotificationRule = {
   batches: boolean
   /** The parameters of a Rule made from a Rule Template; the fields are the template's. */
   values?: Record<string, string>
+  /** The template's settings; empty for a Rule with none. */
+  params: RuleField[]
+  /** Why the Rule can't measure anything now, such as no WAN Interface. */
+  problem?: string
   /** When the Rule last started a message; null if it never did. */
   lastFired: string | null
 }

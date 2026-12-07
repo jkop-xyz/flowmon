@@ -31,7 +31,9 @@ type ThresholdDetector struct {
 	Emit    Emitter
 	Rules   RuleSource
 	Traffic TrafficSource
-	Name    DeviceNamer
+	// WAN reads the WAN load from SNMP Interface Counters; nil leaves WAN Rules unevaluated.
+	WAN  WANReader
+	Name DeviceNamer
 	// Watermark is how long after a minute ends its Rollups may still change.
 	Watermark func() time.Duration
 	Logger    *slog.Logger
@@ -53,7 +55,7 @@ type thresholdRule struct {
 func loadThresholdRules(stored []flowstore.NotificationRule, logger *slog.Logger) []thresholdRule {
 	var out []thresholdRule
 	for _, r := range stored {
-		if r.Builtin || !r.Enabled || !isThresholdTemplate(TemplateID(r.Template)) {
+		if !r.Enabled || !isThresholdTemplate(TemplateID(r.Template)) {
 			continue
 		}
 		spec, _, err := parseThreshold(TemplateID(r.Template), paramsOf(r))
@@ -102,6 +104,19 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 		byKind[r.spec.kind()] = append(byKind[r.spec.kind()], r)
 	}
 	updates := map[string]string{}
+	for _, r := range byKind[kindWAN] {
+		vals, problem, err := wanValues(ctx, d.WAN, r.spec, end.Add(-r.spec.window()), r.spec.minutes)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			continue // nothing to measure: the Rule records nothing
+		}
+		if err := d.apply(ctx, r, "wan", vals, end, state, updates); err != nil {
+			return err
+		}
+	}
+	delete(byKind, kindWAN)
 	for kind, group := range byKind {
 		window, byPeer := time.Duration(0), false
 		for _, r := range group {
@@ -131,28 +146,11 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 					}
 				}
 			}
-			n := r.spec.minutes
 			from := end.Add(-r.spec.window())
 			for _, subject := range slices.Sorted(maps.Keys(subjects)) {
-				vals := r.spec.minuteValues(bySubject[subject], from, n)
-				ser := newSeries(r.spec, vals)
-				key := prefix + subject
-				prev := parseThresholdState(state[key])
-				next, act := stepThreshold(prev, end, ser.over(n-1), r.cooldown)
-				if act != actNone {
-					label, ref := subjectLabel(ctx, d.Name, r.spec, subject)
-					ev := Event{ID: fmt.Sprintf("thr:%s:%s:%d", r.id, subject, end.Unix()), Rule: r.id, Kind: KindThreshold, Subject: subject, Time: end,
-						Data: ThresholdData{Subject: label, Device: ref, Host: hostOf(r.spec, subject), Headline: r.spec.headline(label, ser.value(n-1)),
-							Rule: r.spec.sentence(label), Measured: r.spec.formatValue(ser.value(n - 1)), Limit: r.spec.amount}}
-					if act == actStill {
-						ev.Hold = stillOverReason
-					}
-					if err := d.Emit.Emit(ctx, ev); err != nil {
-						return err
-					}
-				}
-				if next != prev {
-					updates[key] = next.String()
+				vals := r.spec.minuteValues(bySubject[subject], from, r.spec.minutes)
+				if err := d.apply(ctx, r, subject, vals, end, state, updates); err != nil {
+					return err
 				}
 			}
 		}
@@ -161,6 +159,32 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 		return nil
 	}
 	return d.State.SetNotificationState(ctx, updates)
+}
+
+// apply steps one Rule's state for a subject, given its per-minute values ending at end,
+// and emits what that calls for. Changed state goes into updates.
+func (d *ThresholdDetector) apply(ctx context.Context, r thresholdRule, subject string, vals []float64, end time.Time, state, updates map[string]string) error {
+	n := r.spec.minutes
+	ser := newSeries(r.spec, vals)
+	key := thresholdStatePrefix(r.id) + subject
+	prev := parseThresholdState(state[key])
+	next, act := stepThreshold(prev, end, ser.over(n-1), r.cooldown)
+	if act != actNone {
+		label, ref := subjectLabel(ctx, d.Name, r.spec, subject)
+		ev := Event{ID: fmt.Sprintf("thr:%s:%s:%d", r.id, subject, end.Unix()), Rule: r.id, Kind: KindThreshold, Subject: subject, Time: end,
+			Data: ThresholdData{Subject: label, Device: ref, Host: hostOf(r.spec, subject), Headline: r.spec.headline(label, ser.value(n-1)),
+				Rule: r.spec.sentence(label), Measured: r.spec.formatValue(ser.value(n - 1)), Limit: r.spec.amount}}
+		if act == actStill {
+			ev.Hold = stillOverReason
+		}
+		if err := d.Emit.Emit(ctx, ev); err != nil {
+			return err
+		}
+	}
+	if next != prev {
+		updates[key] = next.String()
+	}
+	return nil
 }
 
 func hostOf(s thresholdSpec, subject string) string {
@@ -176,6 +200,8 @@ const stillOverReason = "still above the limit; the next message waits until it 
 // subjectLabel names the subject for a message and its sentence.
 func subjectLabel(ctx context.Context, name DeviceNamer, s thresholdSpec, subject string) (string, DeviceRef) {
 	switch s.kind() {
+	case kindWAN:
+		return "The WAN", DeviceRef{}
 	case flowstore.TrafficNetwork:
 		return "The whole network", DeviceRef{}
 	case flowstore.TrafficHost:

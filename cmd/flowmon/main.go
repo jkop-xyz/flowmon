@@ -494,9 +494,12 @@ func serve(stderr io.Writer) int {
 	// Events become messages: detectors report what changed, the engine records, holds
 	// back and sends them (ADR 0006). Both keep their state in the Flow Store.
 	nameDevice := deviceNamer(holder)
+	// Rules about the WAN read it as the Overview's WAN load chart does.
+	wanReader := httpserver.NewWANReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: store,
+		SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: store, WAN: wanInterfaces}})
 	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: logger,
 		PublicURL: func() string { return collectionSettings.Current().PublicURL },
-		Traffic:   store, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark})
+		Traffic:   store, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
 	if err := engine.Seed(ctx); err != nil {
 		logger.Error("creating the built-in notification rules", "err", err)
 	}
@@ -514,7 +517,7 @@ func serve(stderr io.Writer) int {
 			}
 			return kind
 		}},
-		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: store, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: logger},
+		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: store, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: logger},
 		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: store.DNSUses, Name: nameDevice,
 			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
 			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},

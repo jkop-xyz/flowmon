@@ -87,16 +87,23 @@ function RuleCard({
           {rule.batches && " Several within 10 minutes go out as one message."}
         </span>
       </div>
-      {!rule.builtin && (
+      {rule.problem && (
+        <Alert variant="warning">
+          <AlertDescription>{rule.problem}</AlertDescription>
+        </Alert>
+      )}
+      {(!rule.builtin || rule.params.length > 0) && (
         <div className="flex flex-wrap justify-end gap-2">
           <Button size="sm" variant="outline" onClick={onEdit}>
             <Pencil />
             Edit
           </Button>
+          {!rule.builtin && (
           <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete: ${rule.sentence}`} onClick={onDelete}>
             <Trash2 />
             Delete
           </Button>
+          )}
         </div>
       )}
     </li>

@@ -132,13 +132,7 @@ func registerOverview(rt *router, opts Options) {
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
-		var srcs []datasource.Status
-		for _, s := range opts.Sources.List() {
-			if s.Kind == "snmp" && s.Enabled {
-				srcs = append(srcs, s)
-			}
-		}
-		sort.Slice(srcs, func(i, j int) bool { return srcs[i].Name < srcs[j].Name })
+		srcs := enabledSNMPSources(opts)
 		wan, err := wanLoad(r.Context(), opts, srcs, bq.From, bq.To)
 		if queryError(w, opts.Logger, "wan load", err) {
 			return

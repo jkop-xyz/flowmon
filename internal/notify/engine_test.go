@@ -253,7 +253,7 @@ func TestSeedCreatesBuiltinRulesOnceForTheChannelsThatExist(t *testing.T) {
 		t.Fatalf("rules = %v, %v", rules, err)
 	}
 	for _, v := range rules {
-		tpl, _ := templateByID(TemplateID(v.ID))
+		tpl, _ := templateByID(v.Template)
 		if !v.Builtin || v.Enabled != tpl.Enabled || len(v.Recipients) != 1 || v.CooldownSeconds != 3600 {
 			t.Errorf("rule %s = %+v", v.ID, v)
 		}

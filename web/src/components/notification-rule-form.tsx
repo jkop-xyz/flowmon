@@ -175,7 +175,8 @@ export function RuleSheet({
   onSaved: () => void
 }) {
   const [templateId, setTemplateId] = useState(rule?.template ?? templates[0]?.id ?? "")
-  const template = templates.find((t) => t.id === templateId)
+  // A built-in Rule with settings is edited from its own fields; the others are made from the list.
+  const template = rule?.builtin ? { id: rule.template, name: rule.name, sentence: rule.sentence, params: rule.params } : templates.find((t) => t.id === templateId)
   return (
     <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">

@@ -85,6 +85,8 @@ type EngineOptions struct {
 	Backoff []time.Duration
 	// Traffic answers Rule previews; nil turns previews off.
 	Traffic TrafficSource
+	// WAN reads the WAN load for Rules about it; nil means none is known.
+	WAN WANReader
 	// DeviceName names a Device in a Rule's sentence; nil uses its MAC.
 	DeviceName DeviceNamer
 	// Watermark is how long after a minute ends its Rollups may still change; previews
@@ -110,6 +112,7 @@ type Engine struct {
 	window    time.Duration
 	backoff   []time.Duration
 	traffic   TrafficSource
+	wan       WANReader
 	name      DeviceNamer
 	watermark func() time.Duration
 
@@ -123,7 +126,7 @@ type Engine struct {
 // NewEngine returns an Engine. Seed creates the built-in Rules; Run starts sending.
 func NewEngine(opts EngineOptions) *Engine {
 	e := &Engine{store: opts.Store, channels: opts.Channels, publicURL: opts.PublicURL, logger: opts.Logger, now: opts.Now,
-		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
+		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
 	if e.logger == nil {
 		e.logger = slog.Default()
 	}

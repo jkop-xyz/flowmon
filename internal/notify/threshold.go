@@ -17,7 +17,12 @@ const (
 	TemplateTrafficOver = TemplateID("traffic_over")
 	TemplateTrafficWith = TemplateID("traffic_with")
 	TemplateSustained   = TemplateID("sustained_rate")
+	// TemplateLineBusy is built in and off by default: the WAN load against line speed.
+	TemplateLineBusy = TemplateID("line_busy")
 )
+
+// kindWAN is the subject of Rules read from SNMP Interface Counters, not from Flows.
+const kindWAN = flowstore.TrafficKind("wan")
 
 // KindThreshold is the one kind of Event the threshold templates report.
 const KindThreshold = "over"
@@ -67,10 +72,10 @@ var thresholdKind = EventKind{
 	Link: thresholdLink,
 }
 
-func subjectFields() []Field {
+func subjectFields(extra ...Option) []Field {
 	return []Field{
-		{Key: "subject", Label: "Who", Type: FieldSelect, Required: true, Default: "any_device", Options: []Option{
-			{"any_device", "Any Device"}, {"device", "A Device"}, {"host", "A Local Host"}, {"network", "The whole network"}}},
+		{Key: "subject", Label: "Who", Type: FieldSelect, Required: true, Default: "any_device", Options: append([]Option{
+			{"any_device", "Any Device"}, {"device", "A Device"}, {"host", "A Local Host"}, {"network", "The whole network"}}, extra...)},
 		{Key: "device", Label: "Device", Type: FieldDevice, Required: true, When: "subject=device"},
 		{Key: "host", Label: "Local Host", Type: FieldText, Required: true, Placeholder: "192.0.2.10", When: "subject=host",
 			Help: "The address of one Local Host."},
@@ -130,12 +135,25 @@ var sustainedTemplate = RuleTemplate{
 	ID:       TemplateSustained,
 	Name:     "Sustained rate",
 	Sentence: "When a Device, a Local Host or the whole network stays above a rate for some minutes.",
-	Params: join(subjectFields(), []Field{
+	Params: join(subjectFields(Option{"wan", "The WAN"}), []Field{
 		{Key: "rate", Label: "Faster than", Type: FieldDecimal, Required: true, Placeholder: "5"},
 		{Key: "rate_unit", Label: "Rate unit", Type: FieldSelect, Required: true, Default: "Mbit/s", Options: []Option{
 			{"kbit/s", "kbit/s"}, {"Mbit/s", "Mbit/s"}, {"Gbit/s", "Gbit/s"}}},
 		{Key: "minutes", Label: "For", Type: FieldNumber, Required: true, Default: "10", Help: "Every minute of these must be above the rate."},
 	}),
+	Kinds: []EventKind{thresholdKind},
+}
+
+var lineBusyTemplate = RuleTemplate{
+	ID:       TemplateLineBusy,
+	Name:     "Line busy",
+	Sentence: "When the WAN load is above N % of line speed for M minutes.",
+	Builtin:  true,
+	Enabled:  false,
+	Params: []Field{
+		{Key: "percent", Label: "Above", Type: FieldNumber, Required: true, Default: "90", Help: "Percent of the line speed, in the busier direction."},
+		{Key: "minutes", Label: "For", Type: FieldNumber, Required: true, Default: "10", Help: "Every minute of these must be above it."},
+	},
 	Kinds: []EventKind{thresholdKind},
 }
 
@@ -155,14 +173,18 @@ type thresholdSpec struct {
 	asn       uint32
 	// amount is the limit as the user wrote it, such as "2 GB".
 	amount string
+	// wanPercent: the values are the WAN's load in percent of line speed, and limit a percent.
+	wanPercent bool
 }
 
 func isThresholdTemplate(id TemplateID) bool {
-	return id == TemplateTrafficOver || id == TemplateTrafficWith || id == TemplateSustained
+	return id == TemplateTrafficOver || id == TemplateTrafficWith || id == TemplateSustained || id == TemplateLineBusy
 }
 
 func (s thresholdSpec) kind() flowstore.TrafficKind {
 	switch s.subject {
+	case "wan":
+		return kindWAN
 	case "network":
 		return flowstore.TrafficNetwork
 	case "host":
@@ -203,6 +225,9 @@ func parseThreshold(id TemplateID, params map[string]string) (thresholdSpec, map
 	tpl, ok := templateByID(id)
 	if !ok || !isThresholdTemplate(id) {
 		return thresholdSpec{}, nil, invalid("template", "there is no Rule Template %q you can make Rules from", id)
+	}
+	if id == TemplateLineBusy {
+		return parseLineBusy(tpl, params)
 	}
 	var active []Field
 	in := map[string]string{}
@@ -278,6 +303,28 @@ func parseThreshold(id TemplateID, params map[string]string) (thresholdSpec, map
 	return s, prepared, nil
 }
 
+func parseLineBusy(tpl RuleTemplate, params map[string]string) (thresholdSpec, map[string]string, error) {
+	for k := range params {
+		if !hasField(tpl.Params, k) {
+			return thresholdSpec{}, nil, invalid(k, "%s has no setting %q", tpl.Name, k)
+		}
+	}
+	prepared, _, err := KindSpec{Name: tpl.Name, Fields: tpl.Params}.prepare(params, nil)
+	if err != nil {
+		return thresholdSpec{}, nil, err
+	}
+	pct, _ := strconv.Atoi(prepared["percent"])
+	if pct < 1 || pct > 100 {
+		return thresholdSpec{}, nil, invalid("percent", "Above is between 1 and 100 percent")
+	}
+	mins, _ := strconv.Atoi(prepared["minutes"])
+	if mins < 1 || time.Duration(mins)*time.Minute > MaxWindow {
+		return thresholdSpec{}, nil, invalid("minutes", "For is between 1 minute and 24 hours (1440 minutes)")
+	}
+	return thresholdSpec{template: TemplateLineBusy, subject: "wan", direction: "transfer", limit: float64(pct), minutes: mins, sustained: true,
+		wanPercent: true, amount: strconv.Itoa(pct) + " %"}, prepared, nil
+}
+
 func hasField(fields []Field, key string) bool {
 	for _, f := range fields {
 		if f.Key == key {
@@ -310,11 +357,16 @@ func (s thresholdSpec) sentence(subject string) string {
 			subject = "any Device"
 		case "network":
 			subject = "the whole network"
+		case "wan":
+			subject = "the WAN"
 		default:
 			subject = s.only
 		}
 	}
 	verb := map[string]string{"download": "downloads", "upload": "uploads", "transfer": "transfers"}[s.direction]
+	if s.wanPercent {
+		return fmt.Sprintf("When the WAN load is above %s of line speed for %s.", s.amount, formatDuration(s.window()))
+	}
 	if s.sustained {
 		return fmt.Sprintf("When %s %s faster than %s for %s.", subject, verb, s.amount, formatDuration(s.window()))
 	}
@@ -328,6 +380,9 @@ func (s thresholdSpec) sentence(subject string) string {
 // headline is the Event's one line: who did what, measured as value (see series.value).
 func (s thresholdSpec) headline(subject string, value float64) string {
 	past := map[string]string{"download": "downloaded", "upload": "uploaded", "transfer": "transferred"}[s.direction]
+	if s.wanPercent {
+		return fmt.Sprintf("%s was above %s of line speed for %s, at least %s", subject, s.amount, formatDuration(s.window()), s.formatValue(value))
+	}
 	if s.sustained {
 		return fmt.Sprintf("%s kept %s above %s for %s, at least %s", subject, map[string]string{"download": "downloading", "upload": "uploading", "transfer": "transferring"}[s.direction], s.amount, formatDuration(s.window()), formatRate(value))
 	}
@@ -339,6 +394,9 @@ func (s thresholdSpec) headline(subject string, value float64) string {
 }
 
 func (s thresholdSpec) formatValue(v float64) string {
+	if s.wanPercent {
+		return strconv.FormatFloat(v, 'f', 0, 64) + " %"
+	}
 	if s.sustained {
 		return formatRate(v)
 	}
