@@ -35,6 +35,9 @@ type Config struct {
 	DebugCaptureFiles       int
 	// ExtraLocalNetworks are added to the default Local Networks (comma-separated CIDRs).
 	ExtraLocalNetworks string
+	// PublicURL is the address people reach Flowmon at, for links in notifications. Empty
+	// means unset; a non-empty value locks the setting in Settings.
+	PublicURL string
 	// FlowStoreMemoryLimit is DuckDB's memory_limit, e.g. "1GB".
 	FlowStoreMemoryLimit string
 	// FlowStoreThreads is DuckDB's thread count; 0 lets DuckDB decide.
@@ -138,6 +141,7 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg.ExtraLocalNetworks = get("FLOWMON_LOCAL_NETWORKS", "")
+	cfg.PublicURL = get("FLOWMON_PUBLIC_URL", "")
 	cfg.FlowStoreMemoryLimit = get("FLOWMON_FLOW_STORE_MEMORY_LIMIT", "1GB")
 	if s := get("FLOWMON_FLOW_STORE_THREADS", ""); s != "" {
 		if cfg.FlowStoreThreads, err = positiveInt(s); err != nil {

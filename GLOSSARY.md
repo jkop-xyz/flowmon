@@ -39,6 +39,14 @@ A description an Exporter sends of the field layout of its later Flows. Flows ca
 A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page.
 _Avoid_: Integration, plugin, input
 
+**Notification Channel** _(v2)_:
+A configured destination for messages: one ntfy topic or one webhook URL. Each has a kind, its own settings, secrets sealed in the Flow Store and a Send test button on the Notifications page.
+_Avoid_: Integration, notifier, target
+
+**Public URL** _(v2)_:
+The address people reach Flowmon at, such as `https://flowmon.example.net`. Messages link to Flowmon pages through it; without one they go without links.
+_Avoid_: Base URL, external URL
+
 ## Network perspective
 
 **Local Network**:

@@ -922,6 +922,8 @@ export const flowStoreBackupURL = "/api/flow-store/backup"
 export type RetentionSetting = { seconds: number; locked: boolean; env: string }
 
 export type Settings = {
+  /** Where Flowmon is reached, for links in notifications; empty when not set. */
+  publicUrl: { value: string; locked: boolean; env: string }
   /** The internet line's speed in bits per second; 0 when not set. */
   line: { downBps: number; upBps: number }
   localNetworks: { value: string[]; defaults: string[]; locked: boolean; env: string }
@@ -938,6 +940,7 @@ export const saveSettings = (change: {
   localNetworks?: string[]
   retentionDays?: Partial<Record<"raw" | "minute" | "hour" | "dns", number>>
   line?: { downBps: number; upBps: number }
+  publicUrl?: string
 }) => putJSON<Settings>("/api/settings", change)
 
 /** How a Data Source setting is entered: secret ones are never sent back. */
@@ -1004,6 +1007,76 @@ export async function deleteSource(id: string) {
 /** Connects once with these settings; with an id, empty secrets mean the stored ones. */
 export const testSource = (s: SourceInput & { id?: string }) =>
   postJSON<{ ok: boolean; message: string }>("/api/sources/test", s)
+
+export type ChannelFieldType = "text" | "url" | "secret" | "select"
+
+/** One setting of a kind of Notification Channel; the form is rendered from these. */
+export type ChannelField = {
+  key: string
+  label: string
+  type: ChannelFieldType
+  required?: boolean
+  default?: string
+  options?: { value: string; label: string }[]
+  placeholder?: string
+  help?: string
+  multiline?: boolean
+}
+
+export type ChannelKind = { kind: string; name: string; fields: ChannelField[] }
+
+export type ChannelTestResult = { at: string; ok: boolean; message: string }
+
+/** A configured Notification Channel: settings without their secrets, which secretsSet lists. */
+export type Channel = {
+  id: string
+  kind: string
+  kindName: string
+  name: string
+  enabled: boolean
+  settings: Record<string, string>
+  secretsSet: string[]
+  /** Why it can't be used, such as secrets that can't be decrypted. */
+  problem?: string
+  lastTest?: ChannelTestResult
+  created: string
+  updated: string
+}
+
+/**
+ * A Channel as it is saved. A secret that is absent keeps its stored value; an empty one
+ * clears it.
+ */
+export type ChannelInput = {
+  kind: string
+  name: string
+  enabled: boolean
+  settings: Record<string, string>
+  secrets: Record<string, string>
+}
+
+export const fetchChannelKinds = (signal?: AbortSignal) => getJSON<ChannelKind[]>("/api/notifications/kinds", signal)
+
+export const fetchChannels = (signal?: AbortSignal) => getJSON<Channel[]>("/api/notifications/channels", signal)
+
+export const createChannel = (c: ChannelInput) => postJSON<Channel>("/api/notifications/channels", c)
+
+export const updateChannel = (id: string, c: ChannelInput) =>
+  putJSON<Channel>(`/api/notifications/channels/${encodeURIComponent(id)}`, c)
+
+export async function deleteChannel(id: string) {
+  const path = `/api/notifications/channels/${encodeURIComponent(id)}`
+  const response = await fetch(path, { method: "DELETE" })
+  if (!response.ok) await parse(path, response)
+}
+
+/** Sends the test message through a saved Channel. A failing far end is ok: false, with its answer. */
+export const testChannel = (id: string) =>
+  postJSON<{ ok: boolean; message: string }>(`/api/notifications/channels/${encodeURIComponent(id)}/test`, {})
+
+/** Tests settings before they are saved; with an id, absent secrets are the stored ones. */
+export const testChannelInput = (c: ChannelInput & { id?: string }) =>
+  postJSON<{ ok: boolean; message: string }>("/api/notifications/channels/test", c)
 
 export type DNSPoint = { t: string; queries: number; blocked: number }
 export type DNSName = { name: string; queries: number; blocked: number; clients: number; last: string }

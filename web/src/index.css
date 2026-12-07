@@ -126,6 +126,9 @@
     --area-dns: #be185d;
     --area-dns-tint: #fce7f1;
     --area-dns-ink: #9d174d;
+    --area-notifications: #4f46e5;
+    --area-notifications-tint: #e9e8fc;
+    --area-notifications-ink: #3730a3;
 }
 
 .dark {
@@ -173,6 +176,8 @@
     --area-settings-ink: #a6d96a;
     --area-dns-tint: #3a1a2a;
     --area-dns-ink: #f58cbf;
+    --area-notifications-tint: #1f1e45;
+    --area-notifications-ink: #a9a6ff;
 }
 
 /* The area in force: the page's (set on <html>), or a sidebar item's own. Overview's
@@ -207,6 +212,11 @@
     --area: var(--area-dns);
     --area-tint: var(--area-dns-tint);
     --area-ink: var(--area-dns-ink);
+}
+[data-area="notifications"] {
+    --area: var(--area-notifications);
+    --area-tint: var(--area-notifications-tint);
+    --area-ink: var(--area-notifications-ink);
 }
 [data-area="settings"] {
     --area: var(--area-settings);

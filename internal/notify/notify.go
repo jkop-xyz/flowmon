@@ -1,0 +1,116 @@
+// Package notify sends messages to Notification Channels: the destinations a Flowmon
+// install is told about, such as an ntfy topic or a webhook. Each Channel kind lives in
+// its own file and is listed once in the registry (kinds.go); the Manager (manager.go)
+// stores configured Channels in the Flow Store, so sending works when the App Store is
+// down (ADR 0001).
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Priority says how urgent a message is. The zero value is Normal.
+type Priority int
+
+// The priorities, in order.
+const (
+	Low Priority = iota - 1
+	Normal
+	High
+	Urgent
+)
+
+// String is the priority's name, as the webhook body carries it.
+func (p Priority) String() string {
+	switch p {
+	case Low:
+		return "low"
+	case High:
+		return "high"
+	case Urgent:
+		return "urgent"
+	default:
+		return "normal"
+	}
+}
+
+// Message is what a Channel sends.
+type Message struct {
+	Title string
+	// Body is Markdown.
+	Body     string
+	Priority Priority
+	// Link is an absolute URL to the Flowmon page the message is about; empty when the
+	// Public URL isn't set.
+	Link string
+	Tags []string
+	// Event is the structured payload for the webhook; nil for a test.
+	Event json.RawMessage
+}
+
+// Channel sends messages to one configured destination.
+type Channel interface {
+	Send(ctx context.Context, m Message) error
+}
+
+// Env is what every Channel shares.
+type Env struct {
+	// Client has a 10 second timeout.
+	Client *http.Client
+	// UserAgent is "flowmon/<version>".
+	UserAgent string
+	// PublicURL is where Flowmon is reached; empty when unset.
+	PublicURL string
+}
+
+// ClientTimeout is how long a send may take.
+const ClientTimeout = 10 * time.Second
+
+// NewClient returns the HTTP client Channels share.
+func NewClient() *http.Client { return &http.Client{Timeout: ClientTimeout} }
+
+// do sends req and returns an error carrying the far end's answer when it isn't 2xx,
+// such as `ntfy: 401 Unauthorized: {"code":40101}`. what names the kind.
+func (e Env) do(req *http.Request, what string) error {
+	req.Header.Set("User-Agent", e.UserAgent)
+	resp, err := e.Client.Do(req)
+	if err != nil {
+		// A transport error repeats the URL, which can hold a token.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 == 2 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	return fmt.Errorf("%s: %s%s", what, resp.Status, trimmedBody(body))
+}
+
+const maxErrorBody = 200
+
+// trimmedBody is ": <body>" with whitespace collapsed and a long body cut; empty for an
+// empty body.
+func trimmedBody(b []byte) string {
+	s := strings.Join(strings.Fields(string(b)), " ")
+	if s == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(s) > maxErrorBody {
+		s = string([]rune(s)[:maxErrorBody]) + "…"
+	}
+	return ": " + s
+}

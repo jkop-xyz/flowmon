@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ const (
 	keyRetentionDNS    = "retention_dns"
 	keyLineDown        = "line_down_bps"
 	keyLineUp          = "line_up_bps"
+	keyPublicURL       = "public_url"
 )
 
 // Values are the settings in effect.
@@ -43,6 +45,9 @@ type Values struct {
 	Retention     flowstore.Retention
 	// Line is the internet line's speed, which the Overview measures WAN load against.
 	Line Line
+	// PublicURL is the address Flowmon is reached at, without a trailing slash; links in
+	// notifications are built from it. Empty means unset.
+	PublicURL string
 }
 
 // Line is an internet line's speed in bits per second; 0 is unknown.
@@ -53,6 +58,7 @@ type Locks struct {
 	LocalNetworks                                bool
 	RetentionRaw, RetentionMinute, RetentionHour bool
 	RetentionDNS                                 bool
+	PublicURL                                    bool
 }
 
 // Env is what the environment says: defaults to seed with, and which are locked.
@@ -60,7 +66,9 @@ type Env struct {
 	// LocalNetworks are the default Local Networks plus FLOWMON_LOCAL_NETWORKS.
 	LocalNetworks []netip.Prefix
 	Retention     flowstore.Retention
-	Locks         Locks
+	// PublicURL is FLOWMON_PUBLIC_URL, already checked and normalized.
+	PublicURL string
+	Locks     Locks
 }
 
 // FromConfig reads the environment's settings.
@@ -69,11 +77,18 @@ func FromConfig(cfg config.Config) (Env, error) {
 	if err != nil {
 		return Env{}, fmt.Errorf("FLOWMON_LOCAL_NETWORKS: %w", err)
 	}
+	publicURL := ""
+	if cfg.PublicURL != "" {
+		if publicURL, err = ParsePublicURL(cfg.PublicURL); err != nil {
+			return Env{}, fmt.Errorf("FLOWMON_PUBLIC_URL: %w", err)
+		}
+	}
 	return Env{
+		PublicURL:     publicURL,
 		LocalNetworks: dedupe(append(classify.DefaultLocalNetworks(), extra...)),
 		Retention:     flowstore.Retention{Raw: cfg.RetentionRaw, Minute: cfg.RetentionMinute, Hour: cfg.RetentionHour, DNS: cfg.RetentionDNS},
 		Locks: Locks{LocalNetworks: len(extra) > 0, RetentionRaw: cfg.RetentionFromEnv.Raw,
-			RetentionMinute: cfg.RetentionFromEnv.Minute, RetentionHour: cfg.RetentionFromEnv.Hour, RetentionDNS: cfg.RetentionFromEnv.DNS},
+			RetentionMinute: cfg.RetentionFromEnv.Minute, RetentionHour: cfg.RetentionFromEnv.Hour, RetentionDNS: cfg.RetentionFromEnv.DNS, PublicURL: publicURL != ""},
 	}, nil
 }
 
@@ -89,7 +104,14 @@ type Manager struct {
 
 // Load reads the stored settings. Unset or locked ones come from env.
 func Load(ctx context.Context, store Store, env Env) (*Manager, error) {
-	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention}}
+	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention, PublicURL: env.PublicURL}}
+	if !env.Locks.PublicURL {
+		if v, ok, err := store.Setting(ctx, keyPublicURL); err != nil {
+			return nil, err
+		} else if ok {
+			m.current.PublicURL = v
+		}
+	}
 	if !env.Locks.LocalNetworks {
 		if v, ok, err := store.Setting(ctx, keyLocalNetworks); err != nil {
 			return nil, err
@@ -179,6 +201,8 @@ type Update struct {
 	LocalNetworks          []netip.Prefix
 	Raw, Minute, Hour, DNS *time.Duration
 	Line                   *Line
+	// PublicURL replaces the Public URL; a pointer to "" clears it.
+	PublicURL *string
 }
 
 // MaxLine bounds a line's speed: 100 Gbit/s.
@@ -242,6 +266,20 @@ func (m *Manager) Update(ctx context.Context, u Update) (Values, error) {
 		next.Line = *u.Line
 		save[keyLineDown], save[keyLineUp] = strconv.FormatUint(u.Line.Down, 10), strconv.FormatUint(u.Line.Up, 10)
 	}
+	if u.PublicURL != nil {
+		if m.env.Locks.PublicURL {
+			return Values{}, fmt.Errorf("the Public URL is %w (FLOWMON_PUBLIC_URL)", ErrLocked)
+		}
+		v := strings.TrimSpace(*u.PublicURL)
+		if v != "" {
+			var err error
+			if v, err = ParsePublicURL(v); err != nil {
+				return Values{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+			}
+		}
+		next.PublicURL = v
+		save[keyPublicURL] = v
+	}
 	r := next.Retention
 	if r.Raw > r.Minute || r.Minute > r.Hour {
 		return Values{}, fmt.Errorf("%w: keep raw Flows no longer than minute Rollups, and minute Rollups no longer than hour Rollups", ErrInvalid)
@@ -257,6 +295,22 @@ func (m *Manager) Update(ctx context.Context, u Update) (Values, error) {
 		f(next)
 	}
 	return next, nil
+}
+
+// ParsePublicURL checks an absolute http or https URL without a query or fragment, and
+// returns it without a trailing slash. A path is kept, for Flowmon behind a reverse
+// proxy at a subpath.
+func ParsePublicURL(s string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("must be an absolute http or https address such as https://flowmon.example.net")
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil {
+		return "", errors.New("must not contain a query, a fragment or a login")
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = ""
+	return u.String(), nil
 }
 
 func dedupe(nets []netip.Prefix) []netip.Prefix {
