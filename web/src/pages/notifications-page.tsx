@@ -46,14 +46,14 @@ export function NotificationsPage() {
   if (!tab) return <Navigate to={{ pathname: "/notifications/channels", search }} replace />
   return (
     <Page narrow>
-      <nav aria-label="Notifications" className="-mt-2 flex gap-1 overflow-x-auto border-b">
+      <nav aria-label="Notifications" className="-mt-2 flex gap-1 overflow-x-auto overflow-y-hidden border-b">
         {tabs.map((t) => (
           <NavLink
             key={t.id}
             to={{ pathname: `/notifications/${t.id}`, search }}
             className={({ isActive }) =>
               cn(
-                "-mb-px shrink-0 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground",
+                "shrink-0 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground",
                 isActive && "border-area font-medium text-foreground",
               )
             }
