@@ -10,7 +10,9 @@ import (
 // permission it needs, and the handler never runs without it: nothing under /api/ is
 // reachable by default.
 type router struct {
-	mux    *http.ServeMux
+	mux *http.ServeMux
+	// audit records every successful write.
+	audit  *auditLog
 	routes []apiRoute
 }
 
@@ -20,7 +22,7 @@ type apiRoute struct {
 	Permission auth.Permission
 }
 
-func newRouter() *router { return &router{mux: http.NewServeMux()} }
+func newRouter(audit *auditLog) *router { return &router{mux: http.NewServeMux(), audit: audit} }
 
 // changePasswordPattern is the one route a user with a one-time password may call
 // (besides the session and logout endpoints, which sit outside the router).
@@ -29,7 +31,7 @@ const changePasswordPattern = "POST /api/me/password"
 // handle registers h for pattern; the request's Principal must hold perm.
 func (rt *router) handle(perm auth.Permission, pattern string, h http.HandlerFunc) {
 	rt.routes = append(rt.routes, apiRoute{pattern, perm})
-	rt.mux.Handle(pattern, requirePermission(perm, pattern == changePasswordPattern, h))
+	rt.mux.Handle(pattern, requirePermission(perm, pattern == changePasswordPattern, rt.audit.audited(perm, pattern, h)))
 }
 
 // requirePermission answers 403 unless the request's Principal holds perm. A request

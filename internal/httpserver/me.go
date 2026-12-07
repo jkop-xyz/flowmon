@@ -143,6 +143,7 @@ func registerMe(rt *router, opts Options) {
 			return
 		}
 		opts.Auth.Revoke(u.ID)
+		auditSet(r, "users", u.Username, "password changed; other sessions ended")
 		// Every session ended, this one too; give the browser a fresh one.
 		u.MustChangePassword = false
 		if err := opts.Auth.StartSession(r.Context(), w, r, u); err != nil {
@@ -194,6 +195,7 @@ func registerMe(rt *router, opts Options) {
 				serverError(w, err)
 				return
 			}
+			auditSet(r, "sessions", u.Username, "ended a session of "+browserName(s.UserAgent)+" from "+s.ClientIP)
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return
 		}
@@ -206,6 +208,7 @@ func registerMe(rt *router, opts Options) {
 			serverError(w, err)
 			return
 		}
+		auditSet(r, "sessions", p.Username, "ended all other sessions")
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 }

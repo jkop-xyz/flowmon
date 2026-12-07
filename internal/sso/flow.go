@@ -219,6 +219,9 @@ func (m *Manager) Begin(ctx context.Context, w http.ResponseWriter, r *http.Requ
 type Outcome struct {
 	User   appstore.User
 	Intent Intent
+	// Changes lists what the sign-in changed about the account, for the audit log:
+	// that it was created, or that its role followed the provider's groups.
+	Changes []string
 }
 
 func (m *Manager) clearState(w http.ResponseWriter, r *http.Request) {
@@ -306,8 +309,8 @@ func (m *Manager) Complete(ctx context.Context, w http.ResponseWriter, r *http.R
 		u, err := m.link(ctx, store, cfg, who, st.UserID)
 		return Outcome{User: u, Intent: IntentLink}, err
 	default:
-		u, err := m.login(ctx, store, cfg, who)
-		return Outcome{User: u, Intent: IntentLogin}, err
+		u, changes, err := m.login(ctx, store, cfg, who)
+		return Outcome{User: u, Intent: IntentLogin, Changes: changes}, err
 	}
 }
 
@@ -341,51 +344,54 @@ func (i identity) groups(claim string) []string {
 
 func storeFailure(err error) *UserError { return refuse(msgStore, err) }
 
-func (m *Manager) login(ctx context.Context, store *appstore.Store, cfg Config, who identity) (appstore.User, error) {
+func (m *Manager) login(ctx context.Context, store *appstore.Store, cfg Config, who identity) (appstore.User, []string, error) {
 	now := m.opts.Now()
+	var changes []string
 	u, err := store.UserByIdentity(ctx, cfg.Issuer, who.subject)
 	if errors.Is(err, appstore.ErrNotFound) {
 		if !cfg.CreateUsers {
-			return appstore.User{}, refuse(msgNotAdded, nil)
+			return appstore.User{}, nil, refuse(msgNotAdded, nil)
 		}
 		role := auth.RoleViewer
 		if cfg.mapsGroups() {
 			var ok bool
 			if role, ok = cfg.roleFor(who.groups(cfg.GroupsClaim)); !ok {
-				return appstore.User{}, refuse(msgNoGroup, nil)
+				return appstore.User{}, nil, refuse(msgNoGroup, nil)
 			}
 		}
 		if u, err = m.create(ctx, store, cfg, who, role); err != nil {
-			return appstore.User{}, err
+			return appstore.User{}, nil, err
 		}
+		changes = append(changes, "account created with role "+u.Role)
 	} else if err != nil {
-		return appstore.User{}, storeFailure(err)
+		return appstore.User{}, nil, storeFailure(err)
 	}
 	if u.Disabled {
-		return appstore.User{}, refuse(msgDisabled, nil)
+		return appstore.User{}, nil, refuse(msgDisabled, nil)
 	}
 	if cfg.mapsGroups() {
 		role, ok := cfg.roleFor(who.groups(cfg.GroupsClaim))
 		if !ok {
-			return appstore.User{}, refuse(msgNoGroup, nil)
+			return appstore.User{}, nil, refuse(msgNoGroup, nil)
 		}
 		if string(role) != u.Role {
 			r := string(role)
 			err := store.UpdateUser(ctx, u.ID, appstore.UserChange{Role: &r})
 			switch {
 			case errors.Is(err, appstore.ErrLastAdmin):
-				return appstore.User{}, refuse(msgLastAdmin, err)
+				return appstore.User{}, nil, refuse(msgLastAdmin, err)
 			case err != nil:
-				return appstore.User{}, storeFailure(err)
+				return appstore.User{}, nil, storeFailure(err)
 			}
+			changes = append(changes, "role: "+u.Role+" → "+r)
 			u.Role = r
 		}
 	}
 	if err := store.RecordLogin(ctx, u.ID, now); err != nil {
-		return appstore.User{}, storeFailure(err)
+		return appstore.User{}, nil, storeFailure(err)
 	}
 	u.LastLoginAt = now
-	return u, nil
+	return u, changes, nil
 }
 
 // create makes the user for a first sign-in, with a free username.

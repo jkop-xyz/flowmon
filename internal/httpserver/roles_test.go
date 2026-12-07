@@ -21,6 +21,9 @@ import (
 // separately from the registrations so a wrong choice there fails. Every other route
 // needs Read.
 var writePermissions = map[string]auth.Permission{
+	"GET /api/audit":                                         auth.UsersAdmin,
+	"GET /api/audit/export":                                  auth.UsersAdmin,
+	"PUT /api/audit/retention":                               auth.UsersAdmin,
 	"PUT /api/device-labels/{mac}":                           auth.LabelsWrite,
 	"POST /api/devices/{mac}/merge":                          auth.LabelsWrite,
 	"DELETE /api/devices/{mac}/merge":                        auth.LabelsWrite,

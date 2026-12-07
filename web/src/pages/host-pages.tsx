@@ -3,6 +3,7 @@ import { Pencil, Plus, Tag, Trash2, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 import { Link, useLocation, useParams, useSearchParams } from "react-router"
 
+import { AuditHistoryLink } from "@/components/audit-log-card"
 import { BarList, BarRow } from "@/components/bar-list"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
@@ -473,7 +474,7 @@ export function LocalHostPage() {
 export function DevicePage() {
   const { mac = "" } = useParams()
   return (
-    <Page>
+    <Page actions={<AuditHistoryLink filter={{ target: mac.toLowerCase() }} />}>
       <DeviceIdentityCard mac={mac.toLowerCase()} />
       <FirstSeenCard mac={mac.toLowerCase()} />
       <HostBody host={`device:${mac.toLowerCase()}`} />

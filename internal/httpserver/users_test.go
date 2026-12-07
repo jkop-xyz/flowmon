@@ -21,6 +21,10 @@ type usersServer struct {
 	h     http.Handler
 	now   time.Time
 	admin *client
+	// holder, opts and rt let a test look behind the API.
+	holder *appstore.Holder
+	opts   Options
+	rt     *router
 }
 
 func newUsersServer(t *testing.T, configure ...func(*Options)) *usersServer {
@@ -40,7 +44,8 @@ func newUsersServer(t *testing.T, configure ...func(*Options)) *usersServer {
 	for _, f := range configure {
 		f(&opts)
 	}
-	srv.h = New(opts)
+	srv.h, srv.rt = build(opts)
+	srv.holder, srv.opts = holder, opts
 	srv.admin = &client{t: t, h: srv.h}
 	if w := srv.admin.do("POST", "/api/setup/database", `{"token":"`+ctrl.Token()+`","database":{"driver":"sqlite"}}`); w.Code != http.StatusOK {
 		t.Fatalf("database step: %d %s", w.Code, w.Body.String())

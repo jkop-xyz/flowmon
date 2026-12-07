@@ -21,7 +21,7 @@ type client struct {
 func (c *client) do(method, target, body string, headers ...string) *httptest.ResponseRecorder {
 	c.t.Helper()
 	r := httptest.NewRequest(method, target, strings.NewReader(body))
-	r.RemoteAddr = "192.168.10.44:5000"
+	r.RemoteAddr = "192.0.2.44:5000"
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}

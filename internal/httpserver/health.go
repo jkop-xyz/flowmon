@@ -102,6 +102,9 @@ func unixSeconds(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }
 func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 	m.Gauge("flowmon_build_info", "Flowmon's version.", 1, "version", opts.Version)
 	st, ps := collectorStatus(opts)
+	if opts.audit != nil {
+		m.Counter("flowmon_audit_write_failures_total", "Audit log entries that could not be written.", float64(opts.audit.failures.Load()))
+	}
 
 	for _, l := range st.Listeners {
 		m.Counter("flowmon_collector_socket_datagrams_total", "Datagrams read from a collector socket.", float64(l.Datagrams), "listener", l.Address)

@@ -1,6 +1,7 @@
 import { AlertTriangle } from "lucide-react"
 import { Navigate, NavLink, Outlet, useLocation, useParams } from "react-router"
 
+import { AuditLogCard } from "@/components/audit-log-card"
 import { AppStoreCard } from "@/components/app-store-card"
 import { FlowStoreCard } from "@/components/flow-store-card"
 import { DBIPAttribution } from "@/components/geoip"
@@ -57,7 +58,7 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
         { to: "geoip", title: "GeoIP" },
       ],
     },
-    ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }] }] : []),
+    ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }, { to: "audit", title: "Audit log" }] }] : []),
   ]
 }
 
@@ -125,6 +126,11 @@ export function UsersSettings() {
 export function SSOSettings() {
   const allowed = useCan("users:admin")
   return allowed ? <SSOSettingsCard /> : <Navigate to="/settings" replace />
+}
+
+export function AuditSettings() {
+  const allowed = useCan("users:admin")
+  return allowed ? <AuditLogCard /> : <Navigate to="/settings" replace />
 }
 
 export function SourcesSettings() {

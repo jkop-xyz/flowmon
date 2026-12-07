@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -444,6 +445,10 @@ func serve(stderr io.Writer) int {
 				logger.Error("creating the admin account from FLOWMON_ADMIN_USERNAME", "err", err)
 			} else if ok {
 				logger.Info("admin account created from FLOWMON_ADMIN_USERNAME", "username", cfg.AdminUsername)
+				if err := s.AppendAudit(ctx, appstore.AuditEntry{Username: appstore.AuditSystem, Action: "system create user",
+					TargetKind: "users", Target: strings.ToLower(strings.TrimSpace(cfg.AdminUsername)), Summary: "admin created from FLOWMON_ADMIN_USERNAME"}); err != nil {
+					logger.Error("writing the audit log", "err", err)
+				}
 			}
 			announceSetup()
 			go expireSessions(ctx, logger, s)
@@ -615,13 +620,17 @@ func (i interfaceClassification) Role(a netip.Addr, idx uint32, at time.Time) cl
 	return i.interfaces.RoleAt(a, idx, at)
 }
 
-// expireSessions deletes expired sessions and cached IP Enrichment every hour.
+// expireSessions deletes expired sessions, old audit log entries and cached IP
+// Enrichment every hour.
 func expireSessions(ctx context.Context, logger *slog.Logger, s *appstore.Store) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
 		if _, err := s.DeleteExpiredSessions(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			logger.Warn("deleting expired sessions", "err", err)
+		}
+		if _, err := s.ExpireAudit(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			logger.Warn("deleting old audit log entries", "err", err)
 		}
 		if _, err := s.DeleteExpiredIPInfo(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			logger.Warn("deleting expired reverse DNS and RDAP results", "err", err)

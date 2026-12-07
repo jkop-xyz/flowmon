@@ -168,6 +168,7 @@ func TestUserColumnsMigration(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		for _, stmt := range []string{
 			`DELETE FROM schema_migrations WHERE version >= 8`,
+			`DROP TABLE audit_log`,
 			`DROP TABLE api_tokens`,
 			`ALTER TABLE users DROP COLUMN email`,
 			`ALTER TABLE users DROP COLUMN last_login_at`,

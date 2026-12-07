@@ -311,6 +311,23 @@ var migrations = []string{
 		last_used_ip TEXT NOT NULL DEFAULT ''
 	);
 	CREATE INDEX api_tokens_user ON api_tokens (user_id)`,
+	// 10: the audit log. No foreign key to users: an entry outlives the user it names.
+	// username is the name as tried, for a failed sign-in.
+	`CREATE TABLE audit_log (
+		id TEXT PRIMARY KEY,
+		occurred_at BIGINT NOT NULL,
+		user_id TEXT NOT NULL DEFAULT '',
+		username TEXT NOT NULL DEFAULT '',
+		token_id TEXT NOT NULL DEFAULT '',
+		token_name TEXT NOT NULL DEFAULT '',
+		client_ip TEXT NOT NULL DEFAULT '',
+		action TEXT NOT NULL,
+		target_kind TEXT NOT NULL DEFAULT '',
+		target TEXT NOT NULL DEFAULT '',
+		summary TEXT NOT NULL DEFAULT '',
+		outcome TEXT NOT NULL DEFAULT 'ok'
+	);
+	CREATE INDEX audit_log_time ON audit_log (occurred_at)`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
