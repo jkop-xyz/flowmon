@@ -118,7 +118,7 @@ def valid(secret: bytes, body: bytes, header: str) -> bool:
 
 ## Rules and Events
 
-Rules say what to watch and whom to tell. Four are built in and start on, sending to every Channel that exists when Flowmon first starts. A Channel you add later is not added to them: open Notifications → Rules and pick it, or use **All Channels**. You can switch a Rule off, change its Recipients and its cooldown, but not delete it.
+Rules say what to watch and whom to tell. Four are built in and start on, sending to every Channel that exists when Flowmon first starts. If there is none yet, as after an upgrade, they send to the first Channel you add, unless you changed the Rule before that. Other Channels you add later are not added to them: open Notifications → Rules and pick them, or use **All Channels**. You can switch a Rule off, change its Recipients and its cooldown, but not delete it.
 
 | Rule | Tells you when |
 |---|---|

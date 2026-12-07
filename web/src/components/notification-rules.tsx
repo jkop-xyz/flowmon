@@ -103,7 +103,7 @@ function RuleCard({ rule, channels, save, saving }: { rule: NotificationRule; ch
         </label>
       </div>
       <Recipients rule={rule} channels={channels} save={save} />
-      {rule.enabled && reachable.length === 0 && (
+      {rule.enabled && channels.length > 0 && reachable.length === 0 && (
         <Alert variant="warning">
           <AlertDescription>
             {rule.recipients.length === 0 ? "Nobody is told yet. Pick a Channel above." : "Every Channel picked is off."} Events are still recorded in Activity.

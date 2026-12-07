@@ -186,6 +186,58 @@ func TestBuiltinMessagesRender(t *testing.T) {
 	}
 }
 
+func TestBuiltinRulesSeededWithoutChannelsSendToTheFirstOne(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "")
+	r.m.OnCreate(r.eng.ChannelAdded)
+	add := func(name string) string {
+		t.Helper()
+		st, err := r.m.Create(ctx, Input{Kind: "webhook", Name: name, Enabled: true, Settings: map[string]string{"url": "http://192.0.2.1/"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.ID
+	}
+	recipients := func() map[string][]string {
+		t.Helper()
+		rules, err := r.eng.Rules(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]string{}
+		for _, v := range rules {
+			out[v.ID] = v.Recipients
+		}
+		return out
+	}
+	// The user turns flows_stopped off before adding a Channel: it's theirs now.
+	r.clock.Advance(time.Minute)
+	off := false
+	if _, err := r.eng.UpdateRule(ctx, "flows_stopped", RuleUpdate{Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	first := add("First")
+	add("Second")
+	for id, got := range recipients() {
+		want := 1
+		if id == "flows_stopped" {
+			want = 0
+		}
+		if len(got) != want || (want == 1 && got[0] != first) {
+			t.Errorf("%s sends to %v", id, got)
+		}
+	}
+	// Deleting the only Recipient leaves an untouched Rule with nobody; the next Channel
+	// takes its place.
+	if err := r.m.Delete(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	third := add("Third")
+	if got := recipients()["new_device"]; len(got) != 1 || got[0] != third {
+		t.Errorf("new_device after the delete sends to %v", got)
+	}
+}
+
 func TestSeedCreatesBuiltinRulesOnceForTheChannelsThatExist(t *testing.T) {
 	ctx := context.Background()
 	a := newSink(t, 200)

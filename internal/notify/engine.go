@@ -150,6 +150,37 @@ func (e *Engine) Seed(ctx context.Context) error {
 	return nil
 }
 
+// ChannelAdded makes a new Channel the Recipient of each built-in Rule the user never
+// changed that has no Channel to send to. Rules are seeded at first start, usually
+// before any Channel exists; without this they'd stay silent until someone opened the
+// Rules tab.
+func (e *Engine) ChannelAdded(ctx context.Context, id string) {
+	rules, err := e.store.NotificationRules(ctx)
+	if err != nil {
+		e.logger.Error("adding a channel to the built-in rules", "err", err)
+		return
+	}
+	exists := map[string]bool{}
+	for _, c := range e.channels.List() {
+		exists[c.ID] = c.ID != id
+	}
+	for _, r := range rules {
+		var ids []string
+		_ = json.Unmarshal([]byte(r.Recipients), &ids)
+		if !r.Builtin || !r.Updated.Equal(r.Created) || slices.ContainsFunc(ids, func(c string) bool { return exists[c] }) {
+			continue
+		}
+		b, _ := json.Marshal([]string{id})
+		r.Recipients = string(b)
+		// Updated stays, so the Rule still counts as one the user never changed.
+		if err := e.store.UpdateNotificationRule(ctx, r); err != nil {
+			e.logger.Error("adding a channel to a built-in rule", "rule", r.ID, "err", err)
+			continue
+		}
+		e.logger.Info("built-in notification rule sends to its first channel", "rule", r.ID, "channel", id)
+	}
+}
+
 func (e *Engine) rule(ctx context.Context, id string) (flowstore.NotificationRule, bool, error) {
 	rules, err := e.store.NotificationRules(ctx)
 	if err != nil {

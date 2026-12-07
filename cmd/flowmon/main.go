@@ -485,6 +485,7 @@ func serve(stderr io.Writer) int {
 	if err := engine.Seed(ctx); err != nil {
 		logger.Error("creating the built-in notification rules", "err", err)
 	}
+	notifications.OnCreate(engine.ChannelAdded)
 	go engine.Run(pipelineCtx)
 	nameDevice := deviceNamer(holder)
 	go notify.RunDetectors(pipelineCtx, logger, notify.DetectInterval, time.Now,
