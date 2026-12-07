@@ -48,6 +48,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/settings"
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/snmp"
+	"github.com/jkop-xyz/flowmon/internal/sso"
 	"github.com/jkop-xyz/flowmon/web"
 )
 
@@ -409,6 +410,13 @@ func serve(stderr io.Writer) int {
 		SecureCookies: auth.SecureCookies(cfg.SecureCookies),
 		Available:     func() bool { return holder.Health().Available },
 	})
+	var ssoEnv *sso.Config
+	if cfg.OIDC.Issuer != "" {
+		c := sso.FromEnv(cfg.OIDC)
+		ssoEnv = &c
+	}
+	ssoManager := sso.New(sso.Options{Env: ssoEnv, Store: holder.Usable, Box: box, Logger: logger,
+		PublicURL: func() string { return collectionSettings.Current().PublicURL }, Secure: authManager.SecureCookie})
 	// Watch the App Store, so an outage is noticed once, shown in the UI, and skipped
 	// by everything that can do without it. Collection never touches it.
 	go holder.Monitor(ctx, 15*time.Second, func(h appstore.Health) {
@@ -513,6 +521,7 @@ func serve(stderr io.Writer) int {
 		Flows:     store,
 		Watermark: pipeline,
 		Auth:      authManager,
+		SSO:       ssoManager,
 		Setup:     setupCtl,
 		Exporters: registry,
 		Interfaces: &httpserver.InterfaceOptions{

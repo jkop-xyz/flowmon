@@ -1,0 +1,159 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState, type FormEvent } from "react"
+
+import { EnvLock } from "@/components/collection-settings"
+import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
+import { fetchSSOSettings, saveSSOSettings, type SSOSettings } from "@/lib/sso"
+
+/** Settings → Access → Single sign-on: the OpenID Connect provider people can sign in with. */
+export function SSOSettingsCard() {
+  const query = useQuery({ queryKey: ["sso-settings"], queryFn: ({ signal }) => fetchSSOSettings(signal) })
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Single sign-on</CardTitle>
+        <CardDescription>
+          Let people sign in with the identity provider you already run (Authentik, Authelia, Keycloak, Pocket ID,
+          Zitadel, Google, ...) and its two-factor sign-in. Passwords keep working next to it.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {query.isPending ? (
+          <SectionSkeleton rows={4} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load the single sign-on settings" error={query.error} />
+        ) : (
+          <SSOForm settings={query.data} />
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function SSOForm({ settings }: { settings: SSOSettings }) {
+  const queryClient = useQueryClient()
+  const [form, setForm] = useState({
+    issuer: settings.issuer,
+    clientId: settings.clientId,
+    clientSecret: "",
+    scopes: settings.scopes.join(" "),
+    groupsClaim: settings.groupsClaim,
+    adminGroup: settings.adminGroup,
+    operatorGroup: settings.operatorGroup,
+    viewerGroup: settings.viewerGroup,
+    createUsers: settings.createUsers,
+    buttonLabel: settings.buttonLabel,
+  })
+  const save = useMutation({
+    mutationFn: () => saveSSOSettings({ ...form, scopes: form.scopes.split(/[\s,]+/).filter(Boolean) }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["sso-settings"], saved)
+      queryClient.invalidateQueries({ queryKey: ["sign-in-methods"] })
+      queryClient.invalidateQueries({ queryKey: ["my-sso"] })
+      setForm((f) => ({ ...f, clientSecret: "" }))
+    },
+  })
+  const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
+    save.reset()
+    setForm((f) => ({ ...f, [key]: value }))
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    save.mutate()
+  }
+  const locked = settings.locked
+  const text = (id: string, label: string, key: keyof typeof form, props: { hint?: string; placeholder?: string; mono?: boolean } = {}) => (
+    <Field id={id} label={label} hint={props.hint}>
+      <Input
+        id={id}
+        className={props.mono ? "font-mono" : undefined}
+        placeholder={props.placeholder}
+        disabled={locked}
+        value={String(form[key])}
+        onChange={(e) => set(key, e.target.value as never)}
+      />
+    </Field>
+  )
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      {locked && <EnvLock env={settings.env} />}
+      <Field
+        label="Redirect URL"
+        hint="Register this address at your provider. It is built from the Public URL, so set that first."
+      >
+        <code className="rounded-md border bg-muted/40 px-2.5 py-1.5 font-mono text-sm break-all">
+          {settings.redirectUrl || "Set the Public URL first (Settings → Public URL)"}
+        </code>
+      </Field>
+      {text("sso-issuer", "Issuer URL", "issuer", {
+        mono: true,
+        placeholder: "https://auth.example.net/application/o/flowmon/",
+        hint: "Exactly as the provider's discovery document names it, trailing slash included. Empty turns single sign-on off.",
+      })}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {text("sso-client-id", "Client ID", "clientId", { mono: true })}
+        <Field
+          id="sso-client-secret"
+          label="Client secret"
+          hint={settings.clientSecretSet ? "Saved and sealed. Leave empty to keep it." : undefined}
+        >
+          <Input
+            id="sso-client-secret"
+            type="password"
+            autoComplete="off"
+            className="font-mono"
+            disabled={locked}
+            placeholder={settings.clientSecretSet ? "••••••••" : ""}
+            value={form.clientSecret}
+            onChange={(e) => set("clientSecret", e.target.value)}
+          />
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {text("sso-scopes", "Scopes", "scopes", { mono: true, hint: "Separated by spaces. openid is always asked for." })}
+        {text("sso-groups-claim", "Groups claim", "groupsClaim", {
+          mono: true,
+          hint: "The ID token claim that lists a person's groups.",
+        })}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {text("sso-admin-group", "Admin group", "adminGroup")}
+        {text("sso-operator-group", "Operator group", "operatorGroup")}
+        {text("sso-viewer-group", "Viewer group", "viewerGroup")}
+      </div>
+      <p className="-mt-2 text-xs text-muted-foreground">
+        With any group set, the role is worked out from the groups at every sign-in (Admin, then Operator, then Viewer)
+        and a person in none of them is refused. With none set, the role stored in Flowmon applies.
+      </p>
+      <label htmlFor="sso-create-users" className="flex items-center gap-3 text-sm">
+        <Switch
+          id="sso-create-users"
+          checked={form.createUsers}
+          disabled={locked}
+          onCheckedChange={(v) => set("createUsers", v)}
+        />
+        <span>
+          Create users on first sign-in
+          <span className="block text-xs text-muted-foreground">
+            Off, someone the provider knows but Flowmon doesn't is told to ask an admin, or links their own account from
+            their profile.
+          </span>
+        </span>
+      </label>
+      {text("sso-button-label", "Button label", "buttonLabel", { placeholder: "Sign in with SSO" })}
+      <FormError error={save.error} />
+      {!locked && (
+        <FormActions>
+          <Button type="submit" size="sm" disabled={save.isPending}>
+            {save.isSuccess ? "Saved" : "Save"}
+          </Button>
+        </FormActions>
+      )}
+    </form>
+  )
+}

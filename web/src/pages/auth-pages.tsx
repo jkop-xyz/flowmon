@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, CheckCircle2, KeyRound } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 
@@ -12,6 +12,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useLogout } from "@/hooks/use-logout"
 import { ChangePasswordForm } from "@/components/change-password-form"
+import { fetchSignInMethods, ssoStartPath } from "@/lib/sso"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
 
 function Screen({ children }: { children: ReactNode }) {
@@ -38,6 +39,10 @@ export function LoginPage() {
     e.preventDefault()
     mutation.mutate()
   }
+  const methods = useQuery({ queryKey: ["sign-in-methods"], queryFn: ({ signal }) => fetchSignInMethods(signal), retry: false })
+  const sso = methods.data?.sso
+  // Single sign-on sends the browser back here with a short sentence when it didn't work.
+  const ssoError = new URLSearchParams(window.location.search).get("sso_error")
 
   return (
     <Screen>
@@ -69,9 +74,15 @@ export function LoginPage() {
               />
             </Field>
             <FormError error={mutation.error} />
+            {ssoError && !mutation.error && <p className="text-sm text-destructive">{ssoError}</p>}
             <Button type="submit" className="w-full" disabled={mutation.isPending}>
               {mutation.isPending ? "Logging in…" : "Log in"}
             </Button>
+            {sso?.enabled && (
+              <Button asChild variant="outline" className="w-full">
+                <a href={ssoStartPath}>{sso.label || "Sign in with SSO"}</a>
+              </Button>
+            )}
             <p className="text-xs text-muted-foreground">
               Forgot the password? Run <code className="font-mono">flowmon admin reset-password &lt;username&gt;</code>{" "}
               where Flowmon runs.

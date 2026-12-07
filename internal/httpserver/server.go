@@ -23,6 +23,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/services"
 	"github.com/jkop-xyz/flowmon/internal/settings"
 	"github.com/jkop-xyz/flowmon/internal/setup"
+	"github.com/jkop-xyz/flowmon/internal/sso"
 )
 
 // Options configures the handler.
@@ -52,6 +53,8 @@ type Options struct {
 	// (tests only).
 	Auth  *auth.Manager
 	Setup *setup.Controller
+	// SSO signs people in with an OpenID Connect provider; nil leaves it off.
+	SSO *sso.Manager
 	// Exporters holds approvals; nil treats every Exporter as approved (tests).
 	Exporters *exporters.Registry
 	// Interfaces wires Interfaces, Interface Roles and reprocessing.
@@ -146,6 +149,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerUsers(rt, opts)
 	registerMe(rt, opts)
 	registerTokens(rt, opts)
+	registerSSO(public, rt, opts)
 	registerServices(rt, opts)
 	registerFlows(rt, opts)
 	registerSettings(rt, opts)

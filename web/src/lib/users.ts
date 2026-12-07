@@ -13,7 +13,7 @@ export type Account = {
   id: string
   username: string
   role: Role
-  /** How they sign in; "password" until single sign-on exists. */
+  /** How they sign in: "password", "sso" or "password+sso". */
   signIn: string
   email?: string
   disabled: boolean

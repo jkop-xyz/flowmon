@@ -30,6 +30,11 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_MAX_EXPORTERS` | `64` | Most Exporters tracked; datagrams from further sources are ignored and counted |
 | `FLOWMON_UDP_RECEIVE_BUFFER_MB` | `8` | Receive buffer to ask for on each UDP socket; the kernel caps it at `net.core.rmem_max` (see the [deploy guide](deploy.md)) |
 | `FLOWMON_PUBLIC_URL` | none | The address you open Flowmon at, such as `https://flowmon.example.net`. Links in notifications are built from it; empty, messages go without links. An absolute `http` or `https` address without a query. Can also be set in Settings → Public URL; set here, it is locked (see [Notifications](notifications.md)) |
+| `FLOWMON_OIDC_ISSUER`, `FLOWMON_OIDC_CLIENT_ID`, `FLOWMON_OIDC_CLIENT_SECRET` (or `_FILE`) | none | Single sign-on with an OpenID Connect provider. The issuer locks every single sign-on setting in Settings (see [Single sign-on](sso.md)) |
+| `FLOWMON_OIDC_SCOPES`, `FLOWMON_OIDC_GROUPS_CLAIM` | `openid profile email groups`, `groups` | Scopes to ask for, and the ID token claim that lists groups |
+| `FLOWMON_OIDC_ADMIN_GROUP`, `FLOWMON_OIDC_OPERATOR_GROUP`, `FLOWMON_OIDC_VIEWER_GROUP` | none | Groups that give a role at every sign-in. With none set, the role stored in Flowmon applies |
+| `FLOWMON_OIDC_CREATE_USERS` | `false` | Make a user at the first sign-in of an unknown account. Otherwise it is refused: "Ask an admin to add you" |
+| `FLOWMON_OIDC_BUTTON_LABEL` | `Sign in with SSO` | Text of the login button |
 | `FLOWMON_NO_FLOWS_WARNING` | `5m` | Warn in the UI when no Flows arrive for this long; `off` disables it |
 | `FLOWMON_METRICS_TOKEN` (or `_FILE`) | none | Bearer token required on `/metrics`; without it, `/metrics` is open |
 | `FLOWMON_BACKUP_TOKEN` (or `_FILE`) | none | Bearer token that downloads Flow Store backups from `/api/flow-store/backup` without logging in, for scheduled backups. A user's [API token](api-tokens.md) with the `backup` permission works too, while the App Store is up |

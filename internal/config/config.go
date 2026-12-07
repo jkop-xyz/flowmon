@@ -38,6 +38,9 @@ type Config struct {
 	// PublicURL is the address people reach Flowmon at, for links in notifications. Empty
 	// means unset; a non-empty value locks the setting in Settings.
 	PublicURL string
+	// OIDC is single sign-on from the environment. A non-empty Issuer locks the Single
+	// sign-on settings in the UI.
+	OIDC OIDC
 	// FlowStoreMemoryLimit is DuckDB's memory_limit, e.g. "1GB".
 	FlowStoreMemoryLimit string
 	// FlowStoreThreads is DuckDB's thread count; 0 lets DuckDB decide.
@@ -97,6 +100,51 @@ const (
 	// IANA IPFIX port. Both accept any version; the datagram header says which it is.
 	DefaultFlowUDPAddrs = ":2055,:4739"
 )
+
+// OIDC is the FLOWMON_OIDC_* environment.
+type OIDC struct {
+	Issuer, ClientID, ClientSecret string
+	Scopes                         []string
+	GroupsClaim                    string
+	AdminGroup, OperatorGroup      string
+	ViewerGroup                    string
+	CreateUsers                    bool
+	ButtonLabel                    string
+}
+
+// Defaults for the OIDC scopes and the groups claim.
+const (
+	DefaultOIDCScopes      = "openid profile email groups"
+	DefaultOIDCGroupsClaim = "groups"
+	DefaultOIDCButtonLabel = "Sign in with SSO"
+)
+
+func oidcFromEnv(get func(string, string) string) (OIDC, error) {
+	o := OIDC{Issuer: get("FLOWMON_OIDC_ISSUER", "")}
+	if o.Issuer == "" {
+		return o, nil
+	}
+	var err error
+	if o.ClientID = get("FLOWMON_OIDC_CLIENT_ID", ""); o.ClientID == "" {
+		return o, fmt.Errorf("FLOWMON_OIDC_CLIENT_ID: required with FLOWMON_OIDC_ISSUER")
+	}
+	if o.ClientSecret, err = secret(get, "FLOWMON_OIDC_CLIENT_SECRET"); err != nil {
+		return o, err
+	}
+	if o.ClientSecret == "" {
+		return o, fmt.Errorf("FLOWMON_OIDC_CLIENT_SECRET: required with FLOWMON_OIDC_ISSUER (or FLOWMON_OIDC_CLIENT_SECRET_FILE)")
+	}
+	o.Scopes = strings.Fields(strings.ReplaceAll(get("FLOWMON_OIDC_SCOPES", DefaultOIDCScopes), ",", " "))
+	o.GroupsClaim = get("FLOWMON_OIDC_GROUPS_CLAIM", DefaultOIDCGroupsClaim)
+	o.AdminGroup = get("FLOWMON_OIDC_ADMIN_GROUP", "")
+	o.OperatorGroup = get("FLOWMON_OIDC_OPERATOR_GROUP", "")
+	o.ViewerGroup = get("FLOWMON_OIDC_VIEWER_GROUP", "")
+	if o.CreateUsers, err = strconv.ParseBool(get("FLOWMON_OIDC_CREATE_USERS", "false")); err != nil {
+		return o, fmt.Errorf("FLOWMON_OIDC_CREATE_USERS: must be true or false")
+	}
+	o.ButtonLabel = get("FLOWMON_OIDC_BUTTON_LABEL", DefaultOIDCButtonLabel)
+	return o, nil
+}
 
 // FromEnv reads the configuration from FLOWMON_* environment variables.
 func FromEnv() (Config, error) {
@@ -227,6 +275,9 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.BackupToken, err = secret(get, "FLOWMON_BACKUP_TOKEN"); err != nil {
+		return Config{}, err
+	}
+	if cfg.OIDC, err = oidcFromEnv(get); err != nil {
 		return Config{}, err
 	}
 	if s := strings.TrimSpace(get("FLOWMON_LOCAL_DNS_SERVER", "")); s != "" {
