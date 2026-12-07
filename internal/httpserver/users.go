@@ -35,11 +35,13 @@ type accountJSON struct {
 	CreatedAt          time.Time  `json:"createdAt"`
 	// TokenCount is how many unexpired API tokens the user has.
 	TokenCount int `json:"tokenCount"`
+	// TwoFactor says the user has turned on two-factor sign-in.
+	TwoFactor bool `json:"twoFactor"`
 }
 
 func toAccountJSON(u appstore.User, signIn string) accountJSON {
 	a := accountJSON{ID: u.ID, Username: u.Username, Role: u.Role, SignIn: signIn, Email: u.Email, Disabled: u.Disabled,
-		MustChangePassword: u.MustChangePassword, CreatedAt: u.CreatedAt}
+		MustChangePassword: u.MustChangePassword, TwoFactor: u.TwoFactor, CreatedAt: u.CreatedAt}
 	if !u.LastLoginAt.IsZero() {
 		a.LastLoginAt = &u.LastLoginAt
 	}

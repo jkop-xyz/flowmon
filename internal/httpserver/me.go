@@ -150,7 +150,7 @@ func registerMe(rt *router, opts Options) {
 			serverError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, sessionUser(u))
+		writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, u))
 	})
 
 	rt.handle(auth.Read, "GET /api/me/sessions", func(w http.ResponseWriter, r *http.Request) {

@@ -62,6 +62,7 @@ Commands:
   serve                          Run the collector, API and web UI (default)
   healthcheck                    Exit 0 if the local server is healthy, 1 otherwise
   admin reset-password <user>    Set a new password for an account
+  admin reset-2fa <user>         Turn off two-factor sign-in for an account
   version                        Print the version
 
 Configuration is read from FLOWMON_* environment variables.
@@ -410,6 +411,7 @@ func serve(stderr io.Writer) int {
 		Proxies:       auth.Proxies{Trusted: proxies},
 		SecureCookies: auth.SecureCookies(cfg.SecureCookies),
 		Available:     func() bool { return holder.Health().Available },
+		Box:           box,
 	})
 	var ssoEnv *sso.Config
 	if cfg.OIDC.Issuer != "" {

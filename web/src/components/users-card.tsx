@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { KeyRound, Plus, Trash2, UserCheck, UserX } from "lucide-react"
+import { KeyRound, Plus, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { fetchSession, type Role } from "@/lib/auth"
 import { signInLabel } from "@/lib/sso"
+import { fetchTwoFactorPolicy, requirements, resetTwoFactor, saveTwoFactorPolicy, type TwoFactorRequirement } from "@/lib/two-factor"
 import {
   addUser,
   deleteUser,
@@ -44,6 +45,7 @@ export function UsersCard() {
     onSuccess: refresh,
   })
   const remove = useMutation({ mutationFn: (user: Account) => deleteUser(user.id), onSuccess: refresh })
+  const reset2fa = useMutation({ mutationFn: (user: Account) => resetTwoFactor(user.id), onSuccess: refresh })
   const users = query.data?.users ?? []
 
   return (
@@ -161,6 +163,7 @@ export function UsersCard() {
                         <div className="flex flex-wrap gap-1">
                           <Badge variant={u.disabled ? "destructive" : "secondary"}>{u.disabled ? "Disabled" : "Active"}</Badge>
                           {u.mustChangePassword && <Badge variant="warning">Must change password</Badge>}
+                          {u.twoFactor && <Badge variant="secondary">2FA</Badge>}
                         </div>
                       </TableCell>
                       <TableCell>
@@ -176,6 +179,25 @@ export function UsersCard() {
                           >
                             {u.disabled ? <UserCheck /> : <UserX />}
                           </Button>
+                          {u.twoFactor && (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={`Reset two-factor sign-in of ${u.username}`}
+                              title="Reset two-factor sign-in"
+                              disabled={reset2fa.isPending}
+                              onClick={() => {
+                                if (
+                                  confirm(
+                                    `Turn off two-factor sign-in for ${u.username}? Their recovery codes stop working and they are signed out. Use this when they lost their phone and codes.`,
+                                  )
+                                )
+                                  reset2fa.mutate(u)
+                              }}
+                            >
+                              <ShieldOff />
+                            </Button>
+                          )}
                           <Button
                             size="icon-sm"
                             variant="ghost"
@@ -208,7 +230,8 @@ export function UsersCard() {
             </Table>
           </div>
         )}
-        <FormError error={change.error ?? remove.error} />
+        <FormError error={change.error ?? remove.error ?? reset2fa.error} />
+        <TwoFactorPolicy />
         <UserTokensSheet user={tokensOf} onClose={() => setTokensOf(null)} />
         <dl className="grid gap-x-6 gap-y-1 text-xs text-muted-foreground sm:grid-cols-3">
           {roles.map((r) => (
@@ -220,6 +243,44 @@ export function UsersCard() {
         </dl>
       </CardContent>
     </Card>
+  )
+}
+
+/** Who must sign in with a second factor. Accounts that sign in only through single sign-on are never asked. */
+function TwoFactorPolicy() {
+  const queryClient = useQueryClient()
+  const query = useQuery({ queryKey: ["two-factor-policy"], queryFn: ({ signal }) => fetchTwoFactorPolicy(signal) })
+  const save = useMutation({
+    mutationFn: (value: TwoFactorRequirement) => saveTwoFactorPolicy(value),
+    onSuccess: (r) => {
+      queryClient.setQueryData(["two-factor-policy"], r)
+      void queryClient.invalidateQueries({ queryKey: ["session"] })
+    },
+  })
+  if (!query.data) return null
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="text-sm">
+        <p className="font-medium">Require two-factor sign-in for</p>
+        <p className="text-muted-foreground">
+          Someone it covers who hasn't set it up is sent to do so after their password. Single sign-on accounts use their
+          provider's second factor.
+        </p>
+      </div>
+      <Select value={query.data.require} onValueChange={(v) => save.mutate(v as TwoFactorRequirement)} disabled={save.isPending || !query.data.available}>
+        <SelectTrigger className="w-full sm:w-56" aria-label="Who must use two-factor sign-in">
+          <SelectValue>{requirements.find((r) => r.value === query.data.require)?.label}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {requirements.map((r) => (
+            <SelectItem key={r.value} value={r.value}>
+              {r.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {save.error && <FormError error={save.error} />}
+    </div>
   )
 }
 

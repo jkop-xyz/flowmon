@@ -116,7 +116,7 @@ It is one container with an embedded database. Point your router at it and open 
 docker run -d --name flowmon --network host -v flowmon-data:/data --restart unless-stopped ghcr.io/jkop-xyz/flowmon:latest
 ```
 
-Then open <http://localhost:8080>. The first visit runs setup: enter the one-time setup token from the logs (`docker logs flowmon`), choose where accounts and settings live (built-in SQLite, or your own PostgreSQL), and create the admin account. Forgot the password? `docker exec -it flowmon flowmon admin reset-password admin`.
+Then open <http://localhost:8080>. The first visit runs setup: enter the one-time setup token from the logs (`docker logs flowmon`), choose where accounts and settings live (built-in SQLite, or your own PostgreSQL), and create the admin account. Forgot the password? `docker exec -it flowmon flowmon admin reset-password admin`. Lost your authenticator app and recovery codes? `flowmon admin reset-2fa admin`.
 
 Next, point your router's flow export at the host on UDP port 2055 or 4739. Setting up a MikroTik? See [docs/mikrotik-setup.md](docs/mikrotik-setup.md), which is also in the app, linked from the Exporters page. A new Exporter waits for your approval on the Exporters page.
 
@@ -154,6 +154,7 @@ The Flow Store holds Flows, Rollups, DNS Queries and Interface Counters on the `
 | [API tokens](docs/api-tokens.md) | Personal tokens for scripts, Home Assistant and Grafana, and what they can do |
 | [Notifications](docs/notifications.md) | Channels for ntfy and webhooks, the webhook body and its signature, the Public URL |
 | [Single sign-on](docs/sso.md) | Sign in with Authentik, Pocket ID, Keycloak or another OpenID Connect provider, with roles from groups |
+| [Two-factor sign-in](docs/two-factor.md) | Authenticator app codes and recovery codes for password logins, and the way back in after losing both |
 | [MikroTik setup](docs/mikrotik-setup.md) | Traffic Flow, Interface Roles and SNMP on RouterOS |
 | [Internal Exporters](docs/internal-exporters.md) | Adding a hypervisor's traffic without counting anything twice |
 | [Glossary](GLOSSARY.md) | What Flow, Exporter, Local Host, Device and the other terms mean here |

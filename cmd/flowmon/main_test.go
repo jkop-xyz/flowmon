@@ -39,6 +39,46 @@ func TestHealthcheckFailsWithoutServer(t *testing.T) {
 	}
 }
 
+func TestAdminReset2FA(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FLOWMON_DATA_DIR", dir)
+	t.Setenv("FLOWMON_DATABASE_URL", "sqlite://"+dir+"/flowmon.db")
+	ctx := context.Background()
+	s, err := appstore.Open(ctx, appstore.Config{Driver: appstore.SQLite, Path: dir + "/flowmon.db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, _ := auth.HashPassword("old password here")
+	u, _ := s.CreateUser(ctx, "admin", hash, "admin", time.Now())
+	if err := s.SetPendingTOTP(ctx, u.ID, "sealed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnableTOTP(ctx, u.ID, 5, []string{"h1", "h2"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"admin", "reset-2fa", "admin"}, nil, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	s, _ = appstore.Open(ctx, appstore.Config{Driver: appstore.SQLite, Path: dir + "/flowmon.db"})
+	defer s.Close()
+	got, _ := s.UserByID(ctx, u.ID)
+	if got.TwoFactor {
+		t.Error("two-factor sign-in is still on")
+	}
+	if n, _ := s.RecoveryCodesLeft(ctx, u.ID); n != 0 {
+		t.Errorf("%d recovery codes left", n)
+	}
+	if ok, _ := auth.VerifyPassword(got.PasswordHash, "old password here"); !ok {
+		t.Error("the password changed")
+	}
+	if code := run([]string{"admin", "reset-2fa", "nobody"}, nil, &out, &errOut); code != 1 {
+		t.Errorf("unknown user: exit %d", code)
+	}
+}
+
 func TestAdminResetPassword(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("FLOWMON_DATA_DIR", dir)

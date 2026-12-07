@@ -31,10 +31,27 @@ func newRouter(audit *auditLog) *router { return &router{mux: http.NewServeMux()
 // (besides the session and logout endpoints, which sit outside the router).
 const changePasswordPattern = "POST /api/me/password"
 
+// twoFactorSetupPatterns are the routes, besides the password change, a user who must
+// set up two-factor sign-in may call.
+var twoFactorSetupPatterns = map[string]bool{
+	"GET /api/me/2fa":         true,
+	"POST /api/me/2fa/setup":  true,
+	"POST /api/me/2fa/enable": true,
+}
+
 // handle registers h for pattern; the request's Principal must hold perm.
 func (rt *router) handle(perm auth.Permission, pattern string, h http.HandlerFunc) {
 	rt.routes = append(rt.routes, apiRoute{Pattern: pattern, Permission: perm})
-	rt.mux.Handle(pattern, requirePermission(perm, pattern == changePasswordPattern, rt.audit.audited(perm, pattern, h)))
+	gate := routeGate{password: pattern == changePasswordPattern, twoFactor: pattern == changePasswordPattern || twoFactorSetupPatterns[pattern]}
+	rt.mux.Handle(pattern, requirePermission(perm, gate, rt.audit.audited(perm, pattern, h)))
+}
+
+// routeGate says which restricted Principals a route is open to.
+type routeGate struct {
+	// password: a user who must change their password may call it.
+	password bool
+	// twoFactor: a user who must set up two-factor sign-in may call it.
+	twoFactor bool
 }
 
 // handleQuery registers a POST that changes nothing, such as a preview that renders
@@ -42,20 +59,22 @@ func (rt *router) handle(perm auth.Permission, pattern string, h http.HandlerFun
 // may call it on every pause in typing.
 func (rt *router) handleQuery(perm auth.Permission, pattern string, h http.HandlerFunc) {
 	rt.routes = append(rt.routes, apiRoute{Pattern: pattern, Permission: perm, Query: true})
-	rt.mux.Handle(pattern, requirePermission(perm, false, h))
+	rt.mux.Handle(pattern, requirePermission(perm, routeGate{}, h))
 }
 
 // requirePermission answers 403 unless the request's Principal holds perm. A request
-// with no Principal is refused too. A Principal that must change its password is
-// refused everywhere but on the route that does it.
-func requirePermission(perm auth.Permission, changesPassword bool, next http.Handler) http.Handler {
+// with no Principal is refused too. A Principal that must change its password, or set
+// up two-factor sign-in, is refused everywhere but on the routes that do it.
+func requirePermission(perm auth.Permission, gate routeGate, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := auth.PrincipalFrom(r.Context())
 		switch {
 		case !ok || !p.Can(perm):
 			errorJSON(w, http.StatusForbidden, "forbidden")
-		case p.MustChangePassword && !changesPassword:
+		case p.MustChangePassword && !gate.password:
 			errorJSON(w, http.StatusForbidden, "password change required")
+		case p.MustSetUpTwoFactor && !gate.twoFactor:
+			errorJSON(w, http.StatusForbidden, "two-factor setup required")
 		default:
 			next.ServeHTTP(w, r)
 		}

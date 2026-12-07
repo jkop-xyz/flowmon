@@ -5,7 +5,7 @@ import type { ReactNode } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { fetchSession, fetchSetupStatus } from "@/lib/auth"
-import { ChangePasswordPage, LoginPage, SetupPage } from "@/pages/auth-pages"
+import { ChangePasswordPage, LoginPage, SetUpTwoFactorPage, SetupPage } from "@/pages/auth-pages"
 
 /** Shows first-run setup, then the login page, and the app once logged in. */
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -43,5 +43,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!done) return <SetupPage status={setup.data} />
   if (!session.data) return <LoginPage />
   if (session.data.mustChangePassword) return <ChangePasswordPage username={session.data.username} />
+  if (session.data.mustSetUpTwoFactor) return <SetUpTwoFactorPage username={session.data.username} />
   return children
 }

@@ -22,6 +22,8 @@ export type Account = {
   createdAt: string
   /** How many unexpired API tokens they have. */
   tokenCount: number
+  /** They have turned on two-factor sign-in. */
+  twoFactor: boolean
 }
 
 export const fetchUsers = (signal?: AbortSignal) => getJSON<{ users: Account[] }>("/api/users", signal)

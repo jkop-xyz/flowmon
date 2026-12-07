@@ -69,6 +69,9 @@ type Principal struct {
 	// MustChangePassword is set while the user signed in with a one-time password. The
 	// router refuses every route but the password change until they choose their own.
 	MustChangePassword bool
+	// MustSetUpTwoFactor is set when the two-factor policy covers the user and they
+	// haven't set it up. The router then refuses every route but the setup ones.
+	MustSetUpTwoFactor bool
 	// Token is set when the request carried a personal API token. The Principal then
 	// holds only what both its role and the token grant.
 	Token *TokenGrant

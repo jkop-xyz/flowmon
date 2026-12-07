@@ -328,6 +328,19 @@ var migrations = []string{
 		outcome TEXT NOT NULL DEFAULT 'ok'
 	);
 	CREATE INDEX audit_log_time ON audit_log (occurred_at)`,
+	// 11: two-factor sign-in. totp_secret is sealed with the secret box. totp_enabled
+	// stays 0 until the user proves their app works, so a half-finished setup locks
+	// nobody out. totp_last_step is the newest time step accepted, so a code works once.
+	// A recovery code is stored only as a hash and deleted when used.
+	`ALTER TABLE users ADD COLUMN totp_secret TEXT;
+	ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN totp_last_step BIGINT NOT NULL DEFAULT 0;
+	CREATE TABLE recovery_codes (
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		code_hash TEXT NOT NULL,
+		created_at BIGINT NOT NULL,
+		PRIMARY KEY (user_id, code_hash)
+	)`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
