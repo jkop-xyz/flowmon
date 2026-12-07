@@ -227,3 +227,16 @@ func TestDelete(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A misspelled secret is refused, not dropped: a webhook saved with "signingsecret"
+// would otherwise look signed and send unsigned.
+func TestUnknownSecretIsRefused(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	_, err := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": "http://a.example"},
+		Secrets: map[string]string{"signingsecret": "abc"}})
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "signingsecret" {
+		t.Fatalf("err = %v", err)
+	}
+}

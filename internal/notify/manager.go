@@ -305,6 +305,11 @@ func checkInput(in Input, stored map[string]string) (map[string]string, map[stri
 	if len([]rune(name)) > 80 {
 		return nil, nil, invalid("name", "the name is at most 80 characters")
 	}
+	for k := range in.Secrets {
+		if spec.field(k).Type != FieldSecret {
+			return nil, nil, invalid(k, "%s has no secret %q", spec.Name, k)
+		}
+	}
 	merged := maps.Clone(stored)
 	if merged == nil {
 		merged = map[string]string{}
