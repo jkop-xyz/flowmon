@@ -883,14 +883,21 @@ export type CollectionStatus = {
   warnAfterSeconds: number
 }
 
-/** Present when FLOWMON_FLOW_STORE_MAX_GB caps the Flow Store. */
-export type FlowStoreCapStatus = { usedBytes: number; maxBytes: number; overCap: boolean }
+/** The Flow Store's engine, and (with FLOWMON_FLOW_STORE_MAX_GB) its cap. */
+export type FlowStoreCapStatus = { engine: string; usedBytes: number; maxBytes: number; overCap: boolean }
+
+/** The Log Store's engine and disk budget (FLOWMON_LOG_STORE_MAX_GB; maxBytes is 0 without one). */
+export type LogStoreStatus = { engine: string; usedBytes: number; maxBytes: number; overBudget: boolean }
+
+export type Status = {
+  appStore?: AppStoreStatus
+  collection?: CollectionStatus
+  flowStore?: FlowStoreCapStatus
+  logStore?: LogStoreStatus
+}
 
 export function fetchStatus(signal?: AbortSignal) {
-  return getJSON<{ appStore?: AppStoreStatus; collection?: CollectionStatus; flowStore?: FlowStoreCapStatus }>(
-    "/api/status",
-    signal,
-  )
+  return getJSON<Status>("/api/status", signal)
 }
 
 export type FlowStoreInfo = {
@@ -923,6 +930,35 @@ export function fetchFlowStore(signal?: AbortSignal) {
 
 export const flowStoreBackupURL = "/api/flow-store/backup"
 
+export type LogStoreInfo = {
+  engine: string
+  /** The Log Store's file. */
+  path: string
+  usedBytes: number
+  fileBytes: number
+  /** The disk budget; 0 without one. */
+  maxBytes: number
+  budget?: {
+    checked?: string
+    /** Still over the budget with only today's logs left to drop. */
+    over: boolean
+    lastDrop?: string
+    /** The days the budget dropped at lastDrop, as UTC midnights. */
+    dropped: string[]
+  }
+  retentionDays: number
+  /** How many days hold logs, and the oldest. */
+  days: number
+  oldestDay?: string
+  queue: { queued: number; capacity: number }
+  /** Lines per Data Source since Flowmon started. */
+  sources: { source: string; accepted: number; refused: number; failed: number }[]
+}
+
+export function fetchLogStore(signal?: AbortSignal) {
+  return getJSON<LogStoreInfo>("/api/log-store", signal)
+}
+
 export type RetentionSetting = { seconds: number; locked: boolean; env: string }
 
 export type Settings = {
@@ -933,7 +969,7 @@ export type Settings = {
   /** The internet line's speed in bits per second; 0 when not set. */
   line: { downBps: number; upBps: number }
   localNetworks: { value: string[]; defaults: string[]; locked: boolean; env: string }
-  retention: Record<"raw" | "minute" | "hour" | "dns", RetentionSetting>
+  retention: Record<"raw" | "minute" | "hour" | "dns" | "logs", RetentionSetting>
   minRetentionDays: number
   maxRetentionDays: number
 }

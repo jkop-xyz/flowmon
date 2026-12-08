@@ -34,6 +34,7 @@ const (
 	keyRetentionMinute = "retention_minute"
 	keyRetentionHour   = "retention_hour"
 	keyRetentionDNS    = "retention_dns"
+	keyRetentionLogs   = "retention_logs"
 	keyLineDown        = "line_down_bps"
 	keyLineUp          = "line_up_bps"
 	keyPublicURL       = "public_url"
@@ -51,6 +52,8 @@ const (
 type Values struct {
 	LocalNetworks []netip.Prefix
 	Retention     flowstore.Retention
+	// LogRetention is how long Log Lines are kept: whole days.
+	LogRetention time.Duration
 	// Line is the internet line's speed, which the Overview measures WAN load against.
 	Line Line
 	// PublicURL is the address Flowmon is reached at, without a trailing slash; links in
@@ -68,7 +71,7 @@ type Line struct{ Down, Up uint64 }
 type Locks struct {
 	LocalNetworks                                bool
 	RetentionRaw, RetentionMinute, RetentionHour bool
-	RetentionDNS                                 bool
+	RetentionDNS, RetentionLogs                  bool
 	PublicURL                                    bool
 }
 
@@ -77,6 +80,7 @@ type Env struct {
 	// LocalNetworks are the default Local Networks plus FLOWMON_LOCAL_NETWORKS.
 	LocalNetworks []netip.Prefix
 	Retention     flowstore.Retention
+	LogRetention  time.Duration
 	// PublicURL is FLOWMON_PUBLIC_URL, already checked and normalized.
 	PublicURL string
 	Locks     Locks
@@ -98,8 +102,9 @@ func FromConfig(cfg config.Config) (Env, error) {
 		PublicURL:     publicURL,
 		LocalNetworks: dedupe(append(classify.DefaultLocalNetworks(), extra...)),
 		Retention:     flowstore.Retention{Raw: cfg.RetentionRaw, Minute: cfg.RetentionMinute, Hour: cfg.RetentionHour, DNS: cfg.RetentionDNS},
+		LogRetention:  cfg.RetentionLogs,
 		Locks: Locks{LocalNetworks: len(extra) > 0, RetentionRaw: cfg.RetentionFromEnv.Raw,
-			RetentionMinute: cfg.RetentionFromEnv.Minute, RetentionHour: cfg.RetentionFromEnv.Hour, RetentionDNS: cfg.RetentionFromEnv.DNS, PublicURL: publicURL != ""},
+			RetentionMinute: cfg.RetentionFromEnv.Minute, RetentionHour: cfg.RetentionFromEnv.Hour, RetentionDNS: cfg.RetentionFromEnv.DNS, RetentionLogs: cfg.RetentionFromEnv.Logs, PublicURL: publicURL != ""},
 	}, nil
 }
 
@@ -115,7 +120,7 @@ type Manager struct {
 
 // Load reads the stored settings. Unset or locked ones come from env.
 func Load(ctx context.Context, store Store, env Env) (*Manager, error) {
-	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention, PublicURL: env.PublicURL, LearningDays: DefaultLearningDays}}
+	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention, LogRetention: env.LogRetention, PublicURL: env.PublicURL, LearningDays: DefaultLearningDays}}
 	if v, ok, err := store.Setting(ctx, keyLearningDays); err != nil {
 		return nil, err
 	} else if ok {
@@ -149,6 +154,15 @@ func Load(ctx context.Context, store Store, env Env) (*Manager, error) {
 		if ok {
 			if *into, err = strconv.ParseUint(v, 10, 64); err != nil {
 				return nil, fmt.Errorf("stored %s: %w", key, err)
+			}
+		}
+	}
+	if !env.Locks.RetentionLogs {
+		if v, ok, err := store.Setting(ctx, keyRetentionLogs); err != nil {
+			return nil, err
+		} else if ok {
+			if m.current.LogRetention, err = time.ParseDuration(v); err != nil {
+				return nil, fmt.Errorf("stored %s: %w", keyRetentionLogs, err)
 			}
 		}
 	}
@@ -218,7 +232,9 @@ var (
 type Update struct {
 	LocalNetworks          []netip.Prefix
 	Raw, Minute, Hour, DNS *time.Duration
-	Line                   *Line
+	// Logs is how long Log Lines are kept.
+	Logs *time.Duration
+	Line *Line
 	// PublicURL replaces the Public URL; a pointer to "" clears it.
 	PublicURL *string
 	// LearningDays replaces the learning period.
@@ -278,6 +294,16 @@ func (m *Manager) Update(ctx context.Context, u Update) (Values, error) {
 		}
 		*f.field.into = *f.value
 		save[f.field.key] = f.value.String()
+	}
+	if u.Logs != nil {
+		if m.env.Locks.RetentionLogs {
+			return Values{}, fmt.Errorf("this retention is %w (FLOWMON_RETENTION_LOGS)", ErrLocked)
+		}
+		if *u.Logs < MinRetention || *u.Logs > MaxRetention {
+			return Values{}, fmt.Errorf("%w: retention must be between 1 and %d days", ErrInvalid, int(MaxRetention.Hours()/24))
+		}
+		next.LogRetention = *u.Logs
+		save[keyRetentionLogs] = u.Logs.String()
 	}
 	if u.Line != nil {
 		if u.Line.Down > MaxLine || u.Line.Up > MaxLine {

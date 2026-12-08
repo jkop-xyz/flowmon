@@ -172,3 +172,38 @@ func TestLine(t *testing.T) {
 		t.Errorf("after a restart: %+v %v", again.Current().Line, err)
 	}
 }
+
+func TestLogRetention(t *testing.T) {
+	ctx := context.Background()
+	store := memStore{}
+	e := env()
+	e.LogRetention = 30 * day
+	m, err := Load(ctx, store, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Current().LogRetention; got != 30*day {
+		t.Fatalf("default %v", got)
+	}
+	for name, d := range map[string]time.Duration{"too short": time.Hour, "too long": 4000 * day} {
+		if _, err := m.Update(ctx, Update{Logs: dur(d)}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Log retention is its own: it isn't held between raw Flows and Rollups.
+	if _, err := m.Update(ctx, Update{Logs: dur(400 * day)}); err != nil {
+		t.Fatal(err)
+	}
+	m2, _ := Load(ctx, store, e)
+	if got := m2.Current().LogRetention; got != 400*day {
+		t.Errorf("reloaded %v", got)
+	}
+	e.Locks.RetentionLogs = true
+	m3, _ := Load(ctx, store, e)
+	if got := m3.Current().LogRetention; got != 30*day {
+		t.Errorf("a locked retention reads the environment: %v", got)
+	}
+	if _, err := m3.Update(ctx, Update{Logs: dur(5 * day)}); !errors.Is(err, ErrLocked) {
+		t.Errorf("changing a locked one: %v", err)
+	}
+}

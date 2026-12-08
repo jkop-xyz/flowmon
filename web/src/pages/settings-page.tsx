@@ -4,6 +4,7 @@ import { Navigate, NavLink, Outlet, useLocation } from "react-router"
 import { AuditLogCard } from "@/components/audit-log-card"
 import { AppStoreCard } from "@/components/app-store-card"
 import { FlowStoreCard } from "@/components/flow-store-card"
+import { LogStoreCard } from "@/components/log-store-card"
 import { DBIPAttribution } from "@/components/geoip"
 import { GeoIPSettings } from "@/components/geoip-settings"
 import { SSOSettingsCard } from "@/components/sso-settings"
@@ -99,6 +100,7 @@ export function StoresSettings() {
     <>
       <AppStoreCard />
       <FlowStoreCard />
+      <LogStoreCard />
     </>
   )
 }

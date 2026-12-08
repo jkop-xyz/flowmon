@@ -32,6 +32,7 @@ export const permissionLabels: Record<Permission, string> = {
   "channels:write": "Manage notification channels",
   "exporters:write": "Manage Exporters",
   "sources:write": "Manage data sources",
+  "logs:read": "Read logs",
   "settings:write": "Change settings",
   backup: "Download backups",
   "users:admin": "Manage users and their tokens",

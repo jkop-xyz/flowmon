@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -40,6 +41,8 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/httpserver"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	"github.com/jkop-xyz/flowmon/internal/logstore"
+	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/notify"
 	"github.com/jkop-xyz/flowmon/internal/oui"
 	"github.com/jkop-xyz/flowmon/internal/reprocess"
@@ -163,6 +166,31 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	classifier := classify.New(collectionSettings.Current().LocalNetworks)
+
+	// The Log Store has its own file and its own writer, so a burst of logs never waits
+	// on, or slows, flow ingest (ADR 0008).
+	logStorePath := filepath.Join(cfg.DataDir, "logs.duckdb")
+	logEngine, err := logduckdb.Open(ctx, logStorePath, logduckdb.Options{
+		MemoryLimit: cfg.LogStoreMemoryLimit,
+		Threads:     cfg.LogStoreThreads,
+	})
+	if err != nil {
+		logger.Error("log store", "err", err)
+		return 1
+	}
+	defer logEngine.Close()
+	// Receivers write through the queue. It drains before the engine closes.
+	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logger})
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := logQueue.Close(closeCtx); err != nil {
+			logger.Warn("writing the last logs", "err", err)
+		}
+	}()
+	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
+	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logger, RetentionDays: logRetentionDays}
+	go logKeeper.Run(ctx, 10*time.Minute)
 
 	ifaceRegistry, err := interfaces.Load(ctx, store)
 	if err != nil {
@@ -608,8 +636,10 @@ func serve(stderr io.Writer) int {
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
 		NoFlowsWarning:    cfg.NoFlowsWarning,
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
-		FlowStore: &httpserver.FlowStoreOptions{Store: store, Path: flowStorePath,
+		FlowStore: &httpserver.FlowStoreOptions{Store: store, Engine: "duckdb", Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
+		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
+			RetentionDays: logRetentionDays},
 		AppStore: holder,
 		Services: services.NewDirectory(func() services.Store {
 			if s := holder.Usable(); s != nil {

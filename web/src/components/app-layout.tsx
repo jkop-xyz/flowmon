@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { useEffect } from "react"
+import { Fragment, useEffect } from "react"
 import { Link, Outlet, useLocation } from "react-router"
 
 import { AppSidebar } from "@/components/app-sidebar"
@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { StatusBanners } from "@/components/status-banners"
 import { appStoreNames, fetchHealth, fetchStatus } from "@/lib/api"
+import { engineStores } from "@/lib/stores"
 import { routeMeta } from "@/lib/navigation"
 
 function ServerStatus() {
@@ -54,8 +55,14 @@ function AppFooter() {
           </Link>
         </>
       )}
-      <span aria-hidden>·</span>
-      <span>Flow Store: DuckDB</span>
+      {engineStores(status.data).map((s) => (
+        <Fragment key={s.name}>
+          <span aria-hidden>·</span>
+          <Link to="/settings/stores" className="underline-offset-4 hover:underline">
+            {s.name}: {s.engine}
+          </Link>
+        </Fragment>
+      ))}
     </footer>
   )
 }

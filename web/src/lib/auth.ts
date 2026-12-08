@@ -12,6 +12,7 @@ export type Permission =
   | "channels:write"
   | "exporters:write"
   | "sources:write"
+  | "logs:read"
   | "settings:write"
   | "backup"
   | "users:admin"

@@ -15,10 +15,14 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_FLOW_STORE_MEMORY_LIMIT` | `1GB` | DuckDB memory limit for the Flow Store |
 | `FLOWMON_FLOW_STORE_THREADS` | DuckDB's default | DuckDB threads for the Flow Store |
 | `FLOWMON_FLOW_STORE_MAX_GB` | no cap | Keep the Flow Store under this many GiB, e.g. `20`, by dropping the oldest raw days before their retention ends (see the [deploy guide](deploy.md)) |
+| `FLOWMON_LOG_STORE_MEMORY_LIMIT` | `512MB` | DuckDB memory limit for the Log Store |
+| `FLOWMON_LOG_STORE_THREADS` | `2` | DuckDB threads for the Log Store. Kept low so a log search leaves CPU for collection |
+| `FLOWMON_LOG_STORE_MAX_GB` | no budget | Keep the Log Store under this many GiB, e.g. `10`, by dropping the oldest days of logs before their retention ends (see the [deploy guide](deploy.md)) |
 | `FLOWMON_RETENTION_RAW` | `7d` | How long raw Flows are kept (whole days are dropped) |
 | `FLOWMON_RETENTION_MINUTE` | `90d` | How long minute Rollups are kept |
 | `FLOWMON_RETENTION_HOUR` | `730d` | How long hour Rollups are kept |
 | `FLOWMON_RETENTION_DNS` | `7d` | How long DNS Queries from DNS Data Sources (such as AdGuard Home) are kept (whole days are dropped) |
+| `FLOWMON_RETENTION_LOGS` | `30d` | How long Log Lines are kept (whole days are dropped) |
 | `FLOWMON_WATERMARK` | learned | Override the per-Exporter Watermark (how long after a minute its data may still change), e.g. `5m` |
 | `FLOWMON_DATABASE_URL` | setup screen | App Store location, e.g. `sqlite:///data/flowmon.db` or `postgres://flowmon@db.lan:5432/lab?sslmode=require&search_path=flowmon`. When set, it overrides and locks the setup screen's choice |
 | `FLOWMON_DATABASE_PASSWORD_FILE` | none | File holding the Postgres password (e.g. a Docker secret) |

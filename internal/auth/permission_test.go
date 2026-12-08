@@ -16,6 +16,7 @@ func TestRoleTable(t *testing.T) {
 		{LabelsWrite, false, true, true},
 		{NotificationsMute, false, true, true},
 		{RulesWrite, false, true, true},
+		{LogsRead, false, true, true},
 		{ChannelsWrite, false, false, true},
 		{ExportersWrite, false, false, true},
 		{SourcesWrite, false, false, true},
