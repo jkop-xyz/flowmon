@@ -58,6 +58,16 @@ type Message struct {
 	// Thread is a key that groups messages about the same Rule and subject; empty for a
 	// test. Email uses it to keep them in one conversation.
 	Thread string
+	// Images are pictures the body names as ![alt](cid:name). Only email shows them; the
+	// other kinds leave them out.
+	Images []Image
+}
+
+// Image is a PNG sent inside a message.
+type Image struct {
+	// CID is the name the body refers to it by: lowercase letters, digits and dashes.
+	CID string
+	PNG []byte
 }
 
 // Channel sends messages to one configured destination.

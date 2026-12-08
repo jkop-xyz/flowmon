@@ -213,3 +213,25 @@ Two things read the WAN from SNMP Interface Counters instead of Flows, the same 
 Without a WAN Interface, or without a line speed for Line busy, the Rule's card says so and the Rule records nothing.
 
 Not covered by these templates: a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source unhealthy" Rules cover it.
+
+## Reports
+
+Notifications → Reports → **New Report** makes a summary that arrives on a schedule, for example "every Monday at 08:00, last week's WAN usage, the busiest Devices and everything new".
+
+- **Schedule**: every day, every week on a day, or every month on the 1st, at a time. It runs on the server's clock (`TZ`). A Report covers calendar days before the day it is sent: the day, the 7 days, or the month before. On a day the clocks change that day is 23 or 25 hours long.
+- **Sections**, in the order you choose: WAN usage, Busiest Devices, Busiest Remote countries and ASN Owners, Top Registrable Domains (left out when no AdGuard Home Data Source exists), New this period, Notifications sent and Health.
+- **Recipients**: any Channels. Email gets the full Report as HTML with a chart (a PNG inside the message); every other Channel gets a short Markdown version with a link to the exact period on the Overview.
+- **Send now** sends the last complete period once, to try a Report out. It doesn't change when the schedule sends next. **Preview** in the editor shows the email and chat versions without sending.
+- **Wording**: the title and an intro line are Message Templates, filled in from `.Name`, `.Period`, `.From`, `.To` and `.Frequency`, with the same functions and limits as a Rule's message. The default title is `{{.Name}}: {{.Period}}`. A template that fails when the Report is sent is replaced by the built-in wording.
+
+| Section | Where the numbers come from |
+|---|---|
+| WAN usage | The totals of the Overview's WAN load for the same window, from SNMP Interface Counters; the busiest minute is the minute with the most traffic. Without a WAN Interface it counts Flows with the internet, and says so |
+| Busiest Devices, countries, ASN Owners, Domains | The same Rollup queries as the Overview and Devices pages, traffic with the internet, top 10 |
+| New this period | New Device and first-time Events recorded in the period, including ones a learning period kept from being sent |
+| Notifications sent | Events recorded per Rule |
+| Health | Flows stopped and Data Source unhealthy Events in the period, paired with their recoveries, and for how long. Flows stopped is about all Exporters together, as the Rule is |
+
+- **Restarts and missed Reports**: the end of the last period a Report started is stored, so a Report is never sent twice for a period. If Flowmon was down at the Report's time, it sends the latest period once when it starts, not one per missed period. A newly made or switched-on Report doesn't send periods from before.
+- **Watermark**: a Report waits until the Watermark has passed the end of its period, so Rollups are final.
+- A failed send is tried again after 1, 5 and 30 minutes; the Report's card shows what happened for each Channel.

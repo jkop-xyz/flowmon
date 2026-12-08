@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -182,9 +184,55 @@ func (e email) build(m Message) ([]byte, error) {
 	hdr("Auto-Submitted", "auto-generated")
 	hdr("MIME-Version", "1.0")
 
-	mw := multipart.NewWriter(&buf)
-	hdr("Content-Type", "multipart/alternative; boundary="+mw.Boundary())
+	alt, altBoundary, err := e.alternative(m)
+	if err != nil {
+		return nil, err
+	}
+	if len(m.Images) == 0 {
+		hdr("Content-Type", "multipart/alternative; boundary="+altBoundary)
+		buf.WriteString("\r\n")
+		buf.Write(alt)
+		return buf.Bytes(), nil
+	}
+	// Pictures ride in a multipart/related envelope, so the HTML part reaches them by cid.
+	rel := multipart.NewWriter(&buf)
+	hdr("Content-Type", "multipart/related; type=\"multipart/alternative\"; boundary="+rel.Boundary())
 	buf.WriteString("\r\n")
+	w, err := rel.CreatePart(textproto.MIMEHeader{"Content-Type": {"multipart/alternative; boundary=" + altBoundary}})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := w.Write(alt); err != nil {
+		return nil, err
+	}
+	for _, img := range m.Images {
+		w, err := rel.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {"image/png"},
+			"Content-Transfer-Encoding": {"base64"},
+			"Content-ID":                {"<" + img.CID + ">"},
+			"Content-Disposition":       {"inline"},
+		})
+		if err != nil {
+			return nil, err
+		}
+		enc := base64.StdEncoding.EncodeToString(img.PNG)
+		for len(enc) > 76 {
+			_, _ = w.Write([]byte(enc[:76] + "\r\n"))
+			enc = enc[76:]
+		}
+		_, _ = w.Write([]byte(enc + "\r\n"))
+	}
+	if err := rel.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// alternative is the text and HTML parts of m, as the body of a multipart/alternative with
+// the boundary it returns.
+func (e email) alternative(m Message) ([]byte, string, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
 	for _, p := range []struct{ typ, body string }{
 		{"text/plain", emailText(m)},
 		{"text/html", EmailHTML(m)},
@@ -194,23 +242,29 @@ func (e email) build(m Message) ([]byte, error) {
 			"Content-Transfer-Encoding": {"quoted-printable"},
 		})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		qp := quotedprintable.NewWriter(w)
 		_, _ = qp.Write([]byte(strings.ReplaceAll(p.body, "\r\n", "\n")))
 		if err := qp.Close(); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	if err := mw.Close(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return buf.Bytes(), nil
+	return buf.Bytes(), mw.Boundary(), nil
 }
 
 // emailText is the plain part: the Markdown as written reads fine as text.
 func emailText(m Message) string {
-	s := strings.TrimSpace(m.Body)
+	var kept []string
+	for _, line := range strings.Split(m.Body, "\n") {
+		if !mdImage.MatchString(strings.TrimSpace(line)) {
+			kept = append(kept, line)
+		}
+	}
+	s := strings.TrimSpace(strings.Join(kept, "\n"))
 	if m.Link != "" {
 		s += "\n\n" + m.Link
 	}
@@ -233,6 +287,11 @@ func EmailHTML(m Message) string {
 	}
 	for _, bl := range parseMarkdown(m.Body) {
 		switch {
+		case bl.image:
+			if slices.ContainsFunc(m.Images, func(i Image) bool { return i.CID == bl.items[1] }) {
+				b.WriteString(`<p style="margin:0 0 16px"><img src="cid:` + html.EscapeString(bl.items[1]) + `" alt="` + html.EscapeString(bl.items[0]) +
+					`" width="512" style="display:block;width:100%;max-width:512px;height:auto;border:1px solid #e5e7eb;border-radius:6px"></p>`)
+			}
 		case bl.list:
 			tag := "ul"
 			if bl.ordered {

@@ -527,6 +527,27 @@ func serve(stderr io.Writer) int {
 			Watermark:    pipeline.MaxWatermark,
 			LearningDays: func() int { return collectionSettings.Current().LearningDays }})
 
+	reports := notify.NewReports(notify.ReportOptions{Store: store, Channels: notifications, Name: nameDevice, Logger: logger,
+		PublicURL: func() string { return collectionSettings.Current().PublicURL }, Watermark: pipeline.MaxWatermark,
+		Sources: notify.ReportSources{
+			WAN: httpserver.NewWANUsageReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: store,
+				SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: store, WAN: wanInterfaces}}),
+			Network: func(ctx context.Context, from, to time.Time) ([]flowstore.TrafficRow, error) {
+				return store.MinuteTraffic(ctx, flowstore.TrafficNetwork, from, to, false, "")
+			},
+			Top:     store.Top,
+			Domains: store.TopDomains,
+			HasDNS: func() bool {
+				for _, src := range sources.List() {
+					if src.Kind == "adguard" {
+						return true
+					}
+				}
+				return false
+			},
+		}})
+	go notify.RunDetectors(pipelineCtx, logger, notify.DetectInterval, time.Now, reports)
+
 	srv := httpserver.NewServer(cfg.HTTPAddr, httpserver.New(httpserver.Options{
 		Version:   version,
 		UI:        web.Dist(),
@@ -562,6 +583,7 @@ func serve(stderr io.Writer) int {
 		Sources:           sources,
 		Notifications:     notifications,
 		NotificationLog:   engine,
+		Reports:           reports,
 		Devices:           store,
 		InterfaceCounters: store,
 		Usage:             store,
