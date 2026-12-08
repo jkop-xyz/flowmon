@@ -4,23 +4,28 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
+// u64 is how a counter is passed as a query argument: database/sql refuses a uint64 with
+// the high bit set, and counters are unsigned.
+func u64(n uint64) string { return strconv.FormatUint(n, 10) }
+
 // AddSNMPDelta adds counter deltas to an interface's hour. complete=false marks the
 // hour incomplete for good.
 func (s *Store) AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName string, d flowdata.SNMPHour) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO snmp_hours VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO snmp_hours VALUES (?, ?, ?, ?::UBIGINT, ?::UBIGINT, ?::UBIGINT, ?::UBIGINT, ?)
 		ON CONFLICT (exporter, if_name, hour) DO UPDATE SET
 			in_octets = snmp_hours.in_octets + excluded.in_octets,
 			out_octets = snmp_hours.out_octets + excluded.out_octets,
 			in_packets = snmp_hours.in_packets + excluded.in_packets,
 			out_packets = snmp_hours.out_packets + excluded.out_packets,
 			complete = snmp_hours.complete AND excluded.complete`,
-		exporter.String(), ifName, d.Hour.UTC().Truncate(time.Hour), d.InOctets, d.OutOctets, d.InPackets, d.OutPackets, d.Complete)
+		exporter.String(), ifName, d.Hour.UTC().Truncate(time.Hour), u64(d.InOctets), u64(d.OutOctets), u64(d.InPackets), u64(d.OutPackets), d.Complete)
 	return err
 }
 
