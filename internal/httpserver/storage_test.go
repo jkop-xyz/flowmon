@@ -83,6 +83,11 @@ func TestStorageTestSavedConnection(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"outcome":"ok"`) {
 		t.Fatalf("saved connection: %d %s", rec.Code, rec.Body)
 	}
+	// Pointing a saved connection at another host doesn't send its password along.
+	rec = c.do("POST", "/api/storage/test", `{"id":"`+added.ID+`","values":{"host":"198.51.100.7"}}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"password"`) {
+		t.Fatalf("moved host: %d %s", rec.Code, rec.Body)
+	}
 	rec = c.do("POST", "/api/storage/test", `{"id":"`+added.ID+`","values":{"password":"wrong"}}`)
 	if !strings.Contains(rec.Body.String(), `"outcome":"wrong-login"`) {
 		t.Fatalf("typed password wins: %d %s", rec.Code, rec.Body)

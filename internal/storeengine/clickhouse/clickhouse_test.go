@@ -2,6 +2,8 @@ package clickhouse_test
 
 import (
 	"context"
+	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +135,84 @@ func TestPingTooOld(t *testing.T) {
 	r := ping(t, v)
 	if r.Outcome != storeengine.TooOld || !strings.Contains(r.Message, "too old") || r.Version == "" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// A server that accepts the connection and never answers is reported in plain words,
+// with and without TLS, and the driver's own text stays out of the message.
+func TestPingSilentServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close() // held open until the test ends
+		}
+	}()
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	for _, tls := range []string{"false", "true"} {
+		start := time.Now()
+		r := ping(t, storeengine.Values{clickhouse.Host: host, clickhouse.Port: port, clickhouse.TLS: tls})
+		if r.Outcome != storeengine.Unreachable || !strings.Contains(r.Message, "accepted the connection but didn't answer within 5 seconds") {
+			t.Errorf("tls=%s: %+v", tls, r)
+		}
+		for _, raw := range []string{"EOF", "handshake", "read:", "i/o timeout", "deadline"} {
+			if strings.Contains(r.Message, raw) {
+				t.Errorf("tls=%s: the message has driver text %q: %s", tls, raw, r.Message)
+			}
+		}
+		if d := time.Since(start); d > 12*time.Second {
+			t.Errorf("tls=%s: took %v", tls, d)
+		}
+	}
+}
+
+// A server that closes the connection at once (the HTTP port speaks another protocol).
+func TestPingClosedByServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	r := ping(t, storeengine.Values{clickhouse.Host: host, clickhouse.Port: port})
+	if r.Outcome == storeengine.OK || strings.Contains(r.Message, "EOF") || strings.Contains(r.Message, "handshake") || !strings.Contains(r.Message, "native port") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestResolveChecksPortAndDatabase(t *testing.T) {
+	e := clickhouse.Engine()
+	for field, in := range map[string]storeengine.Values{
+		clickhouse.Port:     {clickhouse.Host: "h", clickhouse.Port: "0"},
+		clickhouse.Database: {clickhouse.Host: "h", clickhouse.Database: "bad-name; DROP"},
+	} {
+		var inv *storeengine.InvalidError
+		if _, err := e.Resolve(in); !errors.As(err, &inv) || inv.Field != field {
+			t.Errorf("%s: %v", field, err)
+		}
+	}
+	for _, port := range []string{"65536", "+9000", "-1", "x"} {
+		if _, err := e.Resolve(storeengine.Values{clickhouse.Host: "h", clickhouse.Port: port}); err == nil {
+			t.Errorf("port %q accepted", port)
+		}
+	}
+	if _, err := e.Resolve(storeengine.Values{clickhouse.Host: "h", clickhouse.Port: "65535"}); err != nil {
+		t.Error(err)
 	}
 }

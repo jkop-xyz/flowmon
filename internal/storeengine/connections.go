@@ -295,8 +295,28 @@ func (c *Connections) Test(ctx context.Context, id, engine string, v Values) (Re
 		merged := Values{}
 		for _, f := range e.Fields {
 			merged[f.Key] = sv[f.Key]
-			if x, ok := v[f.Key]; ok && x != "" {
+			if x := v[f.Key]; x != "" {
 				merged[f.Key] = x
+			}
+		}
+		// A stored secret goes only to the endpoint it was entered for. Resolve both
+		// first, so "9000" and the default port compare equal.
+		rm, err := e.Resolve(merged)
+		if err != nil {
+			return Result{}, err
+		}
+		rs, err := e.Resolve(sv)
+		if err != nil {
+			rs = sv
+		}
+		for _, ep := range e.Fields {
+			if !ep.Endpoint || rm[ep.Key] == rs[ep.Key] {
+				continue
+			}
+			for _, f := range e.Fields {
+				if f.Secret && sv[f.Key] != "" && v[f.Key] == "" {
+					return Result{}, &InvalidError{f.Key, f.Label + " must be entered again when the host, port, user or TLS settings change."}
+				}
 			}
 		}
 		v = merged

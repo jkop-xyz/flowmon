@@ -28,14 +28,18 @@ func (m *memStore) DeleteStorageConnection(_ context.Context, id string) error {
 	return nil
 }
 
+// pinged records every Values a fake engine's Ping got, to see where a password went.
+var pinged []storeengine.Values
+
 // fake is an engine whose Ping echoes the settings it got.
 func fake() storeengine.Engine {
 	return storeengine.Engine{Name: "fakedb", Label: "FakeDB", Fields: []storeengine.Field{
-		{Key: "host", Label: "Host", Type: storeengine.Text, Required: true},
-		{Key: "port", Label: "Port", Type: storeengine.Number, Default: "1234"},
+		{Key: "host", Label: "Host", Type: storeengine.Text, Required: true, Endpoint: true},
+		{Key: "port", Label: "Port", Type: storeengine.Number, Default: "1234", Endpoint: true},
 		{Key: "password", Label: "Password", Type: storeengine.Text, Secret: true},
-		{Key: "tls", Label: "TLS", Type: storeengine.Bool},
+		{Key: "tls", Label: "TLS", Type: storeengine.Bool, Default: "true", Endpoint: true},
 	}, Ping: func(_ context.Context, v storeengine.Values) storeengine.Result {
+		pinged = append(pinged, v)
 		return storeengine.Result{Outcome: storeengine.OK, Message: v["host"] + ":" + v["port"] + " pw=" + v["password"]}
 	}}
 }
@@ -70,8 +74,8 @@ func TestSavedConnectionSealsItsSecret(t *testing.T) {
 		t.Fatalf("%+v", list)
 	}
 	// Test with the password left blank uses the stored one; a typed one wins.
-	r, _ := c.Test(ctx, added.ID, "", storeengine.Values{"host": "192.0.2.11"})
-	if r.Message != "192.0.2.11:1234 pw=hunter2" {
+	r, _ := c.Test(ctx, added.ID, "", storeengine.Values{"host": "192.0.2.10"})
+	if r.Message != "192.0.2.10:1234 pw=hunter2" {
 		t.Fatalf("%+v", r)
 	}
 	r, _ = c.Test(ctx, added.ID, "", storeengine.Values{"host": "192.0.2.11", "password": "new"})
@@ -165,5 +169,68 @@ func TestUndecryptableSecretIsReported(t *testing.T) {
 	}
 	if r, err := c2.Test(ctx, list[0].ID, "", nil); err != nil || r.Outcome != storeengine.Failed {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A stored secret, and one from the environment, only goes to the endpoint it was
+// entered for. A request that moves the connection has to type the secret again.
+func TestStoredSecretsStayWithTheirEndpoint(t *testing.T) {
+	ctx := context.Background()
+	for name, setup := range map[string]func(t *testing.T) (*storeengine.Connections, string){
+		"saved": func(t *testing.T) (*storeengine.Connections, string) {
+			c, _ := newConns(t, nil)
+			added, err := c.Add(ctx, "m", "fakedb", storeengine.Values{"host": "192.0.2.10", "password": "hunter2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c, added.ID
+		},
+		"environment": func(t *testing.T) (*storeengine.Connections, string) {
+			c, _ := newConns(t, map[string]string{"FLOWMON_FAKEDB_HOST": "192.0.2.10", "FLOWMON_FAKEDB_PASSWORD": "hunter2"})
+			return c, "fakedb"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, id := setup(t)
+			pinged = nil
+			for field, moved := range map[string]storeengine.Values{
+				"host": {"host": "198.51.100.7"},
+				"port": {"port": "4321"},
+				"tls":  {"tls": "false"},
+			} {
+				var inv *storeengine.InvalidError
+				if _, err := c.Test(ctx, id, "", moved); !errors.As(err, &inv) || inv.Field != "password" {
+					t.Errorf("moving %s: %v; want the password asked for again", field, err)
+				}
+			}
+			if len(pinged) != 0 {
+				t.Fatalf("a stored password was sent to %v", pinged)
+			}
+			// Unchanged settings, and the defaults spelled out, keep the stored password.
+			if r, err := c.Test(ctx, id, "", storeengine.Values{"host": "192.0.2.10", "port": "1234", "tls": "true"}); err != nil || !strings.HasSuffix(r.Message, "pw=hunter2") {
+				t.Errorf("same endpoint: %+v %v", r, err)
+			}
+			// Typing the password again allows the move.
+			if r, err := c.Test(ctx, id, "", storeengine.Values{"host": "198.51.100.7", "password": "typed"}); err != nil || r.Message != "198.51.100.7:1234 pw=typed" {
+				t.Errorf("moved with a typed password: %+v %v", r, err)
+			}
+			for _, p := range pinged {
+				if p["host"] != "192.0.2.10" && p["password"] != "typed" {
+					t.Errorf("the stored password reached %s", p["host"])
+				}
+			}
+		})
+	}
+}
+
+func TestResolveRejectsBadNumbers(t *testing.T) {
+	e := storeengine.Engine{Fields: []storeengine.Field{{Key: "n", Label: "N", Type: storeengine.Number, Min: 1, Max: 10}}}
+	for _, bad := range []string{"0", "11", "+5", "-1", "1.5", "x"} {
+		if _, err := e.Resolve(storeengine.Values{"n": bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if _, err := e.Resolve(storeengine.Values{"n": "10"}); err != nil {
+		t.Error(err)
 	}
 }

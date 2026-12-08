@@ -33,6 +33,15 @@ type Field struct {
 	Required bool   `json:"required,omitempty"`
 	Default  string `json:"default,omitempty"`
 	Help     string `json:"help,omitempty"`
+	// Min and Max bound a Number field; Max 0 means no upper bound.
+	Min int `json:"min,omitempty"`
+	Max int `json:"max,omitempty"`
+	// Endpoint marks a setting that says where the connection goes or how it is
+	// protected (host, port, TLS, user). A stored secret goes only to the endpoint it
+	// was entered for, so changing one of these means typing the secret again.
+	Endpoint bool `json:"-"`
+	// Check, when set, rejects a value with a message for the person who typed it.
+	Check func(value string) string `json:"-"`
 }
 
 // Values are the settings of one connection, by field key. Bool fields are "true" or
@@ -102,8 +111,13 @@ func (e Engine) Resolve(in Values) (Values, error) {
 		switch {
 		case v == "":
 		case f.Type == Number:
-			if n, err := strconv.Atoi(v); err != nil || n < 0 {
-				return nil, &InvalidError{f.Key, f.Label + " must be a number."}
+			n, err := strconv.Atoi(v)
+			if err != nil || strings.HasPrefix(v, "+") || n < f.Min || (f.Max > 0 && n > f.Max) {
+				msg := f.Label + " must be a whole number"
+				if f.Max > 0 {
+					msg += fmt.Sprintf(" from %d to %d", f.Min, f.Max)
+				}
+				return nil, &InvalidError{f.Key, msg + "."}
 			}
 		case f.Type == Bool:
 			b, err := strconv.ParseBool(v)
@@ -111,6 +125,11 @@ func (e Engine) Resolve(in Values) (Values, error) {
 				return nil, &InvalidError{f.Key, f.Label + " must be true or false."}
 			}
 			v = strconv.FormatBool(b)
+		}
+		if f.Check != nil && v != "" {
+			if msg := f.Check(v); msg != "" {
+				return nil, &InvalidError{f.Key, msg}
+			}
 		}
 		out[f.Key] = v
 	}

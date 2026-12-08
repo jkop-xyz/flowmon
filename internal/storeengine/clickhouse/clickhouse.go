@@ -9,10 +9,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
@@ -42,13 +44,13 @@ func Engine() storeengine.Engine {
 		Name:  "clickhouse",
 		Label: "ClickHouse",
 		Fields: []storeengine.Field{
-			{Key: Host, Label: "Host", Type: storeengine.Text, Required: true, Help: "Name or address of the server."},
-			{Key: Port, Label: "Port", Type: storeengine.Number, Default: "9000", Help: "The native protocol port: 9000, or 9440 with TLS. Not the HTTP port 8123."},
-			{Key: Database, Label: "Database", Type: storeengine.Text, Default: "flowmon", Help: "Created if it doesn't exist. Flowmon's tables go here."},
-			{Key: User, Label: "User", Type: storeengine.Text, Default: "default"},
+			{Key: Host, Label: "Host", Type: storeengine.Text, Required: true, Endpoint: true, Help: "Name or address of the server."},
+			{Key: Port, Label: "Port", Type: storeengine.Number, Default: "9000", Min: 1, Max: 65535, Endpoint: true, Help: "The native protocol port: 9000, or 9440 with TLS. Not the HTTP port 8123."},
+			{Key: Database, Label: "Database", Type: storeengine.Text, Default: "flowmon", Check: checkDatabase, Help: "Created if it doesn't exist. Flowmon's tables go here."},
+			{Key: User, Label: "User", Type: storeengine.Text, Default: "default", Endpoint: true},
 			{Key: Password, Label: "Password", Type: storeengine.Text, Secret: true},
-			{Key: TLS, Label: "Use TLS", Type: storeengine.Bool, Default: "false"},
-			{Key: SkipTLS, Label: "Skip certificate check", Type: storeengine.Bool, Default: "false", Help: "Accepts any certificate. For a server with a self-signed one."},
+			{Key: TLS, Label: "Use TLS", Type: storeengine.Bool, Default: "false", Endpoint: true},
+			{Key: SkipTLS, Label: "Skip certificate check", Type: storeengine.Bool, Default: "false", Endpoint: true, Help: "Accepts any certificate. For a server with a self-signed one."},
 		},
 		Ping: Ping,
 	}
@@ -56,9 +58,18 @@ func Engine() storeengine.Engine {
 
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
+func checkDatabase(v string) string {
+	if !identifier.MatchString(v) {
+		return "Database must start with a letter or underscore and use only letters, digits and underscores."
+	}
+	return ""
+}
+
 // Open returns a connection to the server in v, which Engine().Resolve accepted. It
 // doesn't contact the server. The caller closes it.
-func Open(v storeengine.Values) (driver.Conn, error) {
+func Open(v storeengine.Values) (driver.Conn, error) { return open(v, 30*time.Second) }
+
+func open(v storeengine.Values, readTimeout time.Duration) (driver.Conn, error) {
 	if !identifier.MatchString(v[Database]) {
 		return nil, fmt.Errorf("database name %q: use letters, digits and underscores", v[Database])
 	}
@@ -66,7 +77,7 @@ func Open(v storeengine.Values) (driver.Conn, error) {
 		Addr:         []string{net.JoinHostPort(v[Host], v[Port])},
 		Auth:         ch.Auth{Username: v[User], Password: v[Password]},
 		DialTimeout:  5 * time.Second,
-		ReadTimeout:  30 * time.Second,
+		ReadTimeout:  readTimeout,
 		Compression:  &ch.Compression{Method: ch.CompressionLZ4},
 		MaxOpenConns: 4,
 	}
@@ -75,6 +86,9 @@ func Open(v storeengine.Values) (driver.Conn, error) {
 	}
 	return ch.Open(opts)
 }
+
+// answerWithin is how long a server may stay silent before Ping gives up on it.
+const answerWithin = 5 * time.Second
 
 // ClickHouse error codes Ping tells apart.
 const (
@@ -89,7 +103,7 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	addr := net.JoinHostPort(v[Host], v[Port])
-	conn, err := Open(v)
+	conn, err := open(v, answerWithin)
 	if err != nil {
 		return storeengine.Result{Outcome: storeengine.Failed, Message: err.Error()}
 	}
@@ -114,7 +128,16 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 			r.Message = fmt.Sprintf("The user %q can sign in but isn't allowed to %s. Grant it %s.", v[User], step, rights)
 			return r
 		}
-		r.Message = fmt.Sprintf("ClickHouse %s refused to %s: %s", version, step, errText(err))
+		var ex *ch.Exception
+		var ne net.Error
+		switch {
+		case errors.As(err, &ex):
+			r.Message = fmt.Sprintf("ClickHouse %s refused to %s: %s", version, step, ex.Message)
+		case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+			r.Message = fmt.Sprintf("ClickHouse %s took too long to answer when asked to %s.", version, step)
+		default:
+			r.Message = fmt.Sprintf("The connection to ClickHouse %s broke when asked to %s.", version, step)
+		}
 		return r
 	}
 	// CREATE DATABASE IF NOT EXISTS needs the right even when the database exists, so a
@@ -131,14 +154,15 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	table := db + ".flowmon_ping_" + hex.EncodeToString(b[:])
-	if err := conn.Exec(ctx, "CREATE TABLE "+table+" (n UInt8) ENGINE = MergeTree ORDER BY n"); err != nil {
-		return fail(fmt.Sprintf("create tables in database %q", db), "CREATE TABLE", err)
-	}
+	// Registered before the CREATE: a timeout can fire after the server made the table.
 	defer func() {
 		dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer dcancel()
 		_ = conn.Exec(dctx, "DROP TABLE IF EXISTS "+table)
 	}()
+	if err := conn.Exec(ctx, "CREATE TABLE "+table+" (n UInt8) ENGINE = MergeTree ORDER BY n"); err != nil {
+		return fail(fmt.Sprintf("create tables in database %q", db), "CREATE TABLE", err)
+	}
 	if err := conn.Exec(ctx, "INSERT INTO "+table+" VALUES (1)"); err != nil {
 		return fail(fmt.Sprintf("write to database %q", db), "INSERT", err)
 	}
@@ -154,43 +178,37 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 }
 
 func connectFailure(err error, v storeengine.Values, addr string) storeengine.Result {
+	silent := storeengine.Result{Outcome: storeengine.Unreachable,
+		Message: fmt.Sprintf("%s accepted the connection but didn't answer within %d seconds. Check that this is ClickHouse's native port (9000, or 9440 with TLS) and that the TLS setting matches the server.", addr, int(answerWithin/time.Second))}
+	var oe *net.OpError
+	var dns *net.DNSError
+	var ne net.Error
 	switch {
 	case isCode(err, codeWrongLogin), isCode(err, codeUnknownUser):
 		return storeengine.Result{Outcome: storeengine.WrongLogin,
 			Message: fmt.Sprintf("ClickHouse at %s refused the user name or password for %q.", addr, v[User])}
-	case errors.Is(err, context.DeadlineExceeded):
-		return storeengine.Result{Outcome: storeengine.Unreachable,
-			Message: fmt.Sprintf("%s didn't answer within 15 seconds. Check the host and port, and that a firewall allows it.", addr)}
-	}
-	var ne net.Error
-	var oe *net.OpError
-	var dns *net.DNSError
-	switch {
 	case errors.As(err, &dns):
 		return storeengine.Result{Outcome: storeengine.Unreachable, Message: fmt.Sprintf("Couldn't find a server named %q.", v[Host])}
-	case errors.As(err, &oe), errors.As(err, &ne):
+	case errors.As(err, &oe) && oe.Op == "dial":
 		return storeengine.Result{Outcome: storeengine.Unreachable,
 			Message: fmt.Sprintf("Couldn't reach %s. Check the host and port, and that the server is running and a firewall allows it.", addr)}
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return silent
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET):
+		return storeengine.Result{Outcome: storeengine.Failed,
+			Message: fmt.Sprintf("%s closed the connection without answering. Check that this is ClickHouse's native port (9000, or 9440 with TLS), not the HTTP port, and that the TLS setting matches the server.", addr)}
 	}
-	msg := errText(err)
-	if v[TLS] == "true" {
-		msg += " If the server has no TLS on this port, turn TLS off; 9440 is the usual TLS port."
+	var ex *ch.Exception
+	if errors.As(err, &ex) {
+		return storeengine.Result{Outcome: storeengine.Failed, Message: fmt.Sprintf("ClickHouse at %s answered with an error: %s", addr, ex.Message)}
 	}
-	return storeengine.Result{Outcome: storeengine.Failed, Message: fmt.Sprintf("Couldn't talk to ClickHouse at %s: %s", addr, msg)}
+	return storeengine.Result{Outcome: storeengine.Failed,
+		Message: fmt.Sprintf("Couldn't talk to ClickHouse at %s. Check that this is ClickHouse's native port (9000, or 9440 with TLS) and that the TLS setting matches the server.", addr)}
 }
 
 func isCode(err error, code int32) bool {
 	var ex *ch.Exception
 	return errors.As(err, &ex) && ex.Code == code
-}
-
-// errText is a server's own words without the "code: 497," frame.
-func errText(err error) string {
-	var ex *ch.Exception
-	if errors.As(err, &ex) {
-		return ex.Message
-	}
-	return err.Error()
 }
 
 // AtLeast reports whether version, such as "25.8.33.6", is min or newer, comparing the
