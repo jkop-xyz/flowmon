@@ -4,6 +4,15 @@ Flowmon keeps the logs of your servers and apps in its Log Store, apart from Flo
 
 Log lines are kept for the log retention (30 days unless changed under **Settings → Retention**, or `FLOWMON_RETENTION_LOGS`).
 
+## The Logs page
+
+**Logs** in the sidebar (Admins and Operators) lists Log Lines newest first. Click a line for its whole message and every field, each with a filter button. The view is in the URL, so you can share it: the time range, minimum severity, Data Source, host, app, unit and container, text or regex search, and extra field filters.
+
+- **Show session** on a line with a span ID lists every line of that span, in order.
+- **Group by** unit, container or app shows each group with its count; open one to read its lines.
+- **Live tail** follows new lines that match the filters, ignoring the time range. Scrolling down pauses it, and the "N new lines" pill resumes it.
+- A regex searches at most the newest 24 hours of the range, and the page says so when it cuts the range.
+
 ## OTLP logs (Stalwart and other OpenTelemetry apps)
 
 An **OTLP logs** Data Source receives OTLP over HTTP at `POST /otlp/v1/logs` on Flowmon's web port. It takes protobuf and JSON bodies, with or without gzip. Anything that has an OpenTelemetry log exporter can send to it.

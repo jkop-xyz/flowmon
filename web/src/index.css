@@ -117,6 +117,9 @@
     --area-explorer: #b45309;
     --area-explorer-tint: #fcefd9;
     --area-explorer-ink: #92400e;
+    --area-logs: #475569;
+    --area-logs-tint: #e8ecf2;
+    --area-logs-ink: #334155;
     --area-exporters: #0f766e;
     --area-exporters-tint: #daf2ee;
     --area-exporters-ink: #0f5f58;
@@ -170,6 +173,9 @@
     --area-remote-ink: #b99af7;
     --area-explorer-tint: #33250e;
     --area-explorer-ink: #f2b25c;
+    --area-logs: #64748b;
+    --area-logs-tint: #1d2430;
+    --area-logs-ink: #a9b8cc;
     --area-exporters-tint: #0f2e2a;
     --area-exporters-ink: #3fd2bd;
     --area-settings-tint: #243113;
@@ -202,6 +208,11 @@
     --area: var(--area-explorer);
     --area-tint: var(--area-explorer-tint);
     --area-ink: var(--area-explorer-ink);
+}
+[data-area="logs"] {
+    --area: var(--area-logs);
+    --area-tint: var(--area-logs-tint);
+    --area-ink: var(--area-logs-ink);
 }
 [data-area="exporters"] {
     --area: var(--area-exporters);

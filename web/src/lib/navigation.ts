@@ -1,8 +1,8 @@
 import type { Permission } from "@/lib/auth"
-import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, Settings, Signpost, UserRound, type LucideIcon } from "lucide-react"
+import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, ScrollText, Settings, Signpost, UserRound, type LucideIcon } from "lucide-react"
 
 /** Each area of the app has its own colour (index.css, [data-area]). */
-export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "exporters" | "notifications" | "settings"
+export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "logs" | "exporters" | "notifications" | "settings"
 
 /** The sidebar's labelled groups, in order. */
 export const navGroups = ["Monitor", "Manage"] as const
@@ -83,6 +83,17 @@ export const navItems: NavItem[] = [
     filters: { exporter: true, timeRange: true },
     icon: Activity,
     summary: "A filterable, sortable table of raw Flows with every decoded field.",
+  },
+  {
+    title: "Logs",
+    group: "Monitor",
+    permission: "logs:read",
+    path: "/logs",
+    area: "logs",
+    ready: true,
+    filters: { exporter: false, timeRange: true },
+    icon: ScrollText,
+    summary: "Log lines from your servers and apps: filter, search, follow live and group.",
   },
   {
     title: "Sources",
