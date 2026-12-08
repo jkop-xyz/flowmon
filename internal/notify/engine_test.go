@@ -116,7 +116,7 @@ func (r *rig) channelIDs() []string {
 
 func (r *rig) events(t *testing.T) []EventView {
 	t.Helper()
-	page, err := r.eng.Events(context.Background(), EventQuery{Limit: 100})
+	page, err := r.eng.Events(context.Background(), EventQuery{Limit: 100}, LinkAccess{})
 	if err != nil {
 		t.Fatal(err)
 	}

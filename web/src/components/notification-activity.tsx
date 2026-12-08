@@ -116,6 +116,14 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
                 </Link>
               </>
             )}
+            {e.moreLinks?.map((l) => (
+              <span key={l.path}>
+                {" · "}
+                <Link to={l.path} className="underline underline-offset-4">
+                  {l.label}
+                </Link>
+              </span>
+            ))}
             {isDevice && (
               <>
                 {!namedLink && (
