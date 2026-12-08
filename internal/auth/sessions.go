@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
+	"github.com/jkop-xyz/flowmon/internal/secret"
 )
 
 // CookieName is the session cookie.
@@ -44,6 +45,8 @@ type Options struct {
 	// Available reports whether the App Store answers; nil means it always does.
 	Available func() bool
 	Now       func() time.Time
+	// Box seals two-factor secrets; without it two-factor sign-in can't be set up.
+	Box *secret.Box
 }
 
 // Manager issues and checks sessions.
@@ -55,12 +58,18 @@ type Manager struct {
 	cache map[string]cached
 	// touched is when each API token's last use was written.
 	touched map[string]time.Time
+	// pending holds password logins waiting for their second factor, by token hash.
+	pending  map[string]*pendingLogin
+	policy   Policy
+	policyAt time.Time
 
 	// IPLimiter and UserLimiter limit failed logins per client address and per username.
 	IPLimiter   *Limiter
 	UserLimiter *Limiter
 	// TokenLimiter limits failed API token attempts per client address.
 	TokenLimiter *Limiter
+	// TwoFactorLimiter limits wrong second factors per user ID, wherever they come from.
+	TwoFactorLimiter *Limiter
 }
 
 type cached struct {
@@ -90,9 +99,11 @@ func NewManager(store func() *appstore.Store, opts Options) *Manager {
 	}
 	return &Manager{
 		opts: opts, store: store, cache: map[string]cached{}, touched: map[string]time.Time{},
-		IPLimiter:    NewLimiter(10, 15*time.Minute),
-		UserLimiter:  NewLimiter(5, 15*time.Minute),
-		TokenLimiter: NewLimiter(10, 15*time.Minute),
+		pending:          map[string]*pendingLogin{},
+		IPLimiter:        NewLimiter(10, 15*time.Minute),
+		UserLimiter:      NewLimiter(5, 15*time.Minute),
+		TokenLimiter:     NewLimiter(10, 15*time.Minute),
+		TwoFactorLimiter: NewLimiter(5, 15*time.Minute),
 	}
 }
 
@@ -120,7 +131,9 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Login checks credentials, and on success creates a session and sets its cookie.
+// Login checks credentials, and on success creates a session and sets its cookie. A
+// user with two-factor sign-in gets no session: the error is SecondFactorRequired,
+// with the user, and CompleteLogin starts the session once the code is right.
 func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Request, username, password string) (appstore.User, error) {
 	now := m.opts.Now()
 	ip := m.opts.Proxies.ClientIP(r).String()
@@ -154,6 +167,9 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	m.IPLimiter.Reset(ip)
 	m.UserLimiter.Reset(username)
+	if user.TwoFactor {
+		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID), ExpiresIn: PendingTTL}
+	}
 	if err := store.RecordLogin(ctx, user.ID, now); err != nil {
 		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}

@@ -153,6 +153,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerUsers(rt, opts)
 	registerMe(rt, opts)
 	registerTokens(rt, opts)
+	registerTwoFactor(rt, opts)
 	registerSSO(public, rt, opts)
 	registerServices(rt, opts)
 	registerFlows(rt, opts)

@@ -17,15 +17,20 @@ import (
 )
 
 const adminUsage = `Usage: flowmon admin reset-password <username>
+       flowmon admin reset-2fa <username>
 
-Sets a new password and ends the user's sessions. The password is read from the
-terminal, or from standard input when it isn't a terminal:
+reset-password sets a new password and ends the user's sessions. The password is
+read from the terminal, or from standard input when it isn't a terminal:
 
   echo 'new password' | flowmon admin reset-password admin
+
+reset-2fa turns off two-factor sign-in for a user who lost their authenticator app
+and recovery codes, removes their recovery codes and ends their sessions. It doesn't
+change the password.
 `
 
 func admin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) != 2 || args[0] != "reset-password" {
+	if len(args) != 2 || (args[0] != "reset-password" && args[0] != "reset-2fa") {
 		fmt.Fprint(stderr, adminUsage)
 		return 2
 	}
@@ -57,6 +62,19 @@ func admin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+
+	if args[0] == "reset-2fa" {
+		if err := store.ClearTwoFactor(ctx, user.ID); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := store.AppendAudit(ctx, appstore.AuditEntry{Username: appstore.AuditSystem, Action: "system reset-2fa",
+			TargetKind: "users", Target: user.Username, Summary: "two-factor sign-in reset from the command line; recovery codes removed; sessions ended"}); err != nil {
+			fmt.Fprintln(stderr, "writing the audit log:", err)
+		}
+		fmt.Fprintf(stdout, "Two-factor sign-in for %s is off; their sessions were ended.\n", user.Username)
+		return 0
 	}
 
 	password, err := readNewPassword(stdin, stderr)

@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,8 @@ type userJSON struct {
 	Permissions []auth.Permission `json:"permissions"`
 	// MustChangePassword sends the user to the change-password screen.
 	MustChangePassword bool `json:"mustChangePassword"`
+	// MustSetUpTwoFactor sends the user to the two-factor setup screen.
+	MustSetUpTwoFactor bool `json:"mustSetUpTwoFactor"`
 }
 
 // principalOf is who a stored user acts as. A role this version doesn't know (a newer
@@ -62,9 +65,17 @@ func principalOf(u appstore.User) auth.Principal {
 	return auth.Principal{UserID: u.ID, Username: u.Username, Role: role, MustChangePassword: u.MustChangePassword}
 }
 
-func sessionUser(u appstore.User) map[string]userJSON {
+// sessionPrincipal is principalOf plus what only the policy knows: whether the user
+// still has to set up two-factor sign-in. API tokens skip that, so they use principalOf.
+func sessionPrincipal(ctx context.Context, opts Options, u appstore.User) auth.Principal {
 	p := principalOf(u)
-	return map[string]userJSON{"user": {p.Username, p.Role, p.Role.Permissions(), p.MustChangePassword}}
+	p.MustSetUpTwoFactor = opts.Auth.MustSetUpTwoFactor(ctx, u)
+	return p
+}
+
+func sessionUser(ctx context.Context, opts Options, u appstore.User) map[string]userJSON {
+	p := sessionPrincipal(ctx, opts, u)
+	return map[string]userJSON{"user": {p.Username, p.Role, p.Role.Permissions(), p.MustChangePassword, p.MustSetUpTwoFactor}}
 }
 
 // registerAuth adds setup and login endpoints. They are reachable without a session.
@@ -164,10 +175,14 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 		}
 		user, err := opts.Auth.Login(r.Context(), w, r, req.Username, req.Password)
 		var rl auth.RateLimitError
+		var second auth.SecondFactorRequired
 		switch {
+		case errors.As(err, &second):
+			opts.audit.record(r, appstore.AuditEntry{UserID: user.ID, Username: user.Username, Action: "auth 2fa required", Summary: "password accepted; waiting for a second factor"})
+			writeJSON(w, http.StatusOK, map[string]any{"twoFactor": map[string]any{"challenge": second.Challenge, "expiresIn": int(second.ExpiresIn.Seconds())}})
 		case err == nil:
 			opts.audit.record(r, appstore.AuditEntry{UserID: user.ID, Username: user.Username, Action: "auth login", Summary: "signed in with a password"})
-			writeJSON(w, http.StatusOK, sessionUser(user))
+			writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, user))
 		case errors.As(err, &rl):
 			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "blocked: too many failed sign-ins"})
 			w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
@@ -184,6 +199,7 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			errorJSON(w, http.StatusServiceUnavailable, "the App Store isn't available")
 		}
 	})
+	registerTwoFactorLogin(mux, opts)
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		// Who is signing out has to be read before the session ends.
 		if user, err := opts.Auth.Authenticate(r.Context(), r); err == nil {
@@ -208,7 +224,7 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			unauthenticated(w, opts, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, sessionUser(user))
+		writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, user))
 	})
 }
 
@@ -263,6 +279,6 @@ func requireSession(next http.Handler, opts Options) http.Handler {
 			unauthenticated(w, opts, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principalOf(user))))
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), sessionPrincipal(r.Context(), opts, user))))
 	})
 }

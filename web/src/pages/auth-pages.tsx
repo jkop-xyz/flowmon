@@ -12,6 +12,9 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useLogout } from "@/hooks/use-logout"
 import { ChangePasswordForm } from "@/components/change-password-form"
+import { TwoFactorSetup } from "@/components/two-factor-card"
+import { ApiError } from "@/lib/api"
+import { completeLogin } from "@/lib/two-factor"
 import { fetchSignInMethods, ssoStartPath } from "@/lib/sso"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
 
@@ -27,13 +30,35 @@ function Screen({ children }: { children: ReactNode }) {
   )
 }
 
+/** The password step, then, for an account with two-factor sign-in, the code step. */
 export function LoginPage() {
-  const queryClient = useQueryClient()
   const [username, setUsername] = useState("")
+  // Set once the password is right and the account asks for a second factor.
+  const [challenge, setChallenge] = useState<string | null>(null)
+  if (challenge) {
+    return <SecondFactorPage username={username} challenge={challenge} onRestart={() => setChallenge(null)} />
+  }
+  return <PasswordPage username={username} onUsername={setUsername} onSecondFactor={setChallenge} />
+}
+
+function PasswordPage({
+  username,
+  onUsername: setUsername,
+  onSecondFactor,
+}: {
+  username: string
+  onUsername: (v: string) => void
+  onSecondFactor: (challenge: string) => void
+}) {
+  const queryClient = useQueryClient()
   const [password, setPassword] = useState("")
   const mutation = useMutation({
     mutationFn: () => login(username, password),
-    onSuccess: () => queryClient.invalidateQueries(),
+    onSuccess: (r) => {
+      setPassword("")
+      if (r.twoFactor) onSecondFactor(r.twoFactor.challenge)
+      else void queryClient.invalidateQueries()
+    },
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -89,6 +114,88 @@ export function LoginPage() {
             </p>
           </CardContent>
         </form>
+      </Card>
+    </Screen>
+  )
+}
+
+/** The second step of signing in: a code from the authenticator app, or a recovery code. */
+function SecondFactorPage({ username, challenge, onRestart }: { username: string; challenge: string; onRestart: () => void }) {
+  const queryClient = useQueryClient()
+  const [code, setCode] = useState("")
+  const mutation = useMutation({
+    mutationFn: () => completeLogin(challenge, code),
+    onSuccess: () => queryClient.invalidateQueries(),
+    onError: (e) => {
+      // The pending sign-in is gone (it timed out or took too many wrong codes): start again.
+      if (e instanceof ApiError && e.status === 410) onRestart()
+      else setCode("")
+    },
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    mutation.mutate()
+  }
+  return (
+    <Screen>
+      <Card className="w-full max-w-sm">
+        <form onSubmit={submit}>
+          <CardHeader>
+            <CardTitle>Two-factor sign-in</CardTitle>
+            <CardDescription>
+              {username}, enter the 6-digit code from your authenticator app. Lost your phone? Use one of your recovery
+              codes instead.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4 py-6">
+            <Field id="second-factor" label="Code or recovery code">
+              <Input
+                id="second-factor"
+                autoComplete="one-time-code"
+                className="font-mono tracking-wider"
+                value={code}
+                onChange={(e) => {
+                  mutation.reset()
+                  setCode(e.target.value)
+                }}
+                required
+                autoFocus
+                spellCheck={false}
+              />
+            </Field>
+            <FormError error={mutation.error} />
+            <Button type="submit" className="w-full" disabled={mutation.isPending || code.trim() === ""}>
+              {mutation.isPending ? "Checking…" : "Verify"}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={onRestart}>
+              Back to the password
+            </Button>
+          </CardContent>
+        </form>
+      </Card>
+    </Screen>
+  )
+}
+
+/** An admin requires two-factor sign-in: set it up before anything else. */
+export function SetUpTwoFactorPage({ username }: { username: string }) {
+  const queryClient = useQueryClient()
+  const out = useLogout()
+  return (
+    <Screen>
+      <Card className="w-full max-w-lg">
+        <CardHeader>
+          <CardTitle>Set up two-factor sign-in</CardTitle>
+          <CardDescription>
+            {username}, an admin requires a code from an authenticator app as well as your password. Set it up to continue.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <TwoFactorSetup onDone={() => void queryClient.invalidateQueries()} />
+          <Button variant="ghost" size="sm" onClick={() => out.mutate()}>
+            Log out instead
+          </Button>
+        </CardContent>
       </Card>
     </Screen>
   )

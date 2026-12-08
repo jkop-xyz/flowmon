@@ -129,7 +129,7 @@ type routeAudit struct {
 }
 
 // verbs the last path segment of a route can be, when it follows no path value.
-var bareVerbs = []string{"refresh", "test", "link"}
+var bareVerbs = []string{"refresh", "test", "link", "setup", "enable", "disable", "recovery-codes"}
 
 // auditRoute reads the audit action and target kind out of a route pattern: the
 // permission and a short verb ("exporters:write approve"), and the resource.

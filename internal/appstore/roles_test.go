@@ -9,6 +9,10 @@ func TestRoleMigration(t *testing.T) {
 		for _, stmt := range []string{
 			`DELETE FROM schema_migrations WHERE version >= 7`,
 			`DROP TABLE audit_log`,
+			`DROP TABLE recovery_codes`,
+			`ALTER TABLE users DROP COLUMN totp_secret`,
+			`ALTER TABLE users DROP COLUMN totp_enabled`,
+			`ALTER TABLE users DROP COLUMN totp_last_step`,
 			`DROP TABLE api_tokens`,
 			`ALTER TABLE users DROP COLUMN email`,
 			`ALTER TABLE users DROP COLUMN last_login_at`,

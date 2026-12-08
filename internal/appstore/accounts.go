@@ -31,7 +31,9 @@ type User struct {
 	// MustChangePassword is set on one-time passwords: the user can do nothing but
 	// choose a new one.
 	MustChangePassword bool
-	CreatedAt          time.Time
+	// TwoFactor is set once the user has confirmed an authenticator app.
+	TwoFactor bool
+	CreatedAt time.Time
 }
 
 // ErrLastAdmin is returned when a change would leave no active Admin.
@@ -87,24 +89,24 @@ type rowScanner interface{ Scan(dest ...any) error }
 
 func scanUser(row rowScanner) (User, error) {
 	var u User
-	var disabled, must int
+	var disabled, must, twoFactor int
 	var created int64
 	var email sql.NullString
 	var lastLogin sql.NullInt64
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &email, &lastLogin, &must); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &email, &lastLogin, &must, &twoFactor); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
 		return User{}, err
 	}
-	u.Disabled, u.CreatedAt, u.MustChangePassword, u.Email = disabled != 0, time.UnixMilli(created).UTC(), must != 0, email.String
+	u.Disabled, u.CreatedAt, u.MustChangePassword, u.Email, u.TwoFactor = disabled != 0, time.UnixMilli(created).UTC(), must != 0, email.String, twoFactor != 0
 	if lastLogin.Valid {
 		u.LastLoginAt = time.UnixMilli(lastLogin.Int64).UTC()
 	}
 	return u, nil
 }
 
-const userColumns = `id, username, password_hash, role, disabled, created_at, email, last_login_at, must_change_password`
+const userColumns = `id, username, password_hash, role, disabled, created_at, email, last_login_at, must_change_password, totp_enabled`
 
 // ListUsers returns every user, ordered by username.
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
@@ -284,7 +286,7 @@ func (s *Store) AddIdentity(ctx context.Context, provider, subject, userID strin
 
 // UserByIdentity finds the user an external login belongs to.
 func (s *Store) UserByIdentity(ctx context.Context, provider, subject string) (User, error) {
-	return scanUser(s.db.QueryRowContext(ctx, s.q(`SELECT u.id, u.username, u.password_hash, u.role, u.disabled, u.created_at, u.email, u.last_login_at, u.must_change_password
+	return scanUser(s.db.QueryRowContext(ctx, s.q(`SELECT u.id, u.username, u.password_hash, u.role, u.disabled, u.created_at, u.email, u.last_login_at, u.must_change_password, u.totp_enabled
 		FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?`), provider, subject))
 }
 

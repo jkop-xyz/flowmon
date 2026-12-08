@@ -111,7 +111,7 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	session := requireSession(requirePermission(auth.Backup, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	session := requireSession(requirePermission(auth.Backup, routeGate{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveBackup(w, r, opts, currentUser(r.Context()))
 	})), opts)
 	public.Handle("GET /api/flow-store/backup", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

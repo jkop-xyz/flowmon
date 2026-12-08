@@ -9,6 +9,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/setup"
 )
 
@@ -38,7 +39,11 @@ func newUsersServer(t *testing.T, configure ...func(*Options)) *usersServer {
 	})
 	srv := &usersServer{t: t, dir: dir, now: time.Now()}
 	clock := func() time.Time { return srv.now }
-	m := auth.NewManager(holder.Get, auth.Options{Now: clock})
+	box, err := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := auth.NewManager(holder.Get, auth.Options{Now: clock, Box: box})
 	ctrl := setup.New(setup.Options{Holder: holder, Auth: m, BootstrapPath: filepath.Join(dir, "bootstrap.json"), DefaultSQLitePath: filepath.Join(dir, "flowmon.db"), Now: clock})
 	opts := Options{UI: builtUI, Auth: m, Setup: ctrl, AppStore: holder, Now: clock}
 	for _, f := range configure {

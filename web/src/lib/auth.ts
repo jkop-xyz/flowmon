@@ -22,6 +22,8 @@ export type User = {
   permissions: Permission[]
   /** Signed in with a one-time password: nothing else works until it is changed. */
   mustChangePassword: boolean
+  /** An admin requires two-factor sign-in and this user hasn't set it up: nothing else works until they do. */
+  mustSetUpTwoFactor: boolean
 }
 
 export type SetupStep = "database" | "admin" | "done"
@@ -61,8 +63,11 @@ export async function fetchSession(signal?: AbortSignal): Promise<User | null> {
   return ((await response.json()) as { user: User }).user
 }
 
+/** A right password either signs in, or, with two-factor sign-in, answers with a challenge the code step completes. */
+export type LoginResult = { user?: User; twoFactor?: { challenge: string; expiresIn: number } }
+
 export const login = (username: string, password: string) =>
-  postJSON<{ user: User }>("/api/auth/login", { username, password })
+  postJSON<LoginResult>("/api/auth/login", { username, password })
 
 /** `redirect` is the identity provider's sign-out page, for a session that began with single sign-on. */
 export const logout = () => postJSON<{ ok: boolean; redirect?: string }>("/api/auth/logout", {})
