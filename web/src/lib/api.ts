@@ -1062,28 +1062,86 @@ export type ChannelInput = {
   secrets: Record<string, string>
 }
 
+/**
+ * The calls that work on a set of Channels: the shared ones, or the personal ones of a
+ * user. Both sit under a base path and have the same routes, so one Channel form serves
+ * both.
+ */
+export type ChannelApi = {
+  list: (signal?: AbortSignal) => Promise<Channel[]>
+  create: (c: ChannelInput) => Promise<Channel>
+  update: (id: string, c: ChannelInput) => Promise<Channel>
+  remove: (id: string) => Promise<void>
+  test: (id: string) => Promise<{ ok: boolean; message: string }>
+  testInput: (c: ChannelInput & { id?: string }) => Promise<{ ok: boolean; message: string }>
+}
+
+/** The Channel calls under `base`: `/api/notifications` for the shared ones, `/api/me/notifications` for your own. */
+export function channelApi(base: string, list: (signal?: AbortSignal) => Promise<Channel[]>): ChannelApi {
+  const one = (id: string) => `${base}/channels/${encodeURIComponent(id)}`
+  return {
+    list,
+    create: (c) => postJSON<Channel>(`${base}/channels`, c),
+    update: (id, c) => putJSON<Channel>(one(id), c),
+    remove: async (id) => {
+      const response = await fetch(one(id), { method: "DELETE" })
+      if (!response.ok) await parse(one(id), response)
+    },
+    test: (id) => postJSON<{ ok: boolean; message: string }>(`${one(id)}/test`, {}),
+    testInput: (c) => postJSON<{ ok: boolean; message: string }>(`${base}/channels/test`, c),
+  }
+}
+
 export const fetchChannelKinds = (signal?: AbortSignal) => getJSON<ChannelKind[]>("/api/notifications/kinds", signal)
 
 export const fetchChannels = (signal?: AbortSignal) => getJSON<Channel[]>("/api/notifications/channels", signal)
 
-export const createChannel = (c: ChannelInput) => postJSON<Channel>("/api/notifications/channels", c)
+/** The shared Channels: what a Rule or Report can name. Testing sends a message; a failing far end is ok: false, with its answer. */
+export const sharedChannels = channelApi("/api/notifications", fetchChannels)
 
-export const updateChannel = (id: string, c: ChannelInput) =>
-  putJSON<Channel>(`/api/notifications/channels/${encodeURIComponent(id)}`, c)
+/** A user as a Recipient: `problem` says why a message to them would go nowhere. */
+export type NotificationUser = { id: string; username: string; disabled: boolean; problem?: string }
 
-export async function deleteChannel(id: string) {
-  const path = `/api/notifications/channels/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
-  if (!response.ok) await parse(path, response)
+export const fetchNotificationUsers = (signal?: AbortSignal) => getJSON<NotificationUser[]>("/api/notifications/users", signal)
+
+/** A Recipient that is a user is "user:" and their id; a Channel is its id. */
+export const userRecipient = (id: string) => `user:${id}`
+
+/** The SMTP Channel users' email addresses are reached through; empty for none. */
+export const fetchUserEmailChannel = (signal?: AbortSignal) => getJSON<{ channel: string }>("/api/notifications/user-email", signal)
+
+export const saveUserEmailChannel = (channel: string) => putJSON<{ channel: string }>("/api/notifications/user-email", { channel })
+
+/** A user's notification settings and personal Channels. */
+export type UserNotifications = {
+  id: string
+  username: string
+  email: { address: string; use: boolean; available: boolean }
+  /** The Rules the user turned off for themselves. */
+  mutedRules: string[]
+  channels: Channel[]
+  /** The kinds of Channel the user can add. */
+  kinds: ChannelKind[]
+  /** Why a message to the user goes nowhere; empty when it reaches them. */
+  problem?: string
 }
 
-/** Sends the test message through a saved Channel. A failing far end is ok: false, with its answer. */
-export const testChannel = (id: string) =>
-  postJSON<{ ok: boolean; message: string }>(`/api/notifications/channels/${encodeURIComponent(id)}/test`, {})
+export type UserNotificationsUpdate = { useEmail?: boolean; mutedRules?: string[] }
 
-/** Tests settings before they are saved; with an id, absent secrets are the stored ones. */
-export const testChannelInput = (c: ChannelInput & { id?: string }) =>
-  postJSON<{ ok: boolean; message: string }>("/api/notifications/channels/test", c)
+/** The notification settings of one user: `/api/me/notifications` for your own, `/api/users/<id>/notifications` for an admin. */
+export function userNotificationsApi(base: string) {
+  return {
+    base,
+    fetch: (signal?: AbortSignal) => getJSON<UserNotifications>(base, signal),
+    save: (u: UserNotificationsUpdate) => putJSON<UserNotifications>(base, u),
+    channels: channelApi(base, async (signal) => (await getJSON<UserNotifications>(base, signal)).channels),
+  }
+}
+
+export type UserNotificationsApi = ReturnType<typeof userNotificationsApi>
+
+export const myNotifications = userNotificationsApi("/api/me/notifications")
+export const notificationsOf = (userId: string) => userNotificationsApi(`/api/users/${encodeURIComponent(userId)}/notifications`)
 
 /** What became of an Event for one Channel. */
 export type NotificationDelivery = {
@@ -1098,6 +1156,8 @@ export type NotificationDelivery = {
   reason?: string
   /** The id of the Event whose message carried this one, when it was batched. */
   batch?: string
+  /** The id of the user the message was for, when a Rule named a user. */
+  user?: string
 }
 
 export type NotificationEvent = {
@@ -1151,7 +1211,7 @@ export type NotificationRule = {
   kinds: NotificationKind[]
   builtin: boolean
   enabled: boolean
-  /** Channel ids. */
+  /** Channel ids, and users as `user:<id>`. */
   recipients: string[]
   cooldownSeconds: number
   batches: boolean
@@ -1582,11 +1642,12 @@ export type ReportInput = {
 export type ReportRunItem = {
   channel: string
   channelName: string
-  state: "pending" | "sent" | "failed"
+  state: "pending" | "sent" | "failed" | "suppressed"
   attempts: number
   error?: string
   next?: string
   sentAt?: string
+  user?: string
 }
 
 export type Report = ReportInput & {

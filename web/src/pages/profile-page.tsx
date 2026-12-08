@@ -5,6 +5,7 @@ import { ApiTokensCard } from "@/components/api-tokens-card"
 import { ChangePasswordForm } from "@/components/change-password-form"
 import { SSOCard } from "@/components/sso-card"
 import { TwoFactorCard } from "@/components/two-factor-card"
+import { UserNotificationsCard } from "@/components/user-notifications"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -25,6 +26,7 @@ export function ProfilePage() {
       ) : (
         <>
           <AccountCard profile={query.data.profile} now={query.dataUpdatedAt} />
+          <UserNotificationsCard />
           <Card>
             <CardHeader>
               <CardTitle>Password</CardTitle>

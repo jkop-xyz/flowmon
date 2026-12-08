@@ -397,6 +397,27 @@ var migrations = []migration{
 	stmt(`CREATE TABLE IF NOT EXISTS notification_reports (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, enabled BOOLEAN NOT NULL,
 		frequency VARCHAR NOT NULL, weekday INTEGER NOT NULL, at_minute INTEGER NOT NULL, sections VARCHAR NOT NULL,
 		recipients VARCHAR NOT NULL, title VARCHAR NOT NULL, intro VARCHAR NOT NULL, created TIMESTAMP NOT NULL, updated TIMESTAMP NOT NULL)`),
+	// 29: Users as Recipients (see notificationusers.go): a copy of each user's delivery
+	// addresses, the owner of a personal Channel, and the user a delivery is for. The
+	// deliveries table is rebuilt because its key gains user_id.
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`CREATE TABLE IF NOT EXISTS notification_users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL, email VARCHAR NOT NULL,
+				disabled BOOLEAN NOT NULL, use_email BOOLEAN NOT NULL, muted_rules VARCHAR NOT NULL, updated TIMESTAMP NOT NULL)`,
+			`ALTER TABLE notification_channels ADD COLUMN IF NOT EXISTS owner VARCHAR DEFAULT ''`,
+			`CREATE TABLE notification_deliveries_new (event VARCHAR NOT NULL, channel VARCHAR NOT NULL, user_id VARCHAR NOT NULL DEFAULT '',
+				state VARCHAR NOT NULL, attempts INTEGER NOT NULL, next_attempt TIMESTAMP, sent_at TIMESTAMP, error VARCHAR NOT NULL,
+				reason VARCHAR NOT NULL, batch VARCHAR NOT NULL, PRIMARY KEY (event, channel, user_id))`,
+			`INSERT INTO notification_deliveries_new SELECT event, channel, '', state, attempts, next_attempt, sent_at, error, reason, batch FROM notification_deliveries`,
+			`DROP TABLE notification_deliveries`,
+			`ALTER TABLE notification_deliveries_new RENAME TO notification_deliveries`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }
 
 func (s *Store) migrate(ctx context.Context) error {

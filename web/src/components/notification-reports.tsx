@@ -14,13 +14,16 @@ import { Switch } from "@/components/ui/switch"
 import {
   createReport,
   deleteReport,
-  fetchChannels,
+  fetchNotificationUsers,
   fetchReports,
   fetchReportSections,
   previewReport,
   sendReportNow,
+  sharedChannels,
   updateReport,
+  userRecipient,
   type Channel,
+  type NotificationUser,
   type Report,
   type ReportFrequency,
   type ReportInput,
@@ -249,6 +252,7 @@ function ReportForm({
 function ReportCard({
   report,
   channels,
+  users,
   now,
   save,
   saving,
@@ -258,6 +262,7 @@ function ReportCard({
 }: {
   report: Report
   channels: Channel[]
+  users: NotificationUser[]
   now: number
   save: (r: ReportInput) => void
   saving: boolean
@@ -266,7 +271,9 @@ function ReportCard({
   onChanged: () => void
 }) {
   const send = useMutation({ mutationFn: () => sendReportNow(report.id), onSuccess: onChanged })
-  const names = report.recipients.map((id) => channels.find((c) => c.id === id)?.name ?? "Deleted channel")
+  const names = report.recipients.map((id) =>
+    id.startsWith("user:") ? (users.find((u) => userRecipient(u.id) === id)?.username ?? "a deleted user") : (channels.find((c) => c.id === id)?.name ?? "Deleted channel"),
+  )
   return (
     <li className={cn("flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground", !report.enabled && "opacity-80")}>
       <div className="flex items-start gap-3">
@@ -304,8 +311,8 @@ function ReportCard({
           {report.lastRun.items
             .filter((i) => i.state !== "sent")
             .map((i) => (
-              <li key={i.channel} className="text-destructive">
-                {i.channelName}: {i.state === "pending" ? "will try again" : "failed"}
+              <li key={`${i.channel}:${i.user ?? ""}`} className={i.state === "suppressed" ? "text-muted-foreground" : "text-destructive"}>
+                {i.channelName}: {i.state === "pending" ? "will try again" : i.state === "suppressed" ? "not sent" : "failed"}
                 {i.error ? `, ${i.error}` : ""}
               </li>
             ))}
@@ -314,7 +321,7 @@ function ReportCard({
       {send.data && (
         <ul className="flex flex-col gap-1 text-sm" data-testid="send-result">
           {send.data.map((r) => (
-            <li key={r.channel} className={r.ok ? "text-muted-foreground" : "text-destructive"}>
+            <li key={`${r.channel}:${r.channelName}`} className={r.ok ? "text-muted-foreground" : "text-destructive"}>
               {r.channelName}: {r.ok ? "sent" : r.message}
             </li>
           ))}
@@ -351,7 +358,8 @@ function ReportCard({
 export function ReportsTab() {
   const queryClient = useQueryClient()
   const reports = useQuery({ queryKey: reportsKey, queryFn: ({ signal }) => fetchReports(signal), refetchInterval: 30_000 })
-  const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => fetchChannels(signal) })
+  const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => sharedChannels.list(signal) })
+  const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) })
   const sections = useQuery({ queryKey: ["report-sections"], queryFn: ({ signal }) => fetchReportSections(signal), staleTime: Infinity })
   // "new", a Report's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
@@ -359,9 +367,10 @@ export function ReportsTab() {
   const remove = useMutation({ mutationFn: (id: string) => deleteReport(id), onSuccess: refresh })
   const save = useMutation({ mutationFn: ({ id, r }: { id: string; r: ReportInput }) => updateReport(id, r), onSuccess: refresh })
 
-  if (reports.isPending || channels.isPending || sections.isPending) return <SectionSkeleton rows={2} />
+  if (reports.isPending || channels.isPending || users.isPending || sections.isPending) return <SectionSkeleton rows={2} />
   if (reports.isError) return <QueryError title="Couldn't load the Reports" error={reports.error} />
   if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
+  if (users.isError) return <QueryError title="Couldn't load the users" error={users.error} />
   if (sections.isError) return <QueryError title="Couldn't load the sections" error={sections.error} />
   const edited = reports.data.find((r) => r.id === editing)
   return (
@@ -392,6 +401,7 @@ export function ReportsTab() {
               key={r.id}
               report={r}
               channels={channels.data}
+              users={users.data}
               now={reports.dataUpdatedAt}
               saving={save.isPending && save.variables?.id === r.id}
               save={(input) => save.mutate({ id: r.id, r: input })}

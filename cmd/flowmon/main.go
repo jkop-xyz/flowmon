@@ -507,6 +507,23 @@ func serve(stderr io.Writer) int {
 	}
 	notifications.OnCreate(engine.ChannelAdded)
 	go engine.Run(pipelineCtx)
+	notifyUsers := notify.NewUsers(notify.UsersOptions{Store: store, Channels: notifications, Logger: logger,
+		Accounts: func(ctx context.Context) ([]notify.Account, error) {
+			st := holder.Usable()
+			if st == nil {
+				return nil, errors.New("the App Store is unavailable")
+			}
+			users, err := st.ListUsers(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]notify.Account, len(users))
+			for i, u := range users {
+				out[i] = notify.Account{ID: u.ID, Username: u.Username, Email: u.Email, Disabled: u.Disabled}
+			}
+			return out, nil
+		}})
+	go notify.RunDetectors(pipelineCtx, logger, time.Minute, time.Now, notifyUsers)
 	go notify.RunDetectors(pipelineCtx, logger, notify.DetectInterval, time.Now,
 		&notify.FlowsDetector{State: store, Emit: engine, WarnAfter: cfg.NoFlowsWarning,
 			Status: func() collector.Status { return httpserver.CollectionStatus(coll, registry) }},
@@ -582,6 +599,7 @@ func serve(stderr io.Writer) int {
 		Settings:          collectionSettings,
 		Sources:           sources,
 		Notifications:     notifications,
+		NotificationUsers: notifyUsers,
 		NotificationLog:   engine,
 		Reports:           reports,
 		Devices:           store,

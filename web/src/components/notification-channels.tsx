@@ -13,47 +13,35 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import {
-  createChannel,
-  deleteChannel,
   fetchChannelKinds,
-  fetchChannels,
   fetchSettings,
-  testChannel,
-  testChannelInput,
-  updateChannel,
+  fetchUserEmailChannel,
+  saveUserEmailChannel,
+  sharedChannels,
   type Channel,
+  type ChannelApi,
   type ChannelField,
   type ChannelInput,
   type ChannelKind,
 } from "@/lib/api"
+import { inputOf, target } from "@/lib/channels"
 
 const channelsKey = ["notification-channels"]
-
-/** Where a Channel sends to, for its row: the URL, or the server and topic. */
-function target(c: Channel) {
-  const s = c.settings
-  if (s.server && s.topic) return `${s.server.replace(/\/+$/, "")}/${s.topic}`
-  return s.url ?? ""
-}
-
-function inputOf(c: Channel, enabled = c.enabled): ChannelInput {
-  return { kind: c.kind, name: c.name, enabled, settings: c.settings, secrets: {} }
-}
 
 /** The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one. */
 export function ChannelsTab() {
   const queryClient = useQueryClient()
-  const channels = useQuery({ queryKey: channelsKey, queryFn: ({ signal }) => fetchChannels(signal) })
+  const channels = useQuery({ queryKey: channelsKey, queryFn: ({ signal }) => sharedChannels.list(signal) })
   const kinds = useQuery({ queryKey: ["notification-kinds"], queryFn: ({ signal }) => fetchChannelKinds(signal), staleTime: Infinity })
   const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: channelsKey })
   const toggle = useMutation({
-    mutationFn: (c: Channel) => updateChannel(c.id, inputOf(c, !c.enabled)),
+    mutationFn: (c: Channel) => sharedChannels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
   })
-  const test = useMutation({ mutationFn: (c: Channel) => testChannel(c.id), onSettled: refresh })
+  const test = useMutation({ mutationFn: (c: Channel) => sharedChannels.test(c.id), onSettled: refresh })
 
   if (channels.isPending || kinds.isPending) return <SectionSkeleton rows={3} />
   if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
@@ -147,8 +135,10 @@ export function ChannelsTab() {
         </ul>
       )}
       <FormError error={toggle.error ?? test.error} />
+      <UserEmailChannel channels={channels.data} />
       <ChannelSheet
         key={editing ?? "closed"}
+        api={sharedChannels}
         kinds={kinds.data}
         channel={editChannel}
         open={editing !== null && (editing === "new" || !!editChannel)}
@@ -159,7 +149,7 @@ export function ChannelsTab() {
   )
 }
 
-function LastTest({ channel: c, now, sending }: { channel: Channel; now: number; sending: boolean }) {
+export function LastTest({ channel: c, now, sending }: { channel: Channel; now: number; sending: boolean }) {
   if (sending) return <p className="text-sm text-muted-foreground">Sending a test…</p>
   const t = c.lastTest
   if (!t) return <p className="text-sm text-muted-foreground">Not tested since Flowmon started.</p>
@@ -180,13 +170,15 @@ const NONE = "__none__"
  * Adds a Channel, or edits channel. The form is rendered from the kind's fields. A secret
  * you leave empty keeps its stored value; Clear removes it.
  */
-function ChannelSheet({
+export function ChannelSheet({
+  api,
   kinds,
   channel,
   open,
   onClose,
   onSaved,
 }: {
+  api: ChannelApi
   kinds: ChannelKind[]
   channel?: Channel
   open: boolean
@@ -208,6 +200,7 @@ function ChannelSheet({
           <ChannelForm
             // A new form for each kind, so one kind's values never leak into another's.
             key={kind.kind}
+            api={api}
             kinds={kinds}
             kind={kind}
             channel={channel}
@@ -222,6 +215,7 @@ function ChannelSheet({
 }
 
 function ChannelForm({
+  api,
   kinds,
   kind,
   channel,
@@ -229,6 +223,7 @@ function ChannelForm({
   onClose,
   onSaved,
 }: {
+  api: ChannelApi
   kinds: ChannelKind[]
   kind: ChannelKind
   channel?: Channel
@@ -258,20 +253,20 @@ function ChannelForm({
     return { kind: kind.kind, name, enabled, settings, secrets }
   }
   const save = useMutation({
-    mutationFn: () => (channel ? updateChannel(channel.id, input()) : createChannel(input())),
+    mutationFn: () => (channel ? api.update(channel.id, input()) : api.create(input())),
     onSuccess: () => {
       onSaved()
       onClose()
     },
   })
   const remove = useMutation({
-    mutationFn: () => deleteChannel(channel!.id),
+    mutationFn: () => api.remove(channel!.id),
     onSuccess: () => {
       onSaved()
       onClose()
     },
   })
-  const test = useMutation({ mutationFn: () => testChannelInput({ ...input(), id: channel?.id }) })
+  const test = useMutation({ mutationFn: () => api.testInput({ ...input(), id: channel?.id }) })
   const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -440,5 +435,49 @@ function ChannelForm({
         </FormActions>
       </div>
     </form>
+  )
+}
+
+/** A select's value for "no Channel". */
+const NO_CHANNEL = "__none__"
+
+/**
+ * Chooses the SMTP Channel that users' email addresses are reached through. Without one,
+ * a user who asks for email gets none, so it says so.
+ */
+function UserEmailChannel({ channels }: { channels: Channel[] }) {
+  const queryClient = useQueryClient()
+  const chosen = useQuery({ queryKey: ["user-email-channel"], queryFn: ({ signal }) => fetchUserEmailChannel(signal) })
+  const save = useMutation({
+    mutationFn: (channel: string) => saveUserEmailChannel(channel),
+    onSuccess: (r) => queryClient.setQueryData(["user-email-channel"], r),
+  })
+  const smtp = channels.filter((c) => c.kind === "email")
+  if (smtp.length === 0 || chosen.isPending) return null
+  const value = chosen.data?.channel ?? ""
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground">
+      <label htmlFor="user-email-channel" className="text-sm font-medium">
+        Send users' email through
+      </label>
+      <Select value={value || NO_CHANNEL} onValueChange={(v) => save.mutate(v === NO_CHANNEL ? "" : v)} disabled={save.isPending}>
+        <SelectTrigger id="user-email-channel" size="sm" className="w-full sm:w-72">
+          <SelectValue>{smtp.find((c) => c.id === value)?.name ?? "No Channel: users get no email"}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NO_CHANNEL}>No Channel: users get no email</SelectItem>
+          {smtp.map((c) => (
+            <SelectItem key={c.id} value={c.id}>
+              {c.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-sm text-muted-foreground">
+        A user who is a Recipient and asked for email on their profile gets messages at their own address through this Channel. Its own
+        addresses are not used for them.
+      </p>
+      <FormError error={save.error ?? chosen.error} />
+    </div>
   )
 }

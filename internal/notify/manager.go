@@ -69,6 +69,9 @@ type Status struct {
 	Name     string            `json:"name"`
 	Enabled  bool              `json:"enabled"`
 	Settings map[string]string `json:"settings"`
+	// Owner is the id of the user a personal Channel belongs to; empty for a shared one.
+	// Shared lists leave personal Channels out.
+	Owner string `json:"owner,omitempty"`
 	// SecretsSet lists the secret fields that have a value.
 	SecretsSet []string `json:"secretsSet"`
 	// Problem says why the Channel can't be used, such as undecryptable secrets.
@@ -79,7 +82,7 @@ type Status struct {
 }
 
 type entry struct {
-	id, name         string
+	id, name, owner  string
 	kind             Kind
 	enabled          bool
 	settings         map[string]string
@@ -134,7 +137,7 @@ func (m *Manager) Load(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, c := range stored {
-		e := &entry{id: c.ID, name: c.Name, kind: Kind(c.Kind), enabled: c.Enabled, created: c.Created, updated: c.Updated}
+		e := &entry{id: c.ID, name: c.Name, owner: c.Owner, kind: Kind(c.Kind), enabled: c.Enabled, created: c.Created, updated: c.Updated}
 		if _, known := kinds[e.kind]; !known {
 			e.enabled, e.problem = false, fmt.Sprintf("This version of Flowmon doesn't know %q channels.", c.Kind)
 		}
@@ -155,13 +158,23 @@ func (m *Manager) Load(ctx context.Context) error {
 // Kinds describes the kinds a Channel can be.
 func (m *Manager) Kinds() []KindInfo { return Kinds() }
 
-// List returns every Channel, oldest first.
-func (m *Manager) List() []Status {
+// List returns every Channel, personal ones too, oldest first. It is for sending; what a
+// user is shown comes from ListFor.
+func (m *Manager) List() []Status { return m.list(func(*entry) bool { return true }) }
+
+// ListFor returns the Channels owned by owner, oldest first; "" is the shared ones.
+func (m *Manager) ListFor(owner string) []Status {
+	return m.list(func(e *entry) bool { return e.owner == owner })
+}
+
+func (m *Manager) list(keep func(*entry) bool) []Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]Status, 0, len(m.entries))
 	for _, e := range m.entries {
-		out = append(out, e.status())
+		if keep(e) {
+			out = append(out, e.status())
+		}
 	}
 	slices.SortFunc(out, func(a, b Status) int {
 		if c := a.Created.Compare(b.Created); c != 0 {
@@ -179,14 +192,24 @@ func (m *Manager) OnCreate(f func(ctx context.Context, id string)) {
 	m.created = f
 }
 
-// Create validates and stores a new Channel.
+// Create validates and stores a new shared Channel.
 func (m *Manager) Create(ctx context.Context, in Input) (Status, error) {
+	return m.CreateFor(ctx, "", in)
+}
+
+// CreateFor validates and stores a new Channel owned by owner, a user's id; "" is a shared
+// one. A personal Channel can be any kind but email: a user's email address is reached
+// through the admin's SMTP Channel, so a user never enters SMTP credentials.
+func (m *Manager) CreateFor(ctx context.Context, owner string, in Input) (Status, error) {
+	if owner != "" && in.Kind == KindEmail {
+		return Status{}, invalid("kind", "your email address is set on your profile; add a Channel of another kind")
+	}
 	settings, secrets, err := checkInput(in, nil)
 	if err != nil {
 		return Status{}, err
 	}
 	now := m.now().UTC()
-	e := &entry{id: newID(), name: strings.TrimSpace(in.Name), kind: in.Kind, enabled: in.Enabled,
+	e := &entry{id: newID(), name: strings.TrimSpace(in.Name), owner: owner, kind: in.Kind, enabled: in.Enabled,
 		settings: settings, secrets: secrets, created: now, updated: now}
 	st, err := m.save(ctx, e)
 	if err != nil {
@@ -195,7 +218,8 @@ func (m *Manager) Create(ctx context.Context, in Input) (Status, error) {
 	m.mu.Lock()
 	created := m.created
 	m.mu.Unlock()
-	if created != nil {
+	// A personal Channel is nobody's Recipient but its owner's.
+	if created != nil && owner == "" {
 		created(ctx, e.id)
 	}
 	return st, nil
@@ -204,9 +228,14 @@ func (m *Manager) Create(ctx context.Context, in Input) (Status, error) {
 // Update replaces a Channel's name, enabled flag and settings. Secrets in Input.Secrets
 // replace or clear stored ones; the rest are kept. The kind can't change.
 func (m *Manager) Update(ctx context.Context, id string, in Input) (Status, error) {
+	return m.UpdateFor(ctx, "", id, in)
+}
+
+// UpdateFor is Update for a Channel owned by owner. A Channel of another owner is not found.
+func (m *Manager) UpdateFor(ctx context.Context, owner, id string, in Input) (Status, error) {
 	m.mu.Lock()
 	old, ok := m.entries[id]
-	if !ok {
+	if !ok || old.owner != owner {
 		m.mu.Unlock()
 		return Status{}, ErrNotFound
 	}
@@ -221,17 +250,20 @@ func (m *Manager) Update(ctx context.Context, id string, in Input) (Status, erro
 	if err != nil {
 		return Status{}, err
 	}
-	e := &entry{id: id, name: strings.TrimSpace(in.Name), kind: kind, enabled: in.Enabled,
+	e := &entry{id: id, name: strings.TrimSpace(in.Name), owner: owner, kind: kind, enabled: in.Enabled,
 		settings: settings, secrets: secrets, created: created, updated: m.now().UTC()}
 	return m.save(ctx, e)
 }
 
-// Delete removes a Channel.
-func (m *Manager) Delete(ctx context.Context, id string) error {
+// Delete removes a shared Channel.
+func (m *Manager) Delete(ctx context.Context, id string) error { return m.DeleteFor(ctx, "", id) }
+
+// DeleteFor removes a Channel owned by owner. A Channel of another owner is not found.
+func (m *Manager) DeleteFor(ctx context.Context, owner, id string) error {
 	m.mu.Lock()
-	_, ok := m.entries[id]
+	e, ok := m.entries[id]
 	m.mu.Unlock()
-	if !ok {
+	if !ok || e.owner != owner {
 		return ErrNotFound
 	}
 	if err := m.store.DeleteNotificationChannel(ctx, id); err != nil {
@@ -243,12 +275,15 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// Test sends "Test from Flowmon" through a stored Channel, enabled or not, and keeps the
-// result. The error is the far end's answer, or why the send couldn't be made.
-func (m *Manager) Test(ctx context.Context, id string) error {
+// Test sends "Test from Flowmon" through a stored shared Channel, enabled or not, and keeps
+// the result. The error is the far end's answer, or why the send couldn't be made.
+func (m *Manager) Test(ctx context.Context, id string) error { return m.TestFor(ctx, "", id) }
+
+// TestFor is Test for a Channel owned by owner. A Channel of another owner is not found.
+func (m *Manager) TestFor(ctx context.Context, owner, id string) error {
 	m.mu.Lock()
 	e, ok := m.entries[id]
-	if !ok {
+	if !ok || e.owner != owner {
 		m.mu.Unlock()
 		return ErrNotFound
 	}
@@ -275,10 +310,19 @@ func (m *Manager) Test(ctx context.Context, id string) error {
 // TestInput sends the test through settings that aren't saved. With an id, secrets that
 // are absent from in come from that Channel.
 func (m *Manager) TestInput(ctx context.Context, id string, in Input) error {
+	return m.TestInputFor(ctx, "", id, in)
+}
+
+// TestInputFor is TestInput for a Channel owned by owner.
+func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) error {
+	if owner != "" && in.Kind == KindEmail {
+		return invalid("kind", "your email address is set on your profile; add a Channel of another kind")
+	}
 	var stored map[string]string
 	if id != "" {
 		m.mu.Lock()
 		e, ok := m.entries[id]
+		ok = ok && e.owner == owner
 		if ok {
 			stored = e.secrets
 			if in.Kind == "" {
@@ -365,7 +409,7 @@ func (m *Manager) save(ctx context.Context, e *entry) (Status, error) {
 		return Status{}, err
 	}
 	err = m.store.PutNotificationChannel(ctx, flowstore.NotificationChannel{ID: e.id, Kind: string(e.kind), Name: e.name,
-		Enabled: e.enabled, Settings: string(settings), Secrets: string(secrets), Created: e.created, Updated: e.updated})
+		Enabled: e.enabled, Settings: string(settings), Secrets: string(secrets), Owner: e.owner, Created: e.created, Updated: e.updated})
 	if err != nil {
 		return Status{}, err
 	}
@@ -404,7 +448,7 @@ func (e *entry) status() Status {
 	if spec, ok := kinds[e.kind]; ok {
 		name = spec.Name
 	}
-	st := Status{ID: e.id, Kind: e.kind, KindName: name, Name: e.name, Enabled: e.enabled, Settings: maps.Clone(e.settings),
+	st := Status{ID: e.id, Owner: e.owner, Kind: e.kind, KindName: name, Name: e.name, Enabled: e.enabled, Settings: maps.Clone(e.settings),
 		SecretsSet: set, Problem: e.problem, Created: e.created, Updated: e.updated}
 	if st.Settings == nil {
 		st.Settings = map[string]string{}
@@ -420,4 +464,23 @@ func newID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// DeleteOwnedBy removes every personal Channel whose owner is not in keep: the Channels of
+// users that no longer exist.
+func (m *Manager) DeleteOwnedBy(ctx context.Context, keep map[string]bool) error {
+	m.mu.Lock()
+	var gone []*entry
+	for _, e := range m.entries {
+		if e.owner != "" && !keep[e.owner] {
+			gone = append(gone, e)
+		}
+	}
+	m.mu.Unlock()
+	for _, e := range gone {
+		if err := m.DeleteFor(ctx, e.owner, e.id); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }

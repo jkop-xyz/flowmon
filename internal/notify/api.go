@@ -37,7 +37,8 @@ type RuleView struct {
 	Params   []Field    `json:"params"`
 	Builtin  bool       `json:"builtin"`
 	Enabled  bool       `json:"enabled"`
-	// Recipients are the ids of the Channels it sends to; ones that were deleted are left out.
+	// Recipients are the Channels it sends to, as ids, and the users, as "user:<id>"; ones
+	// that were deleted are left out.
 	Recipients      []string `json:"recipients"`
 	CooldownSeconds int      `json:"cooldownSeconds"`
 	// Batches says Events of the Rule about one subject within ten minutes go out as one message.
@@ -72,8 +73,12 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 		return nil, err
 	}
 	exists := map[string]bool{}
-	for _, c := range e.channels.List() {
+	for _, c := range shared(e.channels.List()) {
 		exists[c.ID] = true
+	}
+	book, err := loadUserBook(ctx, e.store)
+	if err != nil {
+		return nil, err
 	}
 	last, err := e.store.LastNotificationMessages(ctx)
 	if err != nil {
@@ -109,6 +114,9 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 		var ids []string
 		_ = json.Unmarshal([]byte(r.Recipients), &ids)
 		for _, id := range ids {
+			if uid, isUser := userID(id); isUser {
+				exists[id] = book.has(uid)
+			}
 			if exists[id] {
 				v.Recipients = append(v.Recipients, id)
 			}
@@ -137,7 +145,7 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleV
 		r.Enabled = *u.Enabled
 	}
 	if u.Recipients != nil {
-		if r.Recipients, err = e.recipientsJSON(*u.Recipients); err != nil {
+		if r.Recipients, err = e.recipientsJSON(ctx, *u.Recipients); err != nil {
 			return RuleView{}, err
 		}
 	}
@@ -287,6 +295,9 @@ type DeliveryView struct {
 	Reason   string     `json:"reason,omitempty"`
 	// Batched says the message was sent with another Event's, which has the id Batch.
 	Batch string `json:"batch,omitempty"`
+	// User is the id of the user the message was for, when a user was named; the Channel
+	// name then reads "alice via ntfy", so a personal Channel's own name stays private.
+	User string `json:"user,omitempty"`
 }
 
 // EventView is a logged Event as the API describes it.
@@ -322,9 +333,10 @@ func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
 	if err != nil {
 		return EventPage{}, err
 	}
-	names := map[string]string{}
-	for _, c := range e.channels.List() {
-		names[c.ID] = c.Name
+	chans := channelMap(e.channels.List())
+	book, err := loadUserBook(ctx, e.store)
+	if err != nil {
+		return EventPage{}, err
 	}
 	rules, err := e.store.NotificationRules(ctx)
 	if err != nil {
@@ -345,8 +357,10 @@ func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
 			}
 		}
 		for _, d := range l.Deliveries {
-			dv := DeliveryView{Channel: d.Channel, ChannelName: names[d.Channel], State: d.State, Attempts: d.Attempts, Error: d.Error, Reason: d.Reason}
-			if dv.ChannelName == "" {
+			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error, Reason: d.Reason, User: d.User}
+			if d.User != "" {
+				dv.ChannelName = book.label(d.User, chans[d.Channel])
+			} else if dv.ChannelName == "" {
 				dv.ChannelName = "Deleted channel"
 			}
 			if !d.Next.IsZero() && d.State == flowstore.DeliveryPending {

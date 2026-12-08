@@ -55,6 +55,9 @@ type Message struct {
 	Tags []string
 	// Event is the structured payload for the webhook; nil for a test.
 	Event json.RawMessage
+	// To replaces the addresses an email Channel sends to, for a message meant for one
+	// user. Other kinds ignore it.
+	To []string
 	// Thread is a key that groups messages about the same Rule and subject; empty for a
 	// test. Email uses it to keep them in one conversation.
 	Thread string

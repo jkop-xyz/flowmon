@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { KeyRound, Plus, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react"
+import { Bell, KeyRound, Plus, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
+import { UserNotificationsSheet } from "@/components/user-notifications"
 import { UserTokensSheet } from "@/components/user-tokens-sheet"
 import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -38,6 +39,7 @@ export function UsersCard() {
   const [form, setForm] = useState<"add" | Account | null>(null)
   const [issued, setIssued] = useState<Issued | null>(null)
   const [tokensOf, setTokensOf] = useState<Account | null>(null)
+  const [notificationsOf, setNotificationsOf] = useState<Account | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] })
 
   const change = useMutation({
@@ -172,6 +174,15 @@ export function UsersCard() {
                           <Button
                             size="icon-sm"
                             variant="ghost"
+                            aria-label={`Notifications of ${u.username}`}
+                            title="Notifications"
+                            onClick={() => setNotificationsOf(u)}
+                          >
+                            <Bell />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
                             aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.username}`}
                             title={u.disabled ? "Enable" : "Disable"}
                             disabled={change.isPending}
@@ -233,6 +244,14 @@ export function UsersCard() {
         <FormError error={change.error ?? remove.error ?? reset2fa.error} />
         <TwoFactorPolicy />
         <UserTokensSheet user={tokensOf} onClose={() => setTokensOf(null)} />
+        {notificationsOf && (
+          <UserNotificationsSheet
+            key={notificationsOf.id}
+            userId={notificationsOf.id}
+            username={notificationsOf.username}
+            onClose={() => setNotificationsOf(null)}
+          />
+        )}
         <dl className="grid gap-x-6 gap-y-1 text-xs text-muted-foreground sm:grid-cols-3">
           {roles.map((r) => (
             <div key={r.value}>

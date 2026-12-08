@@ -73,6 +73,9 @@ type Options struct {
 	Sources Sources
 	// Notifications configures Notification Channels.
 	Notifications Notifications
+	// NotificationUsers manages users as Recipients: their notification settings and the
+	// copy of their delivery addresses.
+	NotificationUsers NotificationUsers
 	// NotificationLog answers about notification Events, Rules and mutes.
 	NotificationLog NotificationLog
 	// Reports manages scheduled Reports.
@@ -163,6 +166,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerAudit(rt, opts)
 	registerSources(rt, opts)
 	registerNotifications(rt, opts)
+	registerUserNotifications(rt, opts)
 	registerNotificationLog(rt, opts)
 	registerReports(rt, opts)
 	registerFlowStore(public, rt, opts)
