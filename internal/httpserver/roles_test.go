@@ -14,7 +14,10 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/exporters"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
+	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/setup"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
@@ -111,6 +114,10 @@ var writePermissions = map[string]auth.Permission{
 	"POST /api/sources/{id}/rotate":                              auth.SourcesWrite,
 	"PUT /api/sources/{id}":                                      auth.SourcesWrite,
 	"DELETE /api/sources/{id}":                                   auth.SourcesWrite,
+	"GET /api/storage":                                           auth.SettingsWrite,
+	"POST /api/storage/connections":                              auth.SettingsWrite,
+	"DELETE /api/storage/connections/{id}":                       auth.SettingsWrite,
+	"POST /api/storage/test":                                     auth.SettingsWrite,
 }
 
 // Every route under /api/ behind a session answers 403 exactly when the caller's role
@@ -139,7 +146,15 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer logs.Close()
-	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now, LogStore: &LogStoreOptions{Engine: logs},
+	box, err := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), fs, box, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now, Storage: storage, LogStore: &LogStoreOptions{Engine: logs},
 		FlowStore:  &FlowStoreOptions{Store: fs.File, Cap: &fs.Cap, Data: fs},
 		Interfaces: &InterfaceOptions{Registry: ifs, Stats: fakeStats{}, Changes: fs, RawRetention: func() time.Duration { return time.Hour }}})
 

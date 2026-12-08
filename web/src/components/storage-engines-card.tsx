@@ -1,0 +1,259 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { CircleCheck, CircleX, Database, Lock, Plus, Trash2 } from "lucide-react"
+import { useState, type FormEvent } from "react"
+
+import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
+import {
+  addStorageConnection,
+  fetchStatus,
+  fetchStorage,
+  removeStorageConnection,
+  testStorage,
+  type StorageConnection,
+  type StorageEngine,
+  type StorageTestResult,
+} from "@/lib/api"
+import { initialValues } from "@/lib/storage"
+import { engineStores } from "@/lib/stores"
+
+const storageKey = ["storage"]
+
+/**
+ * Which engine each store uses, and the connections to external engines. The form is
+ * built from what the server says each engine needs, so a new engine needs no code here.
+ */
+export function StorageEnginesCard() {
+  const query = useQuery({ queryKey: storageKey, queryFn: ({ signal }) => fetchStorage(signal) })
+  const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal) })
+  const [adding, setAdding] = useState(false)
+  const stores = engineStores(status.data)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Database className="size-4" />
+          Storage engines
+        </CardTitle>
+        <CardDescription>
+          The Flow Store and the Log Store keep their data in the built-in DuckDB. Connect an external engine here to
+          move a store to it. Connecting doesn't move anything.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+          {stores.map((s) => (
+            <div key={s.name} className="contents">
+              <dt className="text-muted-foreground">{s.name}</dt>
+              <dd>{s.engine}</dd>
+            </div>
+          ))}
+        </dl>
+        {query.isPending ? (
+          <SectionSkeleton rows={2} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load the connections" error={query.error} />
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              <h3 className="text-sm font-medium">Connections</h3>
+              {query.data.connections.length === 0 && <p className="text-sm text-muted-foreground">None yet.</p>}
+              {query.data.connections.map((c) => (
+                <ConnectionRow key={c.id} connection={c} engines={query.data.engines} />
+              ))}
+            </div>
+            {adding ? (
+              <AddConnection
+                engines={query.data.engines}
+                locked={query.data.connections.filter((c) => c.fromEnv).map((c) => c.engine)}
+                onDone={() => setAdding(false)}
+              />
+            ) : (
+              <div>
+                <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+                  <Plus />
+                  Add connection
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function Outcome({ result }: { result: StorageTestResult }) {
+  const ok = result.outcome === "ok"
+  return (
+    <p className={ok ? "flex items-center gap-2 text-sm" : "flex items-center gap-2 text-sm text-destructive"}>
+      {ok ? <CircleCheck className="size-4 shrink-0 text-area" /> : <CircleX className="size-4 shrink-0" />}
+      {result.message}
+    </p>
+  )
+}
+
+function ConnectionRow({ connection: c, engines }: { connection: StorageConnection; engines: StorageEngine[] }) {
+  const queryClient = useQueryClient()
+  const engine = engines.find((e) => e.name === c.engine)
+  const test = useMutation({ mutationFn: () => testStorage({ id: c.id, engine: c.engine, values: {} }) })
+  const remove = useMutation({
+    mutationFn: () => removeStorageConnection(c.id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: storageKey }),
+  })
+  const shown = engine?.fields.filter((f) => !f.secret && c.values[f.key] && ["host", "port", "database", "user"].includes(f.key))
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">{c.name}</span>
+        <Badge variant="secondary">{engine?.label ?? c.engine}</Badge>
+        {c.fromEnv && (
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Lock className="size-3.5" />
+            Set by <code className="font-mono">FLOWMON_{c.engine.toUpperCase()}_*</code>, so it can't be changed here.
+          </span>
+        )}
+        <span className="ml-auto flex gap-2">
+          <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
+            {test.isPending ? "Testing…" : "Test"}
+          </Button>
+          {!c.fromEnv && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (confirm(`Remove ${c.name}? Nothing is stored in it that Flowmon deletes.`)) remove.mutate()
+              }}
+            >
+              <Trash2 />
+              Remove
+            </Button>
+          )}
+        </span>
+      </div>
+      <p className="font-mono text-xs text-muted-foreground">
+        {shown?.map((f) => `${f.label.toLowerCase()} ${c.values[f.key]}`).join(" · ")}
+      </p>
+      {c.problem && <p className="text-sm text-destructive">{c.problem}</p>}
+      {test.data && <Outcome result={test.data} />}
+      <FormError error={test.error ?? remove.error} />
+    </div>
+  )
+}
+
+function AddConnection({
+  engines,
+  locked,
+  onDone,
+}: {
+  engines: StorageEngine[]
+  /** Engines the environment sets, which the page can't add to. */
+  locked: string[]
+  onDone: () => void
+}) {
+  const available = engines.filter((e) => !locked.includes(e.name))
+  const [engineName, setEngineName] = useState(available[0]?.name ?? "")
+  const engine = available.find((e) => e.name === engineName)
+  if (!engine) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Every engine is set by environment variables, so there is nothing to add here.
+      </p>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-4 rounded-lg border border-dashed border-ring p-4">
+      {available.length > 1 && (
+        <Field id="storage-engine" label="Engine">
+          <Select value={engineName} onValueChange={setEngineName}>
+            <SelectTrigger id="storage-engine" className="w-full sm:w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {available.map((e) => (
+                <SelectItem key={e.name} value={e.name}>
+                  {e.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+      <AddForm key={engine.name} engine={engine} onDone={onDone} />
+    </div>
+  )
+}
+
+function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void }) {
+  const queryClient = useQueryClient()
+  const [name, setName] = useState(engine.label)
+  const [values, setValues] = useState(() => initialValues(engine))
+  const save = useMutation({
+    mutationFn: () => addStorageConnection({ name, engine: engine.name, values }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: storageKey })
+      onDone()
+    },
+  })
+  const test = useMutation({ mutationFn: () => testStorage({ engine: engine.name, values }) })
+  const id = (k: string) => `storage-${engine.name}-${k}`
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    save.mutate()
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field id={id("name")} label="Name">
+          <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} required />
+        </Field>
+        {engine.fields.map((f) =>
+          f.type === "bool" ? (
+            <label key={f.key} htmlFor={id(f.key)} className="flex items-center gap-3 self-end text-sm">
+              <Switch
+                id={id(f.key)}
+                checked={values[f.key] === "true"}
+                onCheckedChange={(v) => setValues({ ...values, [f.key]: v ? "true" : "false" })}
+              />
+              <span>
+                {f.label}
+                {f.help && <span className="block text-xs text-muted-foreground">{f.help}</span>}
+              </span>
+            </label>
+          ) : (
+            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+              <Input
+                id={id(f.key)}
+                type={f.secret ? "password" : f.type === "number" ? "number" : "text"}
+                autoComplete={f.secret ? "new-password" : "off"}
+                required={f.required}
+                value={values[f.key]}
+                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+              />
+            </Field>
+          ),
+        )}
+      </div>
+      {test.data && <Outcome result={test.data} />}
+      <FormError error={test.error ?? save.error} />
+      <FormActions>
+        <Button type="button" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
+          {test.isPending ? "Testing…" : "Test"}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={save.isPending}>
+          Add
+        </Button>
+      </FormActions>
+    </form>
+  )
+}

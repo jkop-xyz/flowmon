@@ -214,4 +214,9 @@ var migrations = []duckfile.Migration{
 	// 30). Nothing changes here; the version is recorded so Flowmon 2.6.0, which would
 	// count Domain Rollups from the stale setting, refuses the file as newer than itself.
 	nothing,
+	// 31: connections to external storage engines (ClickHouse, ADR 0010). Settings is a
+	// JSON object whose secret fields are sealed with secret.key. Kept in state, in the
+	// local file, so they are known at start before anything connects.
+	duckfile.Stmt(`CREATE TABLE IF NOT EXISTS storage_connections (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, engine VARCHAR NOT NULL,
+		settings VARCHAR NOT NULL, created TIMESTAMP NOT NULL)`),
 }

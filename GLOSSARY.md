@@ -186,6 +186,14 @@ _Avoid_: Flow Store (for the bulk data alone), bulk store
 **Day operation**:
 One of `ExportDay`, `ImportDay`, `CountDay`, `DropDay` and `ReplaceDay`: what Flow Data offers per UTC day of a table. Retention, reprocessing and the disk cap use only these.
 
+**Storage engine** _(clickhouse)_:
+What holds a store's data. DuckDB is built in and is the default; ClickHouse is the only external one. Each external engine is a package that registers its name, its connection fields (which are secret) and a `Ping`; the settings card builds its form from that.
+_Avoid_: Database (that is the App Store's word), backend
+
+**Connection** _(clickhouse)_:
+The settings for reaching one server of an external Storage engine: host, port, database, user, password and TLS for ClickHouse. Kept in the Flow Store's local state with secrets sealed by `secret.key`, or set by `FLOWMON_<ENGINE>_*` variables, which win and show as read-only. Adding one doesn't move any data. **Test** runs the engine's `Ping`.
+_Avoid_: Database URL (the App Store's), credentials
+
 **Log Store** _(logs)_:
 Where Log Lines are kept: a store of its own, separate from the Flow Store, in `/data/logs.duckdb` by default. It has its own retention (days) and disk budget, both of which drop whole days. Senders' lines reach it through one bounded write queue, which refuses lines when full instead of waiting. The footer names its engine, such as "Log Store: DuckDB".
 _Avoid_: Log database, log table

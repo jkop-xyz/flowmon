@@ -58,6 +58,8 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/snmp"
 	"github.com/jkop-xyz/flowmon/internal/sso"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 	"github.com/jkop-xyz/flowmon/web"
 )
 
@@ -388,6 +390,13 @@ func serve(stderr io.Writer) int {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
 	}
+	// External storage engines the Stores card can connect to (ADR 0010). Nothing reads
+	// the connections yet; a store moves to one with #225.
+	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), store, box, os.LookupEnv)
+	if err != nil {
+		fmt.Fprintln(stderr, "configuration error:", err)
+		return 2
+	}
 	if err := sources.Load(ctx); err != nil {
 		// Data Sources are optional; Flow collection starts regardless.
 		logger.Error("stored data sources unavailable", "err", err)
@@ -667,6 +676,7 @@ func serve(stderr io.Writer) int {
 		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
 			RetentionDays: logRetentionDays},
 		AppStore: holder,
+		Storage:  storage,
 		Services: services.NewDirectory(func() services.Store {
 			if s := holder.Usable(); s != nil {
 				return s

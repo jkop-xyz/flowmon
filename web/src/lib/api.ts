@@ -1733,3 +1733,54 @@ export const previewReport = (r: ReportInput) => postJSON<ReportPreview>("/api/n
 export type ReportSendResult = { channel: string; channelName: string; ok: boolean; message: string }
 
 export const sendReportNow = (id: string) => postJSON<ReportSendResult[]>(`/api/notifications/reports/${encodeURIComponent(id)}/send`, {})
+
+/** One connection setting of a storage engine; the Storage engines card builds its form from these. */
+export type StorageField = {
+  key: string
+  label: string
+  type: "text" | "number" | "bool"
+  /** Sealed at rest and never sent back. */
+  secret?: boolean
+  required?: boolean
+  default?: string
+  help?: string
+}
+
+export type StorageEngine = { name: string; label: string; fields: StorageField[] }
+
+export type StorageConnection = {
+  id: string
+  name: string
+  engine: string
+  /** Secret fields are left out; secretsSet says which have a value. */
+  values: Record<string, string>
+  secretsSet: string[]
+  /** Set by FLOWMON_<ENGINE>_* variables, so it can't be changed here. */
+  fromEnv: boolean
+  problem?: string
+}
+
+export type StorageTestResult = {
+  outcome: "ok" | "unreachable" | "wrong-login" | "missing-right" | "too-old" | "failed"
+  /** In plain words. */
+  message: string
+  version?: string
+}
+
+export type StorageInput = { name: string; engine: string; values: Record<string, string> }
+
+export function fetchStorage(signal?: AbortSignal) {
+  return getJSON<{ engines: StorageEngine[]; connections: StorageConnection[] }>("/api/storage", signal)
+}
+
+export const addStorageConnection = (c: StorageInput) => postJSON<StorageConnection>("/api/storage/connections", c)
+
+export async function removeStorageConnection(id: string) {
+  const path = `/api/storage/connections/${encodeURIComponent(id)}`
+  const response = await fetch(path, { method: "DELETE" })
+  if (!response.ok) await parse(path, response)
+}
+
+/** Pings a server. With an id, empty secrets mean the stored ones. */
+export const testStorage = (c: { id?: string; engine: string; values: Record<string, string> }) =>
+  postJSON<StorageTestResult>("/api/storage/test", c)
