@@ -15,6 +15,7 @@ type Sources interface {
 	List() []datasource.Status
 	Create(ctx context.Context, src datasource.Source) (datasource.Status, error)
 	Update(ctx context.Context, id string, src datasource.Source) (datasource.Status, error)
+	Rotate(ctx context.Context, id string) (datasource.Status, error)
 	Delete(ctx context.Context, id string) error
 	Test(ctx context.Context, id string, src datasource.Source) (string, error)
 }
@@ -86,6 +87,18 @@ func registerSources(rt *router, opts Options) {
 			return
 		}
 		opts.Logger.Info("data source saved", "source", st.ID, "kind", st.Kind, "name", st.Name, "enabled", st.Enabled, "by", currentUser(r.Context()))
+		writeJSON(w, http.StatusOK, st)
+	})
+	// Rotate makes new keys for a Source and answers with them, the only time they are shown.
+	rt.handle(auth.SourcesWrite, "POST /api/sources/{id}/rotate", func(w http.ResponseWriter, r *http.Request) {
+		if !available(w) {
+			return
+		}
+		st, err := opts.Sources.Rotate(r.Context(), r.PathValue("id"))
+		if sourceError(w, opts, "rotating a data source's key", err) {
+			return
+		}
+		opts.Logger.Info("data source key rotated", "source", st.ID, "kind", st.Kind, "name", st.Name, "by", currentUser(r.Context()))
 		writeJSON(w, http.StatusOK, st)
 	})
 	rt.handle(auth.SourcesWrite, "DELETE /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) {

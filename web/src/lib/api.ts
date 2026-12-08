@@ -1000,6 +1000,8 @@ export type SourceField = {
   options?: string[]
   /** Where the source connects. Changing it means entering the secret fields again. */
   endpoint?: boolean
+  /** A secret Flowmon makes, shown once when the source is added or rotated. */
+  generated?: boolean
 }
 
 /** A kind of Data Source, such as AdGuard Home. */
@@ -1010,6 +1012,10 @@ export type SourceKind = {
   title: string
   category: SourceCategory
   description: string
+  /** Names the last success on a row: "Last line received". */
+  successLabel?: string
+  /** For kinds senders push to: the path after the address, such as "/otlp". */
+  receivePath?: string
   fields: SourceField[]
 }
 
@@ -1037,6 +1043,8 @@ export type DataSource = {
   /** Set by FLOWMON_SOURCE_* environment variables: not editable here. */
   locked: boolean
   health: SourceHealth
+  /** Secrets Flowmon just made, by field key. Only the answer to adding or rotating has it. */
+  generated?: Record<string, string>
 }
 
 export type SourceInput = { kind: string; name: string; enabled: boolean; settings: Record<string, string> }
@@ -1048,6 +1056,9 @@ export function fetchSources(signal?: AbortSignal) {
 export const createSource = (s: SourceInput) => postJSON<DataSource>("/api/sources", s)
 
 export const updateSource = (id: string, s: SourceInput) => putJSON<DataSource>(`/api/sources/${encodeURIComponent(id)}`, s)
+
+/** Makes a new key for a source; the answer shows it once. */
+export const rotateSource = (id: string) => postJSON<DataSource>(`/api/sources/${encodeURIComponent(id)}/rotate`, {})
 
 export async function deleteSource(id: string) {
   const path = `/api/sources/${encodeURIComponent(id)}`
