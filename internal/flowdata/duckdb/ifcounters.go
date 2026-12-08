@@ -90,8 +90,8 @@ func (s *Store) ensureIfaceTable(ctx context.Context, g flowdata.Granularity, pe
 // WriteInterfaceSamples records interface counter samples, each in the minute and hour
 // bucket the middle of its interval falls in (series.Writer).
 func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	if len(samples) == 0 {
 		return nil
 	}
@@ -135,8 +135,8 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 }
 
 func (s *Store) compactIfaceTable(ctx context.Context, name string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

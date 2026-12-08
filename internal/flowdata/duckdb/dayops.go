@@ -339,8 +339,8 @@ func (s *Store) afterImport(t flowdata.Table, name string, day time.Time) {
 
 // ImportDay adds rows to day.
 func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	name, err := s.create(ctx, t, day)
 	if err != nil {
 		return err
@@ -355,8 +355,8 @@ func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 // ReplaceDay makes day exactly rows. A whole-table day is built beside the old one and
 // swapped in; a day that is rows of a shared table is deleted and added in one transaction.
 func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	name, err := s.create(ctx, t, day)
 	if err != nil {
 		return err
@@ -438,8 +438,8 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 	case t == flowdata.TableTopRemoteHour || t == flowdata.TableTopRemoteDay:
 		return true, s.dropTopRemoteDay(ctx, t, day, p)
 	case p.where != "" && !p.monthly:
-		s.writeMu.Lock()
-		defer s.writeMu.Unlock()
+		s.file.Lock()
+		defer s.file.Unlock()
 		_, err := s.db.ExecContext(ctx, `DELETE FROM `+p.name+` WHERE `+p.where, p.args...)
 		return true, err
 	case p.monthly:
@@ -456,8 +456,8 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 }
 
 func (s *Store) dropTopRemoteDay(ctx context.Context, t flowdata.Table, day time.Time, p partition) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	gran := p.args[0].(string)
 	for _, q := range []string{`DELETE FROM top_remote WHERE ` + p.where, `DELETE FROM top_remote_built WHERE ` + p.where} {
 		if _, err := s.db.ExecContext(ctx, q, p.args...); err != nil {
@@ -477,19 +477,11 @@ func (s *Store) dropTopRemoteDay(ctx context.Context, t flowdata.Table, day time
 
 // Size is what the Flow Store takes once space of dropped days is reusable.
 func (s *Store) Size(ctx context.Context) (int64, error) {
-	if err := s.checkpoint(ctx); err != nil {
+	if err := s.file.Checkpoint(ctx); err != nil {
 		return 0, fmt.Errorf("checkpoint: %w", err)
 	}
 	d, err := s.file.Disk(ctx)
 	return d.Used, err
-}
-
-// checkpoint writes the write-ahead log into the database, which also frees the blocks
-// of dropped tables.
-func (s *Store) checkpoint(ctx context.Context) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.file.Checkpoint(ctx)
 }
 
 // rawDays returns the raw day tables whose day ends after from, oldest first.

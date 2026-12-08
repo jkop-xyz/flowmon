@@ -24,7 +24,7 @@ func (s *stores) Write(ctx context.Context, flows []flow.Flow) error {
 }
 
 func (s *stores) Reprocess(ctx context.Context, exporter netip.Addr, from time.Time, classify func(*flow.Flow), progress func(time.Time, int)) (int, time.Time, error) {
-	return flowdata.Reprocess(ctx, s.engine, exporter, from, classify, progress, s.state.SaveDeviceAddresses)
+	return flowdata.Reprocess(ctx, s.engine, exporter, from, classify, progress, s.state.SaveDeviceAddressesLocked)
 }
 
 func (s *stores) ApplyRetention(ctx context.Context, r flowdata.Retention, now time.Time, safeAfter time.Duration) ([]string, error) {

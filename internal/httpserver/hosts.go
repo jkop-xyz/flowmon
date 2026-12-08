@@ -164,7 +164,11 @@ func registerHosts(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, err.Error())
 			return flowdata.HostQuery{}, false
 		}
-		return flowdata.HostQuery{Host: key, MAC: mac, MACs: mergedMACs(r.Context(), opts, mac), From: bq.From, To: bq.To, Exporter: bq.Exporter,
+		merged, err := mergedMACs(r.Context(), opts, mac)
+		if queryError(w, opts.Logger, "hosts", err) {
+			return flowdata.HostQuery{}, false
+		}
+		return flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To, Exporter: bq.Exporter,
 			HostGroups: hostGroups(r.Context(), opts)}, true
 	}
 	rt.handle(auth.Read, "GET /api/local-hosts/summary", func(w http.ResponseWriter, r *http.Request) {

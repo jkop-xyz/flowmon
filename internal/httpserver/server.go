@@ -221,7 +221,10 @@ func build(opts Options) (http.Handler, *router) {
 			q.HostGroups = hostGroups(r.Context(), opts)
 		}
 		if q.Dimension == flowdata.TopDevices {
-			q.Devices = deviceState(r.Context(), opts)
+			var err error
+			if q.Devices, err = deviceState(r.Context(), opts); queryError(w, opts.Logger, "top", err) {
+				return
+			}
 		}
 		res, err := opts.Flows.Top(r.Context(), q)
 		if errors.Is(err, flowdata.ErrUnknownDimension) {

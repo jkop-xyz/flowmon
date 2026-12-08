@@ -47,8 +47,8 @@ func (s *Store) SNMPInterfaces(ctx context.Context, source string) ([]SNMPInterf
 // SaveInterfaces records interfaces as of now (series.InterfaceWriter). Their counters are
 // Flow Data (flowdata.Store.WriteInterfaceSamples).
 func (s *Store) SaveInterfaces(ctx context.Context, now time.Time, ifaces []series.Interface) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	for _, i := range ifaces {
 		if _, err := s.db.ExecContext(ctx, `INSERT INTO snmp_interfaces VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (source, if_index) DO UPDATE SET name = excluded.name, alias = excluded.alias, speed = excluded.speed,

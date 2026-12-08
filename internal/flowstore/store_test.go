@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,23 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 		if err != nil || v != len(migrations) {
 			t.Errorf("open %d: version %d, %v", i, v, err)
 		}
+	}
+}
+
+// Flowmon 2.6.0 knows 29 state migrations and keeps how far Domain Rollups are built in
+// settings. Flow Data now keeps it in its own table, so a 2.6.0 that opened the file
+// afterwards would count Domain Rollups from a stale setting. The state track moves past
+// 29, which 2.6.0 refuses as newer than itself.
+func TestStateTrackIsAheadOfFlowmon260(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flows.duckdb")
+	s := openAt(t, path)
+	if v, err := s.SchemaVersion(ctx); err != nil || v <= 29 {
+		t.Fatalf("state version %d, %v; Flowmon 2.6.0 opens a file at 29 or lower", v, err)
+	}
+	// What 2.6.0 does on opening the file: apply its 29 migrations to the state track.
+	err := s.file.Migrate(ctx, "flow store", stateTable, 0, migrations[:29])
+	if err == nil || !strings.Contains(err.Error(), "newer than this Flowmon") {
+		t.Errorf("2.6.0 opening the file: %v, want it to be refused as newer", err)
 	}
 }
 

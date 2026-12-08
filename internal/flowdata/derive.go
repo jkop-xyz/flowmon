@@ -4,7 +4,6 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/jkop-xyz/flowmon/internal/domains"
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/rollup"
 )
@@ -109,61 +108,6 @@ func (a *RollupAcc) Take(cut time.Time) map[time.Time][]Row {
 		out[day] = append(out[day], Row{k.Bucket, k.Exporter, k.LocalHost, k.LocalIsExporterHost, uint8(k.PeerKind), k.PeerLocalHost,
 			k.PeerASN, k.PeerCountry, k.Protocol, k.ServicePort, m.BytesRx, m.BytesTx, m.PacketsRx, m.PacketsTx, m.Flows,
 			m.EstimatedRx, m.EstimatedTx, k.LocalMAC})
-		delete(a.agg, k)
-	}
-	return out
-}
-
-// DomainAcc is RollupAcc for Domain Rollups.
-type DomainAcc struct {
-	g         Granularity
-	minBucket time.Time
-	agg       map[domainKey]*rollup.Measures
-}
-
-type domainKey struct {
-	bucket                                time.Time
-	exporter, localHost, mac, registrable string
-}
-
-// NewDomainAcc starts adding rows for Domain Rollups of g, skipping buckets before minBucket.
-func NewDomainAcc(g Granularity, minBucket time.Time) *DomainAcc {
-	return &DomainAcc{g: g, minBucket: minBucket, agg: map[domainKey]*rollup.Measures{}}
-}
-
-// Add adds the contributions of flows.
-func (a *DomainAcc) Add(flows []flow.Flow) {
-	for i := range flows {
-		f := &flows[i]
-		reg := domains.Registrable(f.Domain)
-		for _, r := range rollup.Contributions(f, a.g.Bucket()) {
-			if r.Key.Bucket.Before(a.minBucket) {
-				continue
-			}
-			k := domainKey{r.Key.Bucket, r.Key.Exporter, r.Key.LocalHost, r.Key.LocalMAC, reg}
-			m := a.agg[k]
-			if m == nil {
-				m = &rollup.Measures{}
-				a.agg[k] = m
-			}
-			m.BytesRx += r.BytesRx
-			m.BytesTx += r.BytesTx
-			m.PacketsRx += r.PacketsRx
-			m.PacketsTx += r.PacketsTx
-			m.Flows += r.Flows
-		}
-	}
-}
-
-// Take removes and returns the rows of buckets on days before cut, by day.
-func (a *DomainAcc) Take(cut time.Time) map[time.Time][]Row {
-	out := map[time.Time][]Row{}
-	for k, m := range a.agg {
-		day := k.bucket.UTC().Truncate(24 * time.Hour)
-		if !day.Before(cut) {
-			continue
-		}
-		out[day] = append(out[day], Row{k.bucket, k.exporter, k.localHost, k.mac, k.registrable, m.BytesRx, m.BytesTx, m.PacketsRx, m.PacketsTx, m.Flows})
 		delete(a.agg, k)
 	}
 	return out

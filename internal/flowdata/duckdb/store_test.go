@@ -74,7 +74,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v, err := s.SchemaVersion(ctx); err != nil || v != 29 {
+		if v, err := s.SchemaVersion(ctx); err != nil || v != 30 {
 			t.Errorf("open %d: state version %d, %v", i, v, err)
 		}
 		if v, err := s.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
@@ -281,8 +281,8 @@ func TestFileFromBeforeTheSplitOpensWithoutMigrating(t *testing.T) {
 	if v, err := r.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
 		t.Errorf("Flow Data version %d, %v", v, err)
 	}
-	if v, _ := r.state.SchemaVersion(ctx); v != 29 {
-		t.Errorf("state version %d, want it untouched at 29", v)
+	if v, _ := r.state.SchemaVersion(ctx); v != 30 {
+		t.Errorf("state version %d, want 30, past what 2.6.0 knows", v)
 	}
 	var applied int
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM flowdata_migrations WHERE version <= 29`).Scan(&applied); err != nil || applied != 29 {
@@ -295,5 +295,57 @@ func TestFileFromBeforeTheSplitOpensWithoutMigrating(t *testing.T) {
 	page, err := r.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Limit: 10})
 	if err != nil || page.Total != 1 {
 		t.Errorf("flows after reopening: %d %v", page.Total, err)
+	}
+}
+
+// The two tracks migrate one after the other. A crash between them, at either end, must
+// leave a file the next start brings to the same schema, whichever track ran first.
+func TestCrashBetweenMigrationTracksConverges(t *testing.T) {
+	flowDataTables := `'flow_days','rollup_partitions','first_seen','health_minute','snmp_hours','flowdata_markers'`
+	for name, preSplit := range map[string]bool{"new file": false, "file from 2.6.0": true} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "flows.duckdb")
+			if preSplit {
+				// What 2.6.0 left: one track, at 29, and the marker in settings.
+				s := openAt(t, path)
+				for _, q := range []string{
+					`DROP TABLE flowdata_migrations`,
+					`DROP TABLE flowdata_markers`,
+					`DELETE FROM flowmon_migrations WHERE version > 29`,
+					`INSERT INTO settings VALUES ('domain_rollups_built', '2026-11-18T12:00:00Z')`,
+				} {
+					if _, err := s.db.ExecContext(ctx, q); err != nil {
+						t.Fatal(q, err)
+					}
+				}
+				s.Close()
+			}
+			// The process dies after the state track and before Flow Data's.
+			f, err := duckfile.Open(ctx, path, duckfile.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := flowstore.New(ctx, f); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+
+			r, err := openAt2(t, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var n int
+			if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name IN (`+flowDataTables+`)`).Scan(&n); err != nil || n != 6 {
+				t.Errorf("Flow Data tables after the restart: %d of 6, %v", n, err)
+			}
+			if v, err := r.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
+				t.Errorf("Flow Data version %d, %v", v, err)
+			}
+			if preSplit {
+				if built, err := r.DomainRollupsBuilt(ctx); err != nil || !built.Equal(time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)) {
+					t.Errorf("domain marker carried over: %v %v", built, err)
+				}
+			}
+		})
 	}
 }

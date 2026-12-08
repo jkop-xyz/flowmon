@@ -30,8 +30,8 @@ const uptimeWrap = time.Duration(1<<32) * 10 * time.Millisecond
 // is noted when the boot time moved forward), its Wi-Fi registrations and the software
 // it runs. The readings are Flow Data (flowdata.Store.WriteHealth).
 func (s *Store) NoteHealth(ctx context.Context, h series.Health) (time.Time, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return time.Time{}, err

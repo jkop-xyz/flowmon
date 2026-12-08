@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/series"
 )
 
 // writeDays writes n Flows on each of days (whole UTC days), enough that each day's
@@ -55,7 +57,7 @@ func TestDiskCapDropsTheOldestRawDaysFirst(t *testing.T) {
 	if _, err := s.BuildTopRemote(ctx, t0, 37*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.checkpoint(ctx); err != nil {
+	if err := s.file.Checkpoint(ctx); err != nil {
 		t.Fatal(err)
 	}
 	d, err := s.Disk(ctx)
@@ -239,5 +241,63 @@ func TestSnapshotWhileWriting(t *testing.T) {
 	page, err := r.Flows(ctx, flowdata.FlowQuery{From: today, To: today.AddDate(0, 0, 1), Limit: 1})
 	if err != nil || page.Total < 20000 {
 		t.Errorf("restored %d Flows %v", page.Total, err)
+	}
+}
+
+// The disk cap measures the file with a checkpoint, which DuckDB refuses while another
+// transaction writes. The state's writes run on their own goroutines, beside the Flow
+// Data's, so they and the checkpoint must take the same lock.
+func TestDiskCapCheckpointsWhileStateIsWritten(t *testing.T) {
+	mac, _ := flow.ParseMAC("02:00:00:00:00:01")
+	now := time.Now().UTC()
+	for name, write := range map[string]func(s *stores, i int) error{
+		"device addresses": func(s *stores, i int) error {
+			var b []flow.Flow
+			for j := range 50 {
+				f := domainFlow(flow.DirectionOutbound, now, 100, "192.168.88.10", "", mac)
+				f.Peer = netip.AddrFrom4([4]byte{10, 0, byte(i), byte(j)})
+				f.PeerMAC = mac
+				b = append(b, f)
+			}
+			return s.state.SaveDeviceAddresses(ctx, b)
+		},
+		"interfaces": func(s *stores, i int) error {
+			return s.state.SaveInterfaces(ctx, now, []series.Interface{{Source: "r1", IfIndex: uint32(i%50 + 1), Name: "ether1", Up: i%2 == 0}})
+		},
+		"health": func(s *stores, i int) error {
+			_, err := s.state.NoteHealth(ctx, series.Health{Source: "r1", At: now, Boot: now.Add(-time.Hour)})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			var stop atomic.Bool
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; !stop.Load(); i++ {
+					if err := write(s, i); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+			}()
+			fails, runs := 0, 0
+			var first error
+			for start := time.Now(); time.Since(start) < 2*time.Second; runs++ {
+				if _, err := s.engine.Size(ctx); err != nil {
+					fails++
+					if first == nil {
+						first = err
+					}
+				}
+			}
+			stop.Store(true)
+			wg.Wait()
+			if fails > 0 {
+				t.Errorf("the disk cap's checkpoint failed %d of %d times while state was written, first: %v", fails, runs, first)
+			}
+		})
 	}
 }

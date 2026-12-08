@@ -29,8 +29,8 @@ func (s *Store) SaveNeighbors(ctx context.Context, source string, at time.Time, 
 	if len(ns) == 0 {
 		return nil
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	at = at.UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

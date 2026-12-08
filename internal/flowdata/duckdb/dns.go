@@ -80,8 +80,8 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 	if len(qs) == 0 {
 		return nil
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	byDay := map[string][]*flowdata.DNSQuery{}
 	for i := range qs {
 		name, err := s.ensureDNSDay(ctx, qs[i].Time)

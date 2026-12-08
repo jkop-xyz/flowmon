@@ -68,7 +68,11 @@ func registerDomains(rt *router, opts Options) {
 				errorJSON(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: mergedMACs(r.Context(), opts, mac), From: bq.From, To: bq.To,
+			merged, err := mergedMACs(r.Context(), opts, mac)
+			if queryError(w, opts.Logger, "domains", err) {
+				return
+			}
+			addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 				Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
 			if queryError(w, opts.Logger, "domains", err) {
 				return
@@ -105,7 +109,11 @@ func registerDomains(rt *router, opts Options) {
 			if key.IsSingleIP() {
 				f.Clients = []string{key.Addr().String()}
 			} else {
-				addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: mergedMACs(r.Context(), opts, mac), From: bq.From, To: bq.To,
+				merged, err := mergedMACs(r.Context(), opts, mac)
+				if queryError(w, opts.Logger, "dns", err) {
+					return
+				}
+				addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 					Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
 				if queryError(w, opts.Logger, "dns", err) {
 					return
@@ -139,7 +147,11 @@ func registerDomains(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: mergedMACs(r.Context(), opts, mac), From: bq.From, To: bq.To,
+		merged, err := mergedMACs(r.Context(), opts, mac)
+		if queryError(w, opts.Logger, "dns servers", err) {
+			return
+		}
+		addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 			Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
 		if queryError(w, opts.Logger, "dns servers", err) {
 			return

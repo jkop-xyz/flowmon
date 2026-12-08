@@ -22,6 +22,9 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/rollup"
 )
 
+// preSplitVersion is the last version of the one track the Flow Store had before the split.
+const preSplitVersion = 29
+
 // dataTable is the migration table of this engine's track.
 const dataTable = "flowdata_migrations"
 
@@ -29,9 +32,6 @@ const dataTable = "flowdata_migrations"
 type Store struct {
 	file *duckfile.File
 	db   *sql.DB
-
-	// writeMu serialises writes with compaction and retention, which rewrite or drop tables.
-	writeMu sync.Mutex
 
 	mu      sync.Mutex
 	days    map[string]bool // raw day tables that exist, by name
@@ -53,7 +53,17 @@ type Store struct {
 // New applies pending Flow Data migrations to f and returns the engine on it. The caller
 // closes f.
 func New(ctx context.Context, f *duckfile.File) (*Store, error) {
-	if err := f.Migrate(ctx, "flow data", dataTable, f.LegacyVersion(), migrations); err != nil {
+	// A file from before the split has Flow Data tables and one track that stopped at
+	// preSplitVersion at most: the state track has since moved on without Flow Data.
+	// Without Flow Data tables the file is new, or a crash stopped it after the state
+	// track and before this one, and every Flow Data migration still has to run.
+	baseline := 0
+	if has, err := f.Has(ctx, "flow_days"); err != nil {
+		return nil, err
+	} else if has {
+		baseline = min(f.LegacyVersion(), preSplitVersion)
+	}
+	if err := f.Migrate(ctx, "flow data", dataTable, baseline, migrations); err != nil {
 		return nil, err
 	}
 	s := &Store{file: f, db: f.DB(),
@@ -186,8 +196,8 @@ func (s *Store) ensureDay(ctx context.Context, day time.Time) (string, error) {
 // Write appends Flows and their Rollup contributions. Each Flow goes into the table of
 // the UTC day its End falls on.
 func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	byDay := map[string][]*flow.Flow{}
 	var order []string
 	for i := range flows {

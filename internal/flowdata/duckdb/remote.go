@@ -205,8 +205,8 @@ func (s *Store) rawRemoteSQL(a *sqlArgs, w0, w1 time.Time, f remoteFilter) strin
 
 // buildTopRemote (re)builds one period from raw Flows.
 func (s *Store) buildTopRemote(ctx context.Context, p period) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	start := p.start()
 	a := &sqlArgs{}
 	src := s.rawRemoteSQL(a, start, start.Add(periodSize(p.gran)), remoteFilter{})

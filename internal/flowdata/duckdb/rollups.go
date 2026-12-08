@@ -163,8 +163,8 @@ func (s *Store) Compact(ctx context.Context) error {
 
 func (s *Store) compactTable(ctx context.Context, name string) error {
 	// Writes and compaction exclude each other, so no row appended mid-rewrite is lost.
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -213,7 +213,7 @@ func (s *Store) buildDayTopBeforeDrop(ctx context.Context, day time.Time) error 
 
 // dropTable drops a raw day or Rollup table and removes it from its catalog.
 func (s *Store) dropTable(ctx context.Context, name, catalog string) error {
-	s.writeMu.Lock()
+	s.file.Lock()
 	err := func() error {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -228,7 +228,7 @@ func (s *Store) dropTable(ctx context.Context, name, catalog string) error {
 		}
 		return tx.Commit()
 	}()
-	s.writeMu.Unlock()
+	s.file.Unlock()
 	if err != nil {
 		return fmt.Errorf("dropping %s: %w", name, err)
 	}

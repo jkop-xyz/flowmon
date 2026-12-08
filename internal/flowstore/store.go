@@ -9,7 +9,6 @@ package flowstore
 import (
 	"context"
 	"database/sql"
-	"sync"
 
 	"github.com/jkop-xyz/flowmon/internal/duckfile"
 )
@@ -22,9 +21,6 @@ const stateTable = "flowmon_migrations"
 type Store struct {
 	file *duckfile.File
 	db   *sql.DB
-
-	// writeMu serialises the writes that read before they write.
-	writeMu sync.Mutex
 }
 
 // New applies pending state migrations to f and returns the store on it. The caller
@@ -214,4 +210,8 @@ var migrations = []duckfile.Migration{
 		}
 		return nil
 	},
+	// 30: Flow Data moved how far Domain Rollups are built out of settings (its migration
+	// 30). Nothing changes here; the version is recorded so Flowmon 2.6.0, which would
+	// count Domain Rollups from the stale setting, refuses the file as newer than itself.
+	nothing,
 }

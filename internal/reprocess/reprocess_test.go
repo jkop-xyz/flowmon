@@ -37,8 +37,8 @@ func (f fakeStore) ReplaceDay(_ context.Context, _ flowdata.Table, _ time.Time, 
 	return rows(func([]flowdata.Row) error { return nil })
 }
 
-func (fakeStore) DomainRollupsBuilt(context.Context) (time.Time, error) { return time.Time{}, nil }
-func (fakeStore) Compact(context.Context) error                         { return nil }
+func (fakeStore) RebuildDomainRollups(context.Context, netip.Addr, time.Time) error { return nil }
+func (fakeStore) Compact(context.Context) error                                     { return nil }
 
 func TestRunner(t *testing.T) {
 	release := make(chan struct{})

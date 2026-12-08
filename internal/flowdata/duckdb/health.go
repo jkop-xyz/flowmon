@@ -79,8 +79,8 @@ func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.T
 // second poll in the same minute (polls drift) is dropped, so the minute and the hour's
 // mean count it once.
 func (s *Store) WriteHealth(ctx context.Context, h series.Health) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

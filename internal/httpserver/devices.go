@@ -43,22 +43,20 @@ type DeviceData interface {
 }
 
 // mergedMACs reads the MACs merged into mac, for a query on Flow Data that counts them as
-// that Device. Without a Device store, or when it fails, there are none.
-func mergedMACs(ctx context.Context, opts Options, mac string) []string {
+// that Device. Without a Device store there are none.
+func mergedMACs(ctx context.Context, opts Options, mac string) ([]string, error) {
 	if opts.Devices == nil || mac == "" {
-		return nil
+		return nil, nil
 	}
-	m, _ := opts.Devices.MergedMACs(ctx, mac)
-	return m
+	return opts.Devices.MergedMACs(ctx, mac)
 }
 
 // deviceState reads what a query on Flow Data that counts by Device needs.
-func deviceState(ctx context.Context, opts Options) flowdata.Devices {
+func deviceState(ctx context.Context, opts Options) (flowdata.Devices, error) {
 	if opts.Devices == nil {
-		return flowdata.Devices{}
+		return flowdata.Devices{}, nil
 	}
-	d, _ := opts.Devices.DeviceState(ctx)
-	return d
+	return opts.Devices.DeviceState(ctx)
 }
 
 // seenJSON is something a Device did for the first time.

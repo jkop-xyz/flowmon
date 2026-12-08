@@ -27,8 +27,8 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 
 func (s *Store) fillDomains(ctx context.Context, table string, since time.Time, name func(local, remote netip.Addr, start time.Time) string) (int, error) {
 	// Rows are only appended while the write lock is held, so rowids stay put.
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	rows, err := s.db.QueryContext(ctx, `SELECT rowid, local_host, peer, start_ts FROM `+table+`
 		WHERE domain = '' AND end_ts >= ? AND direction IN (?, ?) AND local_host IS NOT NULL AND peer IS NOT NULL`,
 		since.UTC(), uint8(flow.DirectionInbound), uint8(flow.DirectionOutbound))

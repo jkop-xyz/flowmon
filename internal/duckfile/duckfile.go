@@ -42,6 +42,11 @@ type File struct {
 	legacy int
 
 	snapshotMu sync.Mutex
+
+	// writeMu is the file's write lock, shared by Flow Data and the state: writes that
+	// read before they write, rewrites and drops of tables, and the checkpoint all take
+	// it, because DuckDB's CHECKPOINT fails while another transaction is writing.
+	writeMu sync.Mutex
 }
 
 // Open opens (or creates) the file at path.
@@ -100,6 +105,20 @@ func (f *File) Path() string { return f.path }
 // was opened, 0 for a new file.
 func (f *File) LegacyVersion() int { return f.legacy }
 
+// Lock takes the file's write lock. Flow Data and the state both take it around writes
+// that must not overlap each other or a checkpoint. It is not reentrant.
+func (f *File) Lock() { f.writeMu.Lock() }
+
+// Unlock releases the lock Lock took.
+func (f *File) Unlock() { f.writeMu.Unlock() }
+
+// Has reports whether the file has a table called name.
+func (f *File) Has(ctx context.Context, name string) (bool, error) {
+	var n int
+	err := f.db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name = ?`, name).Scan(&n)
+	return n > 0, err
+}
+
 // Migration is one schema change, applied in a transaction.
 type Migration func(ctx context.Context, tx *sql.Tx) error
 
@@ -138,11 +157,18 @@ func Strings(ctx context.Context, tx *sql.Tx, q string) ([]string, error) {
 // pre-split track had reached, so a file from before the split needs no migration.
 func (f *File) Migrate(ctx context.Context, name, table string, baseline int, ms []Migration) error {
 	db := f.db
-	var exists int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name = ?`, table).Scan(&exists); err != nil {
+	// The table and its baseline rows are created together, so a crash can't leave a
+	// track that has a table but not the versions it started from.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
 		return fmt.Errorf("%s migrations: %w", name, err)
 	}
-	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL)`); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name = ?`, table).Scan(&exists); err != nil {
+		return fmt.Errorf("%s migrations: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL)`); err != nil {
 		return fmt.Errorf("%s migrations: %w", name, err)
 	}
 	if exists == 0 && baseline > 0 {
@@ -150,10 +176,13 @@ func (f *File) Migrate(ctx context.Context, name, table string, baseline int, ms
 			baseline = len(ms)
 		}
 		for v := 1; v <= baseline; v++ {
-			if _, err := db.ExecContext(ctx, `INSERT INTO `+table+` VALUES (?, ?) ON CONFLICT DO NOTHING`, v, time.Now().UTC()); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+` VALUES (?, ?)`, v, time.Now().UTC()); err != nil {
 				return fmt.Errorf("%s migrations: %w", name, err)
 			}
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("%s migrations: %w", name, err)
 	}
 	var current int
 	if err := db.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) FROM `+table).Scan(&current); err != nil {
@@ -235,8 +264,10 @@ func (f *File) Memory(ctx context.Context) (Memory, error) {
 }
 
 // Checkpoint writes the write-ahead log into the database, which also frees the blocks
-// of dropped tables.
+// of dropped tables. It takes the write lock.
 func (f *File) Checkpoint(ctx context.Context) error {
+	f.Lock()
+	defer f.Unlock()
 	_, err := f.db.ExecContext(ctx, `CHECKPOINT`)
 	return err
 }

@@ -115,7 +115,11 @@ func registerOverview(rt *router, opts Options) {
 			return
 		}
 		now := opts.Now()
-		res, err := opts.Usage.UsageNow(r.Context(), now.Add(-NowWindow), now, hostGroups(r.Context(), opts), 5, deviceState(r.Context(), opts))
+		devices, err := deviceState(r.Context(), opts)
+		if queryError(w, opts.Logger, "usage now", err) {
+			return
+		}
+		res, err := opts.Usage.UsageNow(r.Context(), now.Add(-NowWindow), now, hostGroups(r.Context(), opts), 5, devices)
 		if queryError(w, opts.Logger, "usage now", err) {
 			return
 		}

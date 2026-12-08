@@ -51,6 +51,11 @@ func flowQuery(ctx context.Context, r *http.Request, opts Options) (q flowdata.F
 	if err != nil {
 		return q, nil, badRequest{err}
 	}
+	if q.Device != "" {
+		if q.DeviceMACs, err = mergedMACs(ctx, opts, q.Device); err != nil {
+			return q, nil, err
+		}
+	}
 	s := strings.TrimSpace(r.URL.Query().Get("host"))
 	if s == "" {
 		return q, nil, nil
@@ -177,7 +182,6 @@ func parseFlowQuery(r *http.Request, opts Options) (flowdata.FlowQuery, error) {
 			return q, errors.New("device must be a MAC address such as aa:bb:cc:dd:ee:ff")
 		}
 		q.Device = m.String()
-		q.DeviceMACs = mergedMACs(r.Context(), opts, q.Device)
 	}
 	if s := strings.TrimSpace(v.Get("country")); s != "" {
 		if len(s) != 2 {

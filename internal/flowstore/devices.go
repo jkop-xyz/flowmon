@@ -79,8 +79,17 @@ func (s *Store) DeviceAddresses(ctx context.Context) ([]DeviceAddress, error) {
 	return out, rows.Err()
 }
 
-// SaveDeviceAddresses records the addresses flows show their Devices using.
+// SaveDeviceAddresses records the addresses flows show their Devices using. It takes the
+// file's write lock, so it can't overlap a checkpoint.
 func (s *Store) SaveDeviceAddresses(ctx context.Context, flows []flow.Flow) error {
+	s.file.Lock()
+	defer s.file.Unlock()
+	return s.SaveDeviceAddressesLocked(ctx, flows)
+}
+
+// SaveDeviceAddressesLocked is SaveDeviceAddresses for a caller that already holds the
+// file's write lock, as reprocessing does while the Flow Data engine rewrites a day.
+func (s *Store) SaveDeviceAddressesLocked(ctx context.Context, flows []flow.Flow) error {
 	type key struct {
 		mac  flow.MAC
 		addr netip.Addr

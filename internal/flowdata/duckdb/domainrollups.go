@@ -137,8 +137,8 @@ func (s *Store) BuildDomainRollups(ctx context.Context, now time.Time) (int, err
 // buildDomainRollups counts the Flows received in [from, to) and records to as built,
 // under the write lock so reprocessing can't run in between.
 func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, from, to)
 	if err != nil {
 		return 0, err
@@ -195,7 +195,7 @@ type domainMeasures struct {
 }
 
 // appendDomainRollups adds flows' contributions, spread over buckets as Rollups spread
-// them, skipping buckets before minBucket. s.writeMu must be held.
+// them, skipping buckets before minBucket. the file lock must be held.
 func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow, minBucket time.Time) error {
 	if len(flows) == 0 {
 		return nil
@@ -261,10 +261,13 @@ func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow, minB
 	})
 }
 
-// rebuildDomainRollups recounts exporter's Flows from window on, after reprocessing
+// RebuildDomainRollups recounts exporter's Flows from window on, after reprocessing
 // rewrote them: their totals are removed and the Flows already counted are counted
-// again. s.writeMu must be held.
-func (s *Store) rebuildDomainRollups(ctx context.Context, exporter netip.Addr, window time.Time) error {
+// again. It reads how far Domain Rollups are built under the write lock, so the builder
+// can't count Flows in between and lose them to the removal.
+func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, window time.Time) error {
+	s.file.Lock()
+	defer s.file.Unlock()
 	built, err := s.DomainRollupsBuilt(ctx)
 	if err != nil || built.IsZero() {
 		return err
@@ -291,8 +294,8 @@ func (s *Store) rebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 }
 
 func (s *Store) compactDomainTable(ctx context.Context, name string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.file.Lock()
+	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

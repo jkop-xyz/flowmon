@@ -12,12 +12,15 @@ import (
 // ReprocessStore is what Reprocess needs of a Store.
 type ReprocessStore interface {
 	Days
-	DomainRollupsBuilt(ctx context.Context) (time.Time, error)
+	// RebuildDomainRollups counts exporter's Domain Rollups again from the Flows from
+	// window on, after Reprocess rewrote them. It reads how far Domain Rollups are built
+	// itself, atomically with the recount, because the builder moves that every minute.
+	RebuildDomainRollups(ctx context.Context, exporter netip.Addr, window time.Time) error
 }
 
 // Reprocess re-classifies one Exporter's raw Flows from the start of from's UTC day (or
 // the oldest raw day, if later) and rebuilds that Exporter's Rollups and Domain Rollups
-// from there, using only the day operations. Rollups before the window, and other
+// from there, using the day operations. Rollups before the window, and other
 // Exporters' data, are left as they were. Each day is replaced on its own, so ingest only
 // pauses briefly. progress, if set, is called after each day. observe, if set, sees the
 // Exporter's reclassified Flows, for state that follows them such as Device addresses.
@@ -41,11 +44,6 @@ func Reprocess(ctx context.Context, st ReprocessStore, exporter netip.Addr, from
 	if days[0].After(window) {
 		window = days[0]
 	}
-	built, err := st.DomainRollupsBuilt(ctx)
-	if err != nil {
-		return 0, window, err
-	}
-
 	// The Exporter's Rollups from the window on are counted again from its Flows.
 	type target struct {
 		t     Table
@@ -60,25 +58,6 @@ func Reprocess(ctx context.Context, st ReprocessStore, exporter netip.Addr, from
 			t = TableRollupHour
 		}
 		targets = append(targets, &target{t: t, take: acc.Take, fresh: acc.Add})
-	}
-	if !built.IsZero() {
-		for _, g := range []Granularity{Minute, Hour} {
-			acc := NewDomainAcc(g, window)
-			t := TableDomainMinute
-			if g == Hour {
-				t = TableDomainHour
-			}
-			counted := func(batch []flow.Flow) {
-				var in []flow.Flow
-				for _, f := range batch {
-					if (f.Direction == flow.DirectionInbound || f.Direction == flow.DirectionOutbound) && f.Local.IsValid() && f.Received.Before(built) {
-						in = append(in, f)
-					}
-				}
-				acc.Add(in)
-			}
-			targets = append(targets, &target{t: t, take: acc.Take, fresh: counted})
-		}
 	}
 	done := map[Table]map[time.Time]bool{}
 	// replace makes day of a Rollup table its other Exporters' rows plus the new ones.
@@ -172,6 +151,9 @@ func Reprocess(ctx context.Context, st ReprocessStore, exporter netip.Addr, from
 				return total, window, fmt.Errorf("rewriting %s: %w", PartitionName(tg.t, day), err)
 			}
 		}
+	}
+	if err := st.RebuildDomainRollups(ctx, exporter, window); err != nil {
+		return total, window, fmt.Errorf("recounting Domain Rollups: %w", err)
 	}
 	return total, window, nil
 }
