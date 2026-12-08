@@ -272,3 +272,54 @@ func TestKeeperRetentionAndBudgetDropWholeDays(t *testing.T) {
 		t.Errorf("under a tiny budget: %v, status %+v", got, k.Status())
 	}
 }
+
+func TestQueueFilesOldLinesAtTheirReceivedTime(t *testing.T) {
+	eng := &slowEngine{release: make(chan struct{})}
+	close(eng.release)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	q := logstore.NewQueue(eng, logstore.QueueOptions{Now: func() time.Time { return now }, RetentionDays: func() int { return 30 }, Logger: quiet()})
+	epoch := time.Unix(0, 1).UTC()
+	lastKept := time.Date(2026, 11, 8, 23, 0, 0, 0, time.UTC) // its day ends after now minus 30 days
+	firstDropped := time.Date(2026, 11, 7, 23, 0, 0, 0, time.UTC)
+	future := now.Add(48 * time.Hour)
+	own := map[string]string{"a": "b"}
+	if err := q.Append("ds-1", []logstore.LogLine{
+		{Time: epoch, Fields: own}, {Time: firstDropped}, {Time: lastKept}, {Time: now.Add(-time.Hour)}, {Time: future}, {},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	type want struct {
+		time   time.Time
+		sender string
+	}
+	for i, w := range []want{
+		{now, "1970-01-01T00:00:00.000000001Z"}, {now, "2026-11-07T23:00:00Z"}, {lastKept, ""}, {now.Add(-time.Hour), ""},
+		{now, future.Format(time.RFC3339Nano)}, {now, ""},
+	} {
+		l := eng.stored[i]
+		if !l.Time.Equal(w.time) || l.Fields[logstore.SenderTimeField] != w.sender {
+			t.Errorf("line %d: time %v, fields %v; want %v, sender_time %q", i, l.Time, l.Fields, w.time, w.sender)
+		}
+	}
+	if own["sender_time"] != "" || len(own) != 1 {
+		t.Errorf("the sender's own map was changed: %v", own)
+	}
+	if eng.stored[0].Fields["a"] != "b" {
+		t.Errorf("the line's own fields are kept: %v", eng.stored[0].Fields)
+	}
+}
+
+func TestQueueWithoutRetentionKeepsOldTimes(t *testing.T) {
+	eng := &slowEngine{release: make(chan struct{})}
+	close(eng.release)
+	q := logstore.NewQueue(eng, logstore.QueueOptions{Logger: quiet()})
+	old := time.Unix(0, 1).UTC()
+	_ = q.Append("ds-1", []logstore.LogLine{{Time: old}})
+	_ = q.Close(context.Background())
+	if !eng.stored[0].Time.Equal(old) || eng.stored[0].Fields != nil {
+		t.Errorf("line = %+v", eng.stored[0])
+	}
+}

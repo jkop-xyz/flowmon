@@ -101,6 +101,8 @@ type Options struct {
 	FlowStore *FlowStoreOptions
 	// LogStore wires the Log Store card and the footer.
 	LogStore *LogStoreOptions
+	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.
+	OTLP http.Handler
 	// Explorer answers the Flow Explorer.
 	Explorer FlowStore
 	// Services names Service Ports.
@@ -235,6 +237,9 @@ func build(opts Options) (http.Handler, *router) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 	public.Handle("/api/", requireSession(rt.mux, opts))
+	if opts.OTLP != nil {
+		public.Handle("/otlp/", opts.OTLP)
+	}
 	public.Handle("/", spaHandler(opts.UI, opts.Logger))
 	return http.NewCrossOriginProtection().Handler(public), rt
 }

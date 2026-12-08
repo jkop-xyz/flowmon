@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 )
@@ -36,7 +37,10 @@ type QueueOptions struct {
 	BatchLines int
 	// RetryAfter is what a *FullError tells senders. 0 means 2 seconds.
 	RetryAfter time.Duration
-	Logger     *slog.Logger
+	// RetentionDays is how many days of logs are kept, as the Keeper reads it. A line
+	// whose Time is older is filed at its Received time. nil or 0 means no check.
+	RetentionDays func() int
+	Logger        *slog.Logger
 	// Now is the clock, for tests.
 	Now func() time.Time
 }
@@ -100,7 +104,10 @@ func NewQueue(engine Engine, opts QueueOptions) *Queue {
 
 // Append queues a batch from a Data Source, all of it or none. It fills in what the
 // sender left out: Received is now, Source is source, and a Time that is missing or more
-// than a day ahead of now becomes Received. It returns at once: nil, a *FullError (which
+// than a day ahead of now becomes Received. So does one older than the retention, which
+// the Keeper would drop at its next run: a sender with a wrong clock (1970, or months
+// behind) would otherwise create a day per distinct day it claims. Such a line keeps the
+// sender's time in the field SenderTimeField. It returns at once: nil, a *FullError (which
 // satisfies errors.Is(err, ErrFull)), ErrTooLarge, ErrClosed, or ErrInvalidLine.
 func (q *Queue) Append(source string, lines []LogLine) error {
 	if len(lines) == 0 {
@@ -113,7 +120,15 @@ func (q *Queue) Append(source string, lines []LogLine) error {
 			return fmt.Errorf("%w: severity %d", ErrInvalidLine, l.Severity)
 		}
 		l.Source, l.Received = source, now
-		if l.Time.IsZero() || l.Time.After(now.Add(24*time.Hour)) {
+		switch {
+		case l.Time.IsZero():
+			l.Time = now
+		case l.Time.After(now.Add(24*time.Hour)) || q.tooOld(l.Time, now):
+			l.Fields = maps.Clone(l.Fields)
+			if l.Fields == nil {
+				l.Fields = map[string]string{}
+			}
+			l.Fields[SenderTimeField] = l.Time.UTC().Format(time.RFC3339Nano)
 			l.Time = now
 		}
 		batch[i] = l
@@ -144,6 +159,21 @@ func (q *Queue) Append(source string, lines []LogLine) error {
 	default:
 	}
 	return nil
+}
+
+// SenderTimeField holds the sender's own time of a line the Queue filed under Received.
+const SenderTimeField = "sender_time"
+
+// tooOld reports whether t is on a day the Keeper's retention would already drop.
+func (q *Queue) tooOld(t, now time.Time) bool {
+	if q.opts.RetentionDays == nil {
+		return false
+	}
+	keep := q.opts.RetentionDays()
+	if keep <= 0 {
+		return false
+	}
+	return !Day(t).Add(24 * time.Hour).After(now.Add(-time.Duration(keep) * 24 * time.Hour))
 }
 
 // Stats says how full the queue is.
