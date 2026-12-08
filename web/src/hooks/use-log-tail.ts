@@ -1,14 +1,14 @@
 import { useEffect, useReducer, useState } from "react"
 
 import { tailOff, tailReducer, type Tail } from "@/lib/log-tail"
-import { logTailURL, type LogLine } from "@/lib/logs"
+import { logTailURL, type LogApi, type LogLine } from "@/lib/logs"
 
 /**
  * Live tail of the lines matching `query`. While it isn't off, one EventSource streams them
  * into the state machine; a new query restarts it, and the browser reconnects on its own
  * from the last event ID. `connected` is false while it is trying again.
  */
-export function useLogTail(query: string) {
+export function useLogTail(api: LogApi, query: string) {
   const [tail, dispatch] = useReducer(tailReducer, tailOff)
   const [connected, setConnected] = useState(true)
   const on = tail.mode !== "off"
@@ -16,7 +16,7 @@ export function useLogTail(query: string) {
   useEffect(() => {
     if (!on) return
     dispatch({ type: "restart" })
-    const source = new EventSource(logTailURL(new URLSearchParams(query)))
+    const source = new EventSource(logTailURL(api, new URLSearchParams(query)))
     source.onopen = () => setConnected(true)
     source.onerror = () => setConnected(false)
     source.addEventListener("lines", (e) => {
@@ -24,7 +24,7 @@ export function useLogTail(query: string) {
       dispatch({ type: "lines", lines: JSON.parse((e as MessageEvent<string>).data) as LogLine[] })
     })
     return () => source.close()
-  }, [on, query])
+  }, [api, on, query])
 
   return { tail: tail as Tail, connected, dispatch }
 }

@@ -109,7 +109,11 @@ func registerLogStore(rt *router, opts Options) {
 				out.Budget.Dropped = []time.Time{}
 			}
 		}
+		p, _ := auth.PrincipalFrom(r.Context())
 		for source, c := range lo.Queue.Counts() {
+			if source == logstore.FlowmonSource && !p.Can(auth.SystemLogs) {
+				continue // Flowmon's own logs are for system:logs only
+			}
 			out.Sources = append(out.Sources, logSourceJSON{source, c.Accepted, c.Refused, c.Failed})
 		}
 		sort.Slice(out.Sources, func(i, j int) bool { return out.Sources[i].Source < out.Sources[j].Source })

@@ -54,6 +54,19 @@ describe("navigation permissions", () => {
     expect(canOpenPath("/logs", rolePermissions.operator)).toBe(true)
   })
 
+  it("shows System logs only to an Admin, in Manage above Settings, and keeps Operators off the page", () => {
+    const titles = (perms: Permission[]) => visibleNavItems(perms).map((i) => i.title)
+    expect(titles(rolePermissions.viewer)).not.toContain("System logs")
+    expect(titles(rolePermissions.operator)).not.toContain("System logs")
+    expect(canOpenPath("/system-logs", rolePermissions.operator)).toBe(false)
+    expect(canOpenPath("/system-logs", rolePermissions.viewer)).toBe(false)
+    expect(canOpenPath("/system-logs", rolePermissions.admin)).toBe(true)
+    const manage = visibleNavItems(rolePermissions.admin).filter((i) => i.group === "Manage").map((i) => i.title)
+    expect(manage.indexOf("System logs")).toBeGreaterThan(-1)
+    expect(manage.indexOf("System logs")).toBeLessThan(manage.indexOf("Settings"))
+    expect(navItems.find((i) => i.title === "System logs")?.area).toBe("settings")
+  })
+
   it("puts every entry in a labelled group", () => {
     for (const item of navItems) expect(navGroups).toContain(item.group)
   })

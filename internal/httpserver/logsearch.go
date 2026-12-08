@@ -40,6 +40,8 @@ const (
 	cutShortTimeout     = "timeout"
 	cutShortRegexRange  = "regexRange"
 	cutShortSessionSize = "limit"
+	// cutShortStore means the Log Store couldn't be read, so System logs shows the ring buffer only.
+	cutShortStore = "store"
 )
 
 func (l LogSearchLimits) withDefaults() LogSearchLimits {
@@ -295,11 +297,49 @@ func logEngineError(w http.ResponseWriter, opts Options, what string, err error)
 	return true
 }
 
+// logSource is where the log routes read from: the Log Store, or for System logs the
+// ring buffer with the Log Store behind it. One set of handlers serves both.
+type logSource interface {
+	// search returns a page and the extra cutShort reasons, such as cutShortStore.
+	search(ctx context.Context, f logstore.Filter, page logstore.Cursor) (logstore.Page, []string, error)
+	tail(ctx context.Context, f logstore.Filter, after logstore.Cursor) (logstore.TailPage, error)
+	facets(ctx context.Context, f logstore.Filter, perFacet int) (logstore.Facets, error)
+	session(ctx context.Context, spanID string) ([]logstore.LogLine, error)
+}
+
+// storeSource reads the Log Store.
+type storeSource struct{ e logstore.Engine }
+
+func (s storeSource) search(ctx context.Context, f logstore.Filter, page logstore.Cursor) (logstore.Page, []string, error) {
+	p, err := s.e.Search(ctx, f, page)
+	return p, nil, err
+}
+func (s storeSource) tail(ctx context.Context, f logstore.Filter, after logstore.Cursor) (logstore.TailPage, error) {
+	return s.e.Tail(ctx, f, after)
+}
+func (s storeSource) facets(ctx context.Context, f logstore.Filter, n int) (logstore.Facets, error) {
+	return s.e.Facets(ctx, f, n)
+}
+func (s storeSource) session(ctx context.Context, span string) ([]logstore.LogLine, error) {
+	return s.e.Session(ctx, span)
+}
+
+// logRoutes says where one set of log routes lives and what it reads.
+type logRoutes struct {
+	prefix string
+	perm   auth.Permission
+	src    logSource
+}
+
 func registerLogSearch(rt *router, opts Options) {
-	eng := opts.LogStore.Engine
+	registerLogRoutes(rt, opts, logRoutes{prefix: "/api/logs", perm: auth.LogsRead, src: storeSource{opts.LogStore.Engine}})
+}
+
+func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
+	src, p := lr.src, lr.prefix
 	lim := opts.LogStore.Search.withDefaults()
 
-	rt.handle(auth.LogsRead, "GET /api/logs", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(lr.perm, "GET "+p, func(w http.ResponseWriter, r *http.Request) {
 		q, ok := logQueryOf(w, r)
 		if !ok {
 			return
@@ -307,15 +347,15 @@ func registerLogSearch(rt *router, opts Options) {
 		searched := capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
-		page, err := eng.Search(ctx, q.f, q.cursor)
+		page, extra, err := src.search(ctx, q.f, q.cursor)
 		if logEngineError(w, opts, "log search", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, logSearchJSON{Lines: logLinesJSON(page.Lines), Next: string(page.Next),
-			Scanned: page.Scanned, CutShort: cutShortList(page.Incomplete, searched), Searched: searched})
+			Scanned: page.Scanned, CutShort: append(cutShortList(page.Incomplete, searched), extra...), Searched: searched})
 	})
 
-	rt.handle(auth.LogsRead, "GET /api/logs/facets", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(lr.perm, "GET "+p+"/facets", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := logQueryOf(w, r)
 		if !ok {
 			return
@@ -323,7 +363,7 @@ func registerLogSearch(rt *router, opts Options) {
 		searched := capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
-		fs, err := eng.Facets(ctx, q.f, q.perFacet)
+		fs, err := src.facets(ctx, q.f, q.perFacet)
 		if logEngineError(w, opts, "log facets", err) {
 			return
 		}
@@ -331,12 +371,12 @@ func registerLogSearch(rt *router, opts Options) {
 			Units: facetsJSON(fs.Units), Containers: facetsJSON(fs.Containers), CutShort: cutShortList(fs.Incomplete, searched), Searched: searched})
 	})
 
-	rt.handle(auth.LogsRead, "GET /api/logs/session/{spanId}", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(lr.perm, "GET "+p+"/session/{spanId}", func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.PrincipalFrom(r.Context())
 		span := r.PathValue("spanId")
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
-		ls, err := eng.Session(ctx, span)
+		ls, err := src.session(ctx, span)
 		out := logSessionJSON{SpanID: span, Lines: []logLineJSON{}, CutShort: []string{}}
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -355,7 +395,7 @@ func registerLogSearch(rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	rt.handle(auth.LogsRead, "GET /api/logs/tail", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(lr.perm, "GET "+p+"/tail", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := logQueryOf(w, r)
 		if !ok {
 			return
@@ -363,7 +403,7 @@ func registerLogSearch(rt *router, opts Options) {
 		if q.after == "" {
 			q.after = logstore.Cursor(r.Header.Get("Last-Event-ID"))
 		}
-		tailLogs(w, r, opts, lim, q)
+		tailLogs(w, r, opts, src, lim, q)
 	})
 }
 
@@ -380,11 +420,10 @@ func withoutSource(ls []logstore.LogLine, source string) []logstore.LogLine {
 // tailLogs streams new lines as Server-Sent Events until the client goes away. Each
 // "lines" event carries a JSON array and the cursor as its id, so a reconnecting
 // EventSource sends Last-Event-ID and resumes without a gap or a repeat.
-func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lim LogSearchLimits, q logQuery) {
+func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, src logSource, lim LogSearchLimits, q logQuery) {
 	rc := http.NewResponseController(w)
 	// The stream outlives the server's write timeout.
 	_ = rc.SetWriteDeadline(time.Time{})
-	eng := opts.LogStore.Engine
 	ctx := r.Context()
 
 	poll := func(after logstore.Cursor, limit int) (logstore.TailPage, error) {
@@ -392,7 +431,7 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lim LogSearc
 		defer cancel()
 		f := q.f
 		f.Limit = limit
-		return eng.Tail(qctx, f, after)
+		return src.tail(qctx, f, after)
 	}
 	cur := q.after
 	var first logstore.TailPage

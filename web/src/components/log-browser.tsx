@@ -1,0 +1,268 @@
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
+import { ArrowUp, Download } from "lucide-react"
+import { useMemo, useRef, type ReactNode } from "react"
+import { useSearchParams } from "react-router"
+
+import { LogGroups } from "@/components/log-groups"
+import { ActiveFilters, LogFilters } from "@/components/log-filters"
+import { LogSessionSheet } from "@/components/log-session-sheet"
+import { LogTable, type LineActions } from "@/components/log-table"
+import { QueryError, SectionSkeleton } from "@/components/page"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { useLogTail } from "@/hooks/use-log-tail"
+import { pendingCount } from "@/lib/log-tail"
+import { formatDateTime, formatNumber } from "@/lib/format"
+import {
+  facetsOf,
+  fetchLogFacets,
+  fetchLogs,
+  isFiltered,
+  logQuery,
+  parseLogView,
+  toJSONL,
+  withLogView,
+  type Dimension,
+  type LogApi,
+  type LogCutShort,
+  type LogLine,
+  type LogView,
+} from "@/lib/logs"
+import { resolveRange, useTimeRange } from "@/lib/time-range"
+
+/** The view, kept in the URL next to the time range, so a filtered view can be linked to and survives a reload. */
+function useLogView() {
+  const [params, setParams] = useSearchParams()
+  const view = useMemo(() => parseLogView(params), [params])
+  const setView = (next: LogView) => setParams((prev) => withLogView(prev, next), { replace: true })
+  return { view, setView }
+}
+
+
+export type LogBrowserProps = {
+  /** Where the lines come from: the Logs page and System logs share everything else. */
+  api: LogApi
+  /** Data Source IDs to their names, for the Data Source menu. */
+  sourceNames?: Map<string, string>
+  /** Dimensions with no menu and no grouping. */
+  hide?: Dimension[]
+  /** Another name for a dimension's menu. */
+  labels?: Partial<Record<Dimension, string>>
+  /** Shown instead of the card when no line exists at all and nothing is filtered. */
+  emptyWhenNoLines?: ReactNode
+  /** Adds a Download button that saves the shown lines as JSON Lines under this file name prefix. */
+  downloadAs?: string
+  /** Notes below the table: why lines may be missing. */
+  notes?: (cutShort: Set<LogCutShort>) => ReactNode
+}
+
+/** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
+export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWhenNoLines, downloadAs, notes }: LogBrowserProps) {
+  const { range } = useTimeRange()
+  const { view, setView } = useLogView()
+
+  // Live tail has no time range: it shows what arrives now.
+  const tailQuery = logQuery(view).toString()
+  const { tail, connected, dispatch } = useLogTail(api, tailQuery)
+  const tailing = tail.mode !== "off"
+
+  // The time range is resolved when fetching; a preset's key stays put so polling doesn't refetch.
+  const window = resolveRange(range)
+  const filterQuery = logQuery(view, window)
+  const searchKey = [range.value, tailQuery]
+  const lines = useInfiniteQuery({
+    queryKey: [api.base, "lines", ...searchKey],
+    queryFn: ({ pageParam, signal }) => fetchLogs(api, filterQuery, pageParam, signal),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next || undefined,
+    placeholderData: (previous) => previous,
+    enabled: !tailing && !view.group,
+  })
+  const facets = useQuery({
+    queryKey: [api.base, "facets", range.value, tailQuery],
+    queryFn: ({ signal }) => fetchLogFacets(api, filterQuery, signal),
+    placeholderData: (previous) => previous,
+  })
+
+  const apply = (next: LogView) => setView({ ...next, session: "" })
+  const actions: LineActions = {
+    filterDimension: (dim: Dimension, value) => apply({ ...view, [dim]: value }),
+    filterField: (name, value) => {
+      const f = `${name}=${value}`
+      apply({ ...view, fields: view.fields.includes(f) ? view.fields : [...view.fields, f] })
+    },
+    filterTrace: (traceId) => apply({ ...view, trace: traceId }),
+    showSession: (spanId) => setView({ ...view, session: spanId }),
+  }
+
+  const pages = lines.data?.pages ?? []
+  const all = pages.flatMap((p) => p.lines)
+  const last = pages[pages.length - 1]
+  const cutShort = new Set<LogCutShort>(pages.flatMap((p) => p.cutShort))
+  const searched = pages[0]?.searched
+  const noLinesAtAll = !isFiltered(view) && !tailing && !view.group && lines.isSuccess && all.length === 0
+  const shown: LogLine[] = tail.mode === "off" ? all : tail.lines
+
+  if (noLinesAtAll && emptyWhenNoLines) return <>{emptyWhenNoLines}</>
+
+  return (
+    <>
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-col gap-1.5">
+            <CardTitle>Log lines</CardTitle>
+            <CardDescription>
+              {tailing ? "Live: new lines that match, as they arrive. The time range doesn't apply." : <>Newest first, {range.phrase}. Click a line for its message and every field.</>}
+            </CardDescription>
+          </div>
+          {downloadAs && (
+            <Button size="sm" variant="outline" disabled={shown.length === 0} onClick={() => download(downloadAs, shown)}>
+              <Download />
+              Download
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <LogFilters
+            view={view}
+            facets={facets.data}
+            sourceNames={sourceNames}
+            tailOn={tailing}
+            onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
+            onChange={apply}
+            hide={hide}
+            labels={labels}
+          />
+          <ActiveFilters view={view} onChange={apply} />
+          {tailing ? (
+            <TailView
+              tail={tail}
+              connected={connected}
+              onPause={() => dispatch({ type: "pause" })}
+              onResume={() => dispatch({ type: "resume" })}
+              actions={actions}
+            />
+          ) : view.group ? (
+            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} />
+          ) : lines.isPending ? (
+            <SectionSkeleton rows={10} />
+          ) : lines.isError ? (
+            <QueryError title="Couldn't load log lines" error={lines.error} />
+          ) : all.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
+          ) : (
+            <>
+              <LogTable lines={all} actions={actions} />
+              <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+                <span className="tabular-nums">
+                  {formatNumber(all.length)} lines shown · {formatNumber(last?.scanned ?? 0)} searched
+                </span>
+                {lines.hasNextPage && (
+                  <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>
+                    Load more
+                  </Button>
+                )}
+              </div>
+              {cutShort.has("regexRange") && searched && (
+                <p className="text-xs text-muted-foreground">
+                  A regex searches at most the newest 24 hours: here {formatDateTime(searched.from)} to {formatDateTime(searched.to)}.
+                </p>
+              )}
+              {cutShort.has("timeout") && <p className="text-xs text-muted-foreground">The search ran out of time. Load more continues it.</p>}
+              {notes?.(cutShort)}
+            </>
+          )}
+        </CardContent>
+      </Card>
+      {view.session && <LogSessionSheet api={api} spanId={view.session} actions={actions} onClose={() => setView({ ...view, session: "" })} />}
+    </>
+  )
+}
+
+/** Saves the lines as a JSON Lines file, for attaching to a bug report. */
+function download(prefix: string, lines: LogLine[]) {
+  const url = URL.createObjectURL(new Blob([toJSONL(lines)], { type: "application/x-ndjson" }))
+  const a = document.createElement("a")
+  a.href = url
+  a.download = `${prefix}-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function GroupedView({
+  api,
+  view,
+  facets,
+  error,
+  pending,
+  query,
+  rangeKey,
+  actions,
+}: {
+  api: LogApi
+  view: LogView
+  facets: { value: string; count: number }[]
+  error: Error | null
+  pending: boolean
+  query: URLSearchParams
+  rangeKey: string
+  actions: LineActions
+}) {
+  if (pending) return <SectionSkeleton rows={6} />
+  if (error) return <QueryError title="Couldn't load the groups" error={error} />
+  const dimension = view.group as Dimension
+  const q = new URLSearchParams(query)
+  q.delete(dimension)
+  return <LogGroups api={api} dimension={dimension} groups={facets} query={q} rangeKey={rangeKey} actions={actions} />
+}
+
+function TailView({
+  tail,
+  connected,
+  onPause,
+  onResume,
+  actions,
+}: {
+  tail: ReturnType<typeof useLogTail>["tail"]
+  connected: boolean
+  onPause: () => void
+  onResume: () => void
+  actions: LineActions
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const waiting = pendingCount(tail)
+  const lines = tail.mode === "off" ? [] : tail.lines
+  return (
+    <div className="relative">
+      {waiting > 0 && (
+        <div className="absolute inset-x-0 top-10 z-10 flex justify-center">
+          <Button
+            size="sm"
+            className="shadow-md"
+            onClick={() => {
+              onResume()
+              if (box.current) box.current.scrollTop = 0
+            }}
+          >
+            <ArrowUp />
+            {formatNumber(waiting)} new {waiting === 1 ? "line" : "lines"}
+          </Button>
+        </div>
+      )}
+      {!connected && <p className="pb-2 text-xs text-destructive">The stream dropped. Reconnecting.</p>}
+      <div
+        ref={box}
+        className="max-h-[60vh] overflow-y-auto"
+        onScroll={(e) => {
+          if (e.currentTarget.scrollTop > 8) onPause()
+        }}
+      >
+        {lines.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
+        ) : (
+          <LogTable lines={lines} actions={actions} />
+        )}
+      </div>
+    </div>
+  )
+}
