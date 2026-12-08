@@ -13,16 +13,9 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/metrics"
 )
 
-// LogStoreEngine is what the Log Store card needs of the engine.
-type LogStoreEngine interface {
-	Name() string
-	Disk(ctx context.Context) (logstore.Disk, error)
-	Days(ctx context.Context) ([]time.Time, error)
-}
-
 // LogStoreOptions wires the Log Store card and the footer.
 type LogStoreOptions struct {
-	Engine LogStoreEngine
+	Engine logstore.Engine
 	// Keeper reports retention and the disk budget; Queue the write queue and the counters.
 	Keeper interface{ Status() logstore.Status }
 	Queue  interface {
@@ -33,6 +26,8 @@ type LogStoreOptions struct {
 	Path string
 	// RetentionDays is how many days of logs are kept now.
 	RetentionDays func() int
+	// Search sets the limits of the log search routes; the zero value uses the defaults.
+	Search LogSearchLimits
 }
 
 type logSourceJSON struct {
@@ -120,6 +115,7 @@ func registerLogStore(rt *router, opts Options) {
 		sort.Slice(out.Sources, func(i, j int) bool { return out.Sources[i].Source < out.Sources[j].Source })
 		writeJSON(w, http.StatusOK, out)
 	})
+	registerLogSearch(rt, opts)
 }
 
 func writeLogStoreMetrics(ctx context.Context, m *metrics.Writer, opts Options) {

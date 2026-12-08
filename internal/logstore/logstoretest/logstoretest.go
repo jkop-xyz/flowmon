@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +38,10 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"Tail", testTail},
 		{"TailFilter", testTailFilter},
 		{"Session", testSession},
+		{"Facets", testFacets},
+		{"BadFilters", testBadFilters},
+		{"SearchDeadline", testSearchDeadline},
+		{"SearchScanned", testScanned},
 		{"Count", testCount},
 		{"Days", testDays},
 		{"DropDay", testDropDay},
@@ -140,7 +145,13 @@ func match(f logstore.Filter, l logstore.LogLine) bool {
 	if !in(f.Sources, l.Source) || !in(f.Hosts, l.Host) || !in(f.Apps, l.App) || !in(f.Units, l.Unit) || !in(f.Containers, l.Container) {
 		return false
 	}
+	if slices.Contains(f.ExcludeSources, l.Source) {
+		return false
+	}
 	if f.AtLeast != nil && l.Severity > *f.AtLeast {
+		return false
+	}
+	if f.Regex != "" && !regexp.MustCompile(f.Regex).MatchString(l.Message) {
 		return false
 	}
 	if f.Text != "" && !strings.Contains(strings.ToLower(l.Message), strings.ToLower(f.Text)) {
@@ -220,37 +231,48 @@ func testSearchFilters(t *testing.T, newEngine NewEngine) {
 	ls := stamp(fixture())
 	e := load(t, newEngine, ls)
 	filters := map[string]logstore.Filter{
-		"none":              {},
-		"source":            {Sources: []string{"ds-otlp"}},
-		"two sources":       {Sources: []string{"ds-otlp", "ds-journal"}},
-		"unknown source":    {Sources: []string{"nope"}},
-		"host":              {Hosts: []string{"mail"}},
-		"app":               {Apps: []string{"caddy", "sshd"}},
-		"unit":              {Units: []string{"podman.service"}},
-		"container":         {Containers: []string{"caddy"}},
-		"severity warning":  {AtLeast: sev(logstore.Warning)},
-		"severity emerg":    {AtLeast: sev(logstore.Emergency)},
-		"severity debug":    {AtLeast: sev(logstore.Debug)},
-		"severity info":     {AtLeast: sev(logstore.Info)},
-		"text":              {Text: "timeout"},
-		"text mixed case":   {Text: "SMTP SESSION"},
-		"text percent":      {Text: "100%"},
-		"text underscore":   {Text: "done_ok"},
-		"text unicode":      {Text: "日本語"},
-		"text none":         {Text: "nothing like this"},
-		"field":             {Fields: map[string]string{"remoteIp": "198.51.100.7"}},
-		"two fields":        {Fields: map[string]string{"remoteIp": "198.51.100.7", "listener": "smtp"}},
-		"missing field":     {Fields: map[string]string{"nope": "x"}},
-		"odd field":         {Fields: map[string]string{"k'q\"": "v\n"}},
-		"trace":             {TraceID: "t1"},
-		"span":              {SpanID: "s2"},
-		"from":              {From: base.Add(-2 * time.Hour)},
-		"to":                {To: base.Add(-2 * time.Hour)},
-		"from is inclusive": {From: base, To: base.Add(time.Hour)},
-		"to is exclusive":   {From: base.Add(-2 * time.Hour), To: base},
-		"empty range":       {From: base, To: base},
-		"across midnight":   {From: base.Add(-13 * time.Hour), To: base.Add(-11 * time.Hour)},
-		"combined":          {Hosts: []string{"mail"}, AtLeast: sev(logstore.Notice), Fields: map[string]string{"listener": "smtp"}, From: base.Add(-30 * time.Hour)},
+		"none":                    {},
+		"source":                  {Sources: []string{"ds-otlp"}},
+		"two sources":             {Sources: []string{"ds-otlp", "ds-journal"}},
+		"unknown source":          {Sources: []string{"nope"}},
+		"host":                    {Hosts: []string{"mail"}},
+		"app":                     {Apps: []string{"caddy", "sshd"}},
+		"unit":                    {Units: []string{"podman.service"}},
+		"container":               {Containers: []string{"caddy"}},
+		"severity warning":        {AtLeast: sev(logstore.Warning)},
+		"severity emerg":          {AtLeast: sev(logstore.Emergency)},
+		"severity debug":          {AtLeast: sev(logstore.Debug)},
+		"severity info":           {AtLeast: sev(logstore.Info)},
+		"text":                    {Text: "timeout"},
+		"text mixed case":         {Text: "SMTP SESSION"},
+		"text percent":            {Text: "100%"},
+		"text underscore":         {Text: "done_ok"},
+		"text unicode":            {Text: "日本語"},
+		"text none":               {Text: "nothing like this"},
+		"exclude source":          {ExcludeSources: []string{"ds-otlp"}},
+		"exclude beats include":   {Sources: []string{"ds-otlp", "ds-journal"}, ExcludeSources: []string{"ds-otlp"}},
+		"exclude everything":      {ExcludeSources: []string{"ds-otlp", "ds-journal"}},
+		"regex":                   {Regex: `smtp (session|\d+%)`},
+		"regex is case sensitive": {Regex: `timeout`},
+		"regex case insensitive":  {Regex: `(?i)timeout`},
+		"regex anchored":          {Regex: `^smtp session (start|end)$`},
+		"regex unicode":           {Regex: `na.ve 日本`},
+		"regex none":              {Regex: `^zzz$`},
+		"regex and text":          {Regex: `session`, Text: "FAILED"},
+		"regex special in text":   {Text: "(", Regex: `.`},
+		"field":                   {Fields: map[string]string{"remoteIp": "198.51.100.7"}},
+		"two fields":              {Fields: map[string]string{"remoteIp": "198.51.100.7", "listener": "smtp"}},
+		"missing field":           {Fields: map[string]string{"nope": "x"}},
+		"odd field":               {Fields: map[string]string{"k'q\"": "v\n"}},
+		"trace":                   {TraceID: "t1"},
+		"span":                    {SpanID: "s2"},
+		"from":                    {From: base.Add(-2 * time.Hour)},
+		"to":                      {To: base.Add(-2 * time.Hour)},
+		"from is inclusive":       {From: base, To: base.Add(time.Hour)},
+		"to is exclusive":         {From: base.Add(-2 * time.Hour), To: base},
+		"empty range":             {From: base, To: base},
+		"across midnight":         {From: base.Add(-13 * time.Hour), To: base.Add(-11 * time.Hour)},
+		"combined":                {Hosts: []string{"mail"}, AtLeast: sev(logstore.Notice), Fields: map[string]string{"listener": "smtp"}, From: base.Add(-30 * time.Hour)},
 	}
 	for name, f := range filters {
 		f.Limit = logstore.MaxLimit
@@ -710,5 +732,146 @@ func testConcurrent(t *testing.T, newEngine NewEngine) {
 	must(t, err)
 	if bs[0].Count != writers*per {
 		t.Errorf("%d lines stored, want %d", bs[0].Count, writers*per)
+	}
+}
+
+func testFacets(t *testing.T, newEngine NewEngine) {
+	ls := stamp(fixture())
+	e := load(t, newEngine, ls)
+	// model counts the non-empty values of one field among the lines matching f.
+	model := func(f logstore.Filter, of func(logstore.LogLine) string) []logstore.Facet {
+		counts := map[string]int64{}
+		for _, l := range ls {
+			if v := of(l); v != "" && match(f, l) {
+				counts[v]++
+			}
+		}
+		var out []logstore.Facet
+		for v, n := range counts {
+			out = append(out, logstore.Facet{Value: v, Count: n})
+		}
+		slices.SortFunc(out, func(a, b logstore.Facet) int {
+			if a.Count != b.Count {
+				return int(b.Count - a.Count)
+			}
+			return strings.Compare(a.Value, b.Value)
+		})
+		return out
+	}
+	check := func(name string, f logstore.Filter, per int) {
+		got, err := e.Facets(ctx, f, per)
+		must(t, err)
+		if got.Incomplete {
+			t.Errorf("%s: incomplete", name)
+		}
+		// Each list ignores the filter's own condition on its field.
+		own := func(drop func(*logstore.Filter)) logstore.Filter { g := f; drop(&g); return g }
+		for field, c := range map[string]struct {
+			got []logstore.Facet
+			f   logstore.Filter
+			of  func(logstore.LogLine) string
+		}{
+			"sources":    {got.Sources, own(func(g *logstore.Filter) { g.Sources = nil }), func(l logstore.LogLine) string { return l.Source }},
+			"hosts":      {got.Hosts, own(func(g *logstore.Filter) { g.Hosts = nil }), func(l logstore.LogLine) string { return l.Host }},
+			"apps":       {got.Apps, own(func(g *logstore.Filter) { g.Apps = nil }), func(l logstore.LogLine) string { return l.App }},
+			"units":      {got.Units, own(func(g *logstore.Filter) { g.Units = nil }), func(l logstore.LogLine) string { return l.Unit }},
+			"containers": {got.Containers, own(func(g *logstore.Filter) { g.Containers = nil }), func(l logstore.LogLine) string { return l.Container }},
+		} {
+			want := model(c.f, c.of)
+			if per > 0 && len(want) > per {
+				want = want[:per]
+			}
+			if !slices.Equal(c.got, want) {
+				t.Errorf("%s %s: got %v, want %v", name, field, c.got, want)
+			}
+		}
+	}
+	check("none", logstore.Filter{}, 100)
+	check("limit per list", logstore.Filter{}, 1)
+	check("host selected", logstore.Filter{Hosts: []string{"mail"}}, 100)
+	check("severity", logstore.Filter{AtLeast: sev(logstore.Warning)}, 100)
+	check("time", logstore.Filter{From: base.Add(-3 * time.Hour), To: base.Add(time.Hour)}, 100)
+	check("text", logstore.Filter{Text: "smtp"}, 100)
+	check("excluded source", logstore.Filter{ExcludeSources: []string{"ds-otlp"}}, 100)
+	check("nothing", logstore.Filter{Text: "nothing like this"}, 100)
+	if got, _ := e.Facets(ctx, logstore.Filter{Limit: 1}, 100); len(got.Hosts) != 2 {
+		t.Errorf("limit must be ignored: %v", got.Hosts)
+	}
+}
+
+func testBadFilters(t *testing.T, newEngine NewEngine) {
+	e := load(t, newEngine, stamp(fixture()))
+	for name, f := range map[string]logstore.Filter{
+		"bad regex":       {Regex: "("},
+		"regex too long":  {Regex: strings.Repeat("a", logstore.MaxRegexLen+1)},
+		"text too long":   {Text: strings.Repeat("a", logstore.MaxTextLen+1)},
+		"severity":        {AtLeast: sev(logstore.Severity(9))},
+		"empty field key": {Fields: map[string]string{"": "x"}},
+	} {
+		_, err1 := e.Search(ctx, f, "")
+		_, err2 := e.Tail(ctx, f, "")
+		_, err3 := e.Count(ctx, f, 0)
+		_, err4 := e.Facets(ctx, f, 10)
+		for op, err := range map[string]error{"Search": err1, "Tail": err2, "Count": err3, "Facets": err4} {
+			if !errors.Is(err, logstore.ErrBadFilter) {
+				t.Errorf("%s %s: %v", name, op, err)
+			}
+		}
+	}
+}
+
+// A search whose deadline has passed returns Incomplete with a Next that continues it,
+// and following Next with time to spare finds every line, once.
+func testSearchDeadline(t *testing.T, newEngine NewEngine) {
+	ls := stamp(fixture())
+	e := load(t, newEngine, ls)
+	f := logstore.Filter{Limit: 3}
+	late, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	p, err := e.Search(late, f, "")
+	must(t, err)
+	if !p.Incomplete || p.Next == "" {
+		t.Fatalf("expired deadline: Incomplete=%v Next=%q", p.Incomplete, p.Next)
+	}
+	var got []logstore.LogLine
+	got = append(got, p.Lines...)
+	for cur := p.Next; cur != ""; {
+		p, err = e.Search(ctx, logstore.Filter{Limit: logstore.MaxLimit}, cur)
+		must(t, err)
+		if p.Incomplete {
+			t.Fatal("incomplete with time to spare")
+		}
+		got = append(got, p.Lines...)
+		cur = p.Next
+	}
+	same(t, "after resuming", got, newestFirst(logstore.Filter{}, ls))
+	// Resuming from a cursor in the middle must not go back before it.
+	mid, err := e.Search(ctx, logstore.Filter{Limit: 4}, "")
+	must(t, err)
+	p, err = e.Search(late, logstore.Filter{Limit: 4}, mid.Next)
+	must(t, err)
+	if !p.Incomplete || len(p.Lines) != 0 {
+		t.Fatalf("expired deadline: %d lines, Incomplete=%v", len(p.Lines), p.Incomplete)
+	}
+	rest, err := e.Search(ctx, logstore.Filter{Limit: logstore.MaxLimit}, p.Next)
+	must(t, err)
+	same(t, "after resuming mid-way", append(mid.Lines, rest.Lines...), newestFirst(logstore.Filter{}, ls))
+	// An expired deadline on Facets says so rather than failing.
+	fc, err := e.Facets(late, logstore.Filter{}, 10)
+	must(t, err)
+	if !fc.Incomplete {
+		t.Error("Facets: expired deadline not reported")
+	}
+}
+
+func testScanned(t *testing.T, newEngine NewEngine) {
+	ls := stamp(fixture())
+	e := load(t, newEngine, ls)
+	f := logstore.Filter{From: base.Add(-3 * time.Hour), To: base.Add(time.Hour), Text: "smtp", Limit: logstore.MaxLimit}
+	p, err := e.Search(ctx, f, "")
+	must(t, err)
+	inRange := logstore.Filter{From: f.From, To: f.To}
+	if want := int64(len(newestFirst(inRange, ls))); p.Scanned != want || want <= int64(len(p.Lines)) {
+		t.Errorf("scanned %d lines (%d returned), want %d", p.Scanned, len(p.Lines), want)
 	}
 }
