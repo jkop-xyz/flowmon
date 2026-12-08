@@ -118,7 +118,7 @@ docker run -d --name flowmon --network host -v flowmon-data:/data --restart unle
 
 Then open <http://localhost:8080>. The first visit runs setup: enter the one-time setup token from the logs (`docker logs flowmon`), choose where accounts and settings live (built-in SQLite, or your own PostgreSQL), and create the admin account. Forgot the password? `docker exec -it flowmon flowmon admin reset-password admin`. Lost your authenticator app and recovery codes? `flowmon admin reset-2fa admin`.
 
-Next, point your router's flow export at the host on UDP port 2055 or 4739. Setting up a MikroTik? See [docs/mikrotik-setup.md](docs/mikrotik-setup.md), which is also in the app, linked from the Exporters page. A new Exporter waits for your approval on the Exporters page.
+Next, point your router's flow export at the host on UDP port 2055 or 4739. Setting up a MikroTik? See [docs/mikrotik-setup.md](docs/mikrotik-setup.md), which is also in the app, linked from the Sources page. A new Exporter waits for your approval on the Sources page.
 
 Or use [`compose.yaml`](compose.yaml), or the Podman Quadlet in [`deploy/podman/`](deploy/podman). [docs/deploy.md](docs/deploy.md) explains both, plus host networking, the UDP buffer setting, backups and updates.
 

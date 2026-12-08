@@ -23,7 +23,7 @@ type MetricsOptions struct {
 	Sources interface{ List() []datasource.Status }
 }
 
-// collectorStatus is the Exporters page's data: the collector, its Exporters with their
+// collectorStatus is the Sources page's data: the collector, its Exporters with their
 // approvals, and the write pipeline's counters.
 func collectorStatus(opts Options) (collector.Status, *ingest.Stats) {
 	st := CollectionStatus(opts.Collector, opts.Exporters)
@@ -223,6 +223,7 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 	}
 	writeInterfaceMetrics(ctx, m, opts)
 	writeHealthMetrics(ctx, m, opts)
+	writeLogStoreMetrics(ctx, m, opts)
 	q := collectionHealth(opts)
 	m.Gauge("flowmon_collection_quiet", "1 when approved Exporters exist but no Flows arrived for FLOWMON_NO_FLOWS_WARNING.", boolFloat(q.Quiet))
 }

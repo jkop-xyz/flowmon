@@ -13,6 +13,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { fetchDNS, fetchDNSServers, type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
+import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import { useHostNames } from "@/lib/hosts"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
@@ -52,11 +53,11 @@ function blockRate(s: DNSSummary) {
 function DNSOff() {
   return (
     <p className="text-sm text-muted-foreground">
-      DNS collection is off. Add AdGuard Home under{" "}
-      <Link to="/settings/sources/adguard" className="underline underline-offset-4">
-        Settings → AdGuard Home
+      DNS collection is off. Add AdGuard Home on the{" "}
+      <Link to={sourcesLink("adguard", "new")} className="underline underline-offset-4">
+        Sources
       </Link>{" "}
-      to see which names are looked up and which are blocked.
+      page to see which names are looked up and which are blocked.
     </p>
   )
 }

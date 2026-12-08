@@ -1,6 +1,6 @@
 // Package ingest turns decoded records into stored Flows: normalise, classify, then
 // write to the Flow Store in batches. It also keeps the per-Exporter timing shown in
-// the Exporters page truth panel.
+// the Sources page truth panel.
 package ingest
 
 import (

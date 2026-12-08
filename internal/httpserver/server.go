@@ -35,9 +35,9 @@ type Options struct {
 	UI fs.FS
 	// Logger receives request errors.
 	Logger *slog.Logger
-	// Collector provides the Exporters page. Nil serves an empty list.
+	// Collector provides the Sources page. Nil serves an empty list.
 	Collector interface{ Status() collector.Status }
-	// Timing adds per-Exporter timing to the Exporters page.
+	// Timing adds per-Exporter timing to the Sources page.
 	Timing interface {
 		Timing(exporter netip.Addr) *collector.TimingStatus
 		Sampling(exporter netip.Addr) *collector.SamplingStatus
@@ -98,10 +98,14 @@ type Options struct {
 	AppStore AppStoreHolder
 	// NoFlowsWarning is how long without Flows before the UI warns; 0 turns it off.
 	NoFlowsWarning time.Duration
-	// Metrics wires /metrics and the pipeline counters on the Exporters page.
+	// Metrics wires /metrics and the pipeline counters on the Sources page.
 	Metrics *MetricsOptions
 	// FlowStore wires the Flow Store card, backups and the disk cap.
 	FlowStore *FlowStoreOptions
+	// LogStore wires the Log Store card and the footer.
+	LogStore *LogStoreOptions
+	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.
+	OTLP http.Handler
 	// Explorer answers the Flow Explorer.
 	Explorer FlowStore
 	// Services names Service Ports.
@@ -173,6 +177,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerNotificationLog(rt, opts)
 	registerReports(rt, opts)
 	registerFlowStore(public, rt, opts)
+	registerLogStore(rt, opts)
 	rt.handle(auth.Read, "GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "flow store not available"})
@@ -241,6 +246,9 @@ func build(opts Options) (http.Handler, *router) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 	public.Handle("/api/", requireSession(rt.mux, opts))
+	if opts.OTLP != nil {
+		public.Handle("/otlp/", opts.OTLP)
+	}
 	public.Handle("/", spaHandler(opts.UI, opts.Logger))
 	return http.NewCrossOriginProtection().Handler(public), rt
 }

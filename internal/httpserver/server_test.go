@@ -201,7 +201,7 @@ func TestUnknownAPIRouteIsJSON404(t *testing.T) {
 
 func TestClientRoutesServeIndex(t *testing.T) {
 	h := newTestHandler(builtUI)
-	for _, target := range []string{"/", "/exporters", "/hosts/10.0.0.1", "/remote/2001:db8::1", "/index.html"} {
+	for _, target := range []string{"/", "/sources", "/hosts/10.0.0.1", "/remote/2001:db8::1", "/index.html"} {
 		rec := get(t, h, target)
 		if rec.Code != http.StatusOK || rec.Body.String() != "<html>app</html>" {
 			t.Errorf("%s: status %d, body %q", target, rec.Code, rec.Body.String())

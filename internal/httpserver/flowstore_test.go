@@ -26,7 +26,7 @@ func TestFlowStoreBackupDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ctrl := newAuthServer(t, func(o *Options) {
-		o.FlowStore = &FlowStoreOptions{Store: store.File, Cap: &store.Cap, Data: store, Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
+		o.FlowStore = &FlowStoreOptions{Store: store.File, Cap: &store.Cap, Data: store, Engine: "duckdb", Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
 	})
 
 	// Neither a session nor the right token: refused.
@@ -75,7 +75,7 @@ func TestFlowStoreBackupDownload(t *testing.T) {
 		info.MaxBytes != 1<<30 || info.Cap == nil || info.Cap.Over || !info.BackupToken {
 		t.Errorf("%d %s", w.Code, w.Body.String())
 	}
-	if w := c.do("GET", "/api/status", ""); !strings.Contains(w.Body.String(), `"flowStore":{"usedBytes":`) || !strings.Contains(w.Body.String(), `"overCap":false`) {
+	if w := c.do("GET", "/api/status", ""); !strings.Contains(w.Body.String(), `"flowStore":{"engine":"duckdb","usedBytes":`) || !strings.Contains(w.Body.String(), `"overCap":false`) {
 		t.Errorf("status %s", w.Body.String())
 	}
 }

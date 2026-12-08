@@ -33,7 +33,7 @@ type fakeRun struct {
 }
 
 func (k *fakeKind) Info() datasource.KindInfo {
-	return datasource.KindInfo{Name: "fake", Title: "Fake", Fields: []datasource.Field{
+	return datasource.KindInfo{Name: "fake", Title: "Fake", Category: datasource.CategoryEnrichment, Fields: []datasource.Field{
 		{Key: "url", Label: "URL", Type: datasource.FieldURL, Required: true, Endpoint: true},
 		{Key: "user", Label: "User", Type: datasource.FieldText},
 		{Key: "password", Label: "Password", Type: datasource.FieldSecret},
@@ -562,5 +562,103 @@ func TestStoredSecretsStayWithTheirEndpoint(t *testing.T) {
 	}
 	if _, err := m.Update(context.Background(), st.ID, moved); err != nil {
 		t.Errorf("Update with the password entered: %v", err)
+	}
+}
+
+func TestNewRejectsAKindWithoutACategory(t *testing.T) {
+	_, err := datasource.New(datasource.Options{Kinds: []datasource.Kind{uncategorized{}}})
+	if err == nil || !strings.Contains(err.Error(), "category") {
+		t.Fatalf("New() error = %v, want one about the category", err)
+	}
+}
+
+type uncategorized struct{ *fakeKind }
+
+func (uncategorized) Info() datasource.KindInfo { return datasource.KindInfo{Name: "x", Title: "X"} }
+
+// keyedKind has a key that Flowmon makes.
+type keyedKind struct{ fakeKind }
+
+func (k *keyedKind) Info() datasource.KindInfo {
+	return datasource.KindInfo{Name: "fake", Title: "Fake", Category: datasource.CategoryLogs, Fields: []datasource.Field{
+		{Key: "key", Label: "Key", Type: datasource.FieldSecret, Required: true, Generated: true},
+	}}
+}
+
+func TestGeneratedKeyIsShownOnceAndRotates(t *testing.T) {
+	e := newEnv(t)
+	k := &keyedKind{}
+	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{k}, RestartDelay: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.Start(ctx)
+
+	st, err := m.Create(ctx, datasource.Source{Kind: "fake", Name: "Mail", Enabled: true, Settings: datasource.Settings{"key": "chosen"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := st.Generated["key"]
+	if len(key) < 40 || key == "chosen" {
+		t.Fatalf("generated key = %q", key)
+	}
+	if got := k.run(t, 0).src.Settings["key"]; got != key {
+		t.Errorf("the run's key = %q", got)
+	}
+	if got, _ := m.Get(st.ID); got.Generated != nil || got.Settings["key"] != "" || len(got.SecretsSet) != 1 {
+		t.Errorf("a later read shows %+v", got)
+	}
+	stored, _ := e.store.DataSources(ctx)
+	if strings.Contains(stored[0].Settings, key) {
+		t.Errorf("the key is stored in the clear: %s", stored[0].Settings)
+	}
+
+	// Saving the form leaves the key alone, even when the request names another.
+	saved, err := m.Update(ctx, st.ID, datasource.Source{Name: "Mail 2", Enabled: true, Settings: datasource.Settings{"key": "other"}})
+	if err != nil || saved.Generated != nil {
+		t.Fatalf("update: %+v, %v", saved, err)
+	}
+	if got := k.run(t, 1).src.Settings["key"]; got != key {
+		t.Errorf("after an edit the key is %q, want %q", got, key)
+	}
+
+	rotated, err := m.Rotate(ctx, st.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := rotated.Generated["key"]
+	if next == "" || next == key {
+		t.Fatalf("rotated key = %q", next)
+	}
+	if got := k.run(t, 2).src.Settings["key"]; got != next {
+		t.Errorf("after rotating the run's key = %q", got)
+	}
+	if k.running() != 1 {
+		t.Errorf("%d runs", k.running())
+	}
+
+	if _, err := m.Rotate(ctx, "nope"); !errors.Is(err, datasource.ErrNotFound) {
+		t.Errorf("rotating nothing: %v", err)
+	}
+	if msg, err := m.Test(ctx, "", datasource.Source{Kind: "fake"}); err != nil {
+		t.Errorf("testing a new source: %q, %v", msg, err)
+	}
+}
+
+func TestRotateRefusesEnvironmentSources(t *testing.T) {
+	e := newEnv(t)
+	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{&keyedKind{}},
+		Env: []datasource.Source{{ID: "env-mail", Kind: "fake", Name: "Mail", Enabled: true, Settings: datasource.Settings{"key": "from-env"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Rotate(context.Background(), "env-mail"); !errors.Is(err, datasource.ErrLocked) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{&keyedKind{}},
+		Env: []datasource.Source{{ID: "env-mail", Kind: "fake", Name: "Mail", Enabled: true}}}); err == nil {
+		t.Error("an environment Source without its key should be a configuration error")
 	}
 }

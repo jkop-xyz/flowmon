@@ -5,7 +5,7 @@ A self-hosted dashboard that collects IPFIX flow records from network devices on
 ## Flow collection
 
 **Exporter**:
-A network device (typically a MikroTik router) that sends flow records to Flowmon. It is identified by its source address and Observation Domain.
+A network device (typically a MikroTik router) that sends flow records to Flowmon. It is identified by its source address and Observation Domain. Exporters are the first section of the Sources page, with the Data Sources below them.
 _Avoid_: Router, source, probe, device
 
 **Pending Exporter**:
@@ -29,14 +29,14 @@ One flow record sent by an Exporter. It describes packets that shared a key (add
 _Avoid_: Connection, session, conversation
 
 **Sampling Rate**:
-The share of packets an Exporter counts: at 1 in N it counts one packet in every N, so a Flow's real bytes and packets are about N times what it reported. Flowmon takes the rate the Exporter announces (in its records or Options records), or one set by hand on the Exporters page when it announces none, and scales the counts up. The results are estimates, and every chart, list and Flow made of them says so.
+The share of packets an Exporter counts: at 1 in N it counts one packet in every N, so a Flow's real bytes and packets are about N times what it reported. Flowmon takes the rate the Exporter announces (in its records or Options records), or one set by hand on the Sources page when it announces none, and scales the counts up. The results are estimates, and every chart, list and Flow made of them says so.
 _Avoid_: sample ratio, sampling interval (the IPFIX element names vary)
 
 **Template**:
 A description an Exporter sends of the field layout of its later Flows. Flows can't be read without it.
 
 **Data Source** _(v2)_:
-A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page.
+A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page. Kinds are grouped there by category: **Enrichment** (what adds context to Flows, such as DNS lookups and device health) and **Logs** (log lines).
 _Avoid_: Integration, plugin, input
 
 **Notification Channel** _(v2)_:
@@ -45,6 +45,9 @@ _Avoid_: Integration, notifier, target
 
 **Event** _(v2)_:
 Something that happened, recorded once in the log on the Notifications page's Activity tab: a new Device, Flows stopped, a Data Source that failed. An Event has a kind, a subject (usually a Device) and the delivery of its message to each Recipient, with why it was held back or failed.
+
+**Event link**:
+The Flowmon page of what caused an Event: the Exporter or Data Source on the Sources page, the Device, the Local Host, or the Overview's WAN load on the window a threshold Rule measured. One table keyed by Event kind decides it, and the Activity tab and the message's link both read it. A message's link is built on the Public URL.
 _Avoid_: Alert, notification (those are the message, not the record)
 
 **Rule Template** _(v2)_:
@@ -182,3 +185,32 @@ _Avoid_: Flow Store (for the bulk data alone), bulk store
 
 **Day operation**:
 One of `ExportDay`, `ImportDay`, `CountDay`, `DropDay` and `ReplaceDay`: what Flow Data offers per UTC day of a table. Retention, reprocessing and the disk cap use only these.
+
+**Log Store** _(logs)_:
+Where Log Lines are kept: a store of its own, separate from the Flow Store, in `/data/logs.duckdb` by default. It has its own retention (days) and disk budget, both of which drop whole days. Senders' lines reach it through one bounded write queue, which refuses lines when full instead of waiting. The footer names its engine, such as "Log Store: DuckDB".
+_Avoid_: Log database, log table
+
+**Log Line** _(logs)_:
+One line of a log from a server, an app or Flowmon itself: when it happened, which Data Source it arrived through, the host, app, unit and container that wrote it, a severity on the syslog scale (0 emergency to 7 debug), the message, its other fields, and a trace and span ID when the sender gave them.
+_Avoid_: Log entry, log record, event (an Event is a notification occurrence)
+
+**Session** _(logs)_:
+Every Log Line that shares one span ID, in time order, such as one Stalwart SMTP connection. Fetched by span ID, with `GET /api/logs/session/{spanId}`.
+_Avoid_: Trace (a trace ID can cover several sessions), connection
+
+**Facets** _(logs)_:
+The hosts, apps, units, containers and Data Sources seen in a time range, each with how many Log Lines it has, for the Logs page's filter menus. Each list ignores the filter on its own field, so a menu still offers the other values.
+
+**Live tail** _(logs)_:
+The Logs page's switch that follows new Log Lines as they arrive, from `GET /api/logs/tail`. It is off, live, or paused: scrolling away from the top pauses it, and a "N new lines" pill resumes it. It ignores the time range.
+_Avoid_: Streaming, follow mode
+
+**Log group** _(logs)_:
+The Logs page's grouping of Log Lines by unit, container or app, each group with its line count (from Facets). Opening a group lists its lines.
+
+**OTLP logs** _(logs)_:
+A Data Source kind that receives logs over OTLP/HTTP at `/otlp/v1/logs`, from Stalwart or any app with an OpenTelemetry exporter. Its key is made by Flowmon, sealed with `secret.key`, shown in full once and replaced by rotating it. Its health is the time of the last line received and the lines in the last minute.
+_Avoid_: OpenTelemetry source, collector
+
+**Sender time** _(logs)_:
+The field `sender_time` on a Log Line whose own time was older than the log retention or more than a day ahead. The line is filed at the time Flowmon received it, and this field keeps what the sender said.

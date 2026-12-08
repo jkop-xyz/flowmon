@@ -71,8 +71,9 @@ var (
 // Info describes the kind.
 func (k *SourceKind) Info() datasource.KindInfo {
 	return datasource.KindInfo{
-		Name:  "snmp",
-		Title: "SNMP device",
+		Name:     "snmp",
+		Title:    "SNMP device",
+		Category: datasource.CategoryEnrichment,
 		Description: "Polls every interface of a router, switch, access point or NAS over SNMP each minute: traffic, " +
 			"errors, discards, speed and whether it is up, and its health: uptime, CPU, memory, and on MikroTik its " +
 			"temperatures, voltage, Wi-Fi clients and RouterOS version, which the Overview compares with MikroTik's newest. Kept per minute and hour for the Rollup retentions under " +
@@ -149,7 +150,7 @@ func (k *SourceKind) Validate(s datasource.Settings) error {
 	c := ConfigOf(s)
 	if e := s["exporter"]; e != "" {
 		if _, err := netip.ParseAddr(e); err != nil {
-			return &datasource.InvalidError{Field: "exporter", Msg: "The Exporter is its IP address, as the Exporters page lists it."}
+			return &datasource.InvalidError{Field: "exporter", Msg: "The Exporter is its IP address, as the Sources page lists it."}
 		}
 	}
 	if c.Version == "v2c" && c.Community == "" {

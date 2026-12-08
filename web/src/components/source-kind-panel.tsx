@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { CircleCheck, CircleX, Lock, Plus, Trash2 } from "lucide-react"
+import { CircleCheck, CircleX, Lock, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link, useSearchParams } from "react-router"
 
@@ -11,9 +11,11 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { IssuedKey, ReceiveAddress } from "@/components/source-receive"
 import {
   createSource,
   deleteSource,
+  rotateSource,
   testSource,
   updateSource,
   type DataSource,
@@ -22,7 +24,8 @@ import {
   type SourceField,
   type SourceKind,
 } from "@/lib/api"
-import { kindPlural, sourcesKey, useSources } from "@/lib/sources"
+import { useCan } from "@/hooks/use-can"
+import { kindAnchor, kindPlural, sourcesKey, useSources } from "@/lib/sources"
 import { cn } from "@/lib/utils"
 
 /** A select's value for "none": Radix selects can't hold an empty string. */
@@ -37,38 +40,46 @@ const stateDot: Record<SourceHealth["state"], string> = {
 
 /**
  * The sources of one kind, such as every AdGuard Home: a list beside the selected one's status and settings.
- * ?source=<id> in the URL picks which one is shown.
+ * ?<kind>=<id> in the URL picks which one is shown (the Sources page holds a panel per kind); "new" opens the add form.
+ * Without sources:write it only shows them.
  */
 export function SourceKindPanel({ kindName }: { kindName: string }) {
   const query = useSources()
+  const canWrite = useCan("sources:write")
   const [params, setParams] = useSearchParams()
   // A remount resets the form after Cancel.
   const [formKey, setFormKey] = useState(0)
+  // A key Flowmon just made is shown once, then forgotten.
+  const [issued, setIssued] = useState<{ id: string; name: string; key: string }>()
   if (query.isPending) return <SectionSkeleton rows={3} />
   if (query.isError) return <QueryError title="Couldn't load the Data Sources" error={query.error} />
   const kind = query.data.kinds.find((k) => k.name === kindName)
   if (!kind)
     return <QueryError title="No such kind of Data Source" error={new Error(`Flowmon doesn't know "${kindName}".`)} />
   const sources = query.data.sources.filter((s) => s.kind === kindName)
-  const picked = params.get("source")
-  const adding = picked === "new" || sources.length === 0
+  const picked = params.get(kindName)
+  const adding = canWrite && (picked === "new" || sources.length === 0)
   const selected = adding ? undefined : (sources.find((s) => s.id === picked) ?? sources[0])
   const pick = (id: string | null) => {
     const next = new URLSearchParams(params)
-    if (id) next.set("source", id)
-    else next.delete("source")
+    if (id) next.set(kindName, id)
+    else next.delete(kindName)
     setParams(next, { replace: true })
     setFormKey((n) => n + 1)
   }
   const now = query.dataUpdatedAt
+  const showIssued = (saved?: DataSource) => {
+    const key = saved?.generated && Object.values(saved.generated)[0]
+    if (saved && key) setIssued({ id: saved.id, name: saved.name, key })
+  }
   return (
-    <div className="flex flex-col gap-4">
+    <section id={kindAnchor(kind.name)} className="flex scroll-mt-4 flex-col gap-4">
       <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold">{kindPlural(kind)}</h2>
+          <h3 className="text-lg font-semibold">{kindPlural(kind)}</h3>
           <p className="max-w-3xl text-sm text-muted-foreground">{kind.description}</p>
         </div>
-        {!adding && (
+        {canWrite && !adding && (
           <Button size="sm" className="shrink-0" onClick={() => pick("new")}>
             <Plus />
             Add {kind.title}
@@ -123,12 +134,16 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
             {selected ? (
               <>
                 <SourceRow source={selected} kind={kind} now={now} />
-                {!selected.locked && (
+                {issued?.id === selected.id && (
+                  <IssuedKey name={issued.name} secret={issued.key} onDone={() => setIssued(undefined)} />
+                )}
+                {canWrite && !selected.locked && (
                   <SourceForm
                     key={`${selected.id}/${formKey}`}
                     kind={kind}
                     source={selected}
                     onDone={(saved) => pick(saved?.id ?? null)}
+                    onIssued={showIssued}
                     onCancel={() => setFormKey((n) => n + 1)}
                   />
                 )}
@@ -136,20 +151,25 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
             ) : (
               <>
                 {sources.length === 0 && (
-                  <p className="text-sm text-muted-foreground">None yet. Add one to start collecting from it.</p>
+                  <p className="text-sm text-muted-foreground">
+                    None yet.{canWrite && " Add one to start collecting from it."}
+                  </p>
                 )}
-                <SourceForm
-                  key={`new/${formKey}`}
-                  kind={kind}
-                  onDone={(saved) => pick(saved?.id ?? null)}
-                  onCancel={sources.length > 0 ? () => pick(null) : undefined}
-                />
+                {canWrite && (
+                  <SourceForm
+                    key={`new/${formKey}`}
+                    kind={kind}
+                    onDone={(saved) => pick(saved?.id ?? null)}
+                    onIssued={showIssued}
+                    onCancel={sources.length > 0 ? () => pick(null) : undefined}
+                  />
+                )}
               </>
             )}
           </CardContent>
         </Card>
       </div>
-    </div>
+    </section>
   )
 }
 
@@ -192,15 +212,23 @@ function SourceRow({ source: s, kind, now }: { source: DataSource; kind?: Source
           )}
         </p>
       )}
+      {kind?.receivePath && <ReceiveAddress kind={kind} />}
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
-        {h.lastSuccess && (
+        {h.lastSuccess ? (
           <>
-            <dt className="text-muted-foreground">Last success</dt>
+            <dt className="text-muted-foreground">{kind?.successLabel ?? "Last success"}</dt>
             <dd>
               <TimeAgo iso={h.lastSuccess} now={now} />
               {h.detail && <span className="text-muted-foreground"> · {h.detail}</span>}
             </dd>
           </>
+        ) : (
+          kind?.successLabel && (
+            <>
+              <dt className="text-muted-foreground">{kind.successLabel}</dt>
+              <dd className="text-muted-foreground">Nothing yet</dd>
+            </>
+          )
         )}
         {h.lastError && h.error && (
           <>
@@ -225,12 +253,15 @@ function SourceForm({
   kind,
   source,
   onDone,
+  onIssued,
   onCancel,
 }: {
   kind: SourceKind
   source?: DataSource
   /** After saving (with what was saved) or deleting. */
   onDone: (saved?: DataSource) => void
+  /** After adding or rotating made a key, which only this answer has. */
+  onIssued: (saved: DataSource) => void
   onCancel?: () => void
 }) {
   const queryClient = useQueryClient()
@@ -259,7 +290,15 @@ function SourceForm({
     onSuccess: (saved) => {
       refresh()
       void queryClient.invalidateQueries({ queryKey: ["domains"] })
+      onIssued(saved)
       onDone(saved)
+    },
+  })
+  const rotate = useMutation({
+    mutationFn: () => rotateSource(source!.id),
+    onSuccess: (saved) => {
+      refresh()
+      onIssued(saved)
     },
   })
   const remove = useMutation({
@@ -282,58 +321,60 @@ function SourceForm({
         <Field id={id("name")} label="Name">
           <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
-        {kind.fields.map((f) =>
-          f.type === "select" ? (
-            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
-              <Select
-                value={settings[f.key] || NONE}
-                onValueChange={(v) => setSettings({ ...settings, [f.key]: v === NONE ? "" : v })}
-              >
-                <SelectTrigger id={id(f.key)} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(f.options ?? []).map((o) => (
-                    <SelectItem key={o || NONE} value={o || NONE}>
-                      {o || "None"}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          ) : f.type === "bool" ? (
-            <label key={f.key} htmlFor={id(f.key)} className="flex items-center gap-3 self-end text-sm">
-              <Switch
-                id={id(f.key)}
-                checked={settings[f.key] === "true"}
-                onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
-              />
-              <span>
-                {f.label}
-                {f.help && <span className="block text-xs text-muted-foreground">{f.help}</span>}
-              </span>
-            </label>
-          ) : (
-            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
-              <Input
-                id={id(f.key)}
-                type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
-                autoComplete={f.type === "secret" ? "new-password" : "off"}
-                className={f.type === "url" ? "font-mono" : undefined}
-                required={f.required && !(stored(f) && !moved)}
-                placeholder={
-                  stored(f)
-                    ? moved
-                      ? "Enter again for the changed connection"
-                      : "Stored; leave empty to keep"
-                    : undefined
-                }
-                value={settings[f.key]}
-                onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
-              />
-            </Field>
-          ),
-        )}
+        {kind.fields
+          .filter((f) => !f.generated)
+          .map((f) =>
+            f.type === "select" ? (
+              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+                <Select
+                  value={settings[f.key] || NONE}
+                  onValueChange={(v) => setSettings({ ...settings, [f.key]: v === NONE ? "" : v })}
+                >
+                  <SelectTrigger id={id(f.key)} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(f.options ?? []).map((o) => (
+                      <SelectItem key={o || NONE} value={o || NONE}>
+                        {o || "None"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : f.type === "bool" ? (
+              <label key={f.key} htmlFor={id(f.key)} className="flex items-center gap-3 self-end text-sm">
+                <Switch
+                  id={id(f.key)}
+                  checked={settings[f.key] === "true"}
+                  onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
+                />
+                <span>
+                  {f.label}
+                  {f.help && <span className="block text-xs text-muted-foreground">{f.help}</span>}
+                </span>
+              </label>
+            ) : (
+              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+                <Input
+                  id={id(f.key)}
+                  type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
+                  autoComplete={f.type === "secret" ? "new-password" : "off"}
+                  className={f.type === "url" ? "font-mono" : undefined}
+                  required={f.required && !(stored(f) && !moved)}
+                  placeholder={
+                    stored(f)
+                      ? moved
+                        ? "Enter again for the changed connection"
+                        : "Stored; leave empty to keep"
+                      : undefined
+                  }
+                  value={settings[f.key]}
+                  onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
+                />
+              </Field>
+            ),
+          )}
       </div>
       <label htmlFor={id("enabled")} className="flex items-center gap-3 text-sm">
         <Switch id={id("enabled")} checked={enabled} onCheckedChange={setEnabled} />
@@ -353,7 +394,28 @@ function SourceForm({
           {test.data.message}
         </p>
       )}
-      <FormError error={test.error ?? save.error ?? remove.error} />
+      {!source && kind.fields.some((f) => f.generated) && (
+        <p className="text-sm text-muted-foreground">Flowmon makes the key when you add this, and shows it once.</p>
+      )}
+      {source && kind.fields.some((f) => f.generated) && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={rotate.isPending}
+            onClick={() => {
+              if (confirm(`Make a new key for ${source.name}? The sender stops working until it has the new one.`))
+                rotate.mutate()
+            }}
+          >
+            <RefreshCw />
+            Rotate key
+          </Button>
+          <span className="text-muted-foreground">The key is sealed and can't be shown again.</span>
+        </div>
+      )}
+      <FormError error={test.error ?? save.error ?? remove.error ?? rotate.error} />
       <FormActions>
         {source && (
           <Button

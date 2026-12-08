@@ -13,6 +13,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
@@ -101,8 +102,13 @@ var writePermissions = map[string]auth.Permission{
 	"PUT /api/settings/sso":                                      auth.UsersAdmin,
 	"POST /api/me/sso/link":                                      auth.PreferencesWrite,
 	"DELETE /api/me/sso":                                         auth.PreferencesWrite,
+	"GET /api/logs":                                              auth.LogsRead,
+	"GET /api/logs/tail":                                         auth.LogsRead,
+	"GET /api/logs/facets":                                       auth.LogsRead,
+	"GET /api/logs/session/{spanId}":                             auth.LogsRead,
 	"POST /api/sources":                                          auth.SourcesWrite,
 	"POST /api/sources/test":                                     auth.SourcesWrite,
+	"POST /api/sources/{id}/rotate":                              auth.SourcesWrite,
 	"PUT /api/sources/{id}":                                      auth.SourcesWrite,
 	"DELETE /api/sources/{id}":                                   auth.SourcesWrite,
 }
@@ -128,7 +134,12 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 	defer fs.Close()
 	reg, _ := exporters.Load(ctx, exporters.Options{Persister: fs})
 	ifs, _ := interfaces.Load(ctx, fs)
-	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now,
+	logs, err := logduckdb.Open(ctx, filepath.Join(dir, "logs.duckdb"), logduckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logs.Close()
+	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now, LogStore: &LogStoreOptions{Engine: logs},
 		FlowStore:  &FlowStoreOptions{Store: fs.File, Cap: &fs.Cap, Data: fs},
 		Interfaces: &InterfaceOptions{Registry: ifs, Stats: fakeStats{}, Changes: fs, RawRetention: func() time.Duration { return time.Hour }}})
 
@@ -170,7 +181,10 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 			method, path = "GET", route.Pattern
 		}
 		path = strings.NewReplacer("{address}", "192.168.88.1", "{mac}", "aa:bb:cc:dd:ee:ff", "{ip}", "192.168.88.2",
-			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff", "{tokenId}", "1").Replace(path)
+			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff", "{tokenId}", "1", "{spanId}", "s1").Replace(path)
+		if strings.HasSuffix(path, "/api/logs/tail") {
+			path += "?after=bad" // a stream would never end; a bad cursor is refused before it starts
+		}
 		for role, c := range clients {
 			code := serve(c, method, path)
 			if forbidden, want := code == http.StatusForbidden, !role.Can(route.Permission); forbidden != want {

@@ -26,7 +26,7 @@ func currentUser(ctx context.Context) string {
 }
 
 // CollectionStatus is the collector's status with the registry's decisions merged in, as
-// the Exporters page shows it. Nothing from the registry changes when reg is nil.
+// the Sources page shows it. Nothing from the registry changes when reg is nil.
 func CollectionStatus(c interface{ Status() collector.Status }, reg *exporters.Registry) collector.Status {
 	st := collector.Status{Listeners: []collector.ListenerStatus{}, Exporters: []collector.ExporterStatus{}}
 	if c != nil {

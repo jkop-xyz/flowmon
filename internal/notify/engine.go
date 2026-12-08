@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"text/template"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
@@ -247,15 +248,14 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	if !ok {
 		return fmt.Errorf("template %s has no event kind %q", tpl.ID, ev.Kind)
 	}
-	title, body, note, err := e.compose1(rule, kind, ev.Data)
+	if ev.Time.IsZero() {
+		ev.Time = e.now()
+	}
+	// The log keeps the path, so a link follows the Public URL as it is when the message is sent.
+	link := linkPath(ev)
+	title, body, note, err := e.compose1(rule, kind, ev.Data, link)
 	if err != nil {
 		return err
-	}
-	link := ""
-	if kind.Link != nil {
-		if path := kind.Link(ev.Data); path != "" {
-			link = e.link(path)
-		}
 	}
 	payload, err := json.Marshal(ev.Data)
 	if err != nil {
@@ -355,9 +355,9 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 // compose1 writes an Event's message: from the Rule's own Message Template when it has one
 // for the kind, and from the built-in one when it hasn't or when the user's fails. A
 // message is never lost to a template mistake; note says what went wrong.
-func (e *Engine) compose1(rule flowstore.NotificationRule, kind EventKind, data any) (title, body, note string, err error) {
+func (e *Engine) compose1(rule flowstore.NotificationRule, kind EventKind, data any, page string) (title, body, note string, err error) {
 	if ov, ok := overridesOf(rule)[kind.Kind]; ok && !ov.empty() {
-		title, body, err = kind.Message.with(ov).renderWith(messageFuncs(e.link), data)
+		title, body, err = kind.Message.with(ov).renderWith(e.funcs(page), data)
 		if err == nil && (title == "" || body == "") {
 			err = errors.New("it wrote nothing")
 		}
@@ -375,6 +375,14 @@ func overridesOf(r flowstore.NotificationRule) map[string]MessageOverride {
 	out := map[string]MessageOverride{}
 	_ = json.Unmarshal([]byte(r.Messages), &out)
 	return out
+}
+
+// funcs is messageFuncs plus eventlink, the Public URL address of page, the Flowmon page the
+// Event is about; "" without a Public URL.
+func (e *Engine) funcs(page string) template.FuncMap {
+	f := messageFuncs(e.link)
+	f["eventlink"] = func() string { return e.link(page) }
+	return f
 }
 
 func (e *Engine) link(path string) string {

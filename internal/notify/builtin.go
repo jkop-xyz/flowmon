@@ -105,9 +105,6 @@ var newDeviceTemplate = RuleTemplate{
 			Body:  `{{.Device.Label}} appeared on your network{{if .Address}} with the address {{.Address}}{{end}}. First seen {{.Seen}}.`,
 		},
 		Sample: NewDeviceData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Vendor: "Example"}, Address: "192.0.2.10", Seen: "2026-12-07 09:30 UTC"},
-		Link: func(d any) string {
-			return devicePath(d.(NewDeviceData).Device.MAC)
-		},
 	}},
 }
 
@@ -125,7 +122,6 @@ var flowsStoppedTemplate = RuleTemplate{
 				"\n\nCheck that the Exporter is still sending IPFIX to Flowmon.",
 		},
 		Sample: FlowsStoppedData{Quiet: "10 minutes", Last: "2026-12-07 09:30 UTC", From: "192.0.2.1"},
-		Link:   func(any) string { return "/exporters" },
 	}, {
 		Kind: KindFlowsResumed, Label: "Flows resumed", Recovery: true, Priority: Normal, Tags: []string{"white_check_mark"},
 		Message: MessageTemplate{
@@ -133,7 +129,6 @@ var flowsStoppedTemplate = RuleTemplate{
 			Body:  `Flows from {{.Exporter}} arrived again after {{.Gap}}.`,
 		},
 		Sample: FlowsResumedData{Exporter: "192.0.2.1", Gap: "12 minutes"},
-		Link:   func(any) string { return "/exporters" },
 	}},
 }
 
@@ -150,7 +145,6 @@ var sourceUnhealthyTemplate = RuleTemplate{
 			Body:  `{{.Kind}} source "{{.Name}}" can't be read: {{.Error}}`,
 		},
 		Sample: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Error: "connection refused"},
-		Link:   func(d any) string { return "/settings/sources/" + d.(SourceData).KindID },
 	}, {
 		Kind: KindSourceRecovered, Label: "Data Source recovered", Recovery: true, Priority: Normal, Tags: []string{"white_check_mark"},
 		Message: MessageTemplate{
@@ -158,7 +152,6 @@ var sourceUnhealthyTemplate = RuleTemplate{
 			Body:  `{{.Kind}} source "{{.Name}}" was failing for {{.Down}} and works again.`,
 		},
 		Sample: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Down: "12 minutes"},
-		Link:   func(d any) string { return "/settings/sources/" + d.(SourceData).KindID },
 	}},
 }
 
@@ -176,8 +169,5 @@ var dnsBypassTemplate = RuleTemplate{
 			Body:  `{{.Device.Label}} sent {{.Protocol}} to {{.Server}} instead of AdGuard Home ({{.Flows}} {{if eq .Flows 1}}Flow{{else}}Flows{{end}}).`,
 		},
 		Sample: DNSBypassData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Phone"}, Server: "198.51.100.53", Protocol: "DNS", Flows: 3},
-		Link: func(d any) string {
-			return devicePath(d.(DNSBypassData).Device.MAC)
-		},
 	}},
 }

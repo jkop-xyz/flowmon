@@ -16,7 +16,7 @@ import (
 type testKind struct{}
 
 func (testKind) Info() datasource.KindInfo {
-	return datasource.KindInfo{Name: "dns", Title: "Test DNS", Fields: []datasource.Field{
+	return datasource.KindInfo{Name: "dns", Title: "Test DNS", Category: datasource.CategoryEnrichment, Fields: []datasource.Field{
 		{Key: "url", Label: "Address", Type: datasource.FieldURL, Required: true},
 		{Key: "password", Label: "Password", Type: datasource.FieldSecret},
 	}}

@@ -174,7 +174,8 @@ func (d *ThresholdDetector) apply(ctx context.Context, r thresholdRule, subject 
 		label, ref := subjectLabel(ctx, d.Name, r.spec, subject)
 		ev := Event{ID: fmt.Sprintf("thr:%s:%s:%d", r.id, subject, end.Unix()), Rule: r.id, Kind: KindThreshold, Subject: subject, Time: end,
 			Data: ThresholdData{Subject: label, Device: ref, Host: hostOf(r.spec, subject), Headline: r.spec.headline(label, ser.value(n-1)),
-				Rule: r.spec.sentence(label), Measured: r.spec.formatValue(ser.value(n - 1)), Limit: r.spec.amount}}
+				Rule: r.spec.sentence(label), Measured: r.spec.formatValue(ser.value(n - 1)), Limit: r.spec.amount,
+				From: end.Add(-r.spec.window()), To: end}}
 		if act == actStill {
 			ev.Hold = stillOverReason
 		}

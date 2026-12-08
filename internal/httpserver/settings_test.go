@@ -56,7 +56,7 @@ func TestSettingsEndpoints(t *testing.T) {
 		`{"localNetworks":["nope"]}`:     "not a prefix",
 		`{"retentionDays":{"hour":100}}`: "FLOWMON_RETENTION_HOUR",
 		`{"retentionDays":{"raw":60}}`:   "no longer than",
-		`{"retentionDays":{"weekly":3}}`: "raw, minute, hour or dns",
+		`{"retentionDays":{"weekly":3}}`: "raw, minute, hour, dns or logs",
 		`{"localNetworks":[]}`:           "at least one",
 	} {
 		if rec := c.do("PUT", "/api/settings", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {

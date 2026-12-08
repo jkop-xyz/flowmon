@@ -73,7 +73,7 @@ export function targetLink(e: Pick<AuditEntry, "targetKind" | "target">): string
     case "device-labels":
       return `/devices/${encodeURIComponent(e.target)}`
     case "exporters":
-      return "/exporters"
+      return "/sources"
     case "users":
       return "/settings/users"
     default:

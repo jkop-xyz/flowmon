@@ -139,7 +139,7 @@ func contains(s, sub string) bool {
 }
 
 // With SNMP on and no WAN Interface marked yet, the report is an empty list, not
-// null: the Exporters page reads its length.
+// null: the Sources page reads its length.
 func TestReconcileWithoutWANInterfacesIsAnEmptyList(t *testing.T) {
 	reps, err := Reconcile(ctx, openStore(t), exp, map[string]uint32{}, 14, t0)
 	if err != nil {

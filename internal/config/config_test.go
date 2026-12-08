@@ -104,6 +104,9 @@ func TestInvalidValues(t *testing.T) {
 		{"FLOWMON_NO_FLOWS_WARNING": "soon"},
 		{"FLOWMON_FLOW_STORE_MAX_GB": "0"},
 		{"FLOWMON_FLOW_STORE_MAX_GB": "lots"},
+		{"FLOWMON_LOG_STORE_MAX_GB": "0"},
+		{"FLOWMON_LOG_STORE_THREADS": "0"},
+		{"FLOWMON_RETENTION_LOGS": "soon"},
 		{"FLOWMON_BACKUP_TOKEN_FILE": "/does/not/exist"},
 	} {
 		if _, err := fromLookup(lookupFrom(env)); err == nil {
@@ -170,6 +173,17 @@ func TestFlowStoreSettings(t *testing.T) {
 	cfg, err = fromLookup(lookupFrom(map[string]string{"FLOWMON_FLOW_STORE_MAX_GB": "2.5", "FLOWMON_BACKUP_TOKEN_FILE": p}))
 	if err != nil || cfg.FlowStoreMaxBytes != 5<<29 || cfg.BackupToken != "b4ckup" {
 		t.Fatalf("set %d %q %v", cfg.FlowStoreMaxBytes, cfg.BackupToken, err)
+	}
+}
+
+func TestLogStoreSettings(t *testing.T) {
+	cfg, err := fromLookup(lookupFrom(nil))
+	if err != nil || cfg.RetentionLogs != 30*24*time.Hour || cfg.RetentionFromEnv.Logs || cfg.LogStoreMaxBytes != 0 || cfg.LogStoreMemoryLimit != "512MB" || cfg.LogStoreThreads != 2 {
+		t.Fatalf("defaults %v %v %d %q %d", cfg.RetentionLogs, cfg.RetentionFromEnv.Logs, cfg.LogStoreMaxBytes, cfg.LogStoreMemoryLimit, cfg.LogStoreThreads)
+	}
+	cfg, err = fromLookup(lookupFrom(map[string]string{"FLOWMON_LOG_STORE_MAX_GB": "1.5", "FLOWMON_RETENTION_LOGS": "14d", "FLOWMON_LOG_STORE_THREADS": "4", "FLOWMON_LOG_STORE_MEMORY_LIMIT": "1GB"}))
+	if err != nil || cfg.LogStoreMaxBytes != 3<<29 || cfg.RetentionLogs != 14*24*time.Hour || !cfg.RetentionFromEnv.Logs || cfg.LogStoreThreads != 4 || cfg.LogStoreMemoryLimit != "1GB" {
+		t.Fatalf("set %+v %v", cfg, err)
 	}
 }
 

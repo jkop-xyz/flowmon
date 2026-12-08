@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -44,7 +45,10 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/httpserver"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	"github.com/jkop-xyz/flowmon/internal/logstore"
+	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/notify"
+	"github.com/jkop-xyz/flowmon/internal/otlplogs"
 	"github.com/jkop-xyz/flowmon/internal/oui"
 	"github.com/jkop-xyz/flowmon/internal/reprocess"
 	"github.com/jkop-xyz/flowmon/internal/routeros"
@@ -183,6 +187,31 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	classifier := classify.New(collectionSettings.Current().LocalNetworks)
+
+	// The Log Store has its own file and its own writer, so a burst of logs never waits
+	// on, or slows, flow ingest (ADR 0008).
+	logStorePath := filepath.Join(cfg.DataDir, "logs.duckdb")
+	logEngine, err := logduckdb.Open(ctx, logStorePath, logduckdb.Options{
+		MemoryLimit: cfg.LogStoreMemoryLimit,
+		Threads:     cfg.LogStoreThreads,
+	})
+	if err != nil {
+		logger.Error("log store", "err", err)
+		return 1
+	}
+	defer logEngine.Close()
+	// Receivers write through the queue. It drains before the engine closes.
+	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
+	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logger, RetentionDays: logRetentionDays})
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := logQueue.Close(closeCtx); err != nil {
+			logger.Warn("writing the last logs", "err", err)
+		}
+	}()
+	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logger, RetentionDays: logRetentionDays}
+	go logKeeper.Run(ctx, 10*time.Minute)
 
 	ifaceRegistry, err := interfaces.Load(ctx, store)
 	if err != nil {
@@ -353,7 +382,8 @@ func serve(stderr io.Writer) int {
 		Neighbors: func(ctx context.Context, src datasource.Source, at time.Time, ns []snmp.Neighbor) error {
 			return store.SaveNeighbors(ctx, src.ID, at, deviceNeighbors(ns, classifier.LocalNetworks(), assigner, at))
 		}})
-	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind}, Env: sourceEnv, Logger: logger})
+	otlpKind := otlplogs.New(otlplogs.Options{Sink: logQueue, Logger: logger})
+	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind}, Env: sourceEnv, Logger: logger})
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
@@ -631,8 +661,11 @@ func serve(stderr io.Writer) int {
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
 		NoFlowsWarning:    cfg.NoFlowsWarning,
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
-		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Path: flowStorePath,
+		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Engine: "duckdb", Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
+		OTLP: otlpKind.Handler(),
+		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
+			RetentionDays: logRetentionDays},
 		AppStore: holder,
 		Services: services.NewDirectory(func() services.Store {
 			if s := holder.Usable(); s != nil {
@@ -911,7 +944,7 @@ func moveExporterSNMP(ctx context.Context, logger *slog.Logger, store *flowstore
 		return
 	}
 	for _, a := range unreadable {
-		logger.Warn("an Exporter's SNMP credentials can't be decrypted, so its settings weren't moved: add it under Settings → Data Sources", "exporter", a.String())
+		logger.Warn("an Exporter's SNMP credentials can't be decrypted, so its settings weren't moved: add it on the Sources page", "exporter", a.String())
 	}
 	for a, c := range configs {
 		name := "SNMP on " + a.String()
@@ -920,7 +953,7 @@ func moveExporterSNMP(ctx context.Context, logger *slog.Logger, store *flowstore
 		}
 		st, err := sources.Create(ctx, datasource.Source{Kind: "snmp", Name: name, Enabled: c.Enabled, Settings: snmp.SettingsOf(c, a)})
 		if err != nil {
-			logger.Warn("an Exporter's SNMP settings couldn't be moved: add it under Settings → Data Sources", "exporter", a.String(), "err", err)
+			logger.Warn("an Exporter's SNMP settings couldn't be moved: add it on the Sources page", "exporter", a.String(), "err", err)
 			continue
 		}
 		logger.Info("an Exporter's SNMP settings moved to a Data Source", "exporter", a.String(), "source", st.ID, "enabled", st.Enabled)

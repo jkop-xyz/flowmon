@@ -23,6 +23,9 @@ func (f fakeSourceList) Create(context.Context, datasource.Source) (datasource.S
 func (f fakeSourceList) Update(context.Context, string, datasource.Source) (datasource.Status, error) {
 	return datasource.Status{}, nil
 }
+func (f fakeSourceList) Rotate(context.Context, string) (datasource.Status, error) {
+	return datasource.Status{}, nil
+}
 func (f fakeSourceList) Delete(context.Context, string) error { return nil }
 func (f fakeSourceList) Test(context.Context, string, datasource.Source) (string, error) {
 	return "", nil

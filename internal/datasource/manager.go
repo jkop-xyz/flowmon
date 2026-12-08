@@ -3,6 +3,7 @@ package datasource
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,9 @@ type Status struct {
 	// Locked is set for Sources given by environment variables.
 	Locked bool   `json:"locked"`
 	Health Health `json:"health"`
+	// Generated holds the secrets Flowmon just made, by Field key. Only the answers to
+	// Create and Rotate carry it: it is the one time they are shown.
+	Generated map[string]string `json:"generated,omitempty"`
 }
 
 // Manager stores Sources and runs one collection loop per enabled Source.
@@ -123,7 +127,11 @@ func New(opts Options) (*Manager, error) {
 		m.restartDelay = DefaultRestartDelay
 	}
 	for _, k := range opts.Kinds {
-		m.kinds[k.Info().Name] = k
+		info := k.Info()
+		if info.Category != CategoryEnrichment && info.Category != CategoryLogs {
+			return nil, fmt.Errorf("data source kind %s: unknown category %q", info.Name, info.Category)
+		}
+		m.kinds[info.Name] = k
 	}
 	for _, src := range opts.Env {
 		k, ok := m.kinds[src.Kind]
@@ -251,7 +259,16 @@ func (m *Manager) Create(ctx context.Context, src Source) (Status, error) {
 	if err := checkName(src.Name); err != nil {
 		return Status{}, err
 	}
-	s, err := normalize(k, src.Settings)
+	given := maps.Clone(src.Settings)
+	if given == nil {
+		given = Settings{}
+	}
+	keepGenerated(k, given, nil) // a key isn't chosen by the user
+	generated, err := fillGenerated(k, given)
+	if err != nil {
+		return Status{}, err
+	}
+	s, err := normalize(k, given)
 	if err != nil {
 		return Status{}, err
 	}
@@ -266,7 +283,9 @@ func (m *Manager) Create(ctx context.Context, src Source) (Status, error) {
 	if src.Enabled {
 		m.startLocked(e)
 	}
-	return m.statusLocked(e), nil
+	st := m.statusLocked(e)
+	st.Generated = generated
+	return st, nil
 }
 
 // Update changes a Source's name, enabled state and settings, and restarts it. Its kind
@@ -296,6 +315,7 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 	}
 	s, err := keepSecrets(k, src.Settings, prev.Settings)
 	if err == nil {
+		keepGenerated(k, s, prev.Settings)
 		s, err = normalize(k, s)
 	}
 	if err != nil {
@@ -319,6 +339,63 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 		m.startLocked(e)
 	}
 	return m.statusLocked(e), nil
+}
+
+// Rotate gives a Source new values for its generated secrets, restarts it, and returns
+// them once in Status.Generated. The old ones stop working.
+func (m *Manager) Rotate(ctx context.Context, id string) (Status, error) {
+	m.ops.Lock()
+	defer m.ops.Unlock()
+	m.mu.Lock()
+	e, ok := m.entries[id]
+	if !ok {
+		m.mu.Unlock()
+		return Status{}, ErrNotFound
+	}
+	if e.locked {
+		m.mu.Unlock()
+		return Status{}, ErrLocked
+	}
+	prev := e.src
+	m.mu.Unlock()
+
+	k, ok := m.kinds[prev.Kind]
+	if !ok {
+		return Status{}, ErrUnknownKind
+	}
+	s := maps.Clone(prev.Settings)
+	for _, f := range k.Info().Fields {
+		if f.Generated {
+			delete(s, f.Key)
+		}
+	}
+	generated, err := fillGenerated(k, s)
+	if err != nil {
+		return Status{}, err
+	}
+	if len(generated) == 0 {
+		return Status{}, &InvalidError{Msg: k.Info().Title + " has no key to rotate."}
+	}
+	next := prev
+	next.Settings = s
+	if err := m.put(ctx, k, next); err != nil {
+		return Status{}, err
+	}
+	m.mu.Lock()
+	r := m.stopLocked(e)
+	m.mu.Unlock()
+	if r != nil {
+		<-r.done
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.src, e.health = next, m.idle(next)
+	if next.Enabled {
+		m.startLocked(e)
+	}
+	st := m.statusLocked(e)
+	st.Generated = generated
+	return st, nil
 }
 
 // Delete stops and removes a Source. What it collected stays until its retention ends.
@@ -370,6 +447,10 @@ func (m *Manager) Test(ctx context.Context, id string, src Source) (string, erro
 		return "", ErrUnknownKind
 	}
 	s, err := keepSecrets(k, src.Settings, prev)
+	if err == nil {
+		keepGenerated(k, s, prev)
+		_, err = fillGenerated(k, s) // a new Source has no key yet; this one is thrown away
+	}
 	if err == nil {
 		s, err = normalize(k, s)
 	}
@@ -591,6 +672,36 @@ func normalize(k Kind, in Settings) (Settings, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// fillGenerated gives every Generated field of k that s leaves empty a new random value,
+// and returns the new values by key.
+func fillGenerated(k Kind, s Settings) (map[string]string, error) {
+	var out map[string]string
+	for _, f := range k.Info().Fields {
+		if !f.Generated || s[f.Key] != "" {
+			continue
+		}
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[f.Key] = "flm_" + base64.RawURLEncoding.EncodeToString(b)
+		s[f.Key] = out[f.Key]
+	}
+	return out, nil
+}
+
+// keepGenerated puts prev's value back for each Generated field, whatever the caller sent.
+func keepGenerated(k Kind, s, prev Settings) {
+	for _, f := range k.Info().Fields {
+		if f.Generated {
+			s[f.Key] = prev[f.Key]
+		}
+	}
 }
 
 // keepSecrets fills empty secret settings in next from prev, as long as next connects

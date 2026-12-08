@@ -50,3 +50,7 @@ One size cap (`FLOWMON_FLOW_STORE_MAX_GB`) covers everything and drops raw DNS d
 ## Out of scope for v2.0
 
 Alerts and notifications (a v2.x update may add them), user roles, and anything that writes to devices: v2.0 is read-only collection and dashboards.
+
+## Note: the Sources page
+
+The Sources page exists now, at `/sources`: Exporters first, then each kind of Data Source under the heading of its category (Enrichment, Logs). It replaced the Exporters page and Settings › Collection, and the old addresses redirect to it.
