@@ -176,7 +176,7 @@ func (e *Engine) compose(ctx context.Context, g *group) (Message, error) {
 	}
 	slices.SortStableFunc(events, func(a, b flowstore.NotificationEvent) int { return a.At.Compare(b.At) })
 	lead := events[0]
-	msg := Message{Title: lead.Title, Body: lead.Body, Link: lead.Link}
+	msg := Message{Title: lead.Title, Body: lead.Body, Link: e.absoluteLink(lead.Link)}
 	if rule, ok, err := e.rule(ctx, lead.Rule); err == nil && ok {
 		if tpl, ok := templateByID(TemplateID(rule.Template)); ok {
 			for _, ev := range events {

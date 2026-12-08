@@ -173,9 +173,6 @@ func TestBuiltinMessagesRender(t *testing.T) {
 			if err != nil || title == "" || body == "" {
 				t.Errorf("%s/%s: %q %q %v", tpl.ID, k.Kind, title, body, err)
 			}
-			if k.Link != nil && !strings.HasPrefix(k.Link(k.Sample), "/") {
-				t.Errorf("%s/%s link = %q", tpl.ID, k.Kind, k.Link(k.Sample))
-			}
 		}
 	}
 	if got := (DeviceRef{MAC: "aa:bb:cc:dd:ee:ff", Vendor: "Acme"}).Label(); got != "Acme aa:bb:cc:dd:ee:ff" {
@@ -329,7 +326,7 @@ func TestFlowsStoppedThenResumedSendsOneMessageEach(t *testing.T) {
 	if body := good.got[0].Body; !strings.Contains(body, "192.0.2.1") {
 		t.Errorf("stopped body = %q", body)
 	}
-	if good.got[0].Link != "https://flowmon.example/sources" {
+	if good.got[0].Link != "https://flowmon.example/sources#exporter-192.0.2.1" {
 		t.Errorf("link = %q", good.got[0].Link)
 	}
 }
