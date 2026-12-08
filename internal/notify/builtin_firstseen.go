@@ -122,7 +122,7 @@ var newDestinationTemplate = RuleTemplate{
 	Sentence: "When a Device talks to an ASN Owner or a country it has never talked to before.",
 	Batch:    true,
 	Builtin:  true,
-	Enabled:  true,
+	Enabled:  false,
 	Kinds: []EventKind{{
 		Kind: KindNewDestination, Label: "New ASN Owner or country", Priority: Normal, Tags: []string{"earth_africa"},
 		Message: MessageTemplate{
@@ -159,7 +159,7 @@ var newInboundPortTemplate = RuleTemplate{
 	Sentence: "When an internet host connects to a Device on a Service Port the Device has never received on before.",
 	Batch:    true,
 	Builtin:  true,
-	Enabled:  true,
+	Enabled:  false,
 	Kinds: []EventKind{{
 		Kind: KindNewInboundPort, Label: "New inbound Service Port", Priority: High, Tags: []string{"warning"},
 		Message: MessageTemplate{

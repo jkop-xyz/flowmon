@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,13 @@ func newSeenRig(t *testing.T, learningDays int) *seenRig {
 	t.Helper()
 	good := newSink(t, 200)
 	r := newRig(t, "", good)
+	// First-time Rules start off; these tests are about what they do once switched on.
+	on := true
+	for _, id := range []TemplateID{TemplateNewDestination, TemplateNewInboundPort} {
+		if _, err := r.eng.UpdateRule(context.Background(), string(id), RuleUpdate{Enabled: &on}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s := &seenRig{rig: r, good: good}
 	s.d = &FirstSeenDetector{State: r.store, Emit: r.eng, Seen: r.store,
 		Name: func(_ context.Context, m flow.MAC) DeviceRef {
@@ -59,6 +67,21 @@ func (s *seenRig) check(t *testing.T) {
 	s.clock.Advance(BatchWindow)
 	s.eng.Deliver(context.Background())
 	s.clock.Advance(-BatchWindow)
+}
+
+// First-time detection is there to switch on: none of its Rules start on.
+func TestFirstTimeRulesStartOff(t *testing.T) {
+	r := newRig(t, "", newSink(t, 200))
+	rules, err := r.eng.Rules(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []TemplateID{TemplateNewDestination, TemplateNewDomain, TemplateNewInboundPort} {
+		i := slices.IndexFunc(rules, func(v RuleView) bool { return v.ID == string(id) })
+		if i < 0 || rules[i].Enabled {
+			t.Errorf("%s: found %v, on %v", id, i >= 0, i >= 0 && rules[i].Enabled)
+		}
+	}
 }
 
 func TestFirstTimeEventsComeOnlyFromRollupsBehindTheWatermark(t *testing.T) {
