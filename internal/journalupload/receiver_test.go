@@ -3,6 +3,8 @@ package journalupload_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/journalupload"
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 )
@@ -410,17 +413,17 @@ func TestEndToEndAcrossAFlowmonRestart(t *testing.T) {
 
 func TestKeysAreRedactedBeforeTheyReachTheStore(t *testing.T) {
 	s := &sink{}
-	srv, _, _ := start(t, journalupload.Options{Sink: s})
+	srv, _, _ := start(t, journalupload.Options{Sink: logreceive.RedactingSink(s)})
 	body := "__CURSOR=s=a;i=1;t=1;x=1\n" +
-		"MESSAGE=Upload to http://192.0.2.5:19532/journal/flm_AbC-123_xyz/upload failed: Connection refused\n" +
-		"_CMDLINE=/usr/lib/systemd/systemd-journal-upload --url=https://flowmon.example.test:443/journal/flm_AbC-123_xyz\n" +
-		"_HOSTNAME=host-flm_AbC-123_xyz\n\n"
+		"MESSAGE=Upload to http://192.0.2.5:19532/journal/flm_AbC123xyz-secret_secret_secret_abc/upload failed: Connection refused\n" +
+		"_CMDLINE=/usr/lib/systemd/systemd-journal-upload --url=https://flowmon.example.test:443/journal/flm_AbC123xyz-secret_secret_secret_abc\n" +
+		"_HOSTNAME=host-flm_AbC123xyz-secret_secret_secret_abc\n\n"
 	if resp := post(t, srv, key, body); resp.StatusCode != 202 {
 		t.Fatal(resp.StatusCode)
 	}
 	l := s.lines[0]
 	all := l.Message + l.Host + l.Fields["_CMDLINE"]
-	if strings.Contains(all, "AbC-123") {
+	if strings.Contains(all, "AbC123xyz") {
 		t.Errorf("a key reached the store: %+v", l)
 	}
 	if !strings.Contains(l.Message, "/journal/flm_[redacted]/upload failed") || !strings.Contains(l.Fields["_CMDLINE"], "--url=https://flowmon.example.test:443/journal/flm_[redacted]") {
@@ -567,16 +570,47 @@ func (c *countingStore) Facets(context.Context, logstore.Filter, int) (logstore.
 	return logstore.Facets{}, nil
 }
 
-func TestRepeatsDontEarnMoreTimeToRead(t *testing.T) {
+func TestASlowResendOfStoredEntriesStillGetsAcross(t *testing.T) {
 	s := &sink{}
-	srv, _, _ := start(t, journalupload.Options{Sink: s, BatchLines: 1, ReadTimeout: 300 * time.Millisecond})
+	srv, _, _ := start(t, journalupload.Options{Sink: s, BatchLines: 1, ReadTimeout: 300 * time.Millisecond, MinRate: 500})
+	post(t, srv, key, entries(1, 3))
+	// After a failure the uploader sends again from where it saved: the entries stored
+	// already come first, at a pace a slow link allows (several KB/s, with 100 ms
+	// between writes, so a third of the 300 ms the request is given each time), and then the new ones.
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
-		io.WriteString(pw, entries(1, 1)) // new: the deadline is set from here
-		for range 40 {                    // then only what is stored already, for much longer than the timeout
-			time.Sleep(50 * time.Millisecond)
-			if _, err := io.WriteString(pw, entries(1, 1)); err != nil {
+		for range 12 {
+			time.Sleep(100 * time.Millisecond)
+			io.WriteString(pw, entries(1, 3))
+		}
+		io.WriteString(pw, entries(4, 5))
+	}()
+	req, _ := http.NewRequest("POST", srv.URL+"/journal/"+key+"/upload", pr)
+	req.Header.Set("Content-Type", journalupload.ContentType)
+	begin := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("the slow resend failed after %s: %v %v", time.Since(begin), resp, err)
+	}
+	if time.Since(begin) < 1100*time.Millisecond {
+		t.Errorf("finished after %s, so it wasn't slow", time.Since(begin))
+	}
+	if got := strings.Join(s.messages(), "|"); got != "line 1|line 2|line 3|line 4|line 5" {
+		t.Errorf("stored %s", got)
+	}
+}
+
+func TestASenderBelowTheRateIsCutOff(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s, BatchLines: 1, ReadTimeout: 300 * time.Millisecond, MinRate: 500})
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		body := entries(1, 1)
+		for i := 0; i < len(body); i += 4 { // a trickle: 4 bytes every 150 ms is under 30 B/s
+			time.Sleep(150 * time.Millisecond)
+			if _, err := io.WriteString(pw, body[i:min(i+4, len(body))]); err != nil {
 				return
 			}
 		}
@@ -586,9 +620,114 @@ func TestRepeatsDontEarnMoreTimeToRead(t *testing.T) {
 	begin := time.Now()
 	resp, err := http.DefaultClient.Do(req)
 	if err == nil && resp.StatusCode == http.StatusAccepted {
-		t.Errorf("the request went on for %s", time.Since(begin))
+		t.Errorf("a trickle was accepted after %s", time.Since(begin))
 	}
-	if time.Since(begin) > 1500*time.Millisecond {
-		t.Errorf("took %s", time.Since(begin))
+	if time.Since(begin) > 2*time.Second || len(s.messages()) != 0 {
+		t.Errorf("took %s and stored %v", time.Since(begin), s.messages())
+	}
+}
+
+func TestACancelledRequestStopsWaitingForTheSourceLock(t *testing.T) {
+	// A request that waits for the Source while another reads the Log Store gives up when it is cancelled.
+	release := make(chan struct{})
+	store := &blockingStore{release: release, started: make(chan struct{})}
+	k := journalupload.New(journalupload.Options{Sink: &sink{}, Store: store, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	go k.Run(context.Background(), datasource.Source{ID: "src1", Settings: datasource.Settings{"key": key}}, &reporter{})
+	srv := httptest.NewServer(k.Handler())
+	defer srv.Close()
+	defer close(release)
+	for range 200 {
+		req, _ := http.NewRequest("POST", srv.URL+"/journal/"+key+"/upload", nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil && resp.StatusCode == 415 {
+			break // the Source is running: it answered that this has no Content-Type
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	go func() { post(t, srv, key, entries(1, 1)) }() // takes the lock and blocks reading the store
+	<-store.started
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+"/journal/"+key+"/upload", strings.NewReader(entries(2, 2)))
+	req.Header.Set("Content-Type", journalupload.ContentType)
+	begin := time.Now()
+	_, err := http.DefaultClient.Do(req)
+	if err == nil || time.Since(begin) > time.Second {
+		t.Errorf("err = %v after %s", err, time.Since(begin))
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for store.waiting() != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+type blockingStore struct {
+	release chan struct{}
+	started chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	n       int
+}
+
+func (b *blockingStore) waiting() int { b.mu.Lock(); defer b.mu.Unlock(); return b.n }
+
+func (b *blockingStore) Tail(ctx context.Context, _ logstore.Filter, _ logstore.Cursor) (logstore.TailPage, error) {
+	b.once.Do(func() { close(b.started) })
+	b.mu.Lock()
+	b.n++
+	b.mu.Unlock()
+	defer func() { b.mu.Lock(); b.n--; b.mu.Unlock() }()
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+	}
+	return logstore.TailPage{}, ctx.Err()
+}
+
+func (b *blockingStore) Facets(context.Context, logstore.Filter, int) (logstore.Facets, error) {
+	return logstore.Facets{}, nil
+}
+
+func TestBinaryValuesAreRedactedBeforeTheyAreEncoded(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: logreceive.RedactingSink(s)})
+	secret := "flm_AbC123xyz-secret_secret_secret_abc"
+	var n [8]byte
+	blob := []byte("--url=http://192.0.2.5:19532/journal/" + secret + "\xff\x00")
+	binary.LittleEndian.PutUint64(n[:], uint64(len(blob)))
+	msg := []byte("fetch failed \xff " + secret)
+	var m [8]byte
+	binary.LittleEndian.PutUint64(m[:], uint64(len(msg)))
+	body := "__CURSOR=s=a;i=1;t=1;x=1\nBLOB\n" + string(n[:]) + string(blob) + "\nMESSAGE\n" + string(m[:]) + string(msg) + "\n\n"
+	if resp := post(t, srv, key, body); resp.StatusCode != 202 {
+		t.Fatal(resp.StatusCode)
+	}
+	l := s.lines[0]
+	for name, v := range map[string]string{"BLOB": l.Fields["BLOB"], "MESSAGE field": l.Fields["MESSAGE"]} {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(v, "base64:"))
+		if err != nil || !strings.HasPrefix(v, "base64:") {
+			t.Fatalf("%s = %q, %v", name, v, err)
+		}
+		if strings.Contains(string(raw), "secret_secret") || !strings.Contains(string(raw), "flm_[redacted]") {
+			t.Errorf("%s decodes to %q", name, raw)
+		}
+	}
+	if strings.Contains(l.Message, "secret_secret") {
+		t.Errorf("message = %q", l.Message)
+	}
+}
+
+func TestAJournalThatWentBackIsNotDropped(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s})
+	post(t, srv, key, entries(1, 10))
+	// A snapshot from before line 8 was restored, and the machine went on from there: its
+	// seqnums are lower than the furthest one stored, its times later.
+	back := strings.ReplaceAll(entriesOf("5e1d", "pod1.example.test", "cc", 8, 9), "line", "after the revert, line")
+	back = strings.ReplaceAll(back, "t=", "t=f")
+	post(t, srv, key, back)
+	post(t, srv, key, back) // and its resend is dropped
+	want := "line 1|line 2|line 3|line 4|line 5|line 6|line 7|line 8|line 9|line 10|after the revert, line 8|after the revert, line 9"
+	if got := strings.Join(s.messages(), "|"); got != want {
+		t.Errorf("stored %s", got)
 	}
 }

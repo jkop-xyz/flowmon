@@ -26,12 +26,18 @@ const (
 	DefaultBatchLines = 1000
 	// DefaultBatchBytes is the most wire bytes of entries queued at once.
 	DefaultBatchBytes = 8 << 20
+	// DefaultMinRate is the slowest a request may arrive, in bytes a second, and still earn
+	// more time to be read. 64 KiB/s is about half a megabit, which a slow uplink or VPN
+	// still reaches.
+	DefaultMinRate = 64 << 10
 	// DefaultFullWait is how long a full queue is waited for before answering 503.
 	DefaultFullWait = 5 * time.Second
 	// rebuildLines is how many of a host's newest lines the dedup state is rebuilt from.
 	rebuildLines = logstore.MaxLimit
-	// rebuildHosts is the most hosts of one Source the state is rebuilt for.
-	rebuildHosts = 1000
+	// rebuildHosts is the most hosts of one Source the state is rebuilt for, busiest first.
+	// A Source with more hosts than this has the quietest ones' journals forgotten at a
+	// restart.
+	rebuildHosts = 10_000
 )
 
 // Reader is what the kind reads back from the Log Store to know what a Source has
@@ -62,11 +68,16 @@ type Options struct {
 	FullWait time.Duration
 	// Limits cut over-long values.
 	Limits Limits
-	// ReadTimeout is how long the receiver waits for more of a request's body, again after
-	// each batch that brought new entries. 0 means 30 seconds.
+	// ReadTimeout is how long the receiver waits for more of a request's body. Every read
+	// that brings bytes starts it again, as long as the request arrives at MinRate or
+	// faster, so a slow resend of what is stored already still gets across but a trickle
+	// doesn't hold a connection. 0 means 30 seconds.
 	ReadTimeout time.Duration
-	Logger      *slog.Logger
-	Now         func() time.Time
+	// MinRate is the slowest, in bytes a second, over a third of ReadTimeout, that still
+	// earns more time; 0 uses DefaultMinRate.
+	MinRate int64
+	Logger  *slog.Logger
+	Now     func() time.Time
 }
 
 // Kind is the Journal Data Source kind. Its Sources are keys the receiver accepts while
@@ -93,6 +104,9 @@ func New(opts Options) *Kind {
 	if opts.FullWait == 0 {
 		opts.FullWait = DefaultFullWait
 	}
+	if opts.MinRate <= 0 {
+		opts.MinRate = DefaultMinRate
+	}
 	if opts.ReadTimeout <= 0 {
 		opts.ReadTimeout = 30 * time.Second
 	}
@@ -102,7 +116,6 @@ func New(opts Options) *Kind {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	opts.Sink = logreceive.RedactingSink(opts.Sink)
 	k := &Kind{Receivers: logreceive.New(opts.Now), opts: opts, seen: map[string]*seen{}}
 	k.OnStop = k.forget
 	return k
@@ -141,17 +154,20 @@ func (k *Kind) Info() datasource.KindInfo {
 }
 
 // state is what Source id has stored, read from the Log Store the first time it is needed.
-// Only the Source's own lock is held while it is read.
+// Only the Source's own lock is held while it is read, and a request that waits for it
+// gives up when it is cancelled.
 func (k *Kind) state(ctx context.Context, id string) (*seen, error) {
 	k.mu.Lock()
 	s := k.seen[id]
 	if s == nil {
-		s = &seen{far: map[string]cursor{}}
+		s = newSeen()
 		k.seen[id] = s
 	}
 	k.mu.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer s.unlock()
 	if s.loaded {
 		return s, nil
 	}

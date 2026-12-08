@@ -156,7 +156,7 @@ func TestMoreCutNamesAreCounted(t *testing.T) {
 }
 
 func TestForkIsRecognisedByHash(t *testing.T) {
-	s := &seen{far: map[string]cursor{}}
+	s := newSeen()
 	a, _ := parseCursor("s=a;i=5;t=10;x=h1")
 	s.record(a)
 	if s.isNew(a) {

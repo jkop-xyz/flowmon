@@ -1,9 +1,9 @@
 package journalupload
 
 import (
+	"context"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // A journal cursor reads "s=<seqnum id>;i=<seqnum>;b=<boot id>;m=<monotonic>;t=<real time>;x=<hash>",
@@ -47,26 +47,47 @@ func parseCursor(s string) (cursor, bool) {
 // or before them: a machine restored from a backup repeats seqnums but not times, and its
 // lines are not dropped.
 //
-// An entry with the furthest seqnum but another hash is a different entry, so the
-// journal forked (a snapshot was reverted, a VM restored, a clock was set ahead). The
-// state of that seqnum ID starts again from it, and nothing of the fork is dropped.
+// A journal that went back (a snapshot was reverted, a VM restored) is recognised when an
+// entry shows it, and that seqnum ID's state starts again from the entry:
+//   - the same seqnum as the furthest one stored, with another hash, or
+//   - an earlier seqnum than the furthest one stored, with a later time than any stored. A
+//     resend never has that, because its entries were all stored before.
+//
+// Only the furthest entry's hash is kept, to keep the state tiny, so a journal that goes
+// back to before the furthest stored seqnum and writes entries with times at or before the
+// latest stored one can't be told from a resend, and those lines are dropped.
 //
 // It holds one small entry per seqnum ID, and a journal has one until its files are all
 // deleted, so it stays tiny however many lines are stored.
 type seen struct {
-	mu     sync.Mutex // held while the state is loaded and while a batch is checked, queued and recorded
+	sem    chan struct{} // holds one token while the state is loaded and while a batch is checked, queued and recorded
 	loaded bool
 	far    map[string]cursor
 }
+
+func newSeen() *seen { return &seen{sem: make(chan struct{}, 1), far: map[string]cursor{}} }
+
+// lock takes the Source's lock, or gives up when ctx ends.
+func (s *seen) lock(ctx context.Context) error {
+	select {
+	case s.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *seen) unlock() { <-s.sem }
 
 func (s *seen) isNew(c cursor) bool {
 	f, ok := s.far[c.seqnumID]
 	return !ok || c.seqnum > f.seqnum || c.realtime > f.realtime || forked(f, c)
 }
 
-// forked says whether c is another entry than the furthest one stored, with its seqnum.
+// forked says whether c shows that the journal went back: see seen.
 func forked(f, c cursor) bool {
-	return c.seqnum == f.seqnum && c.hash != "" && f.hash != "" && c.hash != f.hash
+	return c.seqnum == f.seqnum && c.hash != "" && f.hash != "" && c.hash != f.hash ||
+		c.seqnum < f.seqnum && c.realtime > f.realtime
 }
 
 func (s *seen) record(c cursor) {

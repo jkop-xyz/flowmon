@@ -4,6 +4,7 @@
 package logreceive
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -29,16 +30,24 @@ type Sink interface {
 	Append(source string, lines []logstore.LogLine) error
 }
 
-// keyPattern matches a Data Source key as Flowmon makes them ("flm_" and URL-safe base64).
-var keyPattern = regexp.MustCompile(`flm_[A-Za-z0-9_-]+`)
+// keyPattern matches a Data Source key as Flowmon makes them: "flm_" and 43 URL-safe base64
+// characters. It takes 20 or more, so a key cut short is caught too, and needs the start of
+// the text or a character that can't be part of a word before "flm_", so names such as
+// "flm_web_1" and "libflm_core.so" are left alone.
+var keyPattern = regexp.MustCompile(`(^|[^A-Za-z0-9_])flm_[A-Za-z0-9_-]{20,}`)
 
 // Redacted is what replaces a key found in a line.
 const Redacted = "flm_[redacted]"
 
+var redactedTemplate = []byte("${1}" + Redacted)
+
 // RedactingSink wraps next so that no Data Source key reaches the Log Store. Senders log
 // the address they upload to (systemd-journal-upload does, with the key in its path), and
 // a command line can carry it too, so a key would otherwise sit in the logs it unlocks.
-// It rewrites every text of a line: message, columns and field values.
+// It rewrites every text of a line: message, columns, and the names and values of fields.
+// Wrap the queue once, where it is made, so that every log Data Source gets it. A kind
+// that encodes bytes as base64 itself must call RedactBytes first, because the text then
+// no longer shows the key.
 func RedactingSink(next Sink) Sink { return redactingSink{next} }
 
 type redactingSink struct{ next Sink }
@@ -52,30 +61,39 @@ func (s redactingSink) Append(source string, lines []logstore.LogLine) error {
 
 func redactLine(l *logstore.LogLine) {
 	for _, p := range []*string{&l.Message, &l.Host, &l.App, &l.Unit, &l.Container, &l.Sender} {
-		*p = redact(*p)
+		*p = RedactString(*p)
 	}
-	var out map[string]string
+	changed := false
 	for k, v := range l.Fields {
-		if r := redact(v); r != v {
-			if out == nil {
-				out = make(map[string]string, len(l.Fields))
-				for k2, v2 := range l.Fields {
-					out[k2] = v2
-				}
-			}
-			out[k] = r
+		if RedactString(k) != k || RedactString(v) != v {
+			changed = true
+			break
 		}
 	}
-	if out != nil {
-		l.Fields = out
+	if !changed {
+		return
 	}
+	out := make(map[string]string, len(l.Fields))
+	for k, v := range l.Fields {
+		out[RedactString(k)] = RedactString(v)
+	}
+	l.Fields = out
 }
 
-func redact(s string) string {
+// RedactString replaces every key in s.
+func RedactString(s string) string {
 	if !strings.Contains(s, "flm_") {
 		return s
 	}
-	return keyPattern.ReplaceAllString(s, Redacted)
+	return keyPattern.ReplaceAllString(s, "${1}"+Redacted)
+}
+
+// RedactBytes replaces every key in b, which it leaves alone when there is none.
+func RedactBytes(b []byte) []byte {
+	if !bytes.Contains(b, []byte("flm_")) {
+		return b
+	}
+	return keyPattern.ReplaceAll(b, redactedTemplate)
 }
 
 // Receivers are the enabled Sources of one kind. A Source has no work of its own to run:

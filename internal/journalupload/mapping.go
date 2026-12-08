@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -131,7 +132,10 @@ func isText(b []byte) bool {
 	return utf8.Valid(b) && !strings.ContainsRune(string(b), 0)
 }
 
-func base64Of(b []byte) string { return "base64:" + base64.StdEncoding.EncodeToString(b) }
+// base64Of encodes b after redacting keys from it: once encoded, the text no longer shows them.
+func base64Of(b []byte) string {
+	return "base64:" + base64.StdEncoding.EncodeToString(logreceive.RedactBytes(b))
+}
 
 // textOf is a value as a string: as it is when it is text, else base64.
 func textOf(b []byte) string {

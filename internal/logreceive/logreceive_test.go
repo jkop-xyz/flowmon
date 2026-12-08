@@ -141,12 +141,15 @@ func (c *collect) Append(_ string, lines []logstore.LogLine) error {
 	return nil
 }
 
+// A key as Flowmon makes them: "flm_" and 43 URL-safe base64 characters.
+const realKey = "flm_Zz9-_kAbCdEfGhIjKlMnOpQrStUvWxYz0123456"
+
 func TestKeysAreRedactedInEveryText(t *testing.T) {
 	c := &collect{}
 	sink := logreceive.RedactingSink(c)
-	shared := map[string]string{"cmd": "x --url=http://h/journal/flm_Zz9-_k/upload", "plain": "nothing here"}
+	shared := map[string]string{"cmd": "x --url=http://h/journal/" + realKey + "/upload", "plain": "nothing here", realKey: "a name"}
 	err := sink.Append("s", []logstore.LogLine{
-		{Message: "Bearer flm_Zz9-_k used", Host: "flm_Zz9-_k", App: "a flm_1", Fields: shared},
+		{Message: "Bearer " + realKey + " used", Host: realKey, App: "a " + realKey, Fields: shared},
 		{Message: "no key", Fields: map[string]string{"k": "v"}},
 	})
 	if err != nil {
@@ -156,7 +159,34 @@ func TestKeysAreRedactedInEveryText(t *testing.T) {
 	if strings.Contains(l.Message+l.Host+l.App+l.Fields["cmd"], "Zz9") || l.App != "a "+logreceive.Redacted {
 		t.Errorf("line = %+v", l)
 	}
-	if l.Fields["plain"] != "nothing here" || c.lines[1].Message != "no key" || c.lines[1].Fields["k"] != "v" {
+	for name := range l.Fields {
+		if strings.Contains(name, "Zz9") {
+			t.Errorf("a field name still holds the key: %q", name)
+		}
+	}
+	if l.Fields[logreceive.Redacted] != "a name" || l.Fields["plain"] != "nothing here" || c.lines[1].Message != "no key" || c.lines[1].Fields["k"] != "v" {
 		t.Errorf("lines = %+v", c.lines)
+	}
+}
+
+func TestRedactionLeavesOrdinaryNamesAlone(t *testing.T) {
+	for _, s := range []string{"flm_web_1", "libflm_core.so", "self.flm_head", "xflm_" + realKey[4:], "flm_short", "the flm_ prefix"} {
+		if got := logreceive.RedactString(s); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+	for in, want := range map[string]string{
+		realKey:                           logreceive.Redacted,
+		"a=" + realKey + ",b":             "a=" + logreceive.Redacted + ",b",
+		"(" + realKey[:30] + ")":          "(" + logreceive.Redacted + ")", // a key cut short
+		realKey + " " + realKey:           logreceive.Redacted + " " + logreceive.Redacted,
+		"/journal/" + realKey + "/upload": "/journal/" + logreceive.Redacted + "/upload",
+	} {
+		if got := logreceive.RedactString(in); got != want {
+			t.Errorf("%q became %q", in, got)
+		}
+		if got := string(logreceive.RedactBytes([]byte(in))); got != want {
+			t.Errorf("bytes %q became %q", in, got)
+		}
 	}
 }

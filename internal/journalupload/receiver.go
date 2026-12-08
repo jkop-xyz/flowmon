@@ -50,8 +50,9 @@ func (k *Kind) serveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	up := &upload{k: k, ctx: r.Context(), src: src, seen: st, w: w, rc: http.NewResponseController(w), sender: senderAddr(r)}
+	up.windowStart = time.Now()
 	up.extendDeadlines()
-	p := NewParser(r.Body, k.opts.Limits)
+	p := NewParser(&progressBody{up, r.Body}, k.opts.Limits)
 	for {
 		e, err := p.Next()
 		if errors.Is(err, io.EOF) {
@@ -84,6 +85,43 @@ type upload struct {
 	batch      []queued
 	batchBytes int64
 	newBytes   int64
+
+	// windowStart and windowBytes measure how fast the body arrives: see progress.
+	windowStart time.Time
+	windowBytes int64
+}
+
+// progressBody tells the upload how many bytes arrived.
+type progressBody struct {
+	u *upload
+	r io.Reader
+}
+
+func (p *progressBody) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.u.progress(n)
+	}
+	return n, err
+}
+
+// progress gives the request more time to be read when its bytes arrive at MinRate or
+// faster, measured over a third of the timeout. A backlog streams for as long as it takes,
+// and the resend after a failure starts with entries Flowmon has already, which a slow
+// sender needs as long as new ones. A sender below the rate gets no more time, so it ends
+// when the time it had runs out.
+func (u *upload) progress(n int) {
+	u.windowBytes += int64(n)
+	window := u.k.opts.ReadTimeout / 3
+	elapsed := time.Since(u.windowStart)
+	if elapsed < window {
+		u.extendDeadlines()
+		return
+	}
+	if float64(u.windowBytes)/elapsed.Seconds() >= float64(u.k.opts.MinRate) {
+		u.windowStart, u.windowBytes = time.Now(), 0
+		u.extendDeadlines()
+	}
 }
 
 type queued struct {
@@ -123,9 +161,6 @@ func (u *upload) flush() bool {
 		if err == nil {
 			if n > 0 {
 				u.src.Received(n, u.k.opts.Now())
-				// A backlog streams for as long as it takes; each batch that brings
-				// something new earns more time. One of repeats earns none.
-				u.extendDeadlines()
 			}
 			u.newBytes += size
 			if u.newBytes > u.k.opts.MaxNewBytes {
@@ -133,6 +168,9 @@ func (u *upload) flush() bool {
 				return false
 			}
 			return true
+		}
+		if u.ctx.Err() != nil {
+			return false
 		}
 		var full *logstore.FullError
 		wait := u.k.opts.FullWait - time.Since(start)
@@ -152,8 +190,10 @@ func (u *upload) flush() bool {
 // and the wire bytes of those that have a cursor (the others can't be told from a resend, so
 // they don't count towards the request's limit).
 func (u *upload) store(batch []queued) (int, int64, error) {
-	u.seen.mu.Lock()
-	defer u.seen.mu.Unlock()
+	if err := u.seen.lock(u.ctx); err != nil {
+		return 0, 0, err
+	}
+	defer u.seen.unlock()
 	var lines []logstore.LogLine
 	var size int64
 	for _, q := range batch {
