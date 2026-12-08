@@ -9,6 +9,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/metrics"
 )
@@ -202,12 +203,12 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 		}
 		if fo.MaxBytes > 0 {
 			m.Gauge("flowmon_flowstore_max_bytes", "The Flow Store's size cap (FLOWMON_FLOW_STORE_MAX_GB).", float64(fo.MaxBytes))
-			m.Gauge("flowmon_flowstore_over_cap", "1 when the Flow Store is over its cap with nothing left the cap may drop.", boolFloat(fo.Store.CapStatus().Over))
+			m.Gauge("flowmon_flowstore_over_cap", "1 when the Flow Store is over its cap with nothing left the cap may drop.", boolFloat(fo.Cap.Status().Over))
 		}
 		if mem, err := fo.Store.Memory(ctx); err == nil {
 			m.Gauge("flowmon_flowstore_memory_bytes", "Memory DuckDB uses for the Flow Store.", float64(mem.Used))
 		}
-		days := fo.Store.RawDays(time.Time{})
+		days, _ := fo.Data.Days(ctx, flowdata.TableFlows)
 		m.Gauge("flowmon_flowstore_raw_days", "Days of raw Flows kept.", float64(len(days)))
 		if len(days) > 0 {
 			m.Gauge("flowmon_flowstore_oldest_raw_timestamp_seconds", "Start of the oldest day of raw Flows kept.", unixSeconds(days[0]))

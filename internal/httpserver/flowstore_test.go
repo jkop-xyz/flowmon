@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 func TestFlowStoreBackupDownload(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "flows.duckdb")
-	store, err := flowstore.Open(ctx, path, flowstore.Options{Threads: 2})
+	store, err := storetest.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestFlowStoreBackupDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ctrl := newAuthServer(t, func(o *Options) {
-		o.FlowStore = &FlowStoreOptions{Store: store, Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
+		o.FlowStore = &FlowStoreOptions{Store: store.File, Cap: &store.Cap, Data: store, Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
 	})
 
 	// Neither a session nor the right token: refused.
@@ -49,7 +49,7 @@ func TestFlowStoreBackupDownload(t *testing.T) {
 	if err := os.WriteFile(restored, w.Body.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := flowstore.Open(ctx, restored, flowstore.Options{Threads: 2})
+	r, err := storetest.Open(ctx, restored)
 	if err != nil {
 		t.Fatal("restoring the download:", err)
 	}

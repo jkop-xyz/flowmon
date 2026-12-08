@@ -3,21 +3,22 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+
 	"github.com/jkop-xyz/flowmon/internal/enrichment"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/geoip"
 )
 
 // RemoteOptions wires the Remote IPs screens.
 type RemoteOptions struct {
 	Store interface {
-		TopRemoteIPs(ctx context.Context, q flowstore.RemoteQuery) (flowstore.RemoteResult, error)
-		RemoteIP(ctx context.Context, ip netip.Addr, q flowstore.RemoteQuery) (flowstore.RemoteDetail, error)
+		TopRemoteIPs(ctx context.Context, q flowdata.RemoteQuery) (flowdata.RemoteResult, error)
+		RemoteIP(ctx context.Context, ip netip.Addr, q flowdata.RemoteQuery) (flowdata.RemoteDetail, error)
 	}
 	// Lookup gives today's GeoIP data for an address.
 	Lookup interface{ Lookup(netip.Addr) geoip.Info }
@@ -36,7 +37,7 @@ const maxNames = 200
 
 // remoteDetail adds today's GeoIP lookup to what the Flow Store knows.
 type remoteDetail struct {
-	flowstore.RemoteDetail
+	flowdata.RemoteDetail
 	// Current is what today's GeoIP databases say, which may differ from what the Flows
 	// were stored with.
 	Current *geoInfo `json:"current,omitempty"`
@@ -57,19 +58,19 @@ func registerRemote(rt *router, opts Options) {
 		}
 		return false
 	}
-	query := func(w http.ResponseWriter, r *http.Request) (flowstore.RemoteQuery, bool) {
+	query := func(w http.ResponseWriter, r *http.Request) (flowdata.RemoteQuery, bool) {
 		bq, err := bandwidthQuery(r, opts.Now())
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return flowstore.RemoteQuery{}, false
+			return flowdata.RemoteQuery{}, false
 		}
-		q := flowstore.RemoteQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Now: opts.Now(), Limit: 50}
+		q := flowdata.RemoteQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Now: opts.Now(), Limit: 50}
 		if !remoteSort(w, r, &q) {
 			return q, false
 		}
 		if s := r.URL.Query().Get("limit"); s != "" {
 			n, err := strconv.Atoi(s)
-			if err != nil || n < 1 || n > flowstore.MaxTopLimit {
+			if err != nil || n < 1 || n > flowdata.MaxTopLimit {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be between 1 and 300"})
 				return q, false
 			}
@@ -174,12 +175,12 @@ func registerRemote(rt *router, opts Options) {
 }
 
 // remoteSort reads ?sort= (total, received, sent, flows or hosts) and ?order=asc.
-func remoteSort(w http.ResponseWriter, r *http.Request, q *flowstore.RemoteQuery) bool {
-	switch s := flowstore.RemoteSort(r.URL.Query().Get("sort")); s {
-	case "", flowstore.RemoteSortTotal, flowstore.RemoteSortReceived, flowstore.RemoteSortSent, flowstore.RemoteSortFlows, flowstore.RemoteSortLocalHosts:
+func remoteSort(w http.ResponseWriter, r *http.Request, q *flowdata.RemoteQuery) bool {
+	switch s := flowdata.RemoteSort(r.URL.Query().Get("sort")); s {
+	case "", flowdata.RemoteSortTotal, flowdata.RemoteSortReceived, flowdata.RemoteSortSent, flowdata.RemoteSortFlows, flowdata.RemoteSortLocalHosts:
 		q.Sort = s
 	case "bytes": // what the Remote IPs page sent before it had sortable columns
-		q.Sort = flowstore.RemoteSortTotal
+		q.Sort = flowdata.RemoteSortTotal
 	default:
 		errorJSON(w, http.StatusBadRequest, "sort must be total, received, sent, flows or hosts")
 		return false

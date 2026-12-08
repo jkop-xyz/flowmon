@@ -21,9 +21,13 @@ const SourceInterval = time.Minute
 
 // SourceOptions configure the SNMP Data Source kind.
 type SourceOptions struct {
-	Writer series.Writer
-	// Health stores Device Health; nil skips reading it.
-	Health series.HealthWriter
+	// Writer stores Interface Counters, Interfaces the interfaces as they are now.
+	Writer     series.Writer
+	Interfaces series.InterfaceWriter
+	// Health stores Device Health readings and HealthState what the poll says about the
+	// device; nil skips reading Device Health.
+	Health      series.HealthWriter
+	HealthState series.HealthStateWriter
 	// Dial opens a device's agent; Dial with gosnmp when nil. Tests replace it.
 	Dial     func(c Config) (TableReader, error)
 	Interval time.Duration
@@ -276,7 +280,10 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 				}
 				k.opts.Names(src, names, cur.At)
 			}
-			err := k.opts.Writer.WriteInterfaces(ctx, cur.At, Interfaces(src.ID, cur.Table), samples)
+			err := k.opts.Interfaces.SaveInterfaces(ctx, cur.At, Interfaces(src.ID, cur.Table))
+			if err == nil {
+				err = k.opts.Writer.WriteInterfaceSamples(ctx, samples)
+			}
 			restart, herr := k.writeHealth(ctx, src.ID, cur)
 			if ctx.Err() != nil {
 				return // stopping: a write cut short isn't the device's fault
@@ -315,7 +322,7 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 
 // writeHealth stores a poll's Device Health, and returns a restart it noticed.
 func (k *SourceKind) writeHealth(ctx context.Context, source string, p Poll) (time.Time, error) {
-	if k.opts.Health == nil || (p.Health == nil && p.HealthErr == nil) {
+	if k.opts.Health == nil || k.opts.HealthState == nil || (p.Health == nil && p.HealthErr == nil) {
 		return time.Time{}, nil
 	}
 	if p.HealthErr != nil {
@@ -325,7 +332,10 @@ func (k *SourceKind) writeHealth(ctx context.Context, source string, p Poll) (ti
 	if p.Health.Uptime > 0 {
 		h.Boot = p.At.Add(-p.Health.Uptime)
 	}
-	restart, err := k.opts.Health.WriteHealth(ctx, h)
+	if err := k.opts.Health.WriteHealth(ctx, h); err != nil {
+		return time.Time{}, fmt.Errorf("storing Device Health: %w", err)
+	}
+	restart, err := k.opts.HealthState.NoteHealth(ctx, h)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("storing Device Health: %w", err)
 	}
@@ -348,7 +358,7 @@ func (k *SourceKind) poll(ctx context.Context, c Config) (Poll, error) {
 	if nr, ok := a.(NeighborReader); ok && k.opts.Neighbors != nil {
 		p.Neighbors, p.NeighborsErr = nr.Neighbors(ctx)
 	}
-	if hr, ok := a.(HealthReader); ok && k.opts.Health != nil {
+	if hr, ok := a.(HealthReader); ok && k.opts.Health != nil && k.opts.HealthState != nil {
 		h, err := hr.Health(ctx)
 		if err != nil {
 			p.HealthErr = err

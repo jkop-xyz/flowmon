@@ -9,7 +9,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/classify"
 	"github.com/jkop-xyz/flowmon/internal/config"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 type memStore map[string]string
@@ -33,7 +33,7 @@ func (m memStore) SetSettings(_ context.Context, values map[string]string) error
 const day = 24 * time.Hour
 
 func env() Env {
-	return Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowstore.DefaultRetention()}
+	return Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowdata.DefaultRetention()}
 }
 
 func dur(d time.Duration) *time.Duration { return &d }

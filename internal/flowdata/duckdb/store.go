@@ -1,0 +1,328 @@
+// Package duckdb is the embedded DuckDB engine for Flow Data (internal/flowdata): raw
+// Flows in one table per UTC day so retention can drop whole days, Rollups, Domain
+// Rollups, Top Remote IPs, DNS Queries, Interface Counters and first-seen records. It
+// shares the Flow Store's file (internal/duckfile) and keeps the tables it always had, so
+// a file from before Flow Data was split from the state opens with no data migration.
+package duckdb
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	duckdb "github.com/duckdb/duckdb-go/v2"
+
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
+	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/rollup"
+)
+
+// dataTable is the migration table of this engine's track.
+const dataTable = "flowdata_migrations"
+
+// Store is the DuckDB Flow Data engine. It is safe for concurrent use.
+type Store struct {
+	file *duckfile.File
+	db   *sql.DB
+
+	// writeMu serialises writes with compaction and retention, which rewrite or drop tables.
+	writeMu sync.Mutex
+
+	mu      sync.Mutex
+	days    map[string]bool // raw day tables that exist, by name
+	dnsDays map[string]bool // DNS Query day tables that exist, by name
+	// domainRollups are the Domain Rollup tables that exist, by name.
+	domainRollups map[string]bool
+	// ifaceTables are the Interface Counter tables that exist, by name.
+	ifaceTables map[string]bool
+	rollups     map[string]bool   // Rollup tables that exist, by name
+	dirty       map[string]bool   // Rollup tables written since the last compaction
+	asns        map[uint32]string // ASN Owner names, as stored in asn_names
+
+	topBuilt map[period]bool // Top Remote IPs periods built
+	topDirty map[period]bool // built periods that Flows were added to since
+
+	capMu sync.Mutex
+}
+
+// New applies pending Flow Data migrations to f and returns the engine on it. The caller
+// closes f.
+func New(ctx context.Context, f *duckfile.File) (*Store, error) {
+	if err := f.Migrate(ctx, "flow data", dataTable, f.LegacyVersion(), migrations); err != nil {
+		return nil, err
+	}
+	s := &Store{file: f, db: f.DB(),
+		days: map[string]bool{}, dnsDays: map[string]bool{}, domainRollups: map[string]bool{}, ifaceTables: map[string]bool{}, rollups: map[string]bool{}, dirty: map[string]bool{}, asns: map[uint32]string{},
+		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
+	if err := s.loadDays(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.loadASNNames(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.loadTopRemoteBuilt(ctx); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) loadDays(ctx context.Context) error {
+	for query, into := range map[string]map[string]bool{
+		`SELECT table_name FROM flow_days`:                s.days,
+		`SELECT table_name FROM dns_days`:                 s.dnsDays,
+		`SELECT table_name FROM domain_rollup_partitions`: s.domainRollups,
+		`SELECT table_name FROM iface_partitions`:         s.ifaceTables,
+		`SELECT table_name FROM rollup_partitions`:        s.rollups,
+	} {
+		rows, err := s.db.QueryContext(ctx, query)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				rows.Close()
+				return err
+			}
+			s.mu.Lock()
+			into[name] = true
+			s.mu.Unlock()
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	// Tables may hold uncompacted rows from before a restart.
+	s.mu.Lock()
+	for name := range s.rollups {
+		s.dirty[name] = true
+	}
+	for name := range s.domainRollups {
+		s.dirty[name] = true
+	}
+	for name := range s.ifaceTables {
+		s.dirty[name] = true
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+// dayTable names the table for the UTC day of t.
+func dayTable(t time.Time) string { return "flows_" + t.UTC().Format("20060102") }
+
+// dayColumns is the day-table shape. Addresses are stored as text: readable, and fast
+// enough at home-network scale.
+const dayColumns = `(
+	exporter VARCHAR NOT NULL,
+	observation_domain UINTEGER NOT NULL,
+	received TIMESTAMP NOT NULL,
+	export_time TIMESTAMP NOT NULL,
+	start_ts TIMESTAMP NOT NULL,
+	end_ts TIMESTAMP NOT NULL,
+	time_estimated BOOLEAN NOT NULL,
+	src VARCHAR NOT NULL,
+	dst VARCHAR NOT NULL,
+	src_port USMALLINT NOT NULL,
+	dst_port USMALLINT NOT NULL,
+	protocol UTINYINT NOT NULL,
+	post_nat_src VARCHAR,
+	post_nat_dst VARCHAR,
+	post_nat_src_port USMALLINT NOT NULL,
+	post_nat_dst_port USMALLINT NOT NULL,
+	bytes UBIGINT NOT NULL,
+	packets UBIGINT NOT NULL,
+	ingress_interface UINTEGER NOT NULL,
+	egress_interface UINTEGER NOT NULL,
+	direction UTINYINT NOT NULL,
+	local_host VARCHAR,
+	local_is_exporter_host BOOLEAN NOT NULL,
+	peer VARCHAR,
+	local_port USMALLINT NOT NULL,
+	peer_port USMALLINT NOT NULL,
+	fields BLOB NOT NULL,
+	peer_country VARCHAR DEFAULT '',
+	peer_asn UINTEGER DEFAULT 0,
+	sampling_rate UINTEGER DEFAULT 0,
+	local_mac VARCHAR DEFAULT '',
+	peer_mac VARCHAR DEFAULT '',
+	domain VARCHAR DEFAULT ''
+)`
+
+func (s *Store) ensureDay(ctx context.Context, day time.Time) (string, error) {
+	name := dayTable(day)
+	s.mu.Lock()
+	exists := s.days[name]
+	s.mu.Unlock()
+	if exists {
+		return name, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+name+` `+dayColumns); err != nil {
+		return "", fmt.Errorf("creating %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_days VALUES (?, ?) ON CONFLICT DO NOTHING`, day.UTC().Truncate(24*time.Hour), name); err != nil {
+		return "", fmt.Errorf("registering %s: %w", name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.days[name] = true
+	s.mu.Unlock()
+	return name, nil
+}
+
+// Write appends Flows and their Rollup contributions. Each Flow goes into the table of
+// the UTC day its End falls on.
+func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	byDay := map[string][]*flow.Flow{}
+	var order []string
+	for i := range flows {
+		f := &flows[i]
+		name, err := s.ensureDay(ctx, f.End)
+		if err != nil {
+			return err
+		}
+		if _, ok := byDay[name]; !ok {
+			order = append(order, name)
+		}
+		byDay[name] = append(byDay[name], f)
+	}
+	sort.Strings(order)
+
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.Raw(func(dc any) error {
+		for _, name := range order {
+			app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", name)
+			if err != nil {
+				return fmt.Errorf("appender for %s: %w", name, err)
+			}
+			for _, f := range byDay[name] {
+				if err := app.AppendRow(flowRow(f)...); err != nil {
+					_ = app.Close()
+					return fmt.Errorf("appending to %s: %w", name, err)
+				}
+			}
+			if err := app.Close(); err != nil {
+				return fmt.Errorf("flushing %s: %w", name, err)
+			}
+		}
+		if err := s.writeRollups(ctx, dc.(driver.Conn), flows, time.Time{}); err != nil {
+			return err
+		}
+		s.markTopDirty(remoteSpans(flows))
+		return s.saveASNNames(ctx, flows)
+	})
+}
+
+// remoteSpans returns the time each Flow with a Remote IP is spread over.
+func remoteSpans(flows []flow.Flow) []rollupSpan {
+	var out []rollupSpan
+	for i := range flows {
+		f := &flows[i]
+		if f.Direction != flow.DirectionInbound && f.Direction != flow.DirectionOutbound {
+			continue
+		}
+		start, end := f.Start.UTC(), f.End.UTC()
+		if d := end.Sub(start); d <= 0 || d > rollup.MaxSpread {
+			start = end
+		}
+		out = append(out, rollupSpan{start, end})
+	}
+	return out
+}
+
+func (s *Store) loadASNNames(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT asn, name FROM asn_names`)
+	if err != nil {
+		return fmt.Errorf("loading ASN names: %w", err)
+	}
+	defer rows.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for rows.Next() {
+		var asn uint32
+		var name string
+		if err := rows.Scan(&asn, &name); err != nil {
+			return err
+		}
+		s.asns[asn] = name
+	}
+	return rows.Err()
+}
+
+// saveASNNames records ASN Owner names that are new or changed. Names are kept per ASN,
+// latest wins, rather than on every Flow.
+func (s *Store) saveASNNames(ctx context.Context, flows []flow.Flow) error {
+	changed := map[uint32]string{}
+	s.mu.Lock()
+	for i := range flows {
+		f := &flows[i]
+		if f.PeerASN != 0 && f.PeerASNOrg != "" && s.asns[f.PeerASN] != f.PeerASNOrg {
+			changed[f.PeerASN] = f.PeerASNOrg
+		}
+	}
+	s.mu.Unlock()
+	now := time.Now().UTC()
+	for asn, name := range changed {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO asn_names VALUES (?, ?, ?)
+			ON CONFLICT (asn) DO UPDATE SET name = excluded.name, updated = excluded.updated`, asn, name, now); err != nil {
+			return fmt.Errorf("saving ASN names: %w", err)
+		}
+		s.mu.Lock()
+		s.asns[asn] = name
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+// ASNName returns the stored ASN Owner name for asn, or "".
+func (s *Store) ASNName(asn uint32) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asns[asn]
+}
+
+// flowRow is a Flow in day-table column order.
+func flowRow(f *flow.Flow) []driver.Value {
+	r := flowdata.FlowRow(f)
+	vals := make([]driver.Value, len(r))
+	for i, v := range r {
+		vals[i] = v
+	}
+	return vals
+}
+
+// tablesFor returns the existing day tables that can hold Flows overlapping [from, to).
+// Flows are filed by end time and last at most a few active timeouts, so the day after
+// to is included for Flows that started in range and ended after it.
+func (s *Store) tablesFor(from, to time.Time) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for d := from.UTC().Truncate(24 * time.Hour); !d.After(to.Add(time.Hour)); d = d.Add(24 * time.Hour) {
+		if name := dayTable(d); s.days[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+var _ flowdata.Store = (*Store)(nil)

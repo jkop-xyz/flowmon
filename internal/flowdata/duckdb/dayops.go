@@ -1,0 +1,505 @@
+package duckdb
+
+import (
+	"context"
+	"database/sql/driver"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	duckdb "github.com/duckdb/duckdb-go/v2"
+
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+)
+
+// The day operations (flowdata.Days). Each flowdata.Table is kept in one of three ways:
+// one DuckDB table per UTC day (raw Flows, DNS Queries, minute Rollups, Domain Rollups and
+// Interface Counters), one table per month (the hour ones), or one table whose rows carry
+// their time (Top Remote IPs, Device Health). A day is a whole table, or the rows of a
+// table that fall in it.
+
+const exportBatch = 10_000
+
+func dayStart(day time.Time) time.Time { return day.UTC().Truncate(24 * time.Hour) }
+
+// partition says where a day of a Table lives.
+type partition struct {
+	name string
+	// catalog is the table listing name, "" when the table is shared and never dropped.
+	catalog string
+	// where selects the day's rows of a shared table; "" when the table is the day.
+	where string
+	args  []any
+	// monthly is set when the table holds a whole month; its last day drops it.
+	monthly bool
+	// exists is set when the table has been created.
+	exists bool
+}
+
+func (s *Store) partition(t flowdata.Table, day time.Time) (partition, error) {
+	day = dayStart(day)
+	rng := func(col string) (string, []any) {
+		return col + ` >= ? AND ` + col + ` < ?`, []any{day, day.Add(24 * time.Hour)}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	whole := func(name, catalog string, known map[string]bool) partition {
+		return partition{name: name, catalog: catalog, exists: known[name]}
+	}
+	monthly := func(g flowdata.Granularity, table func(flowdata.Granularity, time.Time) string, catalog string, known map[string]bool) partition {
+		name := table(g, g.Period(day))
+		w, a := rng("bucket")
+		return partition{name: name, catalog: catalog, where: w, args: a, monthly: g == flowdata.Hour, exists: known[name]}
+	}
+	switch t {
+	case flowdata.TableFlows:
+		return whole(dayTable(day), "flow_days", s.days), nil
+	case flowdata.TableDNS:
+		return whole(dnsTable(day), "dns_days", s.dnsDays), nil
+	case flowdata.TableRollupMinute:
+		return whole(rollupTable(flowdata.Minute, day), "rollup_partitions", s.rollups), nil
+	case flowdata.TableRollupHour:
+		return monthly(flowdata.Hour, rollupTable, "rollup_partitions", s.rollups), nil
+	case flowdata.TableDomainMinute:
+		return whole(domainTable(flowdata.Minute, day), "domain_rollup_partitions", s.domainRollups), nil
+	case flowdata.TableDomainHour:
+		return monthly(flowdata.Hour, domainTable, "domain_rollup_partitions", s.domainRollups), nil
+	case flowdata.TableIfaceMinute:
+		return whole(ifaceTable(flowdata.Minute, day), "iface_partitions", s.ifaceTables), nil
+	case flowdata.TableIfaceHour:
+		return monthly(flowdata.Hour, ifaceTable, "iface_partitions", s.ifaceTables), nil
+	case flowdata.TableTopRemoteHour, flowdata.TableTopRemoteDay:
+		w, a := rng("period")
+		gran := "hour"
+		if t == flowdata.TableTopRemoteDay {
+			gran = "day"
+		}
+		return partition{name: "top_remote", where: `granularity = ? AND ` + w, args: append([]any{gran}, a...), exists: true}, nil
+	case flowdata.TableHealthMinute, flowdata.TableHealthHour:
+		w, a := rng("bucket")
+		return partition{name: string(t), where: w, args: a, exists: true}, nil
+	}
+	return partition{}, fmt.Errorf("unknown table %q", t)
+}
+
+// Days lists the days a partition of t exists for.
+func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error) {
+	var out []time.Time
+	add := func(names map[string]bool, parse func(string) (flowdata.Granularity, time.Time, bool), want flowdata.Granularity) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for name := range names {
+			g, p, ok := parse(name)
+			if !ok || g != want {
+				continue
+			}
+			if g == flowdata.Hour {
+				for d := p; d.Before(g.PeriodEnd(p)); d = d.Add(24 * time.Hour) {
+					out = append(out, d)
+				}
+			} else {
+				out = append(out, p)
+			}
+		}
+	}
+	switch t {
+	case flowdata.TableFlows:
+		s.mu.Lock()
+		for name := range s.days {
+			if d, ok := rawDay(name); ok {
+				out = append(out, d.UTC())
+			}
+		}
+		s.mu.Unlock()
+	case flowdata.TableDNS:
+		s.mu.Lock()
+		for name := range s.dnsDays {
+			if d, ok := dnsDay(name); ok {
+				out = append(out, d.UTC())
+			}
+		}
+		s.mu.Unlock()
+	case flowdata.TableRollupMinute:
+		add(s.rollups, parseRollupTable, flowdata.Minute)
+	case flowdata.TableRollupHour:
+		add(s.rollups, parseRollupTable, flowdata.Hour)
+	case flowdata.TableDomainMinute:
+		add(s.domainRollups, parseDomainTable, flowdata.Minute)
+	case flowdata.TableDomainHour:
+		add(s.domainRollups, parseDomainTable, flowdata.Hour)
+	case flowdata.TableIfaceMinute:
+		add(s.ifaceTables, parseIfaceTable, flowdata.Minute)
+	case flowdata.TableIfaceHour:
+		add(s.ifaceTables, parseIfaceTable, flowdata.Hour)
+	case flowdata.TableTopRemoteHour, flowdata.TableTopRemoteDay, flowdata.TableHealthMinute, flowdata.TableHealthHour:
+		q, args := `SELECT DISTINCT date_trunc('day', bucket) FROM `+string(t)+` ORDER BY 1`, []any(nil)
+		if t == flowdata.TableTopRemoteHour || t == flowdata.TableTopRemoteDay {
+			gran := "hour"
+			if t == flowdata.TableTopRemoteDay {
+				gran = "day"
+			}
+			q, args = `SELECT DISTINCT date_trunc('day', period) FROM top_remote WHERE granularity = ? ORDER BY 1`, []any{gran}
+		}
+		rows, err := s.db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d time.Time
+			if err := rows.Scan(&d); err != nil {
+				return nil, err
+			}
+			out = append(out, d.UTC())
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unknown table %q", t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out, nil
+}
+
+func parseRollupTable(name string) (flowdata.Granularity, time.Time, bool) {
+	if rest, ok := strings.CutPrefix(name, "rollup_hour_"); ok {
+		p, err := time.Parse("200601", rest)
+		return flowdata.Hour, p, err == nil
+	}
+	if rest, ok := strings.CutPrefix(name, "rollup_minute_"); ok {
+		p, err := time.Parse("20060102", rest)
+		return flowdata.Minute, p, err == nil
+	}
+	return "", time.Time{}, false
+}
+
+func (p partition) selectFrom(cols string) (string, []any) {
+	q := `SELECT ` + cols + ` FROM ` + p.name
+	if p.where != "" {
+		q += ` WHERE ` + p.where
+	}
+	return q, p.args
+}
+
+// CountDay counts the rows of day.
+func (s *Store) CountDay(ctx context.Context, t flowdata.Table, day time.Time) (int64, error) {
+	p, err := s.partition(t, day)
+	if err != nil || !p.exists {
+		return 0, err
+	}
+	q, args := p.selectFrom(`count(*)`)
+	var n int64
+	err = s.db.QueryRowContext(ctx, q, args...).Scan(&n)
+	return n, err
+}
+
+// ExportDay streams the rows of day.
+func (s *Store) ExportDay(ctx context.Context, t flowdata.Table, day time.Time, yield func([]flowdata.Row) error) error {
+	p, err := s.partition(t, day)
+	if err != nil || !p.exists {
+		return err
+	}
+	q, args := p.selectFrom(`*`)
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return fmt.Errorf("exporting %s: %w", p.name, err)
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	batch := make([]flowdata.Row, 0, exportBatch)
+	for rows.Next() {
+		row := make(flowdata.Row, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range row {
+			ptrs[i] = &row[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return err
+		}
+		for i, v := range row {
+			row[i] = exportValue(v)
+		}
+		batch = append(batch, row)
+		if len(batch) == exportBatch {
+			if err := yield(batch); err != nil {
+				return err
+			}
+			batch = make([]flowdata.Row, 0, exportBatch)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(batch) > 0 {
+		return yield(batch)
+	}
+	return nil
+}
+
+// exportValue turns what DuckDB scans into the Go values flowdata.Row promises.
+func exportValue(v any) any {
+	switch v := v.(type) {
+	case time.Time:
+		return v.UTC()
+	case []any:
+		out := make([]string, len(v))
+		for i, e := range v {
+			out[i], _ = e.(string)
+		}
+		return out
+	}
+	return v
+}
+
+func importValue(v any) any {
+	if l, ok := v.([]string); ok {
+		out := make([]any, len(l))
+		for i, e := range l {
+			out[i] = e
+		}
+		return out
+	}
+	return v
+}
+
+// create makes the table of a day if it doesn't exist.
+func (s *Store) create(ctx context.Context, t flowdata.Table, day time.Time) (string, error) {
+	day = dayStart(day)
+	switch t {
+	case flowdata.TableFlows:
+		return s.ensureDay(ctx, day)
+	case flowdata.TableDNS:
+		return s.ensureDNSDay(ctx, day)
+	case flowdata.TableRollupMinute:
+		return s.ensureRollup(ctx, flowdata.Minute, day)
+	case flowdata.TableRollupHour:
+		return s.ensureRollup(ctx, flowdata.Hour, flowdata.Hour.Period(day))
+	case flowdata.TableDomainMinute:
+		return s.ensureDomainRollup(ctx, flowdata.Minute, day)
+	case flowdata.TableDomainHour:
+		return s.ensureDomainRollup(ctx, flowdata.Hour, flowdata.Hour.Period(day))
+	case flowdata.TableIfaceMinute:
+		return s.ensureIfaceTable(ctx, flowdata.Minute, day)
+	case flowdata.TableIfaceHour:
+		return s.ensureIfaceTable(ctx, flowdata.Hour, flowdata.Hour.Period(day))
+	case flowdata.TableTopRemoteHour, flowdata.TableTopRemoteDay:
+		return "top_remote", nil
+	}
+	return string(t), nil
+}
+
+// appendRows appends rows of a stream to table name.
+func (s *Store) appendRows(ctx context.Context, name string, rows flowdata.Rows) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.Raw(func(dc any) error {
+		app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", name)
+		if err != nil {
+			return fmt.Errorf("appender for %s: %w", name, err)
+		}
+		err = rows(func(batch []flowdata.Row) error {
+			for _, r := range batch {
+				vals := make([]driver.Value, len(r))
+				for i, v := range r {
+					vals[i] = importValue(v)
+				}
+				if err := app.AppendRow(vals...); err != nil {
+					return fmt.Errorf("appending to %s: %w", name, err)
+				}
+			}
+			return nil
+		})
+		if cerr := app.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	})
+}
+
+// afterImport updates what the engine keeps about a table that rows were added to.
+func (s *Store) afterImport(t flowdata.Table, name string, day time.Time) {
+	switch t {
+	case flowdata.TableFlows:
+		s.markTopDirtyFrom(dayStart(day))
+	case flowdata.TableRollupMinute, flowdata.TableRollupHour, flowdata.TableDomainMinute, flowdata.TableDomainHour,
+		flowdata.TableIfaceMinute, flowdata.TableIfaceHour:
+		s.mu.Lock()
+		s.dirty[name] = true
+		s.mu.Unlock()
+	}
+}
+
+// ImportDay adds rows to day.
+func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	name, err := s.create(ctx, t, day)
+	if err != nil {
+		return err
+	}
+	if err := s.appendRows(ctx, name, rows); err != nil {
+		return err
+	}
+	s.afterImport(t, name, day)
+	return nil
+}
+
+// ReplaceDay makes day exactly rows. A whole-table day is built beside the old one and
+// swapped in; a day that is rows of a shared table is deleted and added in one transaction.
+func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	name, err := s.create(ctx, t, day)
+	if err != nil {
+		return err
+	}
+	p, err := s.partition(t, day)
+	if err != nil {
+		return err
+	}
+	if p.where == "" {
+		tmp := name + "_replace"
+		for _, q := range []string{`DROP TABLE IF EXISTS ` + tmp, `CREATE TABLE ` + tmp + ` AS SELECT * FROM ` + name + ` WHERE false`} {
+			if _, err := s.db.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("replacing %s: %w", name, err)
+			}
+		}
+		if err := s.appendRows(ctx, tmp, rows); err != nil {
+			_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+tmp)
+			return err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		for _, q := range []string{`DROP TABLE ` + name, `ALTER TABLE ` + tmp + ` RENAME TO ` + name} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("swapping %s: %w", name, err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		s.afterImport(t, name, day)
+		return nil
+	}
+	// A shared table: rows are inserted one by one inside the transaction.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM `+name+` WHERE `+p.where, p.args...); err != nil {
+		return fmt.Errorf("clearing %s: %w", name, err)
+	}
+	var insert string
+	err = rows(func(batch []flowdata.Row) error {
+		for _, r := range batch {
+			if insert == "" {
+				insert = `INSERT INTO ` + name + ` VALUES (?` + strings.Repeat(", ?", len(r)-1) + `)`
+			}
+			vals := make([]any, len(r))
+			for i, v := range r {
+				vals[i] = v
+			}
+			if _, err := tx.ExecContext(ctx, insert, vals...); err != nil {
+				return fmt.Errorf("inserting into %s: %w", name, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.afterImport(t, name, day)
+	return nil
+}
+
+// DropDay drops day. A raw day's daily Top Remote IPs list is built first.
+func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (bool, error) {
+	day = dayStart(day)
+	p, err := s.partition(t, day)
+	if err != nil || !p.exists {
+		return false, err
+	}
+	switch {
+	case t == flowdata.TableTopRemoteHour || t == flowdata.TableTopRemoteDay:
+		return true, s.dropTopRemoteDay(ctx, t, day, p)
+	case p.where != "" && !p.monthly:
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		_, err := s.db.ExecContext(ctx, `DELETE FROM `+p.name+` WHERE `+p.where, p.args...)
+		return true, err
+	case p.monthly:
+		// Rows of a month go with the month's last day, which is when the whole table is old.
+		if day.Add(24*time.Hour).Day() != 1 {
+			return false, nil
+		}
+	case t == flowdata.TableFlows:
+		if err := s.buildDayTopBeforeDrop(ctx, day); err != nil {
+			return false, err
+		}
+	}
+	return true, s.dropTable(ctx, p.name, p.catalog)
+}
+
+func (s *Store) dropTopRemoteDay(ctx context.Context, t flowdata.Table, day time.Time, p partition) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	gran := p.args[0].(string)
+	for _, q := range []string{`DELETE FROM top_remote WHERE ` + p.where, `DELETE FROM top_remote_built WHERE ` + p.where} {
+		if _, err := s.db.ExecContext(ctx, q, p.args...); err != nil {
+			return fmt.Errorf("Top Remote IPs retention: %w", err)
+		}
+	}
+	s.mu.Lock()
+	for per := range s.topBuilt {
+		if per.gran == gran && !per.start().Before(day) && per.start().Before(day.Add(24*time.Hour)) {
+			delete(s.topBuilt, per)
+			delete(s.topDirty, per)
+		}
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+// Size is what the Flow Store takes once space of dropped days is reusable.
+func (s *Store) Size(ctx context.Context) (int64, error) {
+	if err := s.checkpoint(ctx); err != nil {
+		return 0, fmt.Errorf("checkpoint: %w", err)
+	}
+	d, err := s.file.Disk(ctx)
+	return d.Used, err
+}
+
+// checkpoint writes the write-ahead log into the database, which also frees the blocks
+// of dropped tables.
+func (s *Store) checkpoint(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.file.Checkpoint(ctx)
+}
+
+// rawDays returns the raw day tables whose day ends after from, oldest first.
+func (s *Store) rawDays(from time.Time) []time.Time {
+	days, _ := s.Days(context.Background(), flowdata.TableFlows)
+	var out []time.Time
+	for _, d := range days {
+		if d.Add(24 * time.Hour).After(from) {
+			out = append(out, d)
+		}
+	}
+	return out
+}

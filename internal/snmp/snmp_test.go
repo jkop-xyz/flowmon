@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 var (
@@ -19,9 +20,9 @@ var (
 	t0  = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 )
 
-func openStore(t *testing.T) *flowstore.Store {
+func openStore(t *testing.T) *storetest.Stores {
 	t.Helper()
-	s, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	s, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +37,7 @@ func TestReconcile(t *testing.T) {
 	for h := 0; h < 5; h++ {
 		hour := t0.Add(time.Duration(h) * time.Hour)
 		// 1 GiB in on the interface, plus 1 M packets of 14 B overhead.
-		_ = store.AddSNMPDelta(ctx, exp, "ether1", flowstore.SNMPHour{Hour: hour, InOctets: gb + 14_000_000, InPackets: 1_000_000, OutOctets: 1000, Complete: true})
+		_ = store.AddSNMPDelta(ctx, exp, "ether1", flowdata.SNMPHour{Hour: hour, InOctets: gb + 14_000_000, InPackets: 1_000_000, OutOctets: 1000, Complete: true})
 		flowBytes := gb
 		if h >= 2 {
 			flowBytes = gb / 2 // from hour 2 on, half the traffic is missing (e.g. hardware offload)

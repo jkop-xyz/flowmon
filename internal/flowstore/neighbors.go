@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
@@ -107,38 +106,55 @@ type QuietDevice struct {
 }
 
 // QuietDevices returns the Devices neighbor tables saw in [from, to) that no Flow in the
-// range's hours has, by the address they used last. Router hops are left out, and a
-// merged MAC counts as its Device.
-func (s *Store) QuietDevices(ctx context.Context, from, to time.Time) ([]QuietDevice, error) {
-	busy := `SELECT NULL AS mac WHERE false`
-	if tables := s.rollupTablesFor(Hour, from.UTC().Truncate(time.Hour), to.UTC()); len(tables) > 0 {
-		parts := make([]string, len(tables))
-		for i, t := range tables {
-			parts[i] = fmt.Sprintf(`SELECT DISTINCT local_mac AS mac FROM %s WHERE bucket >= $1 AND bucket < $2 AND local_mac <> ''`, t)
-		}
-		busy = strings.Join(parts, "\nUNION\n")
-	}
+// range's hours has, by the address they used last. busy are the MACs Flows had in those
+// hours (flowdata.Store.BusyMACs); a merged MAC counts as its Device. Router hops are left
+// out.
+func (s *Store) QuietDevices(ctx context.Context, from, to time.Time, busy []string) ([]QuietDevice, error) {
 	rows, err := s.db.QueryContext(ctx, `
 WITH n AS (SELECT coalesce(dm.into_mac, n.mac) AS mac, n.address, n.last_seen FROM neighbors n LEFT JOIN device_merges dm ON dm.mac = n.mac
-	WHERE n.last_seen >= $3 AND n.first_seen < $2 AND n.mac NOT IN (SELECT mac FROM router_macs)),
-busy AS (SELECT coalesce(dm.into_mac, b.mac) AS mac FROM (`+busy+`) b LEFT JOIN device_merges dm ON dm.mac = b.mac)
-SELECT mac, arg_max(address, last_seen), max(last_seen) FROM n WHERE mac NOT IN (SELECT mac FROM busy WHERE mac IS NOT NULL)
-GROUP BY mac ORDER BY max(last_seen) DESC, mac`, from.UTC().Truncate(time.Hour), to.UTC(), from.UTC())
+	WHERE n.last_seen >= $2 AND n.first_seen < $1 AND n.mac NOT IN (SELECT mac FROM router_macs))
+SELECT mac, arg_max(address, last_seen), max(last_seen) FROM n
+GROUP BY mac ORDER BY max(last_seen) DESC, mac`, to.UTC(), from.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("quiet devices: %w", err)
 	}
 	defer rows.Close()
-	out := []QuietDevice{}
+	var all []QuietDevice
 	for rows.Next() {
 		var d QuietDevice
 		if err := rows.Scan(&d.MAC, &d.Address, &d.LastSeen); err != nil {
 			return nil, err
 		}
 		d.LastSeen = d.LastSeen.UTC()
+		all = append(all, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	merges, err := s.DeviceMerges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	into := make(map[string]string, len(merges))
+	for _, m := range merges {
+		into[m.MAC.String()] = m.Into.String()
+	}
+	busyDevice := make(map[string]bool, len(busy))
+	for _, m := range busy {
+		if d, ok := into[m]; ok {
+			m = d
+		}
+		busyDevice[m] = true
+	}
+	out := []QuietDevice{}
+	for _, d := range all {
+		if busyDevice[d.MAC] {
+			continue
+		}
 		if hw, err := net.ParseMAC(d.MAC); err == nil {
 			d.Vendor, d.PrivateMac = oui.Vendor(hw), oui.Private(hw)
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	return out, nil
 }

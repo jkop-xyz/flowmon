@@ -3,15 +3,16 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"slices"
 	"sort"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/snmp"
 )
 
@@ -19,9 +20,9 @@ import (
 // the WAN's load from Interface Counters, who is using it now, each SNMP device's health
 // and its interface problems.
 
-// UsageStore says who is using the internet now. *flowstore.Store implements it.
+// UsageStore says who is using the internet now. A flowdata.Store implements it.
 type UsageStore interface {
-	UsageNow(ctx context.Context, from, to time.Time, groups []netip.Prefix, limit int) (flowstore.NowResult, error)
+	UsageNow(ctx context.Context, from, to time.Time, groups []netip.Prefix, limit int, devs flowdata.Devices) (flowdata.NowResult, error)
 }
 
 // NowWindow is how far back "now" reaches.
@@ -114,7 +115,7 @@ func registerOverview(rt *router, opts Options) {
 			return
 		}
 		now := opts.Now()
-		res, err := opts.Usage.UsageNow(r.Context(), now.Add(-NowWindow), now, hostGroups(r.Context(), opts), 5)
+		res, err := opts.Usage.UsageNow(r.Context(), now.Add(-NowWindow), now, hostGroups(r.Context(), opts), 5, deviceState(r.Context(), opts))
 		if queryError(w, opts.Logger, "usage now", err) {
 			return
 		}
@@ -164,7 +165,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 	fresh := 0
 	var speed uint64
 	var exporters []netip.Addr
-	var refs []flowstore.InterfaceRef
+	var refs []flowdata.InterfaceRef
 	for _, src := range srcs {
 		e, ok := snmp.ExporterOf(src.Settings)
 		if !ok {
@@ -190,7 +191,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 			if !slices.Contains(exporters, e) {
 				exporters = append(exporters, e)
 			}
-			refs = append(refs, flowstore.InterfaceRef{Source: src.ID, IfIndex: i.IfIndex})
+			refs = append(refs, flowdata.InterfaceRef{Source: src.ID, IfIndex: i.IfIndex})
 			speed += i.Speed
 			pts, err := is.InterfaceSeries(ctx, src.ID, i.IfIndex, from, to)
 			if err != nil {
@@ -278,8 +279,8 @@ func addFlowCoverage(ctx context.Context, opts Options, wan *wanJSON, byT map[ti
 	type rates struct{ in, out float64 }
 	sums := map[time.Time]rates{}
 	for _, e := range exporters {
-		res, err := opts.Flows.Bandwidth(ctx, flowstore.BandwidthQuery{From: from, To: to, Exporter: e, MaxPoints: flowMaxPoints(from, to, step)})
-		if errors.Is(err, flowstore.ErrInvalidRange) || err == nil && res.Step != step {
+		res, err := opts.Flows.Bandwidth(ctx, flowdata.BandwidthQuery{From: from, To: to, Exporter: e, MaxPoints: flowMaxPoints(from, to, step)})
+		if errors.Is(err, flowdata.ErrInvalidRange) || err == nil && res.Step != step {
 			return nil
 		}
 		if err != nil {

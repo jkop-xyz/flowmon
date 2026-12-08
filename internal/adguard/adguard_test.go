@@ -13,7 +13,8 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/adguard/adguardtest"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 var (
@@ -39,7 +40,7 @@ func (r *reports) Warn(w []string)  { r.mu.Lock(); r.warnings = w; r.mu.Unlock()
 
 type rig struct {
 	t     *testing.T
-	store *flowstore.Store
+	store *storetest.Stores
 	fake  *adguardtest.Server
 	url   string
 	now   time.Time
@@ -48,7 +49,7 @@ type rig struct {
 
 func newRig(t *testing.T, pageSize int) *rig {
 	t.Helper()
-	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "flows.duckdb"), flowstore.Options{MemoryLimit: "256MB", Threads: 2})
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "flows.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func (r *rig) poller(id string) (*poller, *reports) {
 	return &poller{k: r.kind, src: id, c: clientFor(r.settings()), r: rep}, rep
 }
 
-func (r *rig) stored() []flowstore.DNSQuery {
+func (r *rig) stored() []flowdata.DNSQuery {
 	r.t.Helper()
 	qs, err := r.store.DNSQueries(ctx, t0.Add(-30*24*time.Hour), t0.Add(24*time.Hour), 100000)
 	if err != nil {
@@ -82,7 +83,7 @@ func (r *rig) stored() []flowstore.DNSQuery {
 	return qs
 }
 
-func names(qs []flowstore.DNSQuery) []string {
+func names(qs []flowdata.DNSQuery) []string {
 	var out []string
 	for _, q := range qs {
 		out = append(out, q.Name)

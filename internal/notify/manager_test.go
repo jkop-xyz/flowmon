@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 type env struct {
 	dir   string
-	store *flowstore.Store
+	store *storetest.Stores
 	box   *secret.Box
 	m     *Manager
 	pub   string
@@ -27,7 +27,7 @@ func newEnv(t *testing.T, dir string) *env {
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	store, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(dir, "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestSecretsAreSealedAndSurviveReopen(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	srv, got := receiver(t, 200, "")
-	store, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(dir, "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}

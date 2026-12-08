@@ -9,15 +9,15 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/routeros"
 )
 
 type fakeUsage struct{ from, to time.Time }
 
-func (f *fakeUsage) UsageNow(_ context.Context, from, to time.Time, _ []netip.Prefix, _ int) (flowstore.NowResult, error) {
+func (f *fakeUsage) UsageNow(_ context.Context, from, to time.Time, _ []netip.Prefix, _ int, _ flowdata.Devices) (flowdata.NowResult, error) {
 	f.from, f.to = from, to
-	return flowstore.NowResult{Devices: []flowstore.NowDevice{{MAC: "3c:5a:b4:00:00:44", Host: "192.168.10.44", InBps: 2e6}}, Domains: []flowstore.NowDomain{}}, nil
+	return flowdata.NowResult{Devices: []flowdata.NowDevice{{MAC: "3c:5a:b4:00:00:44", Host: "192.168.10.44", InBps: 2e6}}, Domains: []flowdata.NowDomain{}}, nil
 }
 
 func TestOverviewEndpoints(t *testing.T) {
@@ -65,8 +65,8 @@ func TestOverviewEndpoints(t *testing.T) {
 // seriesInterfaces serves a known counter series for the WAN interface.
 type seriesInterfaces struct{ fakeInterfaces }
 
-func (f seriesInterfaces) InterfaceSeries(context.Context, string, uint32, time.Time, time.Time) ([]flowstore.InterfacePoint, error) {
-	return []flowstore.InterfacePoint{
+func (f seriesInterfaces) InterfaceSeries(context.Context, string, uint32, time.Time, time.Time) ([]flowdata.InterfacePoint, error) {
+	return []flowdata.InterfacePoint{
 		{T: f.now.Add(-2 * time.Minute), InBps: 80, OutBps: 16, InOctets: 600, OutOctets: 120, Coverage: 1},
 		{T: f.now.Add(-time.Minute), InBps: 160, OutBps: 32, InOctets: 600, OutOctets: 120, Coverage: 0.5},
 	}, nil
@@ -162,22 +162,22 @@ func TestOverviewRouterOS(t *testing.T) {
 // byExporterFlows answers Bandwidth per Exporter, in the step the query asks for.
 type byExporterFlows struct {
 	fakeFlows
-	rates map[netip.Addr]flowstore.BandwidthPoint
+	rates map[netip.Addr]flowdata.BandwidthPoint
 	err   error
 }
 
-func (f *byExporterFlows) Bandwidth(_ context.Context, q flowstore.BandwidthQuery) (flowstore.BandwidthResult, error) {
+func (f *byExporterFlows) Bandwidth(_ context.Context, q flowdata.BandwidthQuery) (flowdata.BandwidthResult, error) {
 	if f.err != nil {
-		return flowstore.BandwidthResult{}, f.err
+		return flowdata.BandwidthResult{}, f.err
 	}
-	step := flowstore.StepFor(q.To.Sub(q.From), q.MaxPoints)
-	var pts []flowstore.BandwidthPoint
+	step := flowdata.StepFor(q.To.Sub(q.From), q.MaxPoints)
+	var pts []flowdata.BandwidthPoint
 	for _, off := range []time.Duration{-3 * time.Minute, -2 * time.Minute, -time.Minute} { // the first has no SNMP point
 		p := f.rates[q.Exporter]
 		p.Time = q.To.Add(off).Truncate(time.Minute)
 		pts = append(pts, p)
 	}
-	return flowstore.BandwidthResult{From: q.From, To: q.To, Step: step, StepS: step.Seconds(), Points: pts}, nil
+	return flowdata.BandwidthResult{From: q.From, To: q.To, Step: step, StepS: step.Seconds(), Points: pts}, nil
 }
 
 func TestWANLoadFlowCoverage(t *testing.T) {
@@ -187,7 +187,7 @@ func TestWANLoadFlowCoverage(t *testing.T) {
 		{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": router.String()}}},
 		{Source: datasource.Source{ID: "sw2", Kind: "snmp", Name: "Switch", Enabled: true, Settings: datasource.Settings{"address": other.String()}}},
 	}
-	flows := &byExporterFlows{rates: map[netip.Addr]flowstore.BandwidthPoint{
+	flows := &byExporterFlows{rates: map[netip.Addr]flowdata.BandwidthPoint{
 		router: {InboundBps: 70, OutboundBps: 10}, other: {InboundBps: 9000, OutboundBps: 9000}}}
 	opts := Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: seriesInterfaces{fakeInterfaces{now}}, Flows: flows,
 		SNMP: &SNMPOptions{WAN: func(a netip.Addr) map[string]uint32 {
@@ -218,7 +218,7 @@ func TestWANLoadFlowCoverage(t *testing.T) {
 	}
 
 	// A range Flows rejects, or one it cannot answer in the SNMP step, leaves coverage off.
-	flows.err = flowstore.ErrInvalidRange
+	flows.err = flowdata.ErrInvalidRange
 	if body := get(t, New(opts), url).Body.String(); !strings.Contains(body, `"flows":false`) || strings.Contains(body, "flowInBps") {
 		t.Errorf("rejected range: %s", body)
 	}
@@ -239,7 +239,7 @@ func TestFlowStepMatchesSNMPStep(t *testing.T) {
 		24 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour, 365 * 24 * time.Hour} {
 		from := to.Add(-rng)
 		want := time.Duration(seriesStep(from, to)) * time.Second
-		if got := flowstore.StepFor(rng, flowMaxPoints(from, to, want)); got != want {
+		if got := flowdata.StepFor(rng, flowMaxPoints(from, to, want)); got != want {
 			t.Errorf("%v: Flows step %v, SNMP step %v", rng, got, want)
 		}
 	}
@@ -248,11 +248,11 @@ func TestFlowStepMatchesSNMPStep(t *testing.T) {
 // peakInterfaces adds a busiest minute to the hour points seriesInterfaces serves.
 type peakInterfaces struct{ seriesInterfaces }
 
-func (f peakInterfaces) InterfacePeaks(_ context.Context, ifaces []flowstore.InterfaceRef, _, _ time.Time, step time.Duration) ([]flowstore.InterfacePeak, error) {
+func (f peakInterfaces) InterfacePeaks(_ context.Context, ifaces []flowdata.InterfaceRef, _, _ time.Time, step time.Duration) ([]flowdata.InterfacePeak, error) {
 	if step != time.Hour || len(ifaces) != 2 {
 		return nil, errors.New("want both WAN interfaces over hour steps")
 	}
-	return []flowstore.InterfacePeak{{T: f.now.Add(-time.Minute), InBps: 220, OutBps: 44}}, nil
+	return []flowdata.InterfacePeak{{T: f.now.Add(-time.Minute), InBps: 220, OutBps: 44}}, nil
 }
 
 func TestWANLoadPeaks(t *testing.T) {

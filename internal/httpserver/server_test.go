@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/collector"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/geoip"
 )
 
@@ -76,24 +76,24 @@ func TestExportersFromCollector(t *testing.T) {
 }
 
 type fakeFlows struct {
-	got         flowstore.BandwidthQuery
+	got         flowdata.BandwidthQuery
 	gotInternet bool
 }
 
-func (f *fakeFlows) Bandwidth(_ context.Context, q flowstore.BandwidthQuery) (flowstore.BandwidthResult, error) {
+func (f *fakeFlows) Bandwidth(_ context.Context, q flowdata.BandwidthQuery) (flowdata.BandwidthResult, error) {
 	f.got = q
-	if q.To.Sub(q.From) > flowstore.MaxRange {
-		return flowstore.BandwidthResult{}, flowstore.ErrInvalidRange
+	if q.To.Sub(q.From) > flowdata.MaxRange {
+		return flowdata.BandwidthResult{}, flowdata.ErrInvalidRange
 	}
-	return flowstore.BandwidthResult{From: q.From, To: q.To, StepS: 10, Points: []flowstore.BandwidthPoint{{Time: q.From, InboundBps: 8}}}, nil
+	return flowdata.BandwidthResult{From: q.From, To: q.To, StepS: 10, Points: []flowdata.BandwidthPoint{{Time: q.From, InboundBps: 8}}}, nil
 }
 
-func (f *fakeFlows) Top(_ context.Context, q flowstore.TopQuery) (flowstore.TopResult, error) {
+func (f *fakeFlows) Top(_ context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {
 	f.gotInternet = q.Internet
-	if q.Dimension != flowstore.TopLocalHosts {
-		return flowstore.TopResult{}, flowstore.ErrUnknownDimension
+	if q.Dimension != flowdata.TopLocalHosts {
+		return flowdata.TopResult{}, flowdata.ErrUnknownDimension
 	}
-	return flowstore.TopResult{Items: []flowstore.TopItem{{Host: "192.168.10.44", TotalBytes: 5}}, TotalBytes: 5}, nil
+	return flowdata.TopResult{Items: []flowdata.TopItem{{Host: "192.168.10.44", TotalBytes: 5}}, TotalBytes: 5}, nil
 }
 
 type fixedWatermark time.Duration

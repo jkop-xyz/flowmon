@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // fakeKind's runs poll when told to: each value sent on a run's results is one attempt.
@@ -130,14 +130,14 @@ func eventually(t *testing.T, ok func() bool) {
 
 type env struct {
 	dir   string
-	store *flowstore.Store
+	store *storetest.Stores
 	box   *secret.Box
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := flowstore.Open(context.Background(), filepath.Join(dir, "flows.duckdb"), flowstore.Options{MemoryLimit: "256MB", Threads: 2})
+	store, err := storetest.Open(context.Background(), filepath.Join(dir, "flows.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}

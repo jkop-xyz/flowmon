@@ -30,9 +30,13 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/devices"
 	"github.com/jkop-xyz/flowmon/internal/domains"
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/enrichment"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/flowdata/duckdb"
+	"github.com/jkop-xyz/flowmon/internal/flowjoin"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/geoip"
 	"github.com/jkop-xyz/flowmon/internal/healthcheck"
@@ -145,7 +149,7 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	flowStorePath := filepath.Join(cfg.DataDir, "flows.duckdb")
-	store, err := flowstore.Open(ctx, flowStorePath, flowstore.Options{
+	file, err := duckfile.Open(ctx, flowStorePath, duckfile.Options{
 		MemoryLimit: cfg.FlowStoreMemoryLimit,
 		Threads:     cfg.FlowStoreThreads,
 	})
@@ -153,7 +157,23 @@ func serve(stderr io.Writer) int {
 		logger.Error("flow store", "err", err)
 		return 1
 	}
-	defer store.Close()
+	defer file.Close()
+	// Settings and state, and the bulk Flow Data: the Flow Data engine is the DuckDB one in
+	// the same file.
+	store, err := flowstore.New(ctx, file)
+	if err != nil {
+		logger.Error("flow store", "err", err)
+		return 1
+	}
+	data, err := duckdb.New(ctx, file)
+	if err != nil {
+		logger.Error("flow store", "err", err)
+		return 1
+	}
+	diskCap := &flowdata.Cap{}
+	both := flowjoin.Joined{Store: data, State: store}
+	// The SNMP pages read Flow Data and state together.
+	counters := httpserver.Counters{InterfaceData: data, InterfaceState: store}
 
 	// Local Networks and retention: environment variables win, then what was set in
 	// Settings, then the defaults.
@@ -228,7 +248,7 @@ func serve(stderr io.Writer) int {
 	// Domain Attribution: the lookups of the last day, then each one AdGuard Home sources
 	// store as they come.
 	attributor := domains.NewAttributor()
-	if qs, err := store.DNSQueries(ctx, time.Now().Add(-domains.Window), time.Now().Add(time.Minute), 10_000_000); err != nil {
+	if qs, err := data.DNSQueries(ctx, time.Now().Add(-domains.Window), time.Now().Add(time.Minute), 10_000_000); err != nil {
 		logger.Error("loading DNS Queries for Domain Attribution", "err", err)
 	} else {
 		attributor.Add(lookupsFrom(qs))
@@ -243,7 +263,7 @@ func serve(stderr io.Writer) int {
 		assigner.Assign(f)
 		attribute(f)
 	}
-	pipeline := ingest.New(ingest.Options{Writer: store, Classifier: classifier, Enrich: enrich, Logger: logger, WatermarkOverride: cfg.WatermarkOverride,
+	pipeline := ingest.New(ingest.Options{Writer: data, Observe: store.SaveDeviceAddresses, Classifier: classifier, Enrich: enrich, Logger: logger, WatermarkOverride: cfg.WatermarkOverride,
 		SamplingRate:   registry.SamplingRate,
 		MultiplePoints: registry.MultiplePoints,
 		OnInterfaceName: func(exp netip.Addr, idx uint32, name string, at time.Time) {
@@ -265,7 +285,7 @@ func serve(stderr io.Writer) int {
 		pipelineDone.Wait()
 	}()
 
-	go maintain(pipelineCtx, logger, store, pipeline, func() flowstore.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
+	go maintain(pipelineCtx, logger, store, data, diskCap, pipeline, func() flowdata.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 	go geo.Run(pipelineCtx)
 
 	classifier.SetInterfaces(interfaceClassification{registry, ifaceRegistry})
@@ -288,7 +308,7 @@ func serve(stderr io.Writer) int {
 		}
 		logger.Info("local networks changed", "networks", v.LocalNetworks)
 	})
-	reprocessor := reprocess.New(store, func(f *flow.Flow) {
+	reprocessor := reprocess.New(data, store.SaveDeviceAddresses, func(f *flow.Flow) {
 		peer := f.Peer
 		classifier.Classify(f, f.End)
 		// A Flow keeps the enrichment it was stored with, unless its Peer changed; then
@@ -308,15 +328,15 @@ func serve(stderr io.Writer) int {
 		return 2
 	}
 	adguardKind := adguard.New(adguard.Options{
-		Store:      store,
+		Store:      data,
 		IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok },
 		Retention:  func() time.Duration { return collectionSettings.Current().Retention.DNS },
-		Stored:     func(qs []flowstore.DNSQuery) { attributor.Add(lookupsFrom(qs)) },
+		Stored:     func(qs []flowdata.DNSQuery) { attributor.Add(lookupsFrom(qs)) },
 		Logger:     logger,
 	})
-	go fillDomains(pipelineCtx, logger, store, attributor)
+	go fillDomains(pipelineCtx, logger, data, attributor)
 	// SNMP Data Sources feed an Exporter's interface names, as its own polling did.
-	snmpKind := snmp.NewSourceKind(snmp.SourceOptions{Writer: store, Health: store, Logger: logger,
+	snmpKind := snmp.NewSourceKind(snmp.SourceOptions{Writer: data, Interfaces: store, Health: data, HealthState: store, Logger: logger,
 		Names: func(src datasource.Source, names map[uint32]string, at time.Time) {
 			a, ok := snmp.ExporterOf(src.Settings)
 			if !ok || registry.Status(a) != exporters.StatusApproved {
@@ -497,11 +517,11 @@ func serve(stderr io.Writer) int {
 	// back and sends them (ADR 0006). Both keep their state in the Flow Store.
 	nameDevice := deviceNamer(holder)
 	// Rules about the WAN read it as the Overview's WAN load chart does.
-	wanReader := httpserver.NewWANReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: store,
-		SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: store, WAN: wanInterfaces}})
+	wanReader := httpserver.NewWANReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: counters,
+		SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: wanInterfaces}})
 	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: logger,
 		PublicURL: func() string { return collectionSettings.Current().PublicURL },
-		Traffic:   store, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
+		Traffic:   both, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
 	if err := engine.Seed(ctx); err != nil {
 		logger.Error("creating the built-in notification rules", "err", err)
 	}
@@ -536,24 +556,24 @@ func serve(stderr io.Writer) int {
 			}
 			return kind
 		}},
-		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: store, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: logger},
-		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: store.DNSUses, Name: nameDevice,
+		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: both, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: logger},
+		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: both.DNSUses, Name: nameDevice,
 			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
 			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},
-		&notify.FirstSeenDetector{State: store, Emit: engine, Seen: store, Name: nameDevice, ASNOwner: store.ASNName,
+		&notify.FirstSeenDetector{State: store, Emit: engine, Seen: both, Name: nameDevice, ASNOwner: data.ASNName,
 			Watermark:    pipeline.MaxWatermark,
 			LearningDays: func() int { return collectionSettings.Current().LearningDays }})
 
 	reports := notify.NewReports(notify.ReportOptions{Store: store, Channels: notifications, Name: nameDevice, Logger: logger,
 		PublicURL: func() string { return collectionSettings.Current().PublicURL }, Watermark: pipeline.MaxWatermark,
 		Sources: notify.ReportSources{
-			WAN: httpserver.NewWANUsageReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: store,
-				SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: store, WAN: wanInterfaces}}),
-			Network: func(ctx context.Context, from, to time.Time) ([]flowstore.TrafficRow, error) {
-				return store.MinuteTraffic(ctx, flowstore.TrafficNetwork, from, to, false, "")
+			WAN: httpserver.NewWANUsageReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: counters,
+				SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: wanInterfaces}}),
+			Network: func(ctx context.Context, from, to time.Time) ([]flowdata.TrafficRow, error) {
+				return both.MinuteTraffic(ctx, flowdata.TrafficNetwork, from, to, false, "")
 			},
-			Top:     store.Top,
-			Domains: store.TopDomains,
+			Top:     both.Top,
+			Domains: data.TopDomains,
 			HasDNS: func() bool {
 				for _, src := range sources.List() {
 					if src.Kind == "adguard" {
@@ -571,7 +591,7 @@ func serve(stderr io.Writer) int {
 		Logger:    logger,
 		Collector: coll,
 		Timing:    pipeline,
-		Flows:     store,
+		Flows:     both,
 		Watermark: pipeline,
 		Auth:      authManager,
 		SSO:       ssoManager,
@@ -580,11 +600,11 @@ func serve(stderr io.Writer) int {
 		Interfaces: &httpserver.InterfaceOptions{
 			Registry: ifaceRegistry, Stats: pipeline, Changes: store, Reprocess: reprocessor, RawRetention: func() time.Duration { return collectionSettings.Current().Retention.Raw },
 		},
-		SNMP:   &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: store, WAN: wanInterfaces},
+		SNMP:   &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: wanInterfaces},
 		GeoIP:  geoSettings,
-		Remote: &httpserver.RemoteOptions{Store: store, Lookup: resolver, Names: reverseDNS, RDAP: rdap},
-		Hosts:  &httpserver.HostOptions{Store: store, Directory: hostDirectory},
-		Domains: &httpserver.DomainOptions{Store: store, DNSServerAddrs: func(ctx context.Context) map[netip.Addr]bool {
+		Remote: &httpserver.RemoteOptions{Store: data, Lookup: resolver, Names: reverseDNS, RDAP: rdap},
+		Hosts:  &httpserver.HostOptions{Store: data, Directory: hostDirectory},
+		Domains: &httpserver.DomainOptions{Store: data, DNSServerAddrs: func(ctx context.Context) map[netip.Addr]bool {
 			return dnsSourceAddrs(ctx, sources.List())
 		}, IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }, DNSSources: func() int {
 			n := 0
@@ -595,7 +615,7 @@ func serve(stderr io.Writer) int {
 			}
 			return n
 		}},
-		Explorer:          store,
+		Explorer:          data,
 		Settings:          collectionSettings,
 		Sources:           sources,
 		Notifications:     notifications,
@@ -603,12 +623,13 @@ func serve(stderr io.Writer) int {
 		NotificationLog:   engine,
 		Reports:           reports,
 		Devices:           store,
-		InterfaceCounters: store,
-		Usage:             store,
+		DeviceData:        data,
+		InterfaceCounters: counters,
+		Usage:             data,
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
 		NoFlowsWarning:    cfg.NoFlowsWarning,
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
-		FlowStore: &httpserver.FlowStoreOptions{Store: store, Path: flowStorePath,
+		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
 		AppStore: holder,
 		Services: services.NewDirectory(func() services.Store {
@@ -692,35 +713,39 @@ func expireSessions(ctx context.Context, logger *slog.Logger, s *appstore.Store)
 
 // maintain compacts Rollups, builds Top Remote IPs, applies retention and keeps the Flow
 // Store under maxBytes (0: no cap) every ten minutes.
-func maintain(ctx context.Context, logger *slog.Logger, store *flowstore.Store, pipeline *ingest.Pipeline, retention func() flowstore.Retention, maxBytes int64) {
+func maintain(ctx context.Context, logger *slog.Logger, store *flowstore.Store, data flowdata.Store, diskCap *flowdata.Cap, pipeline *ingest.Pipeline, retention func() flowdata.Retention, maxBytes int64) {
 	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
 	for {
-		if err := store.Compact(ctx); err != nil && ctx.Err() == nil {
+		if err := data.Compact(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("compacting rollups", "err", err)
 		}
-		if n, err := store.BuildTopRemote(ctx, time.Now(), pipeline.MaxWatermark()); err != nil && ctx.Err() == nil {
+		if n, err := data.BuildTopRemote(ctx, time.Now(), pipeline.MaxWatermark()); err != nil && ctx.Err() == nil {
 			logger.Error("building Top Remote IPs", "err", err)
 		} else if n > 0 {
 			logger.Debug("Top Remote IPs built", "periods", n)
 		}
-		dropped, err := store.ApplyRetention(ctx, retention(), time.Now(), pipeline.MaxWatermark())
+		r := retention()
+		dropped, err := flowdata.ApplyRetention(ctx, data, r, time.Now(), pipeline.MaxWatermark())
 		if err != nil && ctx.Err() == nil {
 			logger.Error("applying retention", "err", err)
+		}
+		if err := store.PruneState(ctx, time.Now(), r.Hour); err != nil && ctx.Err() == nil {
+			logger.Error("applying retention to state", "err", err)
 		}
 		if len(dropped) > 0 {
 			logger.Info("retention dropped old data", "tables", dropped)
 		}
 		if maxBytes > 0 {
-			wasOver := store.CapStatus().Over
-			dropped, err := store.EnforceCap(ctx, maxBytes, time.Now(), pipeline.MaxWatermark())
+			wasOver := diskCap.Status().Over
+			dropped, err := diskCap.Enforce(ctx, data, maxBytes, time.Now(), pipeline.MaxWatermark())
 			if err != nil && ctx.Err() == nil {
 				logger.Error("applying the Flow Store size cap", "err", err)
 			}
 			if len(dropped) > 0 {
 				logger.Warn("the Flow Store size cap dropped data before its retention ended", "tables", dropped, "max_bytes", maxBytes)
 			}
-			if over := store.CapStatus().Over; over && !wasOver {
+			if over := diskCap.Status().Over; over && !wasOver {
 				logger.Warn("the Flow Store is over its size cap and nothing more may be dropped: raise FLOWMON_FLOW_STORE_MAX_GB or shorten minute and hour Rollup retention", "max_bytes", maxBytes)
 			} else if !over && wasOver {
 				logger.Info("the Flow Store is back under its size cap")
@@ -754,7 +779,7 @@ func check(stderr io.Writer) int {
 
 // lookupsFrom turns stored DNS Queries into what Domain Attribution needs. Blocked
 // lookups name nothing a Flow could have gone to.
-func lookupsFrom(qs []flowstore.DNSQuery) []domains.Lookup {
+func lookupsFrom(qs []flowdata.DNSQuery) []domains.Lookup {
 	out := make([]domains.Lookup, 0, len(qs))
 	for _, q := range qs {
 		if !q.Blocked && len(q.Answers) > 0 {
@@ -771,7 +796,7 @@ const lateDNS = 10 * time.Minute
 // fillDomains gives domains to Flows stored before their lookup arrived, forgets
 // lookups too old to matter, then counts the Flows received DomainRollupDelay ago in
 // Domain Rollups, every minute.
-func fillDomains(ctx context.Context, logger *slog.Logger, store *flowstore.Store, a *domains.Attributor) {
+func fillDomains(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {

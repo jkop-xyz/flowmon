@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // The Rule Templates for a user's own thresholds. A Rule made from one watches traffic
@@ -22,7 +22,7 @@ const (
 )
 
 // kindWAN is the subject of Rules read from SNMP Interface Counters, not from Flows.
-const kindWAN = flowstore.TrafficKind("wan")
+const kindWAN = flowdata.TrafficKind("wan")
 
 // KindThreshold is the one kind of Event the threshold templates report.
 const KindThreshold = "over"
@@ -181,16 +181,16 @@ func isThresholdTemplate(id TemplateID) bool {
 	return id == TemplateTrafficOver || id == TemplateTrafficWith || id == TemplateSustained || id == TemplateLineBusy
 }
 
-func (s thresholdSpec) kind() flowstore.TrafficKind {
+func (s thresholdSpec) kind() flowdata.TrafficKind {
 	switch s.subject {
 	case "wan":
 		return kindWAN
 	case "network":
-		return flowstore.TrafficNetwork
+		return flowdata.TrafficNetwork
 	case "host":
-		return flowstore.TrafficHost
+		return flowdata.TrafficHost
 	}
-	return flowstore.TrafficDevice
+	return flowdata.TrafficDevice
 }
 
 func (s thresholdSpec) byPeer() bool { return s.peerKind != "" }
@@ -434,7 +434,7 @@ func formatRate(bytesPerMinute float64) string {
 
 // minuteValues sums, for each of n minutes from from, what the Rule counts of a subject's
 // rows: its direction, and only the peer it names.
-func (s thresholdSpec) minuteValues(rows []flowstore.TrafficRow, from time.Time, n int) []float64 {
+func (s thresholdSpec) minuteValues(rows []flowdata.TrafficRow, from time.Time, n int) []float64 {
 	vals := make([]float64, n)
 	for _, r := range rows {
 		i := int(r.Bucket.Sub(from) / time.Minute)

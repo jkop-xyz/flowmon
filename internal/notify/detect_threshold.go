@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
 // TrafficSource answers about traffic from the minute Rollups. *flowstore.Store implements it.
 type TrafficSource interface {
-	MinuteTraffic(ctx context.Context, kind flowstore.TrafficKind, from, to time.Time, byPeer bool, only string) ([]flowstore.TrafficRow, error)
+	MinuteTraffic(ctx context.Context, kind flowdata.TrafficKind, from, to time.Time, byPeer bool, only string) ([]flowdata.TrafficRow, error)
 }
 
 // RuleSource lists the Rules. *flowstore.Store implements it.
@@ -99,7 +100,7 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 	if err != nil {
 		return err
 	}
-	byKind := map[flowstore.TrafficKind][]thresholdRule{}
+	byKind := map[flowdata.TrafficKind][]thresholdRule{}
 	for _, r := range rules {
 		byKind[r.spec.kind()] = append(byKind[r.spec.kind()], r)
 	}
@@ -127,7 +128,7 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 		if err != nil {
 			return err
 		}
-		bySubject := map[string][]flowstore.TrafficRow{}
+		bySubject := map[string][]flowdata.TrafficRow{}
 		for _, row := range rows {
 			bySubject[row.Subject] = append(bySubject[row.Subject], row)
 		}
@@ -202,9 +203,9 @@ func subjectLabel(ctx context.Context, name DeviceNamer, s thresholdSpec, subjec
 	switch s.kind() {
 	case kindWAN:
 		return "The WAN", DeviceRef{}
-	case flowstore.TrafficNetwork:
+	case flowdata.TrafficNetwork:
 		return "The whole network", DeviceRef{}
-	case flowstore.TrafficHost:
+	case flowdata.TrafficHost:
 		return subject, DeviceRef{}
 	}
 	mac, err := flow.ParseMAC(subject)

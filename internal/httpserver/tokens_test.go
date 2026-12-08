@@ -13,7 +13,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // issue has c create a token over the API and returns its secret and id.
@@ -68,13 +68,16 @@ func TestReadOnlyTokenReadsButCannotWrite(t *testing.T) {
 
 func TestOperatorTokenLikeItsRoleRenamesDeviceButCannotApproveExporter(t *testing.T) {
 	ctx := context.Background()
-	fs, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	fs, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer fs.Close()
 	reg, _ := exporters.Load(ctx, exporters.Options{Persister: fs})
-	s := newUsersServer(t, func(o *Options) { o.Exporters = reg; o.FlowStore = &FlowStoreOptions{Store: fs} })
+	s := newUsersServer(t, func(o *Options) {
+		o.Exporters = reg
+		o.FlowStore = &FlowStoreOptions{Store: fs.File, Cap: &fs.Cap, Data: fs}
+	})
 	op, _ := s.signedIn("op", "operator")
 	secret, _ := issue(t, op, "script", "never", operatorPermissions()...)
 	if code := s.withToken(secret, "PUT", "/api/device-labels/aa:bb:cc:dd:ee:ff", `{"name":"Kitchen"}`); code != http.StatusOK {
@@ -187,13 +190,13 @@ func TestBackupWithATokenNeedsTheBackupPermission(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "flows.duckdb")
-	store, err := flowstore.Open(ctx, path, flowstore.Options{Threads: 2})
+	store, err := storetest.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	s := newUsersServer(t, func(o *Options) {
-		o.FlowStore = &FlowStoreOptions{Store: store, Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
+		o.FlowStore = &FlowStoreOptions{Store: store.File, Cap: &store.Cap, Data: store, Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
 	})
 	with, _ := issue(t, s.admin, "backups", "never", "backup")
 	without, _ := issue(t, s.admin, "reader", "never", "read")

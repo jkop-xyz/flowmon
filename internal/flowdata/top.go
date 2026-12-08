@@ -1,0 +1,97 @@
+package flowdata
+
+import (
+	"errors"
+	"net/netip"
+	"time"
+)
+
+// TopDimension is what a top-N list ranks.
+type TopDimension string
+
+// Top dimensions on the Overview.
+const (
+	TopLocalHosts   TopDimension = "hosts"
+	TopProtocols    TopDimension = "protocols"
+	TopServicePorts TopDimension = "ports"
+	// TopCountries and TopASNs rank Remote IPs' countries and ASN Owners. Traffic whose
+	// Remote IP had no GeoIP data is one row with an empty country or ASN 0.
+	TopCountries TopDimension = "countries"
+	TopASNs      TopDimension = "asns"
+	// TopRemoteIPs comes from Top Remote IPs, not from Rollups (see TopRemoteIPs).
+	TopRemoteIPs TopDimension = "remotes"
+	// TopDevices ranks Local Hosts by Device: the addresses one MAC used are one row,
+	// named by its current address. Traffic without a known MAC stays by address.
+	TopDevices TopDimension = "devices"
+)
+
+// MaxTopLimit is the most items a top-N list returns (enough for every country).
+const MaxTopLimit = 300
+
+// TopQuery asks for the busiest values of one dimension.
+type TopQuery struct {
+	Dimension TopDimension
+	From, To  time.Time
+	Exporter  netip.Addr
+	Limit     int
+	// Internet counts only traffic with Remote IPs, for every dimension: Internal
+	// traffic (a NAS backup) is not what loads the line to the internet.
+	Internet bool
+	// HostGroups are Host Labels' prefixes: the addresses that count towards a wider one
+	// (see hostKey) are one Local Host, ranked under the prefix. For TopLocalHosts, and for TopDevices traffic without a MAC.
+	HostGroups []netip.Prefix
+	// Devices is the Device state TopDevices counts by, read by the caller first.
+	Devices Devices
+}
+
+// TopItem is one ranked value. For Local Hosts, Received/Sent are the host's own
+// traffic (both sides of Internal traffic count). For protocols and Service Ports they
+// are Network Totals: Received/Sent from and to Remote IPs, Internal counted once.
+// Countries and ASN Owners only have traffic with Remote IPs.
+type TopItem struct {
+	// Host is a Local Host's address, or a host group's prefix.
+	Host string `json:"host,omitempty"`
+	// Addresses is how many addresses a host group's row merges.
+	Addresses           int     `json:"addresses,omitempty"`
+	LocalIsExporterHost bool    `json:"localIsExporterHost,omitempty"`
+	Protocol            uint8   `json:"protocol"`
+	ServicePort         uint16  `json:"servicePort"`
+	RemoteIP            string  `json:"remoteIp,omitempty"`
+	Country             string  `json:"country,omitempty"`
+	ASN                 uint32  `json:"asn,omitempty"`
+	ASNOrg              string  `json:"asnOrg,omitempty"`
+	ReceivedBytes       float64 `json:"receivedBytes"`
+	SentBytes           float64 `json:"sentBytes"`
+	InternalBytes       float64 `json:"internalBytes"`
+	TotalBytes          float64 `json:"totalBytes"`
+	Flows               float64 `json:"flows,omitempty"`
+	// EstimatedBytes is the part of TotalBytes scaled up from sampled Flows.
+	EstimatedBytes float64 `json:"estimatedBytes,omitempty"`
+	// Mac is a Device's MAC address (TopDevices), Vendor its maker from the IEEE
+	// registry, and PrivateMac set when it is randomized (locally administered). Host is
+	// then the address it used last.
+	Mac        string `json:"mac,omitempty"`
+	Vendor     string `json:"vendor,omitempty"`
+	PrivateMac bool   `json:"privateMac,omitempty"`
+	// LastSeen is the start of the last minute or hour with traffic (TopDevices).
+	LastSeen *time.Time `json:"lastSeen,omitempty"`
+}
+
+// TopResult is a ranked list plus the total over every value, so the UI can show shares.
+type TopResult struct {
+	From       time.Time `json:"from"`
+	To         time.Time `json:"to"`
+	Source     Source    `json:"source"`
+	Items      []TopItem `json:"items"`
+	TotalBytes float64   `json:"totalBytes"`
+	// EstimatedBytes is the part of TotalBytes scaled up from sampled Flows.
+	EstimatedBytes float64 `json:"estimatedBytes"`
+	// Approximate is set when the list came from Top Remote IPs lists (see Coverage).
+	Approximate bool `json:"approximate,omitempty"`
+	// Count is how many values had traffic, listed or not. Approximate lists count only the
+	// values they hold, so it is then a lower bound.
+	Count int `json:"count"`
+}
+
+// ErrUnknownDimension is returned for an unsupported TopDimension.
+var ErrUnknownDimension = errors.New("flowdata: unknown top dimension")

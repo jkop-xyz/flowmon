@@ -8,30 +8,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-type fakeDomains struct{ got flowstore.DomainQuery }
+type fakeDomains struct{ got flowdata.DomainQuery }
 
-func (f *fakeDomains) TopDomains(_ context.Context, q flowstore.DomainQuery) (flowstore.DomainResult, error) {
+func (f *fakeDomains) TopDomains(_ context.Context, q flowdata.DomainQuery) (flowdata.DomainResult, error) {
 	f.got = q
-	return flowstore.DomainResult{Items: []flowstore.DomainItem{{Registrable: "bbc.co.uk", TotalBytes: 10}}}, nil
+	return flowdata.DomainResult{Items: []flowdata.DomainItem{{Registrable: "bbc.co.uk", TotalBytes: 10}}}, nil
 }
 
-func (f *fakeDomains) HostAddresses(context.Context, flowstore.HostQuery) ([]string, error) {
+func (f *fakeDomains) HostAddresses(context.Context, flowdata.HostQuery) ([]string, error) {
 	return []string{"192.168.10.44", "192.168.10.77"}, nil
 }
 
-func (f *fakeDomains) DNSSummary(_ context.Context, q flowstore.DNSFilter) (flowstore.DNSSummary, error) {
-	return flowstore.DNSSummary{Queries: 7, TopNames: []flowstore.DNSName{{Name: q.Domain}}}, nil
+func (f *fakeDomains) DNSSummary(_ context.Context, q flowdata.DNSFilter) (flowdata.DNSSummary, error) {
+	return flowdata.DNSSummary{Queries: 7, TopNames: []flowdata.DNSName{{Name: q.Domain}}}, nil
 }
 
-func (f *fakeDomains) DNSServers(context.Context, []string, time.Time, time.Time) ([]flowstore.DNSServer, error) {
-	return []flowstore.DNSServer{{Server: "192.168.10.2", Port: 53}, {Server: "192.168.10.1", Port: 53}, {Server: "8.8.8.8", Port: 853}}, nil
+func (f *fakeDomains) DNSServers(context.Context, []string, time.Time, time.Time) ([]flowdata.DNSServer, error) {
+	return []flowdata.DNSServer{{Server: "192.168.10.2", Port: 53}, {Server: "192.168.10.1", Port: 53}, {Server: "8.8.8.8", Port: 853}}, nil
 }
 
-func (f *fakeDomains) RemoteNames(_ context.Context, ip netip.Addr, _, _ time.Time, _ int) ([]flowstore.RemoteName, error) {
-	return []flowstore.RemoteName{{Name: "www.bbc.co.uk", Lookups: 3}}, nil
+func (f *fakeDomains) RemoteNames(_ context.Context, ip netip.Addr, _, _ time.Time, _ int) ([]flowdata.RemoteName, error) {
+	return []flowdata.RemoteName{{Name: "www.bbc.co.uk", Lookups: 3}}, nil
 }
 
 func TestDomainEndpoints(t *testing.T) {

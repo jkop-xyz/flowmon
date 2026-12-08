@@ -3,13 +3,15 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/flow"
@@ -26,9 +28,37 @@ type DeviceStore interface {
 	MergeDevice(ctx context.Context, mac, into flow.MAC, reason string, at time.Time) error
 	SplitDevice(ctx context.Context, mac flow.MAC) error
 	NeighborsOf(ctx context.Context, mac flow.MAC) ([]flowstore.Neighbor, error)
-	QuietDevices(ctx context.Context, from, to time.Time) ([]flowstore.QuietDevice, error)
-	SeenOf(ctx context.Context, mac string, limit int) ([]flowstore.Seen, error)
+	QuietDevices(ctx context.Context, from, to time.Time, busy []string) ([]flowstore.QuietDevice, error)
+	// MergedMACs are the MACs merged into mac, and DeviceState the router hops and merges:
+	// the state queries on Flow Data take as parameters.
+	MergedMACs(ctx context.Context, mac string) ([]string, error)
+	DeviceState(ctx context.Context) (flowdata.Devices, error)
+}
+
+// DeviceData is the Flow Data the Device pages read.
+type DeviceData interface {
+	SeenOf(ctx context.Context, mac string, merged []string, limit int) ([]flowdata.Seen, error)
+	BusyMACs(ctx context.Context, from, to time.Time) ([]string, error)
 	ASNName(asn uint32) string
+}
+
+// mergedMACs reads the MACs merged into mac, for a query on Flow Data that counts them as
+// that Device. Without a Device store, or when it fails, there are none.
+func mergedMACs(ctx context.Context, opts Options, mac string) []string {
+	if opts.Devices == nil || mac == "" {
+		return nil
+	}
+	m, _ := opts.Devices.MergedMACs(ctx, mac)
+	return m
+}
+
+// deviceState reads what a query on Flow Data that counts by Device needs.
+func deviceState(ctx context.Context, opts Options) flowdata.Devices {
+	if opts.Devices == nil {
+		return flowdata.Devices{}
+	}
+	d, _ := opts.Devices.DeviceState(ctx)
+	return d
 }
 
 // seenJSON is something a Device did for the first time.
@@ -89,7 +119,7 @@ func describeMAC(m flow.MAC) deviceJSON {
 }
 
 func registerDevices(rt *router, opts Options) {
-	ds := opts.Devices
+	ds, dd := opts.Devices, opts.DeviceData
 	available := func(w http.ResponseWriter) bool {
 		if ds == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "flow store not available")
@@ -153,16 +183,20 @@ func registerDevices(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, "not a MAC address such as aa:bb:cc:dd:ee:ff")
 			return
 		}
-		seen, err := ds.SeenOf(r.Context(), m.String(), maxSeenListed)
+		merged, err := ds.MergedMACs(r.Context(), m.String())
+		if queryError(w, opts.Logger, "first seen", err) {
+			return
+		}
+		seen, err := dd.SeenOf(r.Context(), m.String(), merged, maxSeenListed)
 		if queryError(w, opts.Logger, "first seen", err) {
 			return
 		}
 		items := make([]seenJSON, len(seen))
 		for i, o := range seen {
 			items[i] = seenJSON{Dimension: string(o.Dimension), Value: o.Value, FirstSeen: o.FirstSeen.Format(timeLayout), LastSeen: o.LastSeen.Format(timeLayout)}
-			if o.Dimension == flowstore.SeenASN {
+			if o.Dimension == flowdata.SeenASN {
 				if n, err := strconv.ParseUint(o.Value, 10, 32); err == nil {
-					items[i].Owner = ds.ASNName(uint32(n))
+					items[i].Owner = dd.ASNName(uint32(n))
 				}
 			}
 		}
@@ -179,7 +213,11 @@ func registerDevices(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		quiet, err := ds.QuietDevices(r.Context(), bq.From, bq.To)
+		busy, err := dd.BusyMACs(r.Context(), bq.From, bq.To)
+		if queryError(w, opts.Logger, "quiet devices", err) {
+			return
+		}
+		quiet, err := ds.QuietDevices(r.Context(), bq.From, bq.To, busy)
 		if queryError(w, opts.Logger, "quiet devices", err) {
 			return
 		}

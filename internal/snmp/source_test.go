@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // fakeTable serves tables in turn: each Table call moves the counters on.
@@ -57,7 +57,7 @@ func (r *reports) Warn(w []string) {
 
 func TestSourcePollsIntoInterfaceCounters(t *testing.T) {
 	ctx := context.Background()
-	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestSourcePollsIntoInterfaceCounters(t *testing.T) {
 	var mu sync.Mutex
 	now := t0
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
-	k := NewSourceKind(SourceOptions{Writer: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
+	k := NewSourceKind(SourceOptions{Writer: store, Interfaces: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
 	rep := &reports{}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -159,7 +159,7 @@ func (h *healthyTable) Health(context.Context) (Health, error) {
 
 func TestSourcePollsDeviceHealth(t *testing.T) {
 	ctx := context.Background()
-	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestSourcePollsDeviceHealth(t *testing.T) {
 	var mu sync.Mutex
 	now := t0
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
-	k := NewSourceKind(SourceOptions{Writer: store, Health: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
+	k := NewSourceKind(SourceOptions{Writer: store, Interfaces: store, Health: store.Data(), HealthState: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
 	rep := &reports{}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})

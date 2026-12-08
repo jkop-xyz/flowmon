@@ -11,7 +11,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/classify"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/settings"
 )
 
@@ -33,7 +33,7 @@ func (m memSettings) SetSettings(_ context.Context, values map[string]string) er
 }
 
 func TestSettingsEndpoints(t *testing.T) {
-	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowstore.DefaultRetention(),
+	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowdata.DefaultRetention(),
 		Locks: settings.Locks{RetentionHour: true}}
 	m, err := settings.Load(context.Background(), memSettings{}, env)
 	if err != nil {

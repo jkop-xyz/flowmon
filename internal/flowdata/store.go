@@ -1,0 +1,88 @@
+// Package flowdata is the Flow Store's bulk data: raw Flows, Rollups, Domain Rollups, Top
+// Remote IPs, DNS Queries, Interface Counters, Device Health readings and first-seen
+// records. It is an interface of named operations, one per screen or job, that take and
+// return Flowmon's own types and hold no SQL, so an engine can be swapped: the embedded
+// DuckDB engine in flowdata/duckdb is the one that exists. Settings and state stay in
+// internal/flowstore, which no engine replaces. Where a query needs state (Devices, an
+// interface's number), the caller reads it first and passes it in.
+//
+// "Flow Data" is a code term. Nothing user-facing says it: users meet the Flow Store.
+package flowdata
+
+import (
+	"context"
+	"net/netip"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/series"
+)
+
+// Store is the Flow Data interface.
+type Store interface {
+	Days
+
+	// Collection.
+
+	// Write appends Flows and their Rollup contributions.
+	Write(ctx context.Context, flows []flow.Flow) error
+	WriteDNS(ctx context.Context, qs []DNSQuery) error
+	WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error
+	// WriteHealth records a poll's Device Health readings.
+	WriteHealth(ctx context.Context, h series.Health) error
+	AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName string, d SNMPHour) error
+	RecordSeen(ctx context.Context, obs []Seen) error
+
+	// Upkeep.
+
+	// Compact merges the partial Rollup rows each write batch appends.
+	Compact(ctx context.Context) error
+	BuildTopRemote(ctx context.Context, now time.Time, watermark time.Duration) (int, error)
+	BuildDomainRollups(ctx context.Context, now time.Time) (int, error)
+	// DomainRollupsBuilt is how far Domain Rollups are built: every Flow received before it
+	// is counted. Zero until the first build.
+	DomainRollupsBuilt(ctx context.Context) (time.Time, error)
+	FillDomains(ctx context.Context, since time.Time, name func(local, remote netip.Addr, start time.Time) string) (int, error)
+
+	// Reads.
+
+	Bandwidth(ctx context.Context, q BandwidthQuery) (BandwidthResult, error)
+	Top(ctx context.Context, q TopQuery) (TopResult, error)
+	// UsageNow ranks who is using the internet in [from, to).
+	UsageNow(ctx context.Context, from, to time.Time, groups []netip.Prefix, limit int, devs Devices) (NowResult, error)
+	MinuteTraffic(ctx context.Context, kind TrafficKind, from, to time.Time, byPeer bool, only string, devs Devices) ([]TrafficRow, error)
+	Flows(ctx context.Context, q FlowQuery) (FlowPage, error)
+	Flow(ctx context.Context, id string) (FlowDetail, error)
+	HostAddresses(ctx context.Context, q HostQuery) ([]string, error)
+	HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error)
+	HostDetail(ctx context.Context, q HostQuery) (HostSummary, error)
+	TopRemoteIPs(ctx context.Context, q RemoteQuery) (RemoteResult, error)
+	RemoteIP(ctx context.Context, ip netip.Addr, q RemoteQuery) (RemoteDetail, error)
+	TopDomains(ctx context.Context, q DomainQuery) (DomainResult, error)
+	LatestDNS(ctx context.Context, source string, within time.Duration) (time.Time, []DNSQuery, error)
+	DNSQueries(ctx context.Context, from, to time.Time, limit int) ([]DNSQuery, error)
+	DNSSummary(ctx context.Context, f DNSFilter) (DNSSummary, error)
+	DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]DNSServer, error)
+	DNSUses(ctx context.Context, from, to time.Time, devs Devices) ([]DNSUse, error)
+	RemoteNames(ctx context.Context, ip netip.Addr, from, to time.Time, limit int) ([]RemoteName, error)
+	// ASNName is the ASN Owner stored for asn, or "".
+	ASNName(asn uint32) string
+	// BusyMACs are the MACs Flows had in [from, to), hours at a time.
+	BusyMACs(ctx context.Context, from, to time.Time) ([]string, error)
+	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]InterfacePoint, error)
+	// ReconciliationHours returns an interface's hours; ifIndexes are the numbers the
+	// interface named ifName has on source, which the caller reads from state.
+	ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, ifIndexes []uint32, from, to time.Time) ([]SNMPHour, error)
+	InterfacesNow(ctx context.Context, source string, now time.Time) (map[uint32]InterfaceNow, error)
+	InterfacePeaks(ctx context.Context, ifaces []InterfaceRef, from, to time.Time, step time.Duration) ([]InterfacePeak, error)
+	// LatestHealth leaves HealthNow.Boot nil: when a device booted is state.
+	LatestHealth(ctx context.Context, source string) (map[string]HealthNow, error)
+	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]HealthPoint, error)
+	SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]SNMPHour, error)
+	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]InterfaceHour, error)
+	ObserveSeen(ctx context.Context, src SeenSource, g Granularity, from, to time.Time, devs Devices) ([]Seen, error)
+	OldestRollup(ctx context.Context) (time.Time, error)
+	UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time) (unseen []Seen, known map[string]bool, err error)
+	// SeenOf lists what a Device did first; merged are the MACs merged into mac.
+	SeenOf(ctx context.Context, mac string, merged []string, limit int) ([]Seen, error)
+}
