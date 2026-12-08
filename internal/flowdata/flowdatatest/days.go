@@ -15,6 +15,7 @@ var dayCases = []testCase{
 	{"DaysOfEveryTable", testDaysEveryTable},
 	{"DaysMoveBetweenEngines", testDaysMove},
 	{"MoveCarriesOwnersFirstSeenSNMPHoursAndMarker", testMoveCarries},
+	{"ImportSetMergesAndIsRepeatable", testImportSetMerges},
 	{"FlowRowsRoundTrip", testFlowRows},
 	{"DaysAreUTCDays", testDayBoundaries},
 	{"ImportDayAdds", testImportDay},
@@ -22,6 +23,40 @@ var dayCases = []testCase{
 	{"DropDay", testDropDay},
 	{"DropDayOfRawFlowsKeepsTheTopRemoteIPs", testDropRawKeepsTopRemote},
 	{"SizeIsOfTheData", testSize},
+}
+
+var (
+	snmpHour = flowdata.SNMPHour{Hour: t0.Truncate(time.Hour), InOctets: 5, OutOctets: 6, InPackets: 7, OutPackets: 8, Complete: true}
+	seenASN  = flowdata.Seen{MAC: phoneMAC.String(), Dimension: flowdata.SeenASN, Value: "64496", FirstSeen: t0, LastSeen: t0}
+)
+
+// moveAll copies all of from's Flow Data to to with the day and set operations alone: every
+// Table day, then every Set. It loops over flowdata.Tables and flowdata.AllSets, so a
+// piece of Flow Data that is in neither is not moved and the move cases fail.
+func moveAll(t *testing.T, from, to flowdata.Store) {
+	t.Helper()
+	for _, tb := range flowdata.Tables {
+		days, err := from.Days(ctx, tb)
+		must(t, err)
+		for _, d := range days {
+			rs := rows(t, from, tb, d)
+			if len(rs) == 0 {
+				continue
+			}
+			must(t, to.ImportDay(ctx, tb, d, stream(rs)))
+			n, err := to.CountDay(ctx, tb, d)
+			must(t, err)
+			eq(t, string(tb)+" copied", n, int64(len(rs)))
+		}
+	}
+	for _, set := range flowdata.AllSets {
+		var rs []flowdata.Row
+		must(t, from.ExportSet(ctx, set, func(b []flowdata.Row) error { rs = append(rs, b...); return nil }))
+		must(t, to.ImportSet(ctx, set, stream(rs)))
+		n, err := to.CountSet(ctx, set)
+		must(t, err)
+		eq(t, string(set)+" copied", n, int64(len(rs)))
+	}
 }
 
 // filled gives every Table some rows on t0's day, and Flow Data that exists only after
@@ -36,6 +71,8 @@ func filled(t *testing.T, s flowdata.Store) {
 	must(t, s.WriteDNS(ctx, []flowdata.DNSQuery{query(t0, "192.168.88.44", "example.com", "198.51.100.8")}))
 	must(t, s.WriteInterfaceSamples(ctx, []series.InterfaceSample{{Source: "sw1", IfIndex: 1, At: t0, Seconds: 60, InOctets: 100, OutOctets: 10}}))
 	must(t, s.WriteHealth(ctx, series.Health{Source: "ap", At: t0, Metrics: map[string]float64{"cpu": 10}}))
+	must(t, s.AddSNMPDelta(ctx, exporter, "ether1", snmpHour))
+	must(t, s.RecordSeen(ctx, []flowdata.Seen{seenASN}))
 	must(t, s.Compact(ctx))
 	_, err = s.BuildDomainRollups(ctx, t0.Add(2*time.Hour))
 	must(t, err)
@@ -88,20 +125,7 @@ func testDaysEveryTable(t *testing.T, newEngine NewEngine) {
 func testDaysMove(t *testing.T, newEngine NewEngine) {
 	from, to := newEngine(t), newEngine(t)
 	filled(t, from)
-	for _, tb := range flowdata.Tables {
-		days, err := from.Days(ctx, tb)
-		must(t, err)
-		for _, d := range days {
-			rs := rows(t, from, tb, d)
-			if len(rs) == 0 {
-				continue
-			}
-			must(t, to.ImportDay(ctx, tb, d, stream(rs)))
-			n, err := to.CountDay(ctx, tb, d)
-			must(t, err)
-			eq(t, string(tb)+" copied", n, int64(len(rs)))
-		}
-	}
+	moveAll(t, from, to)
 	must(t, to.Compact(ctx))
 	// What every screen answers is the same on both.
 	day := t0.Truncate(24 * time.Hour)
@@ -146,65 +170,51 @@ func testDaysMove(t *testing.T, newEngine NewEngine) {
 			}
 			a, b = p, q
 		}
-		a, b = withoutUnmoved(a), withoutUnmoved(b)
 		eq(t, name+" after the move", b, a)
 	}
 }
 
-// withoutUnmoved clears what the day operations don't carry, which MoveCarriesOwnersFirstSeenSNMPHoursAndMarker
-// is about: ASN Owner names and how far Domain Rollups are counted.
-func withoutUnmoved(v any) any {
-	switch r := v.(type) {
-	case flowdata.FlowPage:
-		r.Items = slices.Clone(r.Items)
-		for i := range r.Items {
-			r.Items[i].ASNOrg = ""
-		}
-		return r
-	case flowdata.RemoteResult:
-		r.Items = slices.Clone(r.Items)
-		for i := range r.Items {
-			r.Items[i].ASNOrg = ""
-		}
-		return r
-	case flowdata.DomainResult:
-		r.CountedThrough = nil
-		return r
-	}
-	return v
-}
-
-// The Flow Data that is in no Table: names of ASN Owners, first-seen records, SNMP hours and
-// how far Domain Rollups are counted. A move that uses only the day operations loses them.
+// The Flow Data that has no Table: names of ASN Owners, first-seen records and how far
+// Domain Rollups are counted (the Sets), and SNMP hours (a Table of its own).
 func testMoveCarries(t *testing.T, newEngine NewEngine) {
-	t.Skip("jkop-xyz/flowmon#254: the day operations don't carry them")
 	from, to := newEngine(t), newEngine(t)
 	filled(t, from)
-	seen := flowdata.Seen{MAC: phoneMAC.String(), Dimension: flowdata.SeenASN, Value: "64496", FirstSeen: t0, LastSeen: t0}
-	hour := flowdata.SNMPHour{Hour: t0.Truncate(time.Hour), InOctets: 5, Complete: true}
-	must(t, from.RecordSeen(ctx, []flowdata.Seen{seen}))
-	must(t, from.AddSNMPDelta(ctx, exporter, "ether1", hour))
-	for _, tb := range flowdata.Tables {
-		days, err := from.Days(ctx, tb)
-		must(t, err)
-		for _, d := range days {
-			if rs := rows(t, from, tb, d); len(rs) > 0 {
-				must(t, to.ImportDay(ctx, tb, d, stream(rs)))
-			}
-		}
-	}
+	moveAll(t, from, to)
 	eq(t, "ASN Owner", to.ASNName(64496), "Org A")
 	got, err := to.SeenOf(ctx, phoneMAC.String(), nil, 0)
 	must(t, err)
-	eq(t, "first-seen records", got, []flowdata.Seen{seen})
-	hs, err := to.SNMPHours(ctx, exporter, "ether1", hour.Hour, hour.Hour.Add(time.Hour))
+	eq(t, "first-seen records", got, []flowdata.Seen{seenASN})
+	hs, err := to.SNMPHours(ctx, exporter, "ether1", snmpHour.Hour, snmpHour.Hour.Add(time.Hour))
 	must(t, err)
-	eq(t, "SNMP hours", hs, []flowdata.SNMPHour{hour})
+	eq(t, "SNMP hours", hs, []flowdata.SNMPHour{snmpHour})
 	was, err := from.DomainRollupsBuilt(ctx)
 	must(t, err)
 	now, err := to.DomainRollupsBuilt(ctx)
 	must(t, err)
+	if was.IsZero() {
+		t.Fatal("the source never built Domain Rollups, so the case proves nothing")
+	}
 	sameTime(t, "Domain Rollups counted through", now, was)
+}
+
+func testImportSetMerges(t *testing.T, newEngine NewEngine) {
+	from, to := newEngine(t), newEngine(t)
+	filled(t, from)
+	wider := seenASN
+	wider.FirstSeen, wider.LastSeen = t0.Add(-time.Hour), t0.Add(time.Hour)
+	must(t, to.RecordSeen(ctx, []flowdata.Seen{wider}))
+	moveAll(t, from, to)
+	for _, set := range flowdata.AllSets { // importing a Set again changes nothing
+		var rs []flowdata.Row
+		must(t, from.ExportSet(ctx, set, func(b []flowdata.Row) error { rs = append(rs, b...); return nil }))
+		must(t, to.ImportSet(ctx, set, stream(rs)))
+	}
+	got, err := to.SeenOf(ctx, phoneMAC.String(), nil, 0)
+	must(t, err)
+	eq(t, "first-seen keeps the earliest first and the latest last", got, []flowdata.Seen{wider})
+	hs, err := to.SNMPHours(ctx, exporter, "ether1", snmpHour.Hour, snmpHour.Hour.Add(time.Hour))
+	must(t, err)
+	eq(t, "SNMP hours", hs, []flowdata.SNMPHour{snmpHour})
 }
 
 func testFlowRows(t *testing.T, newEngine NewEngine) {

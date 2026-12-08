@@ -15,6 +15,14 @@ A query that joined state to Flow Data in SQL can't do that when Flow Data is in
 
 Every Flow Data table is partitioned by UTC day behind `Days`, `CountDay`, `ExportDay`, `ImportDay`, `ReplaceDay` and `DropDay`. Retention, reprocessing and the disk cap are written once, in `flowdata`, with only these, so they work on any engine. Moving data between engines uses the same operations.
 
+## Sets: Flow Data with no day
+
+Three pieces of Flow Data belong to no day: ASN Owner names, first-seen records and markers such as how far Domain Rollups are built. They are Sets, moved with `CountSet`, `ExportSet` and `ImportSet`, the same row format as a Table. SNMP hours are naturally per hour, so they are a Table (`snmp_hours`) with the day operations. A move loops over `flowdata.Tables` and then `flowdata.AllSets`, so a new piece of Flow Data is either in one of the two lists or the suite's move case fails.
+
+`ImportSet` merges and is repeatable: a later-updated ASN Owner name wins, first-seen records keep the earliest first and latest last time, and a marker the engine already has is kept, because its own builds have moved it. `ImportDay` of SNMP hours replaces an hour the engine already has, since the source counted the whole hour.
+
+Retention and the disk cap never drop a Set. First-seen records are the history that decides what is news, and dropping them would fire first-seen Events again for old traffic. The other two are one row per ASN and a few values. SNMP hours have no retention, as before: an hour is a few rows and Reconciliation reads hours older than the minute Interface Counters.
+
 ## Consequences
 
 - A table that holds a month (hour Rollups) lists each of its days. Dropping a day of it frees nothing until its last day, as retention dropped the whole month before.

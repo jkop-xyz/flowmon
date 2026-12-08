@@ -80,3 +80,27 @@ func (s *Store) FlowBytesByInterface(ctx context.Context, exporter netip.Addr, i
 	}
 	return out, rows.Err()
 }
+
+// importSNMPHours adds hours to snmp_hours. An hour the engine already has is replaced by
+// the imported one: it comes from the engine being moved from, which counted the whole
+// hour, while this one may have counted only the end of it.
+func (s *Store) importSNMPHours(ctx context.Context, rows flowdata.Rows) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = rows(func(batch []flowdata.Row) error {
+		for _, r := range batch {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO snmp_hours VALUES (?, ?, ?, ?::UBIGINT, ?::UBIGINT, ?::UBIGINT, ?::UBIGINT, ?)`,
+				r[0], r[1], r[2], u64(r[3].(uint64)), u64(r[4].(uint64)), u64(r[5].(uint64)), u64(r[6].(uint64)), r[7]); err != nil {
+				return fmt.Errorf("importing SNMP hours: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
