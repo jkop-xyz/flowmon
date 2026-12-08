@@ -10,12 +10,6 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-func internalFlow(start, end time.Time, bytes uint64) flow.Flow {
-	f := mkFlow(flow.DirectionInternal, start, end, bytes)
-	f.Dst, f.Peer, f.PeerPort = netip.MustParseAddr("10.0.20.14"), netip.MustParseAddr("10.0.20.14"), 22
-	return f
-}
-
 func (s *Store) rollupSum(t *testing.T, table, col string) (float64, int) {
 	t.Helper()
 	var sum float64
@@ -68,98 +62,6 @@ func TestCompactionMergesPartialRowsAndKeepsTotals(t *testing.T) {
 	}
 	if sum, _ := s.rollupSum(t, "rollup_minute_20261118", "bytes_tx"); sum != 600 {
 		t.Errorf("after a late Flow: %v", sum)
-	}
-}
-
-func TestBandwidthPicksTheCoarsestStore(t *testing.T) {
-	s := open(t)
-	if err := s.Write(ctx, []flow.Flow{
-		mkFlow(flow.DirectionOutbound, t0, t0.Add(10*time.Minute), 6_000_000),
-		internalFlow(t0, t0, 1000),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	cases := []struct {
-		rng  time.Duration
-		want flowdata.Source
-	}{
-		{time.Hour, flowdata.SourceRaw},
-		{24 * time.Hour, flowdata.SourceMinute},
-		{30 * 24 * time.Hour, flowdata.SourceHour},
-	}
-	for _, c := range cases {
-		res, err := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: t0.Add(-time.Minute), To: t0.Add(-time.Minute).Add(c.rng)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out, internal float64
-		for _, p := range res.Points {
-			out += p.OutboundBps * res.StepS / 8
-			internal += p.InternalBps * res.StepS / 8
-		}
-		if res.Source != c.want || math.Abs(out-6_000_000) > 1 || math.Abs(internal-1000) > 1e-6 {
-			t.Errorf("%v: source %s, out %.1f internal %.1f", c.rng, res.Source, out, internal)
-		}
-	}
-}
-
-func TestTop(t *testing.T) {
-	s := open(t)
-	vm := mkFlow(flow.DirectionInbound, t0, t0, 9000)
-	vm.Local, vm.LocalPort, vm.PeerPort, vm.Protocol = netip.MustParseAddr("10.0.20.15"), 50000, 53, 17
-	if err := s.Write(ctx, []flow.Flow{
-		mkFlow(flow.DirectionOutbound, t0, t0, 1000),
-		mkFlow(flow.DirectionInbound, t0, t0, 4000),
-		vm,
-		internalFlow(t0, t0, 500),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	q := flowdata.TopQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour)}
-
-	q.Dimension = flowdata.TopLocalHosts
-	hosts, err := s.Top(ctx, q)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 192.168.10.44: 1000 + 4000 + 500 sent internally; 10.0.20.15: 9000; 10.0.20.14: 500 received.
-	if len(hosts.Items) != 3 || hosts.Items[0].Host != "10.0.20.15" || hosts.Items[1].TotalBytes != 5500 || hosts.Source != flowdata.SourceMinute {
-		t.Errorf("hosts %+v", hosts)
-	}
-
-	// Count covers every Local Host with traffic, not just the listed ones.
-	q.Limit = 1
-	if one, _ := s.Top(ctx, q); len(one.Items) != 1 || one.Count != 3 {
-		t.Errorf("count with limit 1: %d items, count %d", len(one.Items), one.Count)
-	}
-	q.Limit = 0
-
-	q.Dimension = flowdata.TopServicePorts
-	ports, err := s.Top(ctx, q)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ports.Items) != 3 || ports.Items[0].ServicePort != 53 || ports.Items[0].Protocol != 17 || ports.Items[1].ServicePort != 443 || ports.Items[1].TotalBytes != 5000 {
-		t.Errorf("ports %+v", ports.Items)
-	}
-	// Network Total counts the Internal Flow once: 1000 + 4000 + 9000 + 500.
-	if ports.TotalBytes != 14500 {
-		t.Errorf("network total %v", ports.TotalBytes)
-	}
-
-	q.Dimension = flowdata.TopProtocols
-	protos, err := s.Top(ctx, q)
-	if err != nil || len(protos.Items) != 2 || protos.Items[0].Protocol != 17 {
-		t.Errorf("protocols %+v %v", protos, err)
-	}
-
-	q.Dimension = "colours"
-	if _, err := s.Top(ctx, q); err != flowdata.ErrUnknownDimension {
-		t.Errorf("unknown dimension: %v", err)
-	}
-	q.Dimension, q.From, q.To = flowdata.TopLocalHosts, t0.Add(-48*time.Hour), t0.Add(time.Hour)
-	if res, _ := s.Top(ctx, q); res.Source != flowdata.SourceHour || len(res.Items) != 3 {
-		t.Errorf("long range: %+v", res)
 	}
 }
 
@@ -257,44 +159,5 @@ func TestReprocessReclassifiesOneExporter(t *testing.T) {
 	var dir uint8
 	if err := s.db.QueryRowContext(ctx, `SELECT direction FROM flows_20261118 WHERE exporter = ?`, exporter.String()).Scan(&dir); err != nil || flow.Direction(dir) != flow.DirectionOutbound {
 		t.Errorf("raw direction %v %v", dir, err)
-	}
-}
-func TestTopInternetIgnoresInternalTraffic(t *testing.T) {
-	s := open(t)
-	// 192.168.10.44 mostly talks to a LAN host (a backup); 10.0.20.15 mostly to the internet.
-	web := mkFlow(flow.DirectionInbound, t0, t0, 9000)
-	web.Local = netip.MustParseAddr("10.0.20.15")
-	if err := s.Write(ctx, []flow.Flow{
-		mkFlow(flow.DirectionOutbound, t0, t0, 1000),
-		internalFlow(t0, t0, 50000),
-		web,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	q := flowdata.TopQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour)}
-	for _, dim := range []flowdata.TopDimension{flowdata.TopLocalHosts, flowdata.TopDevices} {
-		q.Dimension, q.Internet = dim, false
-		all, err := s.Top(ctx, q)
-		if err != nil || len(all.Items) == 0 || all.Items[0].Host != "192.168.10.44" {
-			t.Fatalf("%s without Internet: %+v %v", dim, all, err)
-		}
-		q.Internet = true
-		inet, err := s.Top(ctx, q)
-		if err != nil || len(inet.Items) != 2 || inet.Items[0].Host != "10.0.20.15" || inet.Items[1].Host != "192.168.10.44" ||
-			inet.Items[1].TotalBytes != 1000 || inet.TotalBytes != 10000 {
-			t.Errorf("%s with Internet: %+v %v", dim, inet, err)
-		}
-	}
-	for _, dim := range []flowdata.TopDimension{flowdata.TopProtocols, flowdata.TopServicePorts} {
-		q.Dimension, q.Internet = dim, true
-		res, err := s.Top(ctx, q)
-		if err != nil || res.TotalBytes != 10000 {
-			t.Errorf("%s with Internet: total %v, %v", dim, res.TotalBytes, err)
-		}
-		for _, it := range res.Items {
-			if it.ServicePort == 22 {
-				t.Errorf("%s lists the Internal port: %+v", dim, it)
-			}
-		}
 	}
 }

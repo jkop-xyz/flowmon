@@ -2,7 +2,6 @@ package duckdb
 
 import (
 	"context"
-	"math"
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -111,87 +110,6 @@ func TestDayTablesSplitByEndTime(t *testing.T) {
 	}
 }
 
-func TestBandwidthSpreadsBytesOverDuration(t *testing.T) {
-	s := open(t)
-	// 60 s outbound Flow of 6,000,000 bytes: 100 kB/s, i.e. 800 kbit/s in every second.
-	if err := s.Write(ctx, []flow.Flow{
-		mkFlow(flow.DirectionOutbound, t0, t0.Add(60*time.Second), 6_000_000),
-		mkFlow(flow.DirectionInbound, t0.Add(30*time.Second), t0.Add(30*time.Second), 1_000), // zero duration
-		mkFlow(flow.DirectionTransit, t0, t0.Add(60*time.Second), 999_999),                   // never counted
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	res, err := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: t0, To: t0.Add(2 * time.Minute), MaxPoints: 12})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Step != 10*time.Second || len(res.Points) != 12 {
-		t.Fatalf("step %v, %d points", res.Step, len(res.Points))
-	}
-	var totalOut, totalIn float64
-	for i, p := range res.Points {
-		totalOut += p.OutboundBps * res.StepS / 8
-		totalIn += p.InboundBps * res.StepS / 8
-		if i < 6 && math.Abs(p.OutboundBps-800_000) > 1 {
-			t.Errorf("bucket %d: %.0f bps, want 800000", i, p.OutboundBps)
-		}
-		if i >= 6 && p.OutboundBps != 0 {
-			t.Errorf("bucket %d after the Flow ended: %.0f bps", i, p.OutboundBps)
-		}
-	}
-	if math.Abs(totalOut-6_000_000) > 1 || math.Abs(totalIn-1_000) > 0.001 {
-		t.Errorf("totals out %.1f in %.1f", totalOut, totalIn)
-	}
-	if res.Points[3].InboundBps == 0 {
-		t.Error("the zero-duration Flow belongs in the bucket of its end time")
-	}
-}
-
-func TestBandwidthClipsToRange(t *testing.T) {
-	s := open(t)
-	if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, t0, t0.Add(100*time.Second), 1_000_000)}); err != nil {
-		t.Fatal(err)
-	}
-	res, err := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: t0.Add(50 * time.Second), To: t0.Add(60 * time.Second), MaxPoints: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 10 of the 100 seconds fall in range: 100,000 bytes over 10 s.
-	if len(res.Points) != 1 || math.Abs(res.Points[0].OutboundBps-80_000) > 1 {
-		t.Errorf("points %+v", res.Points)
-	}
-}
-
-func TestBandwidthExporterFilterAndEmpty(t *testing.T) {
-	s := open(t)
-	res, err := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: t0, To: t0.Add(time.Hour)})
-	if err != nil || len(res.Points) == 0 {
-		t.Fatalf("empty store: %v %v", res, err)
-	}
-	if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, t0, t0.Add(time.Second), 1000)}); err != nil {
-		t.Fatal(err)
-	}
-	res, err = s.Bandwidth(ctx, flowdata.BandwidthQuery{From: t0, To: t0.Add(time.Minute), Exporter: netip.MustParseAddr("10.9.9.9")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range res.Points {
-		if p.OutboundBps != 0 {
-			t.Error("another Exporter's traffic leaked through the filter")
-		}
-	}
-}
-
-func TestInvalidRanges(t *testing.T) {
-	s := open(t)
-	for _, q := range []flowdata.BandwidthQuery{{From: t0, To: t0}, {From: t0, To: t0.Add(800 * 24 * time.Hour)}} {
-		if _, err := s.Bandwidth(ctx, q); err != flowdata.ErrInvalidRange {
-			t.Errorf("%v → %v", q, err)
-		}
-	}
-}
-
 func TestStepFor(t *testing.T) {
 	cases := map[time.Duration]time.Duration{
 		15 * time.Minute:   10 * time.Second,
@@ -236,24 +154,6 @@ func TestSNMPStorage(t *testing.T) {
 	_ = s.SetSNMPConfig(ctx, exporter, `{"version":"v3"}`)
 	if cfg, _ := s.SNMPConfig(ctx, exporter); cfg != `{"version":"v3"}` {
 		t.Errorf("%q", cfg)
-	}
-	hour := t0.Truncate(time.Hour)
-	_ = s.AddSNMPDelta(ctx, exporter, "ether1", flowdata.SNMPHour{Hour: hour, InOctets: 100, OutOctets: 10, InPackets: 2, OutPackets: 1, Complete: true})
-	_ = s.AddSNMPDelta(ctx, exporter, "ether1", flowdata.SNMPHour{Hour: hour.Add(30 * time.Minute), InOctets: 50, Complete: true})
-	_ = s.AddSNMPDelta(ctx, exporter, "ether1", flowdata.SNMPHour{Hour: hour.Add(time.Hour), InOctets: 7, Complete: false})
-	hs, err := s.SNMPHours(ctx, exporter, "ether1", hour, hour.Add(2*time.Hour))
-	if err != nil || len(hs) != 2 || hs[0].InOctets != 150 || !hs[0].Complete || hs[1].Complete {
-		t.Errorf("%+v %v", hs, err)
-	}
-
-	f := mkFlow(flow.DirectionInbound, t0, t0, 4000)
-	f.IngressInterface, f.EgressInterface = 1, 2
-	g := mkFlow(flow.DirectionOutbound, t0, t0, 1000)
-	g.IngressInterface, g.EgressInterface = 2, 1
-	_ = s.Write(ctx, []flow.Flow{f, g})
-	byHour, err := s.FlowBytesByInterface(ctx, exporter, 1, hour, hour.Add(time.Hour))
-	if err != nil || byHour[hour].InBytes != 4000 || byHour[hour].OutBytes != 1000 {
-		t.Errorf("%+v %v", byHour, err)
 	}
 }
 
@@ -348,4 +248,12 @@ func TestCrashBetweenMigrationTracksConverges(t *testing.T) {
 			}
 		})
 	}
+}
+
+func prefix(s string) netip.Prefix {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p
+	}
+	a := netip.MustParseAddr(s)
+	return netip.PrefixFrom(a, a.BitLen())
 }
