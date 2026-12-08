@@ -270,24 +270,30 @@ func (s *Store) MACSpans(ctx context.Context) ([]MACSpan, error) {
 }
 
 // DeviceState reads what queries that count by Device need (flowdata.Devices): the
-// router hops and the merges.
+// router hops and the merges, in one query.
 func (s *Store) DeviceState(ctx context.Context) (flowdata.Devices, error) {
-	routers, err := s.RouterMACs(ctx)
+	rows, err := s.db.QueryContext(ctx, `SELECT mac, '' FROM router_macs UNION ALL SELECT mac, into_mac FROM device_merges`)
 	if err != nil {
 		return flowdata.Devices{}, err
 	}
-	merges, err := s.DeviceMerges(ctx)
-	if err != nil {
-		return flowdata.Devices{}, err
+	defer rows.Close()
+	d := flowdata.Devices{Merged: map[flow.MAC]flow.MAC{}}
+	for rows.Next() {
+		var mac, into string
+		if err := rows.Scan(&mac, &into); err != nil {
+			return flowdata.Devices{}, err
+		}
+		m, ok := parseMAC(mac)
+		if !ok {
+			continue
+		}
+		if into == "" {
+			d.Routers = append(d.Routers, m)
+		} else if to, ok := parseMAC(into); ok {
+			d.Merged[m] = to
+		}
 	}
-	d := flowdata.Devices{Merged: make(map[flow.MAC]flow.MAC, len(merges))}
-	for _, r := range routers {
-		d.Routers = append(d.Routers, r.MAC)
-	}
-	for _, m := range merges {
-		d.Merged[m.MAC] = m.Into
-	}
-	return d, nil
+	return d, rows.Err()
 }
 
 // MergedMACs returns the MACs merged into mac: with it, the MACs that count as that
@@ -307,4 +313,9 @@ func (s *Store) MergedMACs(ctx context.Context, mac string) ([]string, error) {
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+func parseMAC(s string) (flow.MAC, bool) {
+	m, err := flow.ParseMAC(s)
+	return m, err == nil
 }

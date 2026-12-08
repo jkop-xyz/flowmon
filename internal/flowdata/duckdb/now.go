@@ -38,10 +38,9 @@ func (s *Store) UsageNow(ctx context.Context, from, to time.Time, groups []netip
 		parts[i] = fmt.Sprintf(`SELECT local_host, local_mac, domain, direction, bytes FROM %s WHERE end_ts >= $1 AND end_ts < $2 AND direction IN (1, 2)`, t)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-WITH `+devicesCTE(state)+`, r AS (`+strings.Join(parts, "\nUNION ALL\n")+`)
-SELECT coalesce(r.local_host, ''), CASE WHEN r.local_mac <> '' AND r.local_mac NOT IN (SELECT mac FROM router_macs)
-		THEN coalesce(dm.into_mac, r.local_mac) ELSE '' END, r.domain, r.direction, sum(r.bytes)
-FROM r LEFT JOIN device_merges dm ON dm.mac = r.local_mac GROUP BY 1, 2, 3, 4`, from.UTC(), to.UTC())
+WITH r AS (`+strings.Join(parts, "\nUNION ALL\n")+`)
+SELECT coalesce(r.local_host, ''), `+deviceExpr(state, "r.local_mac")+`, r.domain, r.direction, sum(r.bytes)
+FROM r GROUP BY 1, 2, 3, 4`, from.UTC(), to.UTC())
 	if err != nil {
 		return res, fmt.Errorf("usage now: %w", err)
 	}

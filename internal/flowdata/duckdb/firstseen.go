@@ -20,8 +20,7 @@ func seenKey(s flowdata.Seen) [3]string { return [3]string{s.MAC, string(s.Dimen
 
 // deviceOf is the Device a Rollup row's MAC counts as: merged into its target, and none
 // for a router hop.
-const deviceOf = `CASE WHEN r.local_mac <> '' AND r.local_mac NOT IN (SELECT mac FROM router_macs)
-	THEN coalesce(dm.into_mac, r.local_mac) ELSE '' END`
+func deviceOf(d flowdata.Devices) string { return deviceExpr(d, "r.local_mac") }
 
 // ephemeralPortsFrom is the lowest port an operating system picks for an outgoing connection.
 const ephemeralPortsFrom = 32768
@@ -60,17 +59,17 @@ func (s *Store) ObserveSeen(ctx context.Context, src flowdata.SeenSource, g flow
 	rollup := `(` + strings.Join(union, ` UNION ALL `) + `)`
 	var query string
 	if src == flowdata.SeenFromDomains {
-		query = `SELECT ` + deviceOf + ` AS mac, 'domain' AS dim, r.registrable AS value, min(r.bucket) AS first, max(r.bucket) AS last
-			FROM ` + rollup + ` r LEFT JOIN device_merges dm ON dm.mac = r.local_mac WHERE r.registrable <> '' GROUP BY 1, 2, 3`
+		query = `SELECT ` + deviceOf(devs) + ` AS mac, 'domain' AS dim, r.registrable AS value, min(r.bucket) AS first, max(r.bucket) AS last
+			FROM ` + rollup + ` r WHERE r.registrable <> '' GROUP BY 1, 2, 3`
 	} else {
-		query = `SELECT ` + deviceOf + ` AS mac, d.dim, d.value, min(r.bucket) AS first, max(r.bucket) AS last
-			FROM ` + rollup + ` r LEFT JOIN device_merges dm ON dm.mac = r.local_mac,
+		query = `SELECT ` + deviceOf(devs) + ` AS mac, d.dim, d.value, min(r.bucket) AS first, max(r.bucket) AS last
+			FROM ` + rollup + ` r,
 			LATERAL (
 				SELECT 'asn' AS dim, cast(r.peer_asn AS VARCHAR) AS value WHERE r.peer_kind = 1 AND r.peer_asn <> 0
 				UNION ALL SELECT 'country', r.peer_country WHERE r.peer_kind = 1 AND r.peer_country <> ''
 			) d GROUP BY 1, 2, 3`
 	}
-	rows, err := s.db.QueryContext(ctx, `WITH `+devicesCTE(devs)+` SELECT * FROM (`+query+`) WHERE mac <> '' ORDER BY 1, 2, 3`, from, to)
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (`+query+`) WHERE mac <> '' ORDER BY 1, 2, 3`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("first-seen from %s: %w", src, err)
 	}
@@ -106,9 +105,9 @@ func (s *Store) observeInboundPorts(ctx context.Context, from, to time.Time, dev
 		union[i] = `SELECT local_mac, protocol, local_port, end_ts FROM ` + t + ` WHERE end_ts >= $1 AND end_ts < $2 AND direction IN (1, 2)
 			AND local_mac <> '' AND local_port > 0 AND local_port < peer_port AND local_port < ` + strconv.Itoa(ephemeralPortsFrom)
 	}
-	rows, err := s.db.QueryContext(ctx, `WITH `+devicesCTE(devs)+` SELECT * FROM (SELECT `+deviceOf+` AS mac, cast(r.local_port AS VARCHAR) || '/' || `+protocolName+` AS value,
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (SELECT `+deviceOf(devs)+` AS mac, cast(r.local_port AS VARCHAR) || '/' || `+protocolName+` AS value,
 		date_trunc('minute', min(r.end_ts)) AS first, date_trunc('minute', max(r.end_ts)) AS last
-		FROM (`+strings.Join(union, ` UNION ALL `)+`) r LEFT JOIN device_merges dm ON dm.mac = r.local_mac
+		FROM (`+strings.Join(union, ` UNION ALL `)+`) r
 		GROUP BY 1, 2) WHERE mac <> '' ORDER BY 1, 2`, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("first-seen inbound ports: %w", err)

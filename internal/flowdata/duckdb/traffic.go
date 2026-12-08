@@ -22,7 +22,7 @@ func (s *Store) MinuteTraffic(ctx context.Context, kind flowdata.TrafficKind, fr
 	var subject, filter string
 	switch kind {
 	case flowdata.TrafficDevice:
-		subject = `CASE WHEN r.local_mac <> '' AND r.local_mac NOT IN (SELECT mac FROM router_macs) THEN coalesce(dm.into_mac, r.local_mac) ELSE '' END`
+		subject = deviceExpr(devs, "r.local_mac")
 		filter = ` AND subject <> ''`
 	case flowdata.TrafficHost:
 		subject = `r.local_host`
@@ -45,10 +45,10 @@ func (s *Store) MinuteTraffic(ctx context.Context, kind flowdata.TrafficKind, fr
 		parts = append(parts, fmt.Sprintf(`SELECT bucket, local_host, local_mac, peer_country, peer_asn, bytes_rx, bytes_tx FROM %s WHERE bucket >= $1 AND bucket < $2 AND peer_kind = $3`, t))
 	}
 	query := fmt.Sprintf(`
-WITH %s, r AS (%s),
-t AS (SELECT %s AS subject, r.bucket AS bucket, %s, r.bytes_rx AS rx, r.bytes_tx AS tx FROM r LEFT JOIN device_merges dm ON dm.mac = r.local_mac)
+WITH r AS (%s),
+t AS (SELECT %s AS subject, r.bucket AS bucket, %s, r.bytes_rx AS rx, r.bytes_tx AS tx FROM r)
 SELECT subject, bucket, country, asn, sum(rx), sum(tx) FROM t WHERE true%s GROUP BY subject, bucket, country, asn ORDER BY subject, bucket`,
-		devicesCTE(devs), strings.Join(parts, "\nUNION ALL\n"), subject, peer, filter)
+		strings.Join(parts, "\nUNION ALL\n"), subject, peer, filter)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("traffic query: %w", err)

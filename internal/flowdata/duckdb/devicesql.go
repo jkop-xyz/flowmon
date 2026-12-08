@@ -8,29 +8,36 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-// devicesCTE defines router_macs(mac) and device_merges(mac, into_mac) for a query, from
-// the Device state the caller passed in. MACs come from flow.MAC, so they hold only hex
-// digits and colons and are written into the query as literals.
-func devicesCTE(d flowdata.Devices) string {
-	routers := make([]string, 0, len(d.Routers))
-	for _, m := range d.Routers {
-		routers = append(routers, `('`+m.String()+`')`)
+// The Device state a query counts by (flowdata.Devices) is written into the query as
+// expressions over the MAC column, not joined: MACs come from flow.MAC, so they hold only
+// hex digits and colons and are safe as literals.
+
+// mergedExpr is the MAC col counts as: its merge target, or itself.
+func mergedExpr(d flowdata.Devices, col string) string {
+	if len(d.Merged) == 0 {
+		return col
 	}
-	sort.Strings(routers)
-	merges := make([]string, 0, len(d.Merged))
+	cases := make([]string, 0, len(d.Merged))
 	for m, into := range d.Merged {
-		merges = append(merges, `('`+m.String()+`', '`+into.String()+`')`)
+		cases = append(cases, `WHEN '`+m.String()+`' THEN '`+into.String()+`'`)
 	}
-	sort.Strings(merges)
-	r := `router_macs(mac) AS (SELECT ''::VARCHAR WHERE false)`
-	if len(routers) > 0 {
-		r = `router_macs(mac) AS (VALUES ` + strings.Join(routers, ", ") + `)`
+	sort.Strings(cases)
+	return `CASE ` + col + ` ` + strings.Join(cases, " ") + ` ELSE ` + col + ` END`
+}
+
+// deviceExpr is the Device col's MAC counts as: merged into its target, and none (an empty
+// string) for no MAC or a router hop.
+func deviceExpr(d flowdata.Devices, col string) string {
+	notRouter := `true`
+	if len(d.Routers) > 0 {
+		list := make([]string, len(d.Routers))
+		for i, m := range d.Routers {
+			list[i] = `'` + m.String() + `'`
+		}
+		sort.Strings(list)
+		notRouter = col + ` NOT IN (` + strings.Join(list, ", ") + `)`
 	}
-	m := `device_merges(mac, into_mac) AS (SELECT ''::VARCHAR, ''::VARCHAR WHERE false)`
-	if len(merges) > 0 {
-		m = `device_merges(mac, into_mac) AS (VALUES ` + strings.Join(merges, ", ") + `)`
-	}
-	return r + ", " + m
+	return `CASE WHEN ` + col + ` <> '' AND ` + notRouter + ` THEN ` + mergedExpr(d, col) + ` ELSE '' END`
 }
 
 // macList is MACs as a SQL list of literals, or a list that matches nothing.

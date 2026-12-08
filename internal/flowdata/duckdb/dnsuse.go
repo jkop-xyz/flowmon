@@ -76,8 +76,8 @@ func (s *Store) DNSUses(ctx context.Context, from, to time.Time, devs flowdata.D
 	for i, t := range tables {
 		parts[i] = fmt.Sprintf(`SELECT local_mac, peer, peer_port, end_ts FROM %s WHERE end_ts >= $1 AND start_ts < $2 AND direction IN (2, 3) AND peer_port IN (53, 853) AND local_mac <> ''`, t)
 	}
-	rows, err := s.db.QueryContext(ctx, `WITH `+devicesCTE(devs)+` SELECT coalesce(dm.into_mac, u.local_mac), u.peer, u.peer_port, count(*), max(u.end_ts)
-		FROM (`+strings.Join(parts, " UNION ALL ")+`) u LEFT JOIN device_merges dm ON dm.mac = u.local_mac
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mergedExpr(devs, "u.local_mac")+`, u.peer, u.peer_port, count(*), max(u.end_ts)
+		FROM (`+strings.Join(parts, " UNION ALL ")+`) u
 		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("dns uses: %w", err)
