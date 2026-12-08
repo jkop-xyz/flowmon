@@ -420,3 +420,19 @@ func TestEndToEndIntoTheLogStore(t *testing.T) {
 		t.Errorf("session = %d lines", len(lines))
 	}
 }
+
+func TestKeysInLinesAreRedacted(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, s, otlplogs.Options{})
+	rec := authFailed()
+	rec.Body = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "retry with Authorization: Bearer flm_Secret-Key_123"}}
+	rec.Attributes = append(rec.Attributes, str("cmdline", "curl -H 'Authorization: Bearer flm_Secret-Key_123'"))
+	body, _ := proto.Marshal(request(rec))
+	if resp := post(t, srv, "application/x-protobuf", nil, body, key); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+	l := s.got["src1"][0]
+	if strings.Contains(l.Message, "Secret") || strings.Contains(l.Fields["cmdline"], "Secret") {
+		t.Errorf("a key reached the sink: %q %q", l.Message, l.Fields["cmdline"])
+	}
+}

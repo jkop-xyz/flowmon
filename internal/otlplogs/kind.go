@@ -44,6 +44,7 @@ func New(opts Options) *Kind {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	opts.Sink = logreceive.RedactingSink(opts.Sink)
 	return &Kind{Receivers: logreceive.New(opts.Now), opts: opts}
 }
 

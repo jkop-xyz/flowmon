@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +29,64 @@ type Sink interface {
 	Append(source string, lines []logstore.LogLine) error
 }
 
+// keyPattern matches a Data Source key as Flowmon makes them ("flm_" and URL-safe base64).
+var keyPattern = regexp.MustCompile(`flm_[A-Za-z0-9_-]+`)
+
+// Redacted is what replaces a key found in a line.
+const Redacted = "flm_[redacted]"
+
+// RedactingSink wraps next so that no Data Source key reaches the Log Store. Senders log
+// the address they upload to (systemd-journal-upload does, with the key in its path), and
+// a command line can carry it too, so a key would otherwise sit in the logs it unlocks.
+// It rewrites every text of a line: message, columns and field values.
+func RedactingSink(next Sink) Sink { return redactingSink{next} }
+
+type redactingSink struct{ next Sink }
+
+func (s redactingSink) Append(source string, lines []logstore.LogLine) error {
+	for i := range lines {
+		redactLine(&lines[i])
+	}
+	return s.next.Append(source, lines)
+}
+
+func redactLine(l *logstore.LogLine) {
+	for _, p := range []*string{&l.Message, &l.Host, &l.App, &l.Unit, &l.Container, &l.Sender} {
+		*p = redact(*p)
+	}
+	var out map[string]string
+	for k, v := range l.Fields {
+		if r := redact(v); r != v {
+			if out == nil {
+				out = make(map[string]string, len(l.Fields))
+				for k2, v2 := range l.Fields {
+					out[k2] = v2
+				}
+			}
+			out[k] = r
+		}
+	}
+	if out != nil {
+		l.Fields = out
+	}
+}
+
+func redact(s string) string {
+	if !strings.Contains(s, "flm_") {
+		return s
+	}
+	return keyPattern.ReplaceAllString(s, Redacted)
+}
+
 // Receivers are the enabled Sources of one kind. A Source has no work of its own to run:
 // it is a key the receiver accepts while the Source is enabled, and a health that the
 // receiver reports as lines arrive. A kind embeds *Receivers for Validate, Test and Run.
 type Receivers struct {
+	// OnStop, when set, is called with a Source's ID after its key stopped working: the
+	// Source was disabled, deleted or Flowmon is stopping. A kind uses it to drop what it
+	// keeps for the Source.
+	OnStop func(sourceID string)
+
 	now func() time.Time
 
 	mu      sync.Mutex
@@ -71,6 +127,9 @@ func (r *Receivers) Run(ctx context.Context, src datasource.Source, rep datasour
 		delete(r.running, src.ID)
 	}
 	r.mu.Unlock()
+	if r.OnStop != nil {
+		r.OnStop(src.ID)
+	}
 }
 
 // Authenticate finds the running Source whose key is token. It compares against every

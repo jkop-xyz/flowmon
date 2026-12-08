@@ -362,11 +362,7 @@ func serve(stderr io.Writer) int {
 			return store.SaveNeighbors(ctx, src.ID, at, deviceNeighbors(ns, classifier.LocalNetworks(), assigner, at))
 		}})
 	otlpKind := otlplogs.New(otlplogs.Options{Sink: logQueue, Logger: logger})
-	journalKind := journalupload.New(journalupload.Options{Sink: logQueue, Logger: logger,
-		Recent: func(ctx context.Context, source string) ([]logstore.LogLine, error) {
-			page, err := logEngine.Tail(ctx, logstore.Filter{Sources: []string{source}, Limit: logstore.MaxLimit}, "")
-			return page.Lines, err
-		}})
+	journalKind := journalupload.New(journalupload.Options{Sink: logQueue, Store: logEngine, Logger: logger})
 	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind}, Env: sourceEnv, Logger: logger})
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)

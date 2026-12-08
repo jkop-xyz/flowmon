@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 )
 
 // This file reads the Journal Export Format (https://systemd.io/JOURNAL_EXPORT_FORMATS/):
@@ -44,6 +45,13 @@ func (l Limits) withDefaults() Limits {
 // maxNameLen is the longest field name the journal allows.
 const maxNameLen = 64
 
+// maxCutNames is how many names an Entry lists in Cut.
+const maxCutNames = 64
+
+// malformedFieldsFactor: an entry with more than this many times MaxFields fields is not
+// a journal entry, and reading it on would cost memory for nothing.
+const malformedFieldsFactor = 10
+
 // Field is one name and value of an entry. A name may repeat within an entry.
 type Field struct {
 	Name  string
@@ -53,8 +61,10 @@ type Field struct {
 // Entry is one journal entry.
 type Entry struct {
 	Fields []Field
-	// Cut names the fields whose values or count the limits cut short.
-	Cut []string
+	// Cut names the fields whose values or count the limits cut short, each once, up to
+	// maxCutNames; CutMore counts the names left out of the list.
+	Cut     []string
+	CutMore int
 	// Size is the entry's bytes on the wire.
 	Size int64
 }
@@ -79,6 +89,22 @@ func (p *Parser) Next() (*Entry, error) {
 	var e *Entry
 	start := p.read
 	budget := p.limits.MaxEntryBytes
+	count := 0
+	var cutSeen map[string]bool
+	cut := func(name string) {
+		if cutSeen == nil {
+			cutSeen = map[string]bool{}
+		}
+		if cutSeen[name] {
+			return
+		}
+		cutSeen[name] = true
+		if len(e.Cut) < maxCutNames {
+			e.Cut = append(e.Cut, name)
+		} else {
+			e.CutMore++
+		}
+	}
 	for {
 		line, err := p.readLine()
 		if err != nil {
@@ -101,13 +127,17 @@ func (p *Parser) Next() (*Entry, error) {
 		if err != nil {
 			return nil, err
 		}
+		count++
+		if count > p.limits.MaxFields*malformedFieldsFactor {
+			return nil, fmt.Errorf("%w: an entry with more than %d fields", ErrMalformed, p.limits.MaxFields*malformedFieldsFactor)
+		}
 		if len(e.Fields) >= p.limits.MaxFields {
-			e.Cut = append(e.Cut, name)
+			cut(name)
 			continue
 		}
 		e.Fields = append(e.Fields, Field{name, value.bytes})
 		if value.cut {
-			e.Cut = append(e.Cut, name)
+			cut(name)
 		}
 	}
 }
@@ -139,6 +169,9 @@ func (p *Parser) field(line []byte, budget *int) (string, fieldValue, error) {
 	}
 	p.read += 8
 	n := binary.LittleEndian.Uint64(size[:])
+	if n > math.MaxInt64 {
+		return "", fieldValue{}, fmt.Errorf("%w: field %s claims %d bytes", ErrMalformed, name, n)
+	}
 	keep := min(n, uint64(p.limits.MaxFieldBytes), uint64(*budget))
 	buf := make([]byte, keep)
 	if _, err := io.ReadFull(p.r, buf); err != nil {

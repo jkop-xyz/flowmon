@@ -5,6 +5,7 @@ import { useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { fetchSettings, type SourceKind } from "@/lib/api"
+import { receiveAddress } from "@/lib/receive-address"
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
@@ -25,17 +26,17 @@ function CopyButton({ text }: { text: string }) {
 }
 
 /** The address senders of a kind that receives pushes (OTLP logs, Journal) post to: the Public URL, else the address this page was opened at. */
-function useReceiveBase(receivePath?: string) {
+function useReceiveBase(receivePath?: string, keyInPath?: boolean) {
   const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
   const publicUrl = settings.data?.publicUrl.value.replace(/\/+$/, "")
   return {
-    address: receivePath ? `${publicUrl || window.location.origin}${receivePath}` : "",
+    address: receivePath ? receiveAddress(publicUrl || window.location.origin, receivePath, !!keyInPath) : "",
     openedAt: !!settings.data && !publicUrl,
   }
 }
 
 export function ReceiveAddress({ kind }: { kind: SourceKind }) {
-  const { address, openedAt } = useReceiveBase(kind.receivePath)
+  const { address, openedAt } = useReceiveBase(kind.receivePath, kind.keyInPath)
   if (!kind.receivePath) return null
   // A sender that can't send a header has the key in the address; the key is shown only once, so a placeholder stands for it.
   const shown = kind.keyInPath ? `${address}/<key>` : address
@@ -51,6 +52,7 @@ export function ReceiveAddress({ kind }: { kind: SourceKind }) {
       {kind.keyInPath && (
         <span className="text-xs text-muted-foreground">
           Replace <code className="font-mono">&lt;key&gt;</code> with the key Flowmon showed when you added this source.
+          Keep the port and leave off a trailing slash: the uploader would otherwise put its own port inside the key.
         </span>
       )}
       {openedAt && (
@@ -74,7 +76,7 @@ export function IssuedKey({
   kind?: SourceKind
   onDone: () => void
 }) {
-  const { address } = useReceiveBase(kind?.receivePath)
+  const { address } = useReceiveBase(kind?.receivePath, kind?.keyInPath)
   const inPath = !!kind?.keyInPath && !!address
   const shown = inPath ? `${address}/${secret}` : secret
   return (
@@ -96,7 +98,7 @@ export function IssuedKey({
         </div>
         <p className="mt-2">
           {inPath
-            ? "The key is the last part of the address. Give the whole address to the sender, and keep it out of anything others can read."
+            ? "The key is the last part of the address. Put the whole address in journal-upload.conf as URL=, with the port and no trailing slash, and keep it off command lines and out of anything others can read."
             : "Give it to the sender as a Bearer token."}
         </p>
       </AlertDescription>

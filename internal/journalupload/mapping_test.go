@@ -103,3 +103,71 @@ func TestParseCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestUnitComesFromTheMostSpecificField(t *testing.T) {
+	// systemd's own line about a crash-looping quadlet: written by the manager, about web.service.
+	l := mapEntry(entry("_SYSTEMD_UNIT", "user@1000.service", "_SYSTEMD_USER_UNIT", "manager.service", "USER_UNIT", "web.service", "MESSAGE", "Main process exited"), "")
+	if l.Unit != "web.service" || l.Fields["_SYSTEMD_UNIT"] != "user@1000.service" || l.Fields["_SYSTEMD_USER_UNIT"] != "manager.service" {
+		t.Errorf("unit %q, fields %v", l.Unit, l.Fields)
+	}
+	for _, c := range []struct {
+		fields []string
+		want   string
+	}{
+		{[]string{"UNIT", "a.service", "_SYSTEMD_UNIT", "init.scope"}, "a.service"},
+		{[]string{"UNIT", "a.service", "USER_UNIT", "b.service"}, "b.service"},
+		{[]string{"COREDUMP_UNIT", "c.service", "_SYSTEMD_UNIT", "systemd-coredump@0.service"}, "c.service"},
+		{[]string{"COREDUMP_USER_UNIT", "d.service", "COREDUMP_UNIT", "c.service"}, "d.service"},
+		{[]string{"_SYSTEMD_UNIT", "e.service"}, "e.service"},
+	} {
+		if l := mapEntry(entry(c.fields...), ""); l.Unit != c.want {
+			t.Errorf("%v: unit %q, want %q", c.fields, l.Unit, c.want)
+		}
+	}
+}
+
+func TestRepeatedMessageAndHostAreKept(t *testing.T) {
+	l := mapEntry(entry("MESSAGE", "first", "MESSAGE", "second", "_HOSTNAME", "a.example.test", "_HOSTNAME", "b.example.test"), "")
+	if l.Message != "first\nsecond" || l.Host != "a.example.test" || l.Fields["_HOSTNAME"] != "a.example.test\nb.example.test" {
+		t.Errorf("%q %q %v", l.Message, l.Host, l.Fields)
+	}
+	if l := mapEntry(entry("_HOSTNAME", "only.example.test"), ""); l.Host != "only.example.test" || len(l.Fields) != 0 {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestTimePrefersWhenTheSenderWroteIt(t *testing.T) {
+	l := mapEntry(entry("__REALTIME_TIMESTAMP", "1700000005000000", "_SOURCE_REALTIME_TIMESTAMP", "1700000001000000"), "")
+	if !l.Time.Equal(time.UnixMicro(1700000001000000)) || len(l.Fields) != 0 {
+		t.Errorf("time %v fields %v", l.Time, l.Fields)
+	}
+	l = mapEntry(entry("__REALTIME_TIMESTAMP", "1700000005000000", "_SOURCE_REALTIME_TIMESTAMP", "x"), "")
+	if !l.Time.Equal(time.UnixMicro(1700000005000000)) {
+		t.Errorf("time %v", l.Time)
+	}
+}
+
+func TestMoreCutNamesAreCounted(t *testing.T) {
+	e := entry("MESSAGE", "x")
+	e.Cut, e.CutMore = []string{"A"}, 7
+	if l := mapEntry(e, ""); l.Fields[CutField] != "A and 7 more" {
+		t.Errorf("fields = %v", l.Fields)
+	}
+}
+
+func TestForkIsRecognisedByHash(t *testing.T) {
+	s := &seen{far: map[string]cursor{}}
+	a, _ := parseCursor("s=a;i=5;t=10;x=h1")
+	s.record(a)
+	if s.isNew(a) {
+		t.Error("the same entry is new")
+	}
+	fork, _ := parseCursor("s=a;i=5;t=10;x=h2")
+	if !s.isNew(fork) {
+		t.Error("another entry with the same seqnum is dropped")
+	}
+	s.record(fork)
+	if s.isNew(fork) || !s.isNew(a) {
+		t.Error("the state didn't start again from the fork")
+	}
+}

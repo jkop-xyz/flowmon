@@ -1,6 +1,7 @@
 package journalupload
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -15,6 +16,9 @@ import (
 
 // ContentType is what systemd-journal-upload sends.
 const ContentType = "application/vnd.fdo.journal"
+
+// fullStep is the longest pause between tries on a full queue.
+const fullStep = 250 * time.Millisecond
 
 // Handler serves POST /journal/<key>/upload. The key is in the path, so nothing here
 // writes the request's URL anywhere: not into a log line, not into an error message.
@@ -34,6 +38,10 @@ func (k *Kind) serveUpload(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusUnsupportedMediaType, "Content-Type must be "+ContentType)
 		return
 	}
+	if enc := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))); enc != "" && enc != "identity" {
+		reply(w, http.StatusUnsupportedMediaType, "Content-Encoding is not supported: turn compression off in the uploader")
+		return
+	}
 	st, err := k.state(r.Context(), src.ID)
 	if err != nil {
 		k.opts.Logger.Error("reading what the journal source has stored", "source", src.ID, "err", err)
@@ -41,7 +49,8 @@ func (k *Kind) serveUpload(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusServiceUnavailable, "Flowmon can't read its log store yet; retry later")
 		return
 	}
-	up := &upload{k: k, src: src, seen: st, w: w, rc: http.NewResponseController(w), sender: senderAddr(r)}
+	up := &upload{k: k, ctx: r.Context(), src: src, seen: st, w: w, rc: http.NewResponseController(w), sender: senderAddr(r)}
+	up.extendDeadlines()
 	p := NewParser(r.Body, k.opts.Limits)
 	for {
 		e, err := p.Next()
@@ -65,14 +74,16 @@ func (k *Kind) serveUpload(w http.ResponseWriter, r *http.Request) {
 // upload is one request being read.
 type upload struct {
 	k      *Kind
+	ctx    context.Context
 	src    *logreceive.Receiver
 	seen   *seen
 	w      http.ResponseWriter
 	rc     *http.ResponseController
 	sender string
 
-	batch    []queued
-	newBytes int64
+	batch      []queued
+	batchBytes int64
+	newBytes   int64
 }
 
 type queued struct {
@@ -88,23 +99,61 @@ func (u *upload) add(e *Entry) bool {
 	q := queued{line: line, size: e.Size}
 	q.cursor, q.hasCur = parseCursor(line.Fields[CursorField])
 	u.batch = append(u.batch, q)
-	if len(u.batch) < u.k.opts.BatchLines {
+	u.batchBytes += e.Size
+	if len(u.batch) < u.k.opts.BatchLines && u.batchBytes < u.k.opts.BatchBytes {
 		return true
 	}
 	return u.flush()
 }
 
 // flush drops what is stored already, queues the rest and records how far it got, all
-// under the Source's lock so that two requests can't both store the same entry. It
-// returns false once it has answered.
+// under the Source's lock so that two requests can't both store the same entry. When the
+// queue is full it waits a few seconds for room, and with it the uploader, which can't
+// send faster than this reads. It returns false once it has answered.
 func (u *upload) flush() bool {
 	if len(u.batch) == 0 {
 		return true
 	}
 	batch := u.batch
-	u.batch = nil
+	u.batch, u.batchBytes = nil, 0
 
+	start := time.Now()
+	for {
+		n, size, err := u.store(batch)
+		if err == nil {
+			if n > 0 {
+				u.src.Received(n, u.k.opts.Now())
+				// A backlog streams for as long as it takes; each batch that brings
+				// something new earns more time. One of repeats earns none.
+				u.extendDeadlines()
+			}
+			u.newBytes += size
+			if u.newBytes > u.k.opts.MaxNewBytes {
+				reply(u.w, http.StatusRequestEntityTooLarge, "the request brings more new entries than one request may; the uploader sends the rest when it retries")
+				return false
+			}
+			return true
+		}
+		var full *logstore.FullError
+		wait := u.k.opts.FullWait - time.Since(start)
+		if !errors.As(err, &full) || wait <= 0 {
+			u.refuse(err)
+			return false
+		}
+		select {
+		case <-u.ctx.Done():
+			return false
+		case <-time.After(min(full.RetryAfter, fullStep, wait)):
+		}
+	}
+}
+
+// store queues the entries of batch that aren't stored yet, and returns how many it queued
+// and the wire bytes of those that have a cursor (the others can't be told from a resend, so
+// they don't count towards the request's limit).
+func (u *upload) store(batch []queued) (int, int64, error) {
 	u.seen.mu.Lock()
+	defer u.seen.mu.Unlock()
 	var lines []logstore.LogLine
 	var size int64
 	for _, q := range batch {
@@ -112,34 +161,27 @@ func (u *upload) flush() bool {
 			continue
 		}
 		lines = append(lines, q.line)
-		size += q.size
-	}
-	if len(lines) > 0 {
-		if err := u.k.opts.Sink.Append(u.src.ID, lines); err != nil {
-			u.seen.mu.Unlock()
-			u.refuse(err)
-			return false
-		}
-		for _, q := range batch {
-			if q.hasCur {
-				u.seen.record(q.cursor)
-			}
+		if q.hasCur {
+			size += q.size
 		}
 	}
-	u.seen.mu.Unlock()
+	if len(lines) == 0 {
+		return 0, 0, nil
+	}
+	if err := u.k.opts.Sink.Append(u.src.ID, lines); err != nil {
+		return 0, 0, err
+	}
+	for _, q := range batch {
+		if q.hasCur {
+			u.seen.record(q.cursor)
+		}
+	}
+	return len(lines), size, nil
+}
 
-	if len(lines) > 0 {
-		u.src.Received(len(lines), u.k.opts.Now())
-	}
-	u.newBytes += size
-	if u.newBytes > u.k.opts.MaxNewBytes {
-		reply(u.w, http.StatusRequestEntityTooLarge, "the request brings more new entries than one request may; the uploader sends the rest when it retries")
-		return false
-	}
-	// A backlog streams for as long as it takes; each batch that arrives earns more time.
-	_ = u.rc.SetReadDeadline(u.k.opts.Now().Add(u.k.opts.ReadTimeout))
-	_ = u.rc.SetWriteDeadline(u.k.opts.Now().Add(u.k.opts.ReadTimeout + 30*time.Second))
-	return true
+func (u *upload) extendDeadlines() {
+	_ = u.rc.SetReadDeadline(time.Now().Add(u.k.opts.ReadTimeout))
+	_ = u.rc.SetWriteDeadline(time.Now().Add(u.k.opts.ReadTimeout + 30*time.Second))
 }
 
 func (u *upload) refuse(err error) {
@@ -154,17 +196,13 @@ func (u *upload) refuse(err error) {
 // fail answers a stream that broke. Entries queued before the break stay stored, and the
 // uploader's resend is deduplicated.
 func (u *upload) fail(err error) {
-	var tooBig *http.MaxBytesError
-	switch {
-	case errors.Is(err, ErrMalformed):
+	if errors.Is(err, ErrMalformed) {
 		reply(u.w, http.StatusBadRequest, err.Error())
-	case errors.As(err, &tooBig):
-		reply(u.w, http.StatusRequestEntityTooLarge, "the request is too large")
-	default:
-		// The sender hung up or timed out: nothing to tell it, but note it for the logs.
-		u.k.opts.Logger.Warn("journal upload ended early", "source", u.src.ID, "sender", u.sender, "err", err)
-		reply(u.w, http.StatusBadRequest, "the request ended before its last entry")
+		return
 	}
+	// The sender hung up or timed out: nothing to tell it, but note it for the logs.
+	u.k.opts.Logger.Warn("journal upload ended early", "source", u.src.ID, "sender", u.sender, "err", err)
+	reply(u.w, http.StatusBadRequest, "the request ended before its last entry")
 }
 
 func reply(w http.ResponseWriter, status int, msg string) {

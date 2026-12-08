@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -149,5 +151,56 @@ func TestTooManyFieldsAndTooManyBytesInAnEntry(t *testing.T) {
 	}
 	if total > 25 {
 		t.Errorf("kept %d bytes", total)
+	}
+}
+
+func TestTheListOfCutFieldsIsBounded(t *testing.T) {
+	var b strings.Builder
+	for i := range 500 {
+		fmt.Fprintf(&b, "F%d=x\n", i)
+	}
+	for range 400 {
+		b.WriteString("SAME=x\n")
+	}
+	b.WriteString("\n")
+	got, err := parseAll(t, b.String(), Limits{MaxFields: 1, MaxFieldBytes: 100})
+	if err == nil {
+		t.Fatalf("an entry of 900 fields with a limit of 1 is not read: %+v", got)
+	}
+	got, err = parseAll(t, b.String(), Limits{MaxFields: 100})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%d entries, %v", len(got), err)
+	}
+	e := got[0]
+	if len(e.Cut) != maxCutNames || e.CutMore != 401-maxCutNames { // F100..F499 and SAME, each once
+		t.Errorf("cut %d names and %d more", len(e.Cut), e.CutMore)
+	}
+	seen := map[string]bool{}
+	for _, n := range e.Cut {
+		if seen[n] {
+			t.Errorf("%s listed twice", n)
+		}
+		seen[n] = true
+	}
+}
+
+func TestAnEntryWithAbsurdlyManyFieldsIsMalformed(t *testing.T) {
+	in := strings.Repeat("A=1\n", 60) + "\n"
+	if _, err := parseAll(t, in, Limits{MaxFields: 5}); !errors.Is(err, ErrMalformed) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := parseAll(t, in, Limits{MaxFields: 6}); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+}
+
+func TestABinaryLengthAboveMaxInt64IsMalformed(t *testing.T) {
+	for _, n := range []uint64{math.MaxInt64 + 1, math.MaxUint64} {
+		var size [8]byte
+		binary.LittleEndian.PutUint64(size[:], n)
+		_, err := parseAll(t, "BLOB\n"+string(size[:])+"abc\n\n", Limits{})
+		if !errors.Is(err, ErrMalformed) {
+			t.Errorf("%d: err = %v", n, err)
+		}
 	}
 }

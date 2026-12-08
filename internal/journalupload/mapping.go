@@ -34,16 +34,24 @@ var notKept = map[string]bool{
 	"_RUNTIME_SCOPE":              true,
 }
 
+// unitFields are the fields that name a unit, most specific first. systemd's own lines
+// about a unit ("Main process exited") come from the manager, so the unit they are about
+// is in UNIT (or USER_UNIT for a user manager) and the one that wrote them only in
+// _SYSTEMD_UNIT. A rootless quadlet's own lines have _SYSTEMD_USER_UNIT and, as the
+// system one, only "user@1000.service".
+var unitFields = []string{"USER_UNIT", "UNIT", "COREDUMP_USER_UNIT", "COREDUMP_UNIT", "_SYSTEMD_USER_UNIT", "_SYSTEMD_UNIT"}
+
 // mapEntry makes the Log Line an entry stands for.
 //
 //	_HOSTNAME → Host, SYSLOG_IDENTIFIER → App, CONTAINER_NAME → Container,
 //	PRIORITY → Severity, MESSAGE → Message, __REALTIME_TIMESTAMP → Time.
 //
-// The Unit is _SYSTEMD_USER_UNIT when there is one, else _SYSTEMD_UNIT: a rootless
-// quadlet's lines have both, and the system one is only the user manager
-// ("user@1000.service"). The one not used stays a field. Every other field is kept
-// under its journal name; repeats are joined by newlines, and a value that isn't text
-// is base64 after "base64:".
+// The Unit is the first of unitFields the entry has; the others stay fields. The time is
+// _SOURCE_REALTIME_TIMESTAMP, when the entry has it, because that is when the sender
+// wrote it, not when journald got it. Every other field is kept under its journal name;
+// repeats are joined by newlines (a repeated MESSAGE is one message, and the host is the
+// first _HOSTNAME with all of them in the field), and a value that isn't text is base64
+// after "base64:".
 func mapEntry(e *Entry, sender string) logstore.LogLine {
 	l := logstore.LogLine{Sender: sender, Severity: logstore.Info}
 	values := map[string][]string{}
@@ -55,8 +63,12 @@ func mapEntry(e *Entry, sender string) logstore.LogLine {
 			order = append(order, f.Name)
 		}
 		values[f.Name] = append(values[f.Name], textOf(f.Value))
-		if f.Name == "MESSAGE" && !haveMessage {
-			message, haveMessage = f.Value, true
+		if f.Name == "MESSAGE" {
+			if haveMessage {
+				message = append(append(message[:len(message):len(message)], '\n'), f.Value...)
+			} else {
+				message, haveMessage = f.Value, true
+			}
 		}
 	}
 	first := func(name string) string {
@@ -68,19 +80,21 @@ func mapEntry(e *Entry, sender string) logstore.LogLine {
 	used := map[string]bool{"MESSAGE": true, "_HOSTNAME": true, "SYSLOG_IDENTIFIER": true,
 		"CONTAINER_NAME": true, "PRIORITY": true}
 	l.Host, l.App, l.Container = first("_HOSTNAME"), first("SYSLOG_IDENTIFIER"), first("CONTAINER_NAME")
-	switch {
-	case first("_SYSTEMD_USER_UNIT") != "":
-		l.Unit = first("_SYSTEMD_USER_UNIT")
-		used["_SYSTEMD_USER_UNIT"] = true
-	case first("_SYSTEMD_UNIT") != "":
-		l.Unit = first("_SYSTEMD_UNIT")
-		used["_SYSTEMD_UNIT"] = true
+	for _, name := range unitFields {
+		if v := first(name); v != "" {
+			l.Unit = v
+			used[name] = true
+			break
+		}
 	}
 	if p, err := strconv.Atoi(strings.TrimSpace(first("PRIORITY"))); err == nil {
 		l.Severity = logstore.SeverityFromJournalPriority(p)
 	}
-	if us, err := strconv.ParseInt(strings.TrimSpace(first("__REALTIME_TIMESTAMP")), 10, 64); err == nil && us > 0 {
-		l.Time = time.UnixMicro(us).UTC()
+	for _, name := range []string{"_SOURCE_REALTIME_TIMESTAMP", "__REALTIME_TIMESTAMP"} {
+		if us, err := strconv.ParseInt(strings.TrimSpace(first(name)), 10, 64); err == nil && us > 0 {
+			l.Time = time.UnixMicro(us).UTC()
+			break
+		}
 	}
 	fields := map[string]string{}
 	l.Message = string(message)
@@ -90,13 +104,21 @@ func mapEntry(e *Entry, sender string) logstore.LogLine {
 		fields["MESSAGE"] = base64Of(message)
 	}
 	for _, name := range order {
+		if name == "_HOSTNAME" && len(values[name]) > 1 {
+			fields[name] = strings.Join(values[name], "\n")
+			continue
+		}
 		if used[name] || notKept[name] {
 			continue
 		}
 		fields[name] = strings.Join(values[name], "\n")
 	}
 	if len(e.Cut) > 0 {
-		fields[CutField] = strings.Join(e.Cut, ",")
+		cut := strings.Join(e.Cut, ",")
+		if e.CutMore > 0 {
+			cut += " and " + strconv.Itoa(e.CutMore) + " more"
+		}
+		fields[CutField] = cut
 	}
 	if len(fields) > 0 {
 		l.Fields = fields

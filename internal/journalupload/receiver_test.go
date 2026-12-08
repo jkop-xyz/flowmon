@@ -104,10 +104,13 @@ func postType(t *testing.T, srv *httptest.Server, k, ct, body string) *http.Resp
 }
 
 // entries makes the export of lines numbered from..to, as one journal.
-func entries(from, to int) string {
+func entries(from, to int) string { return entriesOf("5e1d", "pod1.example.test", "aa", from, to) }
+
+// entriesOf makes lines from..to of the journal seqnumID on host, with the given entry hash.
+func entriesOf(seqnumID, host, hash string, from, to int) string {
 	var b strings.Builder
 	for i := from; i <= to; i++ {
-		fmt.Fprintf(&b, "__CURSOR=s=5e1d;i=%x;b=b00t;m=%x;t=%x;x=aa\n__REALTIME_TIMESTAMP=%d\n_HOSTNAME=pod1.example.test\n"+
+		fmt.Fprintf(&b, "__CURSOR=s="+seqnumID+";i=%x;b=b00t;m=%x;t=%x;x="+hash+"\n__REALTIME_TIMESTAMP=%d\n_HOSTNAME="+host+"\n"+
 			"SYSLOG_IDENTIFIER=conmon\n_SYSTEMD_UNIT=web.service\nCONTAINER_NAME=systemd-web\nPRIORITY=6\nMESSAGE=line %d\n\n",
 			i, i, 1_700_000_000_000_000+int64(i), 1_700_000_000_000_000+int64(i), i)
 	}
@@ -179,7 +182,7 @@ func TestWrongKey(t *testing.T) {
 
 func TestTheKeyIsNeverLoggedOrAnswered(t *testing.T) {
 	s := &sink{}
-	srv, _, logs := start(t, journalupload.Options{Sink: s, MaxNewBytes: 10})
+	srv, _, logs := start(t, journalupload.Options{Sink: s, MaxNewBytes: 10, FullWait: -1})
 	for _, body := range []string{"not an export\n", entries(1, 1), entries(1, 1)[:30]} {
 		resp := post(t, srv, key, body)
 		got, _ := io.ReadAll(resp.Body)
@@ -241,7 +244,7 @@ func TestOversizedBody(t *testing.T) {
 
 func TestFullQueueAnswers503AndTheResendStoresEverything(t *testing.T) {
 	s := &sink{err: &logstore.FullError{RetryAfter: 1500 * time.Millisecond}}
-	srv, _, _ := start(t, journalupload.Options{Sink: s})
+	srv, _, _ := start(t, journalupload.Options{Sink: s, FullWait: -1})
 	resp := post(t, srv, key, entries(1, 3))
 	if resp.StatusCode != 503 || resp.Header.Get("Retry-After") != "2" {
 		t.Fatalf("%d Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
@@ -277,14 +280,14 @@ func TestAResendAfterTheQueueFilledUpHalfwayThroughARequest(t *testing.T) {
 	s := &sink{}
 	// The queue takes the first batch, then fills up.
 	failAfter := &failingSink{sink: s, okCalls: 1}
-	srv, _, _ := start(t, journalupload.Options{Sink: failAfter, BatchLines: 2})
+	srv, _, _ := start(t, journalupload.Options{Sink: failAfter, BatchLines: 2, FullWait: -1})
 	if resp := post(t, srv, key, entries(1, 6)); resp.StatusCode != 503 {
 		t.Fatalf("%d", resp.StatusCode)
 	}
 	if got := strings.Join(s.messages(), "|"); got != "line 1|line 2" {
 		t.Fatalf("stored %s", got)
 	}
-	failAfter.okCalls = 100
+	failAfter.allow(100)
 	post(t, srv, key, entries(1, 6))
 	if got := strings.Join(s.messages(), "|"); got != "line 1|line 2|line 3|line 4|line 5|line 6" {
 		t.Errorf("stored %s", got)
@@ -293,14 +296,22 @@ func TestAResendAfterTheQueueFilledUpHalfwayThroughARequest(t *testing.T) {
 
 type failingSink struct {
 	*sink
+	gate    sync.Mutex
 	okCalls int
 }
 
+func (f *failingSink) allow(n int) { f.gate.Lock(); f.okCalls = n; f.gate.Unlock() }
+
 func (f *failingSink) Append(source string, lines []logstore.LogLine) error {
-	if f.okCalls <= 0 {
+	f.gate.Lock()
+	ok := f.okCalls > 0
+	if ok {
+		f.okCalls--
+	}
+	f.gate.Unlock()
+	if !ok {
 		return &logstore.FullError{RetryAfter: time.Second}
 	}
-	f.okCalls--
 	return f.sink.Append(source, lines)
 }
 
@@ -360,11 +371,7 @@ func TestEndToEndAcrossAFlowmonRestart(t *testing.T) {
 		}
 		defer eng.Close()
 		q := logstore.NewQueue(eng, logstore.QueueOptions{Logger: quiet, Now: func() time.Time { return now }})
-		recent := func(ctx context.Context, source string) ([]logstore.LogLine, error) {
-			page, err := eng.Tail(ctx, logstore.Filter{Sources: []string{source}, Limit: logstore.MaxLimit}, "")
-			return page.Lines, err
-		}
-		srv, _, _ := start(t, journalupload.Options{Sink: q, Recent: recent, Logger: quiet})
+		srv, _, _ := start(t, journalupload.Options{Sink: q, Store: eng, Logger: quiet})
 		body(srv)
 		if err := q.Close(ctx); err != nil {
 			t.Fatal(err)
@@ -398,5 +405,190 @@ func TestEndToEndAcrossAFlowmonRestart(t *testing.T) {
 		if seen[fmt.Sprintf("line %d", i)] != 1 {
 			t.Errorf("line %d stored %d times", i, seen[fmt.Sprintf("line %d", i)])
 		}
+	}
+}
+
+func TestKeysAreRedactedBeforeTheyReachTheStore(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s})
+	body := "__CURSOR=s=a;i=1;t=1;x=1\n" +
+		"MESSAGE=Upload to http://192.0.2.5:19532/journal/flm_AbC-123_xyz/upload failed: Connection refused\n" +
+		"_CMDLINE=/usr/lib/systemd/systemd-journal-upload --url=https://flowmon.example.test:443/journal/flm_AbC-123_xyz\n" +
+		"_HOSTNAME=host-flm_AbC-123_xyz\n\n"
+	if resp := post(t, srv, key, body); resp.StatusCode != 202 {
+		t.Fatal(resp.StatusCode)
+	}
+	l := s.lines[0]
+	all := l.Message + l.Host + l.Fields["_CMDLINE"]
+	if strings.Contains(all, "AbC-123") {
+		t.Errorf("a key reached the store: %+v", l)
+	}
+	if !strings.Contains(l.Message, "/journal/flm_[redacted]/upload failed") || !strings.Contains(l.Fields["_CMDLINE"], "--url=https://flowmon.example.test:443/journal/flm_[redacted]") {
+		t.Errorf("the rest of the text is kept: %q %q", l.Message, l.Fields["_CMDLINE"])
+	}
+}
+
+func TestAFullQueueIsWaitedFor(t *testing.T) {
+	s := &sink{}
+	flaky := &failingSink{sink: s, okCalls: 0}
+	srv, _, _ := start(t, journalupload.Options{Sink: flaky, FullWait: 3 * time.Second})
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		flaky.allow(100)
+	}()
+	begin := time.Now()
+	if resp := post(t, srv, key, entries(1, 3)); resp.StatusCode != 202 {
+		t.Fatalf("%d", resp.StatusCode)
+	}
+	if time.Since(begin) < 250*time.Millisecond || len(s.messages()) != 3 {
+		t.Errorf("answered after %s with %d lines", time.Since(begin), len(s.messages()))
+	}
+	// A queue that stays full is answered 503 once the wait is over, and stores nothing.
+	stuck := &failingSink{sink: &sink{}}
+	srv2, _, _ := start(t, journalupload.Options{Sink: stuck, FullWait: 300 * time.Millisecond})
+	begin = time.Now()
+	resp := post(t, srv2, key, entries(1, 3))
+	if resp.StatusCode != 503 || resp.Header.Get("Retry-After") == "" || time.Since(begin) < 250*time.Millisecond {
+		t.Errorf("%d after %s", resp.StatusCode, time.Since(begin))
+	}
+}
+
+func TestContentEncodingIsRefused(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s})
+	req, _ := http.NewRequest("POST", srv.URL+"/journal/"+key+"/upload", strings.NewReader(entries(1, 1)))
+	req.Header.Set("Content-Type", journalupload.ContentType)
+	req.Header.Set("Content-Encoding", "zstd")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusUnsupportedMediaType || len(s.lines) != 0 {
+		t.Errorf("%v %v", resp, err)
+	}
+}
+
+func TestABatchIsBoundedByBytes(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s, BatchBytes: 500})
+	post(t, srv, key, entries(1, 9)) // about 230 bytes each
+	if len(s.messages()) != 9 || s.calls < 3 {
+		t.Errorf("%d lines in %d batches", len(s.messages()), s.calls)
+	}
+}
+
+func TestEntriesWithoutACursorDontCountTowardsTheLimit(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s, MaxNewBytes: 10, BatchLines: 5})
+	body := strings.Repeat("MESSAGE=some text without a cursor\n\n", 20)
+	if resp := post(t, srv, key, body); resp.StatusCode != 202 || len(s.messages()) != 20 {
+		t.Errorf("%d, %d lines", resp.StatusCode, len(s.messages()))
+	}
+}
+
+func TestAForkedJournalIsNotDropped(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s})
+	post(t, srv, key, entries(1, 5))
+	// The machine was reverted to a snapshot, and wrote another line 5 (another hash).
+	fork := strings.ReplaceAll(entriesOf("5e1d", "pod1.example.test", "bb", 5, 5), "line 5", "forked 5")
+	post(t, srv, key, fork)
+	// The fork carries on with new seqnums; its resend is dropped again.
+	post(t, srv, key, entriesOf("5e1d", "pod1.example.test", "bb", 5, 7))
+	if got := strings.Join(s.messages(), "|"); got != "line 1|line 2|line 3|line 4|line 5|forked 5|line 6|line 7" {
+		t.Errorf("stored %s", got)
+	}
+}
+
+func TestStateIsRebuiltForAQuietJournalToo(t *testing.T) {
+	ctx := context.Background()
+	eng, err := logduckdb.Open(ctx, t.TempDir()+"/logs.duckdb", logduckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	now := time.UnixMicro(1_700_000_100_000_000).UTC()
+	q := logstore.NewQueue(eng, logstore.QueueOptions{Logger: quiet, Now: func() time.Time { return now }, Capacity: 20000})
+	defer q.Close(ctx)
+	srv, _, _ := start(t, journalupload.Options{Sink: q, Store: eng, Logger: quiet})
+	// One host sends a few lines, then another one sends more than a rebuild reads.
+	post(t, srv, key, entriesOf("0a0a", "quiet.example.test", "aa", 1, 3))
+	post(t, srv, key, entriesOf("0b0b", "busy.example.test", "aa", 1, logstore.MaxLimit+100))
+	if err := q.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Flowmon restarts: a new receiver on the same store. The quiet host's uploader resends.
+	srv2, _, _ := start(t, journalupload.Options{Sink: q, Store: eng, Logger: quiet})
+	post(t, srv2, key, entriesOf("0a0a", "quiet.example.test", "aa", 1, 3))
+	post(t, srv2, key, entriesOf("0b0b", "busy.example.test", "aa", logstore.MaxLimit, logstore.MaxLimit+100))
+	if err := q.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, err := eng.Count(ctx, logstore.Filter{Sources: []string{"src1"}}, 0)
+	if err != nil || n[0].Count != 3+logstore.MaxLimit+100 {
+		t.Errorf("stored %v, %v", n, err)
+	}
+}
+
+func TestAStoppedSourceIsForgotten(t *testing.T) {
+	reads := 0
+	store := &countingStore{reads: &reads}
+	k := journalupload.New(journalupload.Options{Sink: &sink{}, Store: store, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	srv := httptest.NewServer(k.Handler())
+	defer srv.Close()
+	run := func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			k.Run(ctx, datasource.Source{ID: "src1", Settings: datasource.Settings{"key": key}}, &reporter{})
+			close(done)
+		}()
+		for range 200 {
+			if post(t, srv, key, entries(1, 1)).StatusCode == 202 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+		<-done
+	}
+	run()
+	run()
+	if reads != 2 {
+		t.Errorf("the store was read %d times; a Source that stopped starts again from it", reads)
+	}
+}
+
+type countingStore struct{ reads *int }
+
+func (c *countingStore) Tail(context.Context, logstore.Filter, logstore.Cursor) (logstore.TailPage, error) {
+	*c.reads++
+	return logstore.TailPage{}, nil
+}
+func (c *countingStore) Facets(context.Context, logstore.Filter, int) (logstore.Facets, error) {
+	return logstore.Facets{}, nil
+}
+
+func TestRepeatsDontEarnMoreTimeToRead(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, journalupload.Options{Sink: s, BatchLines: 1, ReadTimeout: 300 * time.Millisecond})
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		io.WriteString(pw, entries(1, 1)) // new: the deadline is set from here
+		for range 40 {                    // then only what is stored already, for much longer than the timeout
+			time.Sleep(50 * time.Millisecond)
+			if _, err := io.WriteString(pw, entries(1, 1)); err != nil {
+				return
+			}
+		}
+	}()
+	req, _ := http.NewRequest("POST", srv.URL+"/journal/"+key+"/upload", pr)
+	req.Header.Set("Content-Type", journalupload.ContentType)
+	begin := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	if err == nil && resp.StatusCode == http.StatusAccepted {
+		t.Errorf("the request went on for %s", time.Since(begin))
+	}
+	if time.Since(begin) > 1500*time.Millisecond {
+		t.Errorf("took %s", time.Since(begin))
 	}
 }
