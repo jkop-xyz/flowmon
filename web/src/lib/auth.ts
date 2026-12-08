@@ -13,6 +13,7 @@ export type Permission =
   | "exporters:write"
   | "sources:write"
   | "logs:read"
+  | "system:logs"
   | "settings:write"
   | "backup"
   | "users:admin"

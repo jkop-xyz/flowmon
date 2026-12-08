@@ -20,9 +20,11 @@ const (
 	ExportersWrite    Permission = "exporters:write"
 	SourcesWrite      Permission = "sources:write"
 	LogsRead          Permission = "logs:read"
-	SettingsWrite     Permission = "settings:write"
-	Backup            Permission = "backup"
-	UsersAdmin        Permission = "users:admin"
+	// SystemLogs reads Flowmon's own logs (#219); Admins only. Log search leaves them out without it.
+	SystemLogs    Permission = "system:logs"
+	SettingsWrite Permission = "settings:write"
+	Backup        Permission = "backup"
+	UsersAdmin    Permission = "users:admin"
 )
 
 // Role is a named set of permissions.
@@ -40,7 +42,7 @@ var rolePermissions = map[Role][]Permission{
 	RoleViewer:   {Read, PreferencesWrite},
 	RoleOperator: {Read, PreferencesWrite, LabelsWrite, NotificationsMute, RulesWrite, LogsRead},
 	RoleAdmin: {Read, PreferencesWrite, LabelsWrite, NotificationsMute, RulesWrite,
-		LogsRead, ChannelsWrite, ExportersWrite, SourcesWrite, SettingsWrite, Backup, UsersAdmin},
+		LogsRead, SystemLogs, ChannelsWrite, ExportersWrite, SourcesWrite, SettingsWrite, Backup, UsersAdmin},
 }
 
 // ParseRole reads a role name as stored in the App Store.

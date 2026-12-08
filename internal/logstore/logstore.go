@@ -10,7 +10,10 @@ package logstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -108,8 +111,13 @@ type Filter struct {
 	Sources, Hosts, Apps, Units, Containers []string
 	// AtLeast, when set, keeps lines of this severity or more severe.
 	AtLeast *Severity
+	// ExcludeSources drops lines of these Data Sources, whatever Sources says.
+	ExcludeSources []string
 	// Text keeps lines whose message contains it, ignoring case.
 	Text string
+	// Regex keeps lines whose message matches it anywhere (RE2 syntax, case sensitive
+	// unless it starts with (?i)). Scanning with it costs far more than Text.
+	Regex string
 	// Fields keeps lines that have every one of these key/value pairs.
 	Fields  map[string]string
 	TraceID string
@@ -118,6 +126,10 @@ type Filter struct {
 	Limit int
 }
 
+// FlowmonSource is the ID of the built-in Data Source that carries Flowmon's own logs
+// (#219). Log search leaves its lines out unless the caller holds auth.SystemLogs.
+const FlowmonSource = "flowmon"
+
 // Limits for Filter.Limit and Session.
 const (
 	DefaultLimit = 100
@@ -125,6 +137,42 @@ const (
 	// SessionLimit is the most lines Session returns.
 	SessionLimit = 10000
 )
+
+// Limits on what a Filter may hold, checked by Validate.
+const (
+	MaxRegexLen = 1000
+	MaxTextLen  = 1000
+	MaxFields   = 20
+)
+
+// Validate reports why f can't be run: a bad regex, a severity out of range, a field
+// with no key, or a value over its size limit. Every Engine operation that takes a
+// Filter returns this error before it does anything else.
+func (f Filter) Validate() error {
+	if f.AtLeast != nil && !f.AtLeast.Valid() {
+		return fmt.Errorf("%w: severity %d", ErrBadFilter, *f.AtLeast)
+	}
+	if len(f.Text) > MaxTextLen {
+		return fmt.Errorf("%w: text over %d bytes", ErrBadFilter, MaxTextLen)
+	}
+	if len(f.Regex) > MaxRegexLen {
+		return fmt.Errorf("%w: regex over %d bytes", ErrBadFilter, MaxRegexLen)
+	}
+	if f.Regex != "" {
+		if _, err := regexp.Compile(f.Regex); err != nil {
+			return fmt.Errorf("%w: regex: %s", ErrBadFilter, strings.TrimPrefix(err.Error(), "error parsing regexp: "))
+		}
+	}
+	if len(f.Fields) > MaxFields {
+		return fmt.Errorf("%w: more than %d fields", ErrBadFilter, MaxFields)
+	}
+	for k := range f.Fields {
+		if k == "" {
+			return fmt.Errorf("%w: field with no name", ErrBadFilter)
+		}
+	}
+	return nil
+}
 
 // PageSize is the number of lines the filter asks for.
 func (f Filter) PageSize() int {
@@ -146,6 +194,25 @@ type Page struct {
 	Lines []LogLine
 	// Next continues after the last line; empty when there are no more.
 	Next Cursor
+	// Scanned is how many lines in the time range the engine searched through, which is
+	// all of them for a day it read and none for a day it never got to.
+	Scanned int64
+	// Incomplete means ctx's deadline passed before the search was done. Lines holds what
+	// was found and Next continues from there, so nothing is skipped by following it.
+	Incomplete bool
+}
+
+// Facet is one value and how many lines have it.
+type Facet struct {
+	Value string
+	Count int64
+}
+
+// Facets are the values seen in a set of lines, each list most frequent first.
+type Facets struct {
+	Sources, Hosts, Apps, Units, Containers []Facet
+	// Incomplete means ctx's deadline passed first; the counts cover the newest days only.
+	Incomplete bool
 }
 
 // TailPage is what Tail returns, oldest first.
@@ -176,6 +243,8 @@ var (
 	ErrInvalidLine = errors.New("logstore: invalid log line")
 	// ErrWrongDay means ImportDay was given a line from another UTC day.
 	ErrWrongDay = errors.New("logstore: line is not from the imported day")
+	// ErrBadFilter means a Filter can't be run; Validate says why.
+	ErrBadFilter = errors.New("logstore: bad filter")
 	// ErrBadCursor means a Cursor isn't one this engine made.
 	ErrBadCursor = errors.New("logstore: bad cursor")
 )
@@ -191,7 +260,8 @@ type Engine interface {
 	// whole batch with ErrInvalidLine and nothing is stored.
 	Append(ctx context.Context, batch []LogLine) error
 	// Search returns the lines matching f, newest first (by Time, ties by arrival),
-	// starting after page.
+	// starting after page. When ctx's deadline passes it returns what it has with
+	// Incomplete set, not an error.
 	Search(ctx context.Context, f Filter, page Cursor) (Page, error)
 	// Tail follows the log in arrival order. With an empty after it returns the newest
 	// f.PageSize() matching lines; otherwise the matching lines that arrived after
@@ -204,6 +274,11 @@ type Engine interface {
 	// one Bucket with the total. Otherwise it returns one Bucket per non-empty span of
 	// that width, aligned to the Unix epoch, oldest first.
 	Count(ctx context.Context, f Filter, bucket time.Duration) ([]Bucket, error)
+	// Facets lists the values of Sources, Hosts, Apps, Units and Containers among the
+	// lines matching f, with counts, most frequent first, at most perFacet of each (f's
+	// Limit is ignored). Each list is counted without f's own condition on that field,
+	// so a filter menu still offers the other values. Lines with no value are not listed.
+	Facets(ctx context.Context, f Filter, perFacet int) (Facets, error)
 	// Days lists the UTC days that hold lines, oldest first, as midnights.
 	Days(ctx context.Context) ([]time.Time, error)
 	// CountDay is how many lines the day holds; 0 if none.

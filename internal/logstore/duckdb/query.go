@@ -1,11 +1,14 @@
 package duckdb
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,11 +84,17 @@ func where(f logstore.Filter) (string, []any) {
 		}
 		add(col+` IN (`+strings.TrimSuffix(strings.Repeat("?,", len(vals)), ",")+`)`, anySlice(vals)...)
 	}
+	if len(f.ExcludeSources) > 0 {
+		add(`source NOT IN (`+strings.TrimSuffix(strings.Repeat("?,", len(f.ExcludeSources)), ",")+`)`, anySlice(f.ExcludeSources)...)
+	}
 	if f.AtLeast != nil {
 		add(`severity <= ?`, uint8(*f.AtLeast))
 	}
 	if f.Text != "" {
 		add(`contains(lower(message), lower(?))`, f.Text)
+	}
+	if f.Regex != "" {
+		add(`regexp_matches(message, ?)`, f.Regex)
 	}
 	for k, v := range f.Fields {
 		add(`element_at(fields, ?)[1] = ?`, k, v)
@@ -145,6 +154,9 @@ func parseSearchCursor(c logstore.Cursor) (time.Time, uint64, error) {
 
 // Search returns matching lines newest first.
 func (e *Engine) Search(ctx context.Context, f logstore.Filter, page logstore.Cursor) (logstore.Page, error) {
+	if err := f.Validate(); err != nil {
+		return logstore.Page{}, err
+	}
 	limit := f.PageSize()
 	cond, args := where(f)
 	var after time.Time
@@ -156,6 +168,7 @@ func (e *Engine) Search(ctx context.Context, f logstore.Filter, page logstore.Cu
 		}
 	}
 	var got []row
+	out := logstore.Page{}
 	for _, t := range e.tables(f) {
 		if page != "" && logstore.Day(after).Before(dayOf(t)) {
 			continue
@@ -168,21 +181,51 @@ func (e *Engine) Search(ctx context.Context, f logstore.Filter, page logstore.Cu
 		}
 		q += ` ORDER BY time DESC, id DESC LIMIT ` + strconv.Itoa(limit+1-len(got))
 		rs, err := e.query(ctx, q, a...)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Resume in this day: its lines all sort before the end of the day.
+			out.Incomplete = true
+			if len(got) == 0 {
+				top := dayOf(t).Add(24*time.Hour - time.Microsecond)
+				if page != "" && after.Before(top) {
+					out.Next = page
+				} else {
+					out.Next = searchCursor(row{id: math.MaxInt64, line: logstore.LogLine{Time: top}})
+				}
+			}
+			break
+		}
 		if err != nil {
 			return logstore.Page{}, err
 		}
+		n, err := e.scanned(ctx, t, f)
+		if err != nil {
+			return logstore.Page{}, err
+		}
+		out.Scanned += n
 		got = append(got, rs...)
 		if len(got) > limit {
 			break
 		}
 	}
-	out := logstore.Page{}
 	if len(got) > limit {
 		got = got[:limit]
 		out.Next = searchCursor(got[limit-1])
+	} else if out.Incomplete && len(got) > 0 {
+		out.Next = searchCursor(got[len(got)-1])
 	}
 	out.Lines = lines(got)
 	return out, nil
+}
+
+// scanned counts the lines of a day table inside f's time range.
+func (e *Engine) scanned(ctx context.Context, table string, f logstore.Filter) (int64, error) {
+	cond, args := where(logstore.Filter{From: f.From, To: f.To})
+	var n int64
+	err := e.db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE `+cond, args...).Scan(&n)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return 0, nil
+	}
+	return n, err
 }
 
 // dayOf is the day a table name holds.
@@ -201,6 +244,9 @@ func lines(rs []row) []logstore.LogLine {
 
 // Tail follows the log in arrival order.
 func (e *Engine) Tail(ctx context.Context, f logstore.Filter, after logstore.Cursor) (logstore.TailPage, error) {
+	if err := f.Validate(); err != nil {
+		return logstore.TailPage{}, err
+	}
 	limit := f.PageSize()
 	head := e.committed.Load()
 	var from uint64
@@ -287,6 +333,9 @@ func (e *Engine) Session(ctx context.Context, spanID string) ([]logstore.LogLine
 
 // Count counts matching lines, in buckets of the given width or in total.
 func (e *Engine) Count(ctx context.Context, f logstore.Filter, bucket time.Duration) ([]logstore.Bucket, error) {
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
 	cond, args := where(f)
 	width := bucket.Microseconds()
 	totals := map[int64]int64{}
@@ -436,4 +485,68 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 		return app.Close()
 	})
 	return n, top, err
+}
+
+// Facets counts the values of the filterable columns among the lines matching f.
+func (e *Engine) Facets(ctx context.Context, f logstore.Filter, perFacet int) (logstore.Facets, error) {
+	if err := f.Validate(); err != nil {
+		return logstore.Facets{}, err
+	}
+	var out logstore.Facets
+	dims := []struct {
+		col  string
+		drop func(*logstore.Filter)
+		into *[]logstore.Facet
+	}{
+		{"source", func(f *logstore.Filter) { f.Sources = nil }, &out.Sources},
+		{"host", func(f *logstore.Filter) { f.Hosts = nil }, &out.Hosts},
+		{"app", func(f *logstore.Filter) { f.Apps = nil }, &out.Apps},
+		{"unit", func(f *logstore.Filter) { f.Units = nil }, &out.Units},
+		{"container", func(f *logstore.Filter) { f.Containers = nil }, &out.Containers},
+	}
+	for _, d := range dims {
+		own := f
+		d.drop(&own)
+		cond, args := where(own)
+		counts := map[string]int64{}
+		for _, t := range e.tables(own) {
+			rows, err := e.db.QueryContext(ctx, `SELECT `+d.col+`, count(*) FROM `+t+` WHERE `+cond+` AND `+d.col+` <> '' GROUP BY `+d.col, args...)
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				out.Incomplete = true
+				break
+			}
+			if err != nil {
+				return logstore.Facets{}, err
+			}
+			for rows.Next() {
+				var v string
+				var n int64
+				if err := rows.Scan(&v, &n); err != nil {
+					rows.Close()
+					return logstore.Facets{}, err
+				}
+				counts[v] += n
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return logstore.Facets{}, err
+			}
+		}
+		list := make([]logstore.Facet, 0, len(counts))
+		for v, n := range counts {
+			list = append(list, logstore.Facet{Value: v, Count: n})
+		}
+		slices.SortFunc(list, func(a, b logstore.Facet) int {
+			if c := cmp.Compare(b.Count, a.Count); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Value, b.Value)
+		})
+		if perFacet > 0 && len(list) > perFacet {
+			list = list[:perFacet]
+		}
+		*d.into = list
+	}
+	return out, nil
 }

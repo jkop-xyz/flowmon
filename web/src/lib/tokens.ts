@@ -33,6 +33,7 @@ export const permissionLabels: Record<Permission, string> = {
   "exporters:write": "Manage Exporters",
   "sources:write": "Manage data sources",
   "logs:read": "Read logs",
+  "system:logs": "Read Flowmon's own logs",
   "settings:write": "Change settings",
   backup: "Download backups",
   "users:admin": "Manage users and their tokens",

@@ -183,3 +183,10 @@ _Avoid_: Log database, log table
 **Log Line** _(logs)_:
 One line of a log from a server, an app or Flowmon itself: when it happened, which Data Source it arrived through, the host, app, unit and container that wrote it, a severity on the syslog scale (0 emergency to 7 debug), the message, its other fields, and a trace and span ID when the sender gave them.
 _Avoid_: Log entry, log record, event (an Event is a notification occurrence)
+
+**Session** _(logs)_:
+Every Log Line that shares one span ID, in time order, such as one Stalwart SMTP connection. Fetched by span ID, with `GET /api/logs/session/{spanId}`.
+_Avoid_: Trace (a trace ID can cover several sessions), connection
+
+**Facets** _(logs)_:
+The hosts, apps, units, containers and Data Sources seen in a time range, each with how many Log Lines it has, for the Logs page's filter menus. Each list ignores the filter on its own field, so a menu still offers the other values.
