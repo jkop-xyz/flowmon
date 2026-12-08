@@ -44,14 +44,29 @@ func paramsOf(r flowstore.NotificationRule) map[string]string {
 	return out
 }
 
-func (e *Engine) recipientsJSON(ids []string) (string, error) {
+func (e *Engine) recipientsJSON(ctx context.Context, ids []string) (string, error) {
+	return recipientsJSON(ctx, e.store, e.channels, ids)
+}
+
+// recipientsJSON checks Recipients of a Rule or Report, Channels by id and users as
+// "user:<id>", and returns what to store. A personal Channel can't be named: it is its
+// owner's, reached by naming the owner.
+func recipientsJSON(ctx context.Context, store userReader, channels Channels, ids []string) (string, error) {
 	exists := map[string]bool{}
-	for _, c := range e.channels.List() {
+	for _, c := range shared(channels.List()) {
 		exists[c.ID] = true
+	}
+	book, err := loadUserBook(ctx, store)
+	if err != nil {
+		return "", err
 	}
 	out := []string{}
 	for _, id := range ids {
-		if !exists[id] {
+		if uid, isUser := userID(id); isUser {
+			if !book.has(uid) {
+				return "", invalid("recipients", "there is no user %q", uid)
+			}
+		} else if !exists[id] {
 			return "", invalid("recipients", "there is no channel %q", id)
 		}
 		if !slices.Contains(out, id) {
@@ -102,7 +117,7 @@ func (e *Engine) CreateRule(ctx context.Context, c RuleCreate) (RuleView, error)
 	if err != nil {
 		return RuleView{}, err
 	}
-	recipients, err := e.recipientsJSON(c.Recipients)
+	recipients, err := e.recipientsJSON(ctx, c.Recipients)
 	if err != nil {
 		return RuleView{}, err
 	}

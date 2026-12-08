@@ -104,6 +104,7 @@ func registerMe(rt *router, opts Options) {
 			return
 		}
 		u.Email = email
+		syncNotificationUsers(r.Context(), opts)
 		writeJSON(w, http.StatusOK, map[string]profileJSON{"profile": profile(u)})
 	})
 

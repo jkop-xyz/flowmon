@@ -54,8 +54,12 @@ const (
 // NotificationDelivery is what happens to an Event for one Channel. Batch is the id of
 // the Event whose message carries this one: its own id unless it joined a batch.
 type NotificationDelivery struct {
-	Event    string
-	Channel  string
+	Event   string
+	Channel string
+	// User is the id of the user the delivery is for, when a Rule or Report named a
+	// user rather than the Channel; empty for a Channel named directly. A user with
+	// nowhere to be reached has a suppressed delivery with an empty Channel.
+	User     string
 	State    string
 	Attempts int
 	// Next is when a pending delivery is due.
@@ -193,8 +197,9 @@ func (s *Store) AddNotificationEvent(ctx context.Context, e NotificationEvent, d
 		if !d.SentAt.IsZero() {
 			sent = d.SentAt.UTC()
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_deliveries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			d.Event, d.Channel, d.State, d.Attempts, next, sent, d.Error, d.Reason, d.Batch); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_deliveries (event, channel, user_id, state, attempts, next_attempt, sent_at, error, reason, batch)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			d.Event, d.Channel, d.User, d.State, d.Attempts, next, sent, d.Error, d.Reason, d.Batch); err != nil {
 			return err
 		}
 	}
@@ -219,6 +224,9 @@ func (s *Store) LastCountedNotificationEvent(ctx context.Context, rule, subject 
 	return at.UTC(), kind, err == nil, err
 }
 
+// BatchKey says where a batched message goes: a Channel, and the user it is for if any.
+type BatchKey struct{ Channel, User string }
+
 // OpenBatch is a message still waiting for others of its kind: its lead Event, and when
 // it goes out.
 type OpenBatch struct {
@@ -226,10 +234,10 @@ type OpenBatch struct {
 	Due  time.Time
 }
 
-// OpenNotificationBatches returns, by Channel, the messages of a Rule about a subject that
+// OpenNotificationBatches returns, by destination, the messages of a Rule about a subject that
 // haven't been tried and are due after now, so another Event can join them.
-func (s *Store) OpenNotificationBatches(ctx context.Context, rule, subject string, now time.Time) (map[string]OpenBatch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT d.channel, d.event, d.next_attempt FROM notification_deliveries d
+func (s *Store) OpenNotificationBatches(ctx context.Context, rule, subject string, now time.Time) (map[BatchKey]OpenBatch, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.channel, d.user_id, d.event, d.next_attempt FROM notification_deliveries d
 		JOIN notification_events e ON e.id = d.event
 		WHERE e.rule = ? AND e.subject = ? AND d.state = 'pending' AND d.attempts = 0 AND d.next_attempt > ? AND d.batch = d.event`,
 		rule, subject, now.UTC())
@@ -237,15 +245,15 @@ func (s *Store) OpenNotificationBatches(ctx context.Context, rule, subject strin
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]OpenBatch{}
+	out := map[BatchKey]OpenBatch{}
 	for rows.Next() {
-		var ch string
+		var k BatchKey
 		var b OpenBatch
-		if err := rows.Scan(&ch, &b.Lead, &b.Due); err != nil {
+		if err := rows.Scan(&k.Channel, &k.User, &b.Lead, &b.Due); err != nil {
 			return nil, err
 		}
 		b.Due = b.Due.UTC()
-		out[ch] = b
+		out[k] = b
 	}
 	return out, rows.Err()
 }
@@ -259,10 +267,10 @@ type DueDelivery struct {
 // DueNotificationDeliveries returns the pending deliveries due at or before now, oldest
 // first.
 func (s *Store) DueNotificationDeliveries(ctx context.Context, now time.Time) ([]DueDelivery, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT d.channel, d.attempts, d.next_attempt, d.batch,
+	rows, err := s.db.QueryContext(ctx, `SELECT d.channel, d.user_id, d.attempts, d.next_attempt, d.batch,
 			e.id, e.occurred, e.rule, e.kind, e.subject, e.title, e.body, e.link, e.payload
 		FROM notification_deliveries d JOIN notification_events e ON e.id = d.event
-		WHERE d.state = 'pending' AND d.next_attempt <= ? ORDER BY d.next_attempt, e.occurred, e.id, d.channel`, now.UTC())
+		WHERE d.state = 'pending' AND d.next_attempt <= ? ORDER BY d.next_attempt, e.occurred, e.id, d.channel, d.user_id`, now.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +278,7 @@ func (s *Store) DueNotificationDeliveries(ctx context.Context, now time.Time) ([
 	var out []DueDelivery
 	for rows.Next() {
 		var d DueDelivery
-		if err := rows.Scan(&d.Channel, &d.Attempts, &d.Next, &d.Batch,
+		if err := rows.Scan(&d.Channel, &d.User, &d.Attempts, &d.Next, &d.Batch,
 			&d.Event.ID, &d.Event.At, &d.Event.Rule, &d.Event.Kind, &d.Event.Subject, &d.Event.Title, &d.Event.Body, &d.Event.Link, &d.Event.Payload); err != nil {
 			return nil, err
 		}
@@ -305,7 +313,7 @@ func (s *Store) UpdateNotificationDeliveries(ctx context.Context, ds []Notificat
 			sent = d.SentAt.UTC()
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state = ?, attempts = ?, next_attempt = ?, sent_at = ?, error = ?, reason = ?
-			WHERE event = ? AND channel = ?`, d.State, d.Attempts, next, sent, d.Error, d.Reason, d.Event, d.Channel); err != nil {
+			WHERE event = ? AND channel = ? AND user_id = ?`, d.State, d.Attempts, next, sent, d.Error, d.Reason, d.Event, d.Channel, d.User); err != nil {
 			return err
 		}
 	}
@@ -390,8 +398,8 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	if len(ids) == 0 {
 		return out, total, nil
 	}
-	drows, err := s.db.QueryContext(ctx, `SELECT event, channel, state, attempts, next_attempt, sent_at, error, reason, batch FROM notification_deliveries
-		WHERE event IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY channel`, ids...)
+	drows, err := s.db.QueryContext(ctx, `SELECT event, channel, user_id, state, attempts, next_attempt, sent_at, error, reason, batch FROM notification_deliveries
+		WHERE event IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY channel, user_id`, ids...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -399,7 +407,7 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	for drows.Next() {
 		var d NotificationDelivery
 		var next, sent sql.NullTime
-		if err := drows.Scan(&d.Event, &d.Channel, &d.State, &d.Attempts, &next, &sent, &d.Error, &d.Reason, &d.Batch); err != nil {
+		if err := drows.Scan(&d.Event, &d.Channel, &d.User, &d.State, &d.Attempts, &next, &sent, &d.Error, &d.Reason, &d.Batch); err != nil {
 			return nil, 0, err
 		}
 		d.Next, d.SentAt = next.Time.UTC(), sent.Time.UTC()

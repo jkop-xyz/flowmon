@@ -12,6 +12,9 @@ import (
 // Kind names a type of Channel.
 type Kind string
 
+// KindEmail is the SMTP Channel, the one kind a user can't add for themselves.
+const KindEmail Kind = "email"
+
 // FieldType says how the UI shows a setting and whether it is a secret.
 type FieldType string
 
@@ -92,6 +95,12 @@ func Kinds() []KindInfo {
 	}
 	slices.SortFunc(out, func(a, b KindInfo) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return out
+}
+
+// PersonalKinds describes the kinds a user can add as a personal Channel: every kind but
+// email, which they reach through the SMTP Channel an admin chose.
+func PersonalKinds() []KindInfo {
+	return slices.DeleteFunc(Kinds(), func(k KindInfo) bool { return k.Kind == KindEmail })
 }
 
 // InvalidError is a setting the user has to correct.

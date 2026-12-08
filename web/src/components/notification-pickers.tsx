@@ -1,12 +1,19 @@
+import { useQuery } from "@tanstack/react-query"
+import { User } from "lucide-react"
 import { Link } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { Channel } from "@/lib/api"
+import { fetchNotificationUsers, userRecipient, type Channel } from "@/lib/api"
+import { userNote } from "@/lib/channels"
 import { cooldownLabel, cooldowns } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
-/** Picks the Channels a Rule sends to: one toggle each, and a shortcut for all of them. */
+/**
+ * Picks the Recipients of a Rule or Report: the Channels, one toggle each with a shortcut for
+ * all of them, and the users, whose messages go to the Channels and email address they chose
+ * on their profile. A user who would get nothing is marked, and says so below.
+ */
 export function ChannelPicker({
   id,
   channels,
@@ -18,15 +25,24 @@ export function ChannelPicker({
   chosen: string[]
   onChange: (ids: string[]) => void
 }) {
+  const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) }).data ?? []
   const set = new Set(chosen)
-  const toggle = (cid: string) => onChange(channels.map((c) => c.id).filter((c) => (c === cid ? !set.has(cid) : set.has(c))))
+  const everyone = [...channels.map((c) => c.id), ...users.map((u) => userRecipient(u.id))]
+  // The order is the order shown, so a toggle never reorders what was chosen.
+  const toggle = (rid: string) => onChange(everyone.filter((c) => (c === rid ? !set.has(rid) : set.has(c))))
   const all = channels.length > 0 && channels.every((c) => set.has(c.id))
+  const chip = (pressed: boolean) =>
+    cn(
+      "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+      pressed ? "border-area bg-area/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+    )
+  const silent = users.filter((u) => set.has(userRecipient(u.id)) && userNote(u))
   return (
     <div className="flex flex-col gap-2">
       <span className="text-sm font-medium" id={`${id}-recipients`}>
         Tell
       </span>
-      {channels.length === 0 ? (
+      {channels.length === 0 && users.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No Channels yet.{" "}
           <Link to="/notifications/channels" className="underline underline-offset-4">
@@ -37,25 +53,34 @@ export function ChannelPicker({
       ) : (
         <div role="group" aria-labelledby={`${id}-recipients`} className="flex flex-wrap items-center gap-2">
           {channels.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              aria-pressed={set.has(c.id)}
-              onClick={() => toggle(c.id)}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                set.has(c.id) ? "border-area bg-area/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
+            <button key={c.id} type="button" aria-pressed={set.has(c.id)} onClick={() => toggle(c.id)} className={chip(set.has(c.id))}>
               {c.name}
               {!c.enabled && <span className="text-xs text-muted-foreground">(off)</span>}
             </button>
           ))}
-          <Button type="button" size="sm" variant="ghost" disabled={all} onClick={() => onChange(channels.map((c) => c.id))}>
-            All Channels
-          </Button>
+          {channels.length > 0 && (
+            <Button type="button" size="sm" variant="ghost" disabled={all} onClick={() => onChange([...new Set([...chosen, ...channels.map((c) => c.id)])])}>
+              All Channels
+            </Button>
+          )}
+          {users.map((u) => {
+            const rid = userRecipient(u.id)
+            return (
+              <button key={rid} type="button" aria-pressed={set.has(rid)} onClick={() => toggle(rid)} className={chip(set.has(rid))}>
+                <User className="size-3.5" aria-hidden />
+                {u.username}
+                {userNote(u) && <span className="text-xs text-muted-foreground">({u.disabled ? "disabled" : "no settings"})</span>}
+              </button>
+            )
+          })}
         </div>
       )}
+      {silent.map((u) => (
+        <p key={u.id} className="text-sm text-muted-foreground">
+          {u.username} {userNote(u)}, so they get nothing from this.{" "}
+          {!u.disabled && "They set up where to be reached on their profile."}
+        </p>
+      ))}
     </div>
   )
 }

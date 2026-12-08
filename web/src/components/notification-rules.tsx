@@ -12,14 +12,20 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import {
   deleteNotificationRule,
-  fetchChannels,
+  fetchNotificationUsers,
   fetchNotificationRules,
   fetchRuleTemplates,
+  myNotifications,
+  sharedChannels,
   updateNotificationRule,
+  userRecipient,
   type Channel,
   type NotificationRule,
   type NotificationRuleUpdate,
+  type NotificationUser,
+  type UserNotifications,
 } from "@/lib/api"
+import { userNote } from "@/lib/channels"
 import { cooldownLabel } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
@@ -28,6 +34,9 @@ const rulesKey = ["notification-rules"]
 function RuleCard({
   rule,
   channels,
+  users,
+  me,
+  setTold,
   save,
   saving,
   now,
@@ -37,6 +46,11 @@ function RuleCard({
 }: {
   rule: NotificationRule
   channels: Channel[]
+  users: NotificationUser[]
+  /** The signed-in user's own notification settings, once loaded. */
+  me?: UserNotifications
+  /** Turns the Rule on or off for the signed-in user only. */
+  setTold: (told: boolean) => void
   save: (u: NotificationRuleUpdate) => void
   saving: boolean
   now: number
@@ -45,6 +59,8 @@ function RuleCard({
   onDelete: () => void
 }) {
   const reachable = channels.filter((c) => rule.recipients.includes(c.id) && c.enabled)
+  const reachableUsers = users.filter((u) => rule.recipients.includes(userRecipient(u.id)) && !userNote(u))
+  const namesMe = !!me && rule.recipients.includes(userRecipient(me.id))
   return (
     <li className={cn("flex flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground", !rule.enabled && "opacity-80")}>
       <div className="flex items-start gap-3">
@@ -71,12 +87,26 @@ function RuleCard({
         </label>
       </div>
       <ChannelPicker id={rule.id} channels={channels} chosen={rule.recipients} onChange={(recipients) => save({ recipients })} />
-      {rule.enabled && channels.length > 0 && reachable.length === 0 && (
+      {rule.enabled && (channels.length > 0 || users.length > 0) && reachable.length + reachableUsers.length === 0 && (
         <Alert variant="warning">
           <AlertDescription>
-            {rule.recipients.length === 0 ? "Nobody is told yet. Pick a Channel above." : "Every Channel picked is off."} Events are still recorded in Activity.
+            {rule.recipients.length === 0 ? "Nobody is told yet. Pick a Channel or a user above." : "Every Channel picked is off, and no user picked can be reached."}{" "}
+            Events are still recorded in Activity.
           </AlertDescription>
         </Alert>
+      )}
+      {namesMe && me && (
+        <label className="flex items-center gap-3 text-sm">
+          <Switch
+            checked={!me.mutedRules.includes(rule.id)}
+            onCheckedChange={setTold}
+            aria-label={`Tell me about ${rule.name}`}
+          />
+          <span>
+            Tell me about this
+            <span className="text-muted-foreground"> · only you; the others still get it</span>
+          </span>
+        </label>
       )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <span className="font-medium" id={`${rule.id}-cooldown`}>
@@ -127,7 +157,16 @@ function RuleCard({
 export function RulesTab() {
   const queryClient = useQueryClient()
   const rules = useQuery({ queryKey: rulesKey, queryFn: ({ signal }) => fetchNotificationRules(signal) })
-  const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => fetchChannels(signal) })
+  const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => sharedChannels.list(signal) })
+  const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) })
+  const mine = useQuery({ queryKey: ["my-notifications"], queryFn: ({ signal }) => myNotifications.fetch(signal) })
+  const setTold = useMutation({
+    mutationFn: ({ rule, told }: { rule: string; told: boolean }) => {
+      const muted = (mine.data?.mutedRules ?? []).filter((r) => r !== rule)
+      return myNotifications.save({ mutedRules: told ? muted : [...muted, rule] })
+    },
+    onSuccess: (m) => queryClient.setQueryData(["my-notifications"], m),
+  })
   const templates = useQuery({ queryKey: ["notification-templates"], queryFn: ({ signal }) => fetchRuleTemplates(signal), staleTime: Infinity })
   // "new", a Rule's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
@@ -140,9 +179,10 @@ export function RulesTab() {
     onSuccess: (rule) => queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => old?.map((r) => (r.id === rule.id ? rule : r))),
   })
 
-  if (rules.isPending || channels.isPending || templates.isPending) return <SectionSkeleton rows={3} />
+  if (rules.isPending || channels.isPending || users.isPending || templates.isPending) return <SectionSkeleton rows={3} />
   if (rules.isError) return <QueryError title="Couldn't load the Rules" error={rules.error} />
   if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
+  if (users.isError) return <QueryError title="Couldn't load the users" error={users.error} />
   if (templates.isError) return <QueryError title="Couldn't load the Rule Templates" error={templates.error} />
   const editRule = rules.data.find((r) => r.id === editing)
   const messageRule = rules.data.find((r) => r.id === editingMessage)
@@ -157,9 +197,9 @@ export function RulesTab() {
           New Rule
         </Button>
       </div>
-      {(save.isError || remove.isError) && (
+      {(save.isError || remove.isError || setTold.isError) && (
         <Alert variant="destructive">
-          <AlertDescription>{(save.error ?? remove.error)?.message}</AlertDescription>
+          <AlertDescription>{(save.error ?? remove.error ?? setTold.error)?.message}</AlertDescription>
         </Alert>
       )}
       {rules.data.length === 0 ? (
@@ -173,6 +213,9 @@ export function RulesTab() {
               key={r.id}
               rule={r}
               channels={channels.data}
+              users={users.data}
+              me={mine.data}
+              setTold={(told) => setTold.mutate({ rule: r.id, told })}
               saving={save.isPending && save.variables?.id === r.id}
               save={(update) => save.mutate({ id: r.id, update })}
               now={rules.dataUpdatedAt}

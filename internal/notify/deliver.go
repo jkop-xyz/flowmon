@@ -48,8 +48,10 @@ func (e *Engine) Run(ctx context.Context) {
 // group is the deliveries one message carries: a batch's Events for one Channel.
 type group struct {
 	channel string
-	batch   string
-	items   []flowstore.DueDelivery
+	// user is who the message is for when a Rule or Report named a user; empty otherwise.
+	user  string
+	batch string
+	items []flowstore.DueDelivery
 }
 
 // Deliver makes one pass: it sends every message that is due and records what came of
@@ -69,9 +71,9 @@ func (e *Engine) Deliver(ctx context.Context) {
 	}
 	var groups []*group
 	for _, d := range due {
-		i := slices.IndexFunc(groups, func(g *group) bool { return g.channel == d.Channel && g.batch == d.Batch })
+		i := slices.IndexFunc(groups, func(g *group) bool { return g.channel == d.Channel && g.user == d.User && g.batch == d.Batch })
 		if i < 0 {
-			groups = append(groups, &group{channel: d.Channel, batch: d.Batch})
+			groups = append(groups, &group{channel: d.Channel, user: d.User, batch: d.Batch})
 			i = len(groups) - 1
 		}
 		groups[i].items = append(groups[i].items, d)
@@ -87,7 +89,15 @@ func (e *Engine) Deliver(ctx context.Context) {
 func (e *Engine) send(ctx context.Context, g *group, now time.Time) {
 	msg, err := e.compose(ctx, g)
 	attempts := g.items[0].Attempts + 1
-	if err == nil {
+	reason := ""
+	if err == nil && g.user != "" {
+		// A message for a user is checked again as it goes: they may have been disabled,
+		// or turned the Rule off, since it was queued.
+		if reason, err = e.addressFor(ctx, g, &msg); err != nil {
+			reason = ""
+		}
+	}
+	if err == nil && reason == "" {
 		err = e.channels.SendMessage(ctx, g.channel, msg)
 		if ctx.Err() != nil {
 			return
@@ -95,8 +105,10 @@ func (e *Engine) send(ctx context.Context, g *group, now time.Time) {
 	}
 	update := make([]flowstore.NotificationDelivery, len(g.items))
 	for i, it := range g.items {
-		u := flowstore.NotificationDelivery{Event: it.Event.ID, Channel: g.channel, Attempts: attempts, Batch: it.Batch}
+		u := flowstore.NotificationDelivery{Event: it.Event.ID, Channel: g.channel, User: g.user, Attempts: attempts, Batch: it.Batch}
 		switch {
+		case reason != "":
+			u.State, u.Reason, u.Attempts = flowstore.DeliverySuppressed, reason, it.Attempts
 		case err == nil:
 			u.State, u.SentAt = flowstore.DeliverySent, now
 		case permanent(err) || attempts > len(e.backoff):
@@ -112,6 +124,8 @@ func (e *Engine) send(ctx context.Context, g *group, now time.Time) {
 		return
 	}
 	switch u := update[0]; {
+	case reason != "":
+		e.logger.Info("notification for a user not sent", "channel", g.channel, "user", g.user, "reason", reason)
 	case err == nil:
 		e.logger.Info("notification sent", "channel", g.channel, "events", len(g.items), "title", msg.Title)
 	case u.State == flowstore.DeliveryFailed:
@@ -199,4 +213,22 @@ func (e *Engine) compose(ctx context.Context, g *group) (Message, error) {
 	}
 	msg.Event = raw
 	return msg, nil
+}
+
+// addressFor checks that a message for a user should still go, and sets the address of an
+// email. It returns why it shouldn't, or an error when that can't be told.
+func (e *Engine) addressFor(ctx context.Context, g *group, msg *Message) (reason string, err error) {
+	book, err := loadUserBook(ctx, e.store)
+	if err != nil {
+		return "", err
+	}
+	c, ok := channelMap(e.channels.List())[g.channel]
+	if !ok {
+		return "", nil
+	}
+	address, reason := book.stillWanted(g.user, g.items[0].Event.Rule, c)
+	if reason == "" && c.Kind == KindEmail {
+		msg.To = []string{address}
+	}
+	return reason, nil
 }

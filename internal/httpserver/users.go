@@ -131,6 +131,7 @@ func registerUsers(rt *router, opts Options) {
 			return
 		}
 		auditSet(r, "users", u.Username, "created with role "+string(role)+" and a one-time password")
+		syncNotificationUsers(r.Context(), opts)
 		writeJSON(w, http.StatusCreated, map[string]accountJSON{"user": toAccountJSON(u, "password")})
 	})
 
@@ -171,6 +172,8 @@ func registerUsers(rt *router, opts Options) {
 		}
 		auditSet(r, "users", before.Username, strings.Join(changes, "; "))
 		opts.Auth.Revoke(id)
+		// A disabled user stops getting messages as soon as this returns.
+		syncNotificationUsers(r.Context(), opts)
 		u, err := st.UserByID(r.Context(), id)
 		if err != nil {
 			fail(w, err)
@@ -236,6 +239,7 @@ func registerUsers(rt *router, opts Options) {
 		}
 		auditSet(r, "users", target.Username, "deleted")
 		opts.Auth.Revoke(id)
+		syncNotificationUsers(r.Context(), opts)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 }

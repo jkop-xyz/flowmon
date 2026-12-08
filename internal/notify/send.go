@@ -19,7 +19,7 @@ func (m *Manager) SendMessage(ctx context.Context, id string, msg Message) error
 		m.mu.Unlock()
 		return ErrNotFound
 	}
-	problem, enabled, kind, settings, secrets := e.problem, e.enabled, e.kind, maps.Clone(e.settings), maps.Clone(e.secrets)
+	problem, enabled, kind, owner, settings, secrets := e.problem, e.enabled, e.kind, e.owner, maps.Clone(e.settings), maps.Clone(e.secrets)
 	m.mu.Unlock()
 	if problem != "" {
 		return fmt.Errorf("%w: %s", ErrChannelUnusable, problem)
@@ -28,7 +28,7 @@ func (m *Manager) SendMessage(ctx context.Context, id string, msg Message) error
 		return fmt.Errorf("%w: it is switched off", ErrChannelUnusable)
 	}
 	pub := m.publicURL()
-	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub})
+	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub, HideReplyBody: owner != ""})
 	if err != nil {
 		return err
 	}

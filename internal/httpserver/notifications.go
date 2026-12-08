@@ -12,7 +12,14 @@ import (
 // Notifications configures and tests Notification Channels. *notify.Manager implements it.
 type Notifications interface {
 	Kinds() []notify.KindInfo
+	// List returns every Channel, personal ones too; Users and ListFor answer for people.
 	List() []notify.Status
+	ListFor(owner string) []notify.Status
+	CreateFor(ctx context.Context, owner string, in notify.Input) (notify.Status, error)
+	UpdateFor(ctx context.Context, owner, id string, in notify.Input) (notify.Status, error)
+	DeleteFor(ctx context.Context, owner, id string) error
+	TestFor(ctx context.Context, owner, id string) error
+	TestInputFor(ctx context.Context, owner, id string, in notify.Input) error
 	Create(ctx context.Context, in notify.Input) (notify.Status, error)
 	Update(ctx context.Context, id string, in notify.Input) (notify.Status, error)
 	Delete(ctx context.Context, id string) error
@@ -42,13 +49,27 @@ func channelError(w http.ResponseWriter, opts Options, what string, err error) b
 		return false
 	case errors.As(err, &inv):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": inv.Msg, "field": inv.Field})
-	case errors.Is(err, notify.ErrNotFound):
+	case errors.Is(err, notify.ErrNotFound), errors.Is(err, notify.ErrNoUser):
 		errorJSON(w, http.StatusNotFound, err.Error())
 	default:
 		opts.Logger.Error(what, "err", err)
 		errorJSON(w, http.StatusInternalServerError, what+" failed")
 	}
 	return true
+}
+
+// testOutcome answers a test of a Channel. A test that fails is an answer, not a server
+// error: ok is false and message is the far end's reply.
+func testOutcome(w http.ResponseWriter, opts Options, what string, err error) {
+	var inv *notify.InvalidError
+	switch {
+	case errors.As(err, &inv), errors.Is(err, notify.ErrNotFound), errors.Is(err, notify.ErrNoUser):
+		channelError(w, opts, what, err)
+	case err != nil:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Sent."})
+	}
 }
 
 // registerNotifications adds the Notification Channel endpoints.
@@ -60,20 +81,6 @@ func registerNotifications(rt *router, opts Options) {
 		}
 		return true
 	}
-	// A test that fails is an answer, not a server error: ok is false and message is
-	// the far end's reply.
-	testResult := func(w http.ResponseWriter, what string, err error) {
-		var inv *notify.InvalidError
-		switch {
-		case errors.As(err, &inv), errors.Is(err, notify.ErrNotFound):
-			channelError(w, opts, what, err)
-		case err != nil:
-			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
-		default:
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Sent."})
-		}
-	}
-
 	rt.handle(auth.Read, "GET /api/notifications/kinds", func(w http.ResponseWriter, _ *http.Request) {
 		if !available(w) {
 			return
@@ -84,7 +91,7 @@ func registerNotifications(rt *router, opts Options) {
 		if !available(w) {
 			return
 		}
-		writeJSON(w, http.StatusOK, opts.Notifications.List())
+		writeJSON(w, http.StatusOK, opts.Notifications.ListFor(""))
 	})
 	rt.handle(auth.ChannelsWrite, "POST /api/notifications/channels", func(w http.ResponseWriter, r *http.Request) {
 		var req channelJSON
@@ -130,12 +137,12 @@ func registerNotifications(rt *router, opts Options) {
 		if !available(w) || !readJSON(w, r, &req) {
 			return
 		}
-		testResult(w, "testing a notification channel", opts.Notifications.TestInput(r.Context(), req.ID, req.input()))
+		testOutcome(w, opts, "testing a notification channel", opts.Notifications.TestInput(r.Context(), req.ID, req.input()))
 	})
 	rt.handle(auth.ChannelsWrite, "POST /api/notifications/channels/{id}/test", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
-		testResult(w, "testing a notification channel", opts.Notifications.Test(r.Context(), r.PathValue("id")))
+		testOutcome(w, opts, "testing a notification channel", opts.Notifications.Test(r.Context(), r.PathValue("id")))
 	})
 }

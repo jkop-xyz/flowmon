@@ -51,10 +51,11 @@ type EngineStore interface {
 	DeleteNotificationRule(ctx context.Context, id, statePrefix string) (bool, error)
 	LastNotificationMessages(ctx context.Context) (map[string]time.Time, error)
 	NotificationState(ctx context.Context, prefix string) (map[string]string, error)
+	NotificationUsers(ctx context.Context) ([]flowstore.NotificationUser, error)
 	SetNotificationState(ctx context.Context, values map[string]string) error
 	AddNotificationEvent(ctx context.Context, e flowstore.NotificationEvent, ds []flowstore.NotificationDelivery) error
 	LastCountedNotificationEvent(ctx context.Context, rule, subject string) (time.Time, string, bool, error)
-	OpenNotificationBatches(ctx context.Context, rule, subject string, now time.Time) (map[string]flowstore.OpenBatch, error)
+	OpenNotificationBatches(ctx context.Context, rule, subject string, now time.Time) (map[flowstore.BatchKey]flowstore.OpenBatch, error)
 	DueNotificationDeliveries(ctx context.Context, now time.Time) ([]flowstore.DueDelivery, error)
 	NextNotificationDelivery(ctx context.Context) (time.Time, bool, error)
 	UpdateNotificationDeliveries(ctx context.Context, ds []flowstore.NotificationDelivery) error
@@ -150,7 +151,7 @@ func NewEngine(opts EngineOptions) *Engine {
 // every start.
 func (e *Engine) Seed(ctx context.Context) error {
 	ids := []string{}
-	for _, c := range e.channels.List() {
+	for _, c := range shared(e.channels.List()) {
 		ids = append(ids, c.ID)
 	}
 	recipients, _ := json.Marshal(ids)
@@ -182,7 +183,7 @@ func (e *Engine) ChannelAdded(ctx context.Context, id string) {
 		return
 	}
 	exists := map[string]bool{}
-	for _, c := range e.channels.List() {
+	for _, c := range shared(e.channels.List()) {
 		exists[c.ID] = c.ID != id
 	}
 	for _, r := range rules {
@@ -279,7 +280,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	if err != nil {
 		return err
 	}
-	var open map[string]flowstore.OpenBatch
+	var open map[flowstore.BatchKey]flowstore.OpenBatch
 	cooling := false
 	switch {
 	case muted, ev.Hold != "":
@@ -303,16 +304,19 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 
 	var recipients []string
 	_ = json.Unmarshal([]byte(rule.Recipients), &recipients)
-	known := map[string]Status{}
-	for _, c := range e.channels.List() {
-		known[c.ID] = c
+	known := channelMap(e.channels.List())
+	book, err := loadUserBook(ctx, e.store)
+	if err != nil {
+		return err
 	}
 	joined := false
 	var deliveries []flowstore.NotificationDelivery
-	for _, cid := range slices.Compact(slices.Sorted(slices.Values(recipients))) {
-		d := flowstore.NotificationDelivery{Event: id, Channel: cid, State: flowstore.DeliverySuppressed, Batch: id}
-		ch, exists := known[cid]
+	for _, t := range book.targets(recipients, rule.ID, known) {
+		d := flowstore.NotificationDelivery{Event: id, Channel: t.Channel, User: t.User, State: flowstore.DeliverySuppressed, Batch: id}
+		ch, exists := known[t.Channel]
 		switch {
+		case t.Reason != "":
+			d.Reason = t.Reason
 		case !exists:
 			d.Reason = "the channel was deleted"
 		case ch.Problem != "":
@@ -329,7 +333,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 			d.State, d.Next = flowstore.DeliveryPending, now
 			if tpl.Batch && !kind.Recovery {
 				d.Next = now.Add(e.window)
-				if b, ok := open[cid]; ok {
+				if b, ok := open[flowstore.BatchKey{Channel: t.Channel, User: t.User}]; ok {
 					d.Batch, d.Next = b.Lead, b.Due
 					joined = true
 				}

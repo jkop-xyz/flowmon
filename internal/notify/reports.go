@@ -37,6 +37,7 @@ type ReportStore interface {
 	SetNotificationState(ctx context.Context, values map[string]string) error
 	NotificationEvents(ctx context.Context, q flowstore.NotificationEventQuery) ([]flowstore.LoggedEvent, int, error)
 	NotificationRules(ctx context.Context) ([]flowstore.NotificationRule, error)
+	NotificationUsers(ctx context.Context) ([]flowstore.NotificationUser, error)
 }
 
 // ReportOptions configure Reports.
@@ -134,13 +135,15 @@ type ReportInput struct {
 
 // RunItem is what became of the Report's message for one Channel.
 type RunItem struct {
-	Channel     string     `json:"channel"`
-	ChannelName string     `json:"channelName"`
-	State       string     `json:"state"`
-	Attempts    int        `json:"attempts"`
-	Error       string     `json:"error,omitempty"`
-	Next        *time.Time `json:"next,omitempty"`
-	SentAt      *time.Time `json:"sentAt,omitempty"`
+	Channel     string `json:"channel"`
+	ChannelName string `json:"channelName"`
+	// User is the id of the user the message was for, when a user was named.
+	User     string     `json:"user,omitempty"`
+	State    string     `json:"state"`
+	Attempts int        `json:"attempts"`
+	Error    string     `json:"error,omitempty"`
+	Next     *time.Time `json:"next,omitempty"`
+	SentAt   *time.Time `json:"sentAt,omitempty"`
 }
 
 // RunView is the last time a Report was sent.
@@ -169,7 +172,10 @@ type ReportView struct {
 var ErrNoReport = errors.New("no such report")
 
 type runItem struct {
-	Channel  string `json:"c"`
+	Channel string `json:"c"`
+	// User is who the message is for when the Report named a user; Channel is empty for a
+	// user who gets nothing.
+	User     string `json:"u,omitempty"`
 	State    string `json:"s"`
 	Attempts int    `json:"a,omitempty"`
 	Next     int64  `json:"n,omitempty"`
@@ -220,7 +226,7 @@ func newReportID() string {
 }
 
 // check validates in and returns the stored form.
-func (r *Reports) check(in ReportInput, id string, created time.Time) (flowstore.NotificationReport, error) {
+func (r *Reports) check(ctx context.Context, in ReportInput, id string, created time.Time) (flowstore.NotificationReport, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return flowstore.NotificationReport{}, invalid("name", "give the Report a name")
@@ -248,18 +254,9 @@ func (r *Reports) check(in ReportInput, id string, created time.Time) (flowstore
 			secs = append(secs, s)
 		}
 	}
-	exists := map[string]bool{}
-	for _, c := range r.channels.List() {
-		exists[c.ID] = true
-	}
-	rec := []string{}
-	for _, c := range in.Recipients {
-		if !exists[c] {
-			return flowstore.NotificationReport{}, invalid("recipients", "there is no channel %q", c)
-		}
-		if !slices.Contains(rec, c) {
-			rec = append(rec, c)
-		}
+	rj, err := recipientsJSON(ctx, r.store, r.channels, in.Recipients)
+	if err != nil {
+		return flowstore.NotificationReport{}, err
 	}
 	if err := (EventKind{Sample: sampleHeader}).validate(MessageOverride{Title: in.Title, Body: in.Intro}, messageFuncs(nil)); err != nil {
 		var inv *InvalidError
@@ -269,7 +266,6 @@ func (r *Reports) check(in ReportInput, id string, created time.Time) (flowstore
 		return flowstore.NotificationReport{}, err
 	}
 	sj, _ := json.Marshal(secs)
-	rj, _ := json.Marshal(rec)
 	return flowstore.NotificationReport{ID: id, Name: name, Enabled: in.Enabled, Frequency: string(sch.Frequency), Weekday: int(sch.Weekday),
 		AtMinute: sch.AtMinute, Sections: string(sj), Recipients: string(rj), Title: in.Title, Intro: in.Intro, Created: created, Updated: r.now().UTC()}, nil
 }
@@ -290,7 +286,7 @@ func (r *Reports) Create(ctx context.Context, in ReportInput) (ReportView, error
 		return ReportView{}, invalid("", "there are %d Reports already; delete one first", MaxReports)
 	}
 	now := r.now().UTC()
-	rec, err := r.check(in, newReportID(), now)
+	rec, err := r.check(ctx, in, newReportID(), now)
 	if err != nil {
 		return ReportView{}, err
 	}
@@ -312,7 +308,7 @@ func (r *Reports) Update(ctx context.Context, id string, in ReportInput) (Report
 	if err != nil {
 		return ReportView{}, err
 	}
-	rec, err := r.check(in, id, old.Created)
+	rec, err := r.check(ctx, in, id, old.Created)
 	if err != nil {
 		return ReportView{}, err
 	}
@@ -391,23 +387,28 @@ func (r *Reports) view(ctx context.Context, s flowstore.NotificationReport, stat
 		n := d.Schedule.Next(r.now(), r.loc)
 		v.Next = &n
 	}
-	names := map[string]string{}
+	chans := channelMap(r.channels.List())
+	book, err := loadUserBook(ctx, r.store)
+	if err != nil {
+		return ReportView{}, err
+	}
 	usable := 0
-	for _, c := range r.channels.List() {
-		names[c.ID] = c.Name
-		if slices.Contains(d.Recipients, c.ID) && c.Enabled && c.Problem == "" {
+	for _, t := range book.targets(d.Recipients, "", chans) {
+		if c, ok := chans[t.Channel]; t.Reason == "" && ok && c.Enabled && c.Problem == "" {
 			usable++
 		}
 	}
 	if s.Enabled && usable == 0 {
-		v.Problem = "No Channel that works is picked, so it can't be sent."
+		v.Problem = "No Channel or user that can be reached is picked, so it can't be sent."
 	}
 	var run runState
 	if json.Unmarshal([]byte(state[runKey(s.ID)]), &run) == nil && run.To != 0 {
 		rv := &RunView{From: time.Unix(run.From, 0).UTC(), To: time.Unix(run.To, 0).UTC(), Started: time.Unix(run.Started, 0).UTC(), Items: []RunItem{}}
 		for _, it := range run.Items {
-			ri := RunItem{Channel: it.Channel, ChannelName: names[it.Channel], State: it.State, Attempts: it.Attempts, Error: it.Error}
-			if ri.ChannelName == "" {
+			ri := RunItem{Channel: it.Channel, ChannelName: chans[it.Channel].Name, User: it.User, State: it.State, Attempts: it.Attempts, Error: it.Error}
+			if it.User != "" {
+				ri.ChannelName = book.label(it.User, chans[it.Channel])
+			} else if ri.ChannelName == "" {
 				ri.ChannelName = "Deleted channel"
 			}
 			if it.Next != 0 && it.State == flowstore.DeliveryPending {
@@ -451,8 +452,17 @@ func (r *Reports) Check(ctx context.Context, now time.Time) error {
 			p := d.Schedule.PeriodOf(d.Schedule.Latest(now, r.loc), r.loc)
 			if p.To.Unix() > done && r.ready(p, now) {
 				run = runState{From: p.From.Unix(), To: p.To.Unix(), Started: now.Unix()}
-				for _, c := range d.Recipients {
-					run.Items = append(run.Items, runItem{Channel: c, State: flowstore.DeliveryPending, Next: now.Unix()})
+				book, err := loadUserBook(ctx, r.store)
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				for _, t := range book.targets(d.Recipients, "", channelMap(r.channels.List())) {
+					it := runItem{Channel: t.Channel, User: t.User, State: flowstore.DeliveryPending, Next: now.Unix()}
+					if t.Reason != "" {
+						it.State, it.Error, it.Next = flowstore.DeliverySuppressed, t.Reason, 0
+					}
+					run.Items = append(run.Items, it)
 				}
 				set[doneKey(d.ID)] = unixString(p.To)
 				set[runKey(d.ID)] = marshalRun(run)
@@ -498,26 +508,40 @@ func (r *Reports) sendDue(ctx context.Context, d reportDef, run *runState, now t
 	}
 	p := Period{From: time.Unix(run.From, 0), To: time.Unix(run.To, 0)}
 	msgs, err := r.messages(ctx, d, p)
-	kinds := map[string]string{}
-	for _, c := range r.channels.List() {
-		kinds[c.ID] = string(c.Kind)
-	}
+	chans := channelMap(r.channels.List())
+	book, berr := loadUserBook(ctx, r.store)
 	for _, i := range due {
 		it := &run.Items[i]
 		it.Attempts++
 		serr := err
 		if serr == nil {
+			serr = berr
+		}
+		skip := ""
+		if serr == nil {
 			msg := msgs.short
-			if kinds[it.Channel] == "email" {
+			if chans[it.Channel].Kind == KindEmail {
 				msg = msgs.full
 			}
-			serr = r.channels.SendMessage(ctx, it.Channel, msg)
+			if it.User != "" {
+				// A message for a user is checked again as it goes, as an Event's is.
+				var address string
+				if address, skip = book.stillWanted(it.User, "", chans[it.Channel]); skip == "" && chans[it.Channel].Kind == KindEmail {
+					msg.To = []string{address}
+				}
+			}
+			if skip == "" {
+				serr = r.channels.SendMessage(ctx, it.Channel, msg)
+			}
 			if ctx.Err() != nil {
 				it.Attempts--
 				continue
 			}
 		}
 		switch {
+		case skip != "":
+			it.State, it.Error, it.Next = flowstore.DeliverySuppressed, skip, 0
+			r.logger.Info("report for a user not sent", "report", d.ID, "user", it.User, "reason", skip)
 		case serr == nil:
 			it.State, it.Sent, it.Error, it.Next = flowstore.DeliverySent, now.Unix(), "", 0
 			r.logger.Info("report sent", "report", d.ID, "name", d.Name, "channel", it.Channel)
@@ -571,17 +595,38 @@ func (r *Reports) SendNow(ctx context.Context, id string) ([]SendResult, error) 
 		return nil, err
 	}
 	var out []SendResult
-	for _, c := range r.channels.List() {
-		if !slices.Contains(d.Recipients, c.ID) {
-			continue
+	chans := channelMap(r.channels.List())
+	book, err := loadUserBook(ctx, r.store)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range book.targets(d.Recipients, "", chans) {
+		c := chans[t.Channel]
+		name := c.Name
+		if t.User != "" {
+			name = book.label(t.User, c)
 		}
+		res := SendResult{Channel: t.Channel, ChannelName: name, OK: true, Message: "Sent."}
 		msg := msgs.short
-		if c.Kind == "email" {
+		if c.Kind == KindEmail {
 			msg = msgs.full
 		}
-		res := SendResult{Channel: c.ID, ChannelName: c.Name, OK: true, Message: "Sent."}
-		if err := r.channels.SendMessage(ctx, c.ID, msg); err != nil {
-			res.OK, res.Message = false, err.Error()
+		switch {
+		case t.Reason != "":
+			res.OK, res.Message = false, t.Reason
+		default:
+			var skip string
+			if t.User != "" {
+				var address string
+				if address, skip = book.stillWanted(t.User, "", c); skip == "" && c.Kind == KindEmail {
+					msg.To = []string{address}
+				}
+			}
+			if skip != "" {
+				res.OK, res.Message = false, skip
+			} else if err := r.channels.SendMessage(ctx, t.Channel, msg); err != nil {
+				res.OK, res.Message = false, err.Error()
+			}
 		}
 		out = append(out, res)
 	}
@@ -605,7 +650,7 @@ type ReportPreview struct {
 // Preview writes a Report as the user has it in the editor, saved or not, for the last
 // complete period, without sending it.
 func (r *Reports) Preview(ctx context.Context, in ReportInput) (ReportPreview, error) {
-	rec, err := r.check(in, "preview", r.now())
+	rec, err := r.check(ctx, in, "preview", r.now())
 	if err != nil {
 		return ReportPreview{}, err
 	}

@@ -124,6 +124,9 @@ type email struct {
 }
 
 func (e email) Send(ctx context.Context, m Message) error {
+	if len(m.To) > 0 {
+		e.to = m.To
+	}
 	msg, err := e.build(m)
 	if err != nil {
 		return err

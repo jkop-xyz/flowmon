@@ -64,7 +64,7 @@ The title and body a message is written from, with placeholders such as `{{.Devi
 _Avoid_: Notification text
 
 **Recipient** _(v2)_:
-A Notification Channel a Rule sends to. Users become Recipients later, and then get messages through their own address.
+A Notification Channel or a user that a Rule or Report sends to. A user gets messages through the Channels and email address they set on their profile, and gets nothing until they have set one.
 _Avoid_: Subscriber, target
 
 **Public URL** _(v2)_:

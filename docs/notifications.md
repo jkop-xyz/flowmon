@@ -237,3 +237,14 @@ Notifications → Reports → **New Report** makes a summary that arrives on a s
 - **Restarts and missed Reports**: the end of the last period a Report started is stored, so a Report is never sent twice for a period. If Flowmon was down at the Report's time, it sends the latest period once when it starts, not one per missed period. A newly made or switched-on Report doesn't send periods from before.
 - **Watermark**: a Report waits until the Watermark has passed the end of its period, so Rollups are final.
 - A failed send is tried again after 1, 5 and 30 minutes; the Report's card shows what happened for each Channel.
+
+## Users as Recipients
+
+A Rule or Report can name users as well as Channels. A user is reached the way they chose on their profile (Profile, Notifications; an admin can edit it from Settings, Users, the bell button):
+
+- **Their own Channels.** Any kind except email (ntfy, webhook, Discord, Telegram, Gotify). Only the owner and admins see them: they are not in the Channels tab, the Activity log shows only "alice via ntfy", and every API route looks Channels up by owner.
+- **Their email address**, through the SMTP Channel an admin picks on the Channels tab ("Send users' email through"). The message goes to the user's address, never to the Channel's own addresses. The user has to switch it on; an address alone isn't consent.
+
+A user who is named but has neither gets nothing. The Rules tab marks them "(no settings)" and says so; the Activity log records "the user has no notification settings". A disabled user gets nothing either, including messages queued before they were disabled. A user can turn one Rule off for themselves (profile, or the "Tell me" switch on the Rule); the others still get it. Reports have no such switch.
+
+The Flow Store keeps a copy of each user's name, email address and disabled flag, refreshed whenever a user changes and every minute, so sending to users keeps working while the App Store is down (ADR 0007). A deleted user's personal Channels are deleted with them.
