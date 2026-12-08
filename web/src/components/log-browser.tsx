@@ -102,6 +102,7 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWh
   const searched = pages[0]?.searched
   const noLinesAtAll = !isFiltered(view) && !tailing && !view.group && lines.isSuccess && all.length === 0
   const shown: LogLine[] = tail.mode === "off" ? all : tail.lines
+  const hideHost = hide?.includes("host")
 
   if (noLinesAtAll && emptyWhenNoLines) return <>{emptyWhenNoLines}</>
 
@@ -141,9 +142,10 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWh
               onPause={() => dispatch({ type: "pause" })}
               onResume={() => dispatch({ type: "resume" })}
               actions={actions}
+              hideHost={hideHost}
             />
           ) : view.group ? (
-            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} />
+            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} hideHost={hideHost} />
           ) : lines.isPending ? (
             <SectionSkeleton rows={10} />
           ) : lines.isError ? (
@@ -152,7 +154,7 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWh
             <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
           ) : (
             <>
-              <LogTable lines={all} actions={actions} />
+              <LogTable lines={all} actions={actions} hideHost={hideHost} />
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
                 <span className="tabular-nums">
                   {formatNumber(all.length)} lines shown · {formatNumber(last?.scanned ?? 0)} searched
@@ -190,6 +192,7 @@ function download(prefix: string, lines: LogLine[]) {
 }
 
 function GroupedView({
+  hideHost,
   api,
   view,
   facets,
@@ -199,6 +202,7 @@ function GroupedView({
   rangeKey,
   actions,
 }: {
+  hideHost?: boolean
   api: LogApi
   view: LogView
   facets: { value: string; count: number }[]
@@ -213,16 +217,18 @@ function GroupedView({
   const dimension = view.group as Dimension
   const q = new URLSearchParams(query)
   q.delete(dimension)
-  return <LogGroups api={api} dimension={dimension} groups={facets} query={q} rangeKey={rangeKey} actions={actions} />
+  return <LogGroups hideHost={hideHost} api={api} dimension={dimension} groups={facets} query={q} rangeKey={rangeKey} actions={actions} />
 }
 
 function TailView({
+  hideHost,
   tail,
   connected,
   onPause,
   onResume,
   actions,
 }: {
+  hideHost?: boolean
   tail: ReturnType<typeof useLogTail>["tail"]
   connected: boolean
   onPause: () => void
@@ -260,7 +266,7 @@ function TailView({
         {lines.length === 0 ? (
           <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
         ) : (
-          <LogTable lines={lines} actions={actions} />
+          <LogTable lines={lines} actions={actions} hideHost={hideHost} />
         )}
       </div>
     </div>

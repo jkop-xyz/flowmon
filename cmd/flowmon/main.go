@@ -489,7 +489,10 @@ func serve(stderr io.Writer) int {
 	})
 	announceSetup := func() {
 		if st, err := setupCtl.Status(ctx); err == nil && st.Step != setup.StepDone {
-			logger.Warn("first-run setup: open the web UI and enter this setup token", "token", setupCtl.Token(), "step", st.Step)
+			// The token goes to the container's output only. It is a secret, so it never goes
+			// through the logger, which would keep it in System logs and the Log Store.
+			fmt.Fprintf(stderr, "first-run setup: open the web UI and enter this setup token: %s\n", setupCtl.Token())
+			logger.Warn("first-run setup: open the web UI and enter the setup token printed in the container's output", "step", st.Step)
 		}
 	}
 	switch {

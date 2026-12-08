@@ -18,7 +18,9 @@ export function LogGroups({
   query,
   rangeKey,
   actions,
+  hideHost,
 }: {
+  hideHost?: boolean
   api: LogApi
   dimension: Dimension
   groups: LogFacet[]
@@ -32,13 +34,13 @@ export function LogGroups({
   return (
     <div className="flex flex-col divide-y rounded-lg border">
       {shown.map((g) => (
-        <Group key={g.value} api={api} dimension={dimension} group={g} query={query} rangeKey={rangeKey} actions={actions} />
+        <Group key={g.value} api={api} dimension={dimension} group={g} query={query} rangeKey={rangeKey} actions={actions} hideHost={hideHost} />
       ))}
     </div>
   )
 }
 
-function Group({ api, dimension, group, query, rangeKey, actions }: { api: LogApi; dimension: Dimension; group: LogFacet; query: URLSearchParams; rangeKey: string; actions: LineActions }) {
+function Group({ api, dimension, group, query, rangeKey, actions, hideHost }: { hideHost?: boolean; api: LogApi; dimension: Dimension; group: LogFacet; query: URLSearchParams; rangeKey: string; actions: LineActions }) {
   const [open, setOpen] = useState(false)
   const q = new URLSearchParams(query)
   q.set(dimension, group.value)
@@ -64,7 +66,7 @@ function Group({ api, dimension, group, query, rangeKey, actions }: { api: LogAp
           <QueryError title="Couldn't load the lines" error={lines.error} />
         ) : (
           <>
-            <LogTable lines={all} actions={actions} />
+            <LogTable lines={all} actions={actions} hideHost={hideHost} />
             {lines.hasNextPage && (
               <div className="p-2">
                 <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>

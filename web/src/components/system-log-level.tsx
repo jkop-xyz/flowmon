@@ -111,7 +111,7 @@ function LevelDetails({ state }: { state: SystemLogLevel }) {
       <FormError error={mutation.error} />
       <RetentionForm state={state} />
       <p className="text-xs text-muted-foreground">
-        The page reads the last {formatNumber(state.ring.size)} records from memory ({formatNumber(state.ring.len)} now), so it works even when the Log Store doesn't; older ones come from the Log Store.
+        Other logs keep to Settings, Retention. The page reads the last {formatNumber(state.ring.size)} records from memory ({formatNumber(state.ring.len)} now), so it works even when the Log Store doesn't; older ones come from the Log Store.
         {state.dropped > 0 && <> The Log Store's queue turned away {formatNumber(state.dropped)} records since start; they are in the memory buffer and on stdout.</>}
       </p>
     </div>
@@ -135,7 +135,7 @@ function RetentionForm({ state }: { state: SystemLogLevel }) {
       }}
       className="flex flex-wrap items-end gap-3"
     >
-      <Field id="sl-retention" label="Keep Flowmon's logs in the Log Store for (days)" hint="Other logs keep to Settings, Retention.">
+      <Field id="sl-retention" label="Keep Flowmon's logs in the Log Store for (days)">
         <Input id="sl-retention" type="number" inputMode="numeric" min={1} step={1} value={days} onChange={(e) => setDays(e.target.value)} className="h-8 w-28" />
       </Field>
       <FormActions>

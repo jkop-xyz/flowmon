@@ -13,8 +13,9 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
-// DefaultRingSize is how many records the ring buffer holds: about 20 MB at a typical
-// record, and hours of Info logging or about an hour of a busy Debug session.
+// DefaultRingSize is how many records the ring buffer holds (#219 suggested about 20,000).
+// Measured at 14 MB of heap for 20,000 records with a 70-character message and four
+// attributes. At Info that is days of an idle install; the Log Store keeps older records.
 const DefaultRingSize = 20_000
 
 // Ring is a fixed-size, in-memory buffer of Flowmon's own newest records. It needs no
