@@ -26,7 +26,7 @@ import {
 } from "@/lib/api"
 import { modeHelp } from "@/lib/classification-help"
 import { useExporters } from "@/lib/exporters"
-import { exportersAnchor } from "@/lib/anchors"
+import { exporterId, exportersAnchor } from "@/lib/anchors"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber, formatSeconds } from "@/lib/format"
 
@@ -175,7 +175,7 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
   const approved = exporter.approval === "approved"
 
   return (
-    <Card>
+    <Card id={exporterId(exporter.address)} className="scroll-mt-4">
       <CardHeader>
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle className="min-w-0 break-all">

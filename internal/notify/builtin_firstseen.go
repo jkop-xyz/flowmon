@@ -131,7 +131,6 @@ var newDestinationTemplate = RuleTemplate{
 		},
 		Sample: NewDestinationsData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Living room TV"},
 			ASNs: []ASNRef{{ASN: 64500, Owner: "Example Networks"}, {ASN: 64501}}, Countries: []string{"NL"}},
-		Link: func(d any) string { return devicePath(d.(NewDestinationsData).Device.MAC) },
 	}},
 }
 
@@ -149,7 +148,6 @@ var newDomainTemplate = RuleTemplate{
 			Body:  firstTimeBody,
 		},
 		Sample: NewDomainsData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Living room TV"}, Domains: []string{"example.net", "example.org"}},
-		Link:   func(d any) string { return devicePath(d.(NewDomainsData).Device.MAC) },
 	}},
 }
 
@@ -167,6 +165,5 @@ var newInboundPortTemplate = RuleTemplate{
 			Body:  firstTimeBody,
 		},
 		Sample: NewInboundPortsData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "NAS"}, Ports: []string{"22/tcp", "8443/tcp"}},
-		Link:   func(d any) string { return devicePath(d.(NewInboundPortsData).Device.MAC) },
 	}},
 }

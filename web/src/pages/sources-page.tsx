@@ -5,7 +5,7 @@ import { Page } from "@/components/page"
 import { SourceKindPanel } from "@/components/source-kind-panel"
 import { ExportersSection } from "@/pages/exporters-page"
 import { useExporters } from "@/lib/exporters"
-import { exportersAnchor } from "@/lib/anchors"
+import { exporterId, exportersAnchor } from "@/lib/anchors"
 import { type DataSource, type SourceKind } from "@/lib/api"
 import { categories, kindAnchor, kindPlural, useSources } from "@/lib/sources"
 import { cn } from "@/lib/utils"
@@ -32,11 +32,12 @@ export function SourcesPage() {
   const groups = groupKinds(query.data?.kinds ?? [])
   const sources = query.data?.sources ?? []
   const exporters = useExporters()
-  // Sections move as the Exporters and the list load, so a link to a kind scrolls once both have.
+  // Sections move as the Exporters and the list load, so a link to an Exporter or a kind scrolls once both have.
   const { hash } = useLocation()
   const loaded = query.isSuccess && !exporters.isPending
   useEffect(() => {
-    if (loaded && hash.startsWith(`#${kindAnchor("")}`)) document.getElementById(hash.slice(1))?.scrollIntoView()
+    const anchored = [kindAnchor(""), exporterId(""), exportersAnchor].some((prefix) => hash.startsWith(`#${prefix}`))
+    if (loaded && anchored) document.getElementById(hash.slice(1))?.scrollIntoView()
   }, [hash, loaded])
   return (
     <Page>
