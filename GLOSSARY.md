@@ -175,3 +175,11 @@ The point in time, per Exporter, after which no more Flows are expected for a ti
 
 **Domain Rollup** _(v2)_:
 Traffic totals per time bucket (minute or hour) by Local Host or Device and Registrable Domain, kept apart from the Rollups so the domain dimension doesn't multiply their size.
+
+**Log Store** _(logs)_:
+Where Log Lines are kept: a store of its own, separate from the Flow Store, in `/data/logs.duckdb` by default. It has its own retention (days) and disk budget, both of which drop whole days. Senders' lines reach it through one bounded write queue, which refuses lines when full instead of waiting. The footer names its engine, such as "Log Store: DuckDB".
+_Avoid_: Log database, log table
+
+**Log Line** _(logs)_:
+One line of a log from a server, an app or Flowmon itself: when it happened, which Data Source it arrived through, the host, app, unit and container that wrote it, a severity on the syslog scale (0 emergency to 7 debug), the message, its other fields, and a trace and span ID when the sender gave them.
+_Avoid_: Log entry, log record, event (an Event is a notification occurrence)

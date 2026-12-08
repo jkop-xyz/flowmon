@@ -67,6 +67,7 @@ func toSettingsJSON(m *settings.Manager) settingsJSON {
 			"minute": {v.Retention.Minute.Seconds(), l.RetentionMinute, "FLOWMON_RETENTION_MINUTE"},
 			"hour":   {v.Retention.Hour.Seconds(), l.RetentionHour, "FLOWMON_RETENTION_HOUR"},
 			"dns":    {v.Retention.DNS.Seconds(), l.RetentionDNS, "FLOWMON_RETENTION_DNS"},
+			"logs":   {v.LogRetention.Seconds(), l.RetentionLogs, "FLOWMON_RETENTION_LOGS"},
 		},
 		MinDays: int(settings.MinRetention.Hours() / 24),
 		MaxDays: int(settings.MaxRetention.Hours() / 24),
@@ -94,6 +95,9 @@ func registerSettings(rt *router, opts Options) {
 		out["collection"] = collectionHealth(opts)
 		if fs := flowStoreStatus(r.Context(), opts); fs != nil {
 			out["flowStore"] = fs
+		}
+		if ls := logStoreStatus(r.Context(), opts); ls != nil {
+			out["logStore"] = ls
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
@@ -147,8 +151,10 @@ func registerSettings(rt *router, opts Options) {
 				u.Hour = &d
 			case "dns":
 				u.DNS = &d
+			case "logs":
+				u.Logs = &d
 			default:
-				errorJSON(w, http.StatusBadRequest, "retention is raw, minute, hour or dns")
+				errorJSON(w, http.StatusBadRequest, "retention is raw, minute, hour, dns or logs")
 				return
 			}
 		}

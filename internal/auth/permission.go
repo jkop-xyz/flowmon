@@ -19,6 +19,7 @@ const (
 	ChannelsWrite     Permission = "channels:write"
 	ExportersWrite    Permission = "exporters:write"
 	SourcesWrite      Permission = "sources:write"
+	LogsRead          Permission = "logs:read"
 	SettingsWrite     Permission = "settings:write"
 	Backup            Permission = "backup"
 	UsersAdmin        Permission = "users:admin"
@@ -37,9 +38,9 @@ const (
 // rolePermissions is the one place that says what each role may do.
 var rolePermissions = map[Role][]Permission{
 	RoleViewer:   {Read, PreferencesWrite},
-	RoleOperator: {Read, PreferencesWrite, LabelsWrite, NotificationsMute, RulesWrite},
+	RoleOperator: {Read, PreferencesWrite, LabelsWrite, NotificationsMute, RulesWrite, LogsRead},
 	RoleAdmin: {Read, PreferencesWrite, LabelsWrite, NotificationsMute, RulesWrite,
-		ChannelsWrite, ExportersWrite, SourcesWrite, SettingsWrite, Backup, UsersAdmin},
+		LogsRead, ChannelsWrite, ExportersWrite, SourcesWrite, SettingsWrite, Backup, UsersAdmin},
 }
 
 // ParseRole reads a role name as stored in the App Store.

@@ -99,6 +99,8 @@ type Options struct {
 	Metrics *MetricsOptions
 	// FlowStore wires the Flow Store card, backups and the disk cap.
 	FlowStore *FlowStoreOptions
+	// LogStore wires the Log Store card and the footer.
+	LogStore *LogStoreOptions
 	// Explorer answers the Flow Explorer.
 	Explorer FlowStore
 	// Services names Service Ports.
@@ -170,6 +172,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerNotificationLog(rt, opts)
 	registerReports(rt, opts)
 	registerFlowStore(public, rt, opts)
+	registerLogStore(rt, opts)
 	rt.handle(auth.Read, "GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "flow store not available"})

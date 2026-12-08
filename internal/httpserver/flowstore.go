@@ -26,6 +26,8 @@ type FlowStoreInfo interface {
 // FlowStoreOptions wires the Flow Store card, backups and the disk cap warning.
 type FlowStoreOptions struct {
 	Store FlowStoreInfo
+	// Engine is the engine's short name, such as "duckdb".
+	Engine string
 	// Path is the Flow Store's file, for the restore instructions.
 	Path string
 	// MaxBytes is FLOWMON_FLOW_STORE_MAX_GB; 0 means no cap.
@@ -63,21 +65,23 @@ func optionalTime(t time.Time) *time.Time {
 	return &t
 }
 
-// flowStoreStatus is the banner's part of /api/status: whether the Flow Store is over
-// its cap. Nil without a cap.
+// flowStoreStatus is the footer's and the banner's part of /api/status: the engine, and
+// whether the Flow Store is over its cap.
 type flowStoreStatusJSON struct {
-	UsedBytes int64 `json:"usedBytes"`
-	MaxBytes  int64 `json:"maxBytes"`
-	OverCap   bool  `json:"overCap"`
+	// Engine is the engine's short name, such as "duckdb"; the footer shows it.
+	Engine    string `json:"engine"`
+	UsedBytes int64  `json:"usedBytes"`
+	MaxBytes  int64  `json:"maxBytes"`
+	OverCap   bool   `json:"overCap"`
 }
 
 func flowStoreStatus(ctx context.Context, opts Options) *flowStoreStatusJSON {
 	fo := opts.FlowStore
-	if fo == nil || fo.Store == nil || fo.MaxBytes == 0 {
+	if fo == nil || fo.Store == nil {
 		return nil
 	}
 	d, _ := fo.Store.Disk(ctx)
-	return &flowStoreStatusJSON{UsedBytes: d.Used, MaxBytes: fo.MaxBytes, OverCap: fo.Store.CapStatus().Over}
+	return &flowStoreStatusJSON{Engine: fo.Engine, UsedBytes: d.Used, MaxBytes: fo.MaxBytes, OverCap: fo.Store.CapStatus().Over}
 }
 
 func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {

@@ -172,6 +172,15 @@ The Flow Store grows with traffic and raw retention: raw Flows take by far the m
 - **`FLOWMON_FLOW_STORE_MEMORY_LIMIT`** (default `1GB`) bounds DuckDB's memory. Large queries spill to `/data/flows.duckdb.tmp/` rather than use more. Lower it on a small host, such as `400MB` on a Raspberry Pi with 1 GB.
 - **`FLOWMON_FLOW_STORE_THREADS`** limits DuckDB's threads (default: one per CPU). Lower it so queries leave CPU for collection on a small host.
 
+### The Log Store
+
+Logs have their own store, `/data/logs.duckdb`, so a burst of log lines never slows down Flows. Settings, Stores shows its size, how many days it holds, and how many lines each Data Source sent or had refused.
+
+- **Retention** is set under Settings, Retention (default 30 days, or `FLOWMON_RETENTION_LOGS`). Whole days (UTC) are dropped, oldest first, every ten minutes.
+- **`FLOWMON_LOG_STORE_MAX_GB`** is a disk budget. While the Log Store is over it, the oldest day is dropped, before its retention ends. Today's logs are never dropped, so a budget smaller than one day of logs shows as over budget on the Stores page. Dropped space is reused before the file grows.
+- **`FLOWMON_LOG_STORE_MEMORY_LIMIT`** (default `512MB`) and **`FLOWMON_LOG_STORE_THREADS`** (default `2`) bound DuckDB for the Log Store.
+- When the write queue is full (100,000 lines waiting), Flowmon refuses new lines at once and tells the sender to retry later. Nothing waits on the Log Store.
+
 ## Backups
 
 Back up the `/data` volume as a whole. It holds:
@@ -179,6 +188,7 @@ Back up the `/data` volume as a whole. It holds:
 | File | What it is |
 |---|---|
 | `flows.duckdb` | the Flow Store: raw Flows, Rollups, DNS Queries, Exporter approvals, Interfaces, Data Sources, Local Networks and retention |
+| `logs.duckdb` | the Log Store: Log Lines. Back it up with the rest of the volume; the Flow Store's backup download doesn't include it |
 | `flowmon.db` | the App Store, when you chose the built-in SQLite |
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
 | `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's. Without it, they have to be entered again |
