@@ -96,7 +96,7 @@ func thresholdPath(ev Event) string {
 	case t.Device.MAC != "":
 		return devicePath(t.Device.MAC) + q
 	case t.Host != "":
-		return "/hosts/" + t.Host + q
+		return "/hosts/" + url.PathEscape(t.Host) + q
 	}
 	return "/" + q
 }
