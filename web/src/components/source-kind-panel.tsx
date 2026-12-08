@@ -22,7 +22,8 @@ import {
   type SourceField,
   type SourceKind,
 } from "@/lib/api"
-import { kindPlural, sourcesKey, useSources } from "@/lib/sources"
+import { useCan } from "@/hooks/use-can"
+import { kindAnchor, kindPlural, sourcesKey, useSources } from "@/lib/sources"
 import { cn } from "@/lib/utils"
 
 /** A select's value for "none": Radix selects can't hold an empty string. */
@@ -37,10 +38,12 @@ const stateDot: Record<SourceHealth["state"], string> = {
 
 /**
  * The sources of one kind, such as every AdGuard Home: a list beside the selected one's status and settings.
- * ?source=<id> in the URL picks which one is shown.
+ * ?<kind>=<id> in the URL picks which one is shown (the Sources page holds a panel per kind); "new" opens the add form.
+ * Without sources:write it only shows them.
  */
 export function SourceKindPanel({ kindName }: { kindName: string }) {
   const query = useSources()
+  const canWrite = useCan("sources:write")
   const [params, setParams] = useSearchParams()
   // A remount resets the form after Cancel.
   const [formKey, setFormKey] = useState(0)
@@ -50,25 +53,25 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
   if (!kind)
     return <QueryError title="No such kind of Data Source" error={new Error(`Flowmon doesn't know "${kindName}".`)} />
   const sources = query.data.sources.filter((s) => s.kind === kindName)
-  const picked = params.get("source")
-  const adding = picked === "new" || sources.length === 0
+  const picked = params.get(kindName)
+  const adding = canWrite && (picked === "new" || sources.length === 0)
   const selected = adding ? undefined : (sources.find((s) => s.id === picked) ?? sources[0])
   const pick = (id: string | null) => {
     const next = new URLSearchParams(params)
-    if (id) next.set("source", id)
-    else next.delete("source")
+    if (id) next.set(kindName, id)
+    else next.delete(kindName)
     setParams(next, { replace: true })
     setFormKey((n) => n + 1)
   }
   const now = query.dataUpdatedAt
   return (
-    <div className="flex flex-col gap-4">
+    <section id={kindAnchor(kind.name)} className="flex scroll-mt-4 flex-col gap-4">
       <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold">{kindPlural(kind)}</h2>
+          <h3 className="text-lg font-semibold">{kindPlural(kind)}</h3>
           <p className="max-w-3xl text-sm text-muted-foreground">{kind.description}</p>
         </div>
-        {!adding && (
+        {canWrite && !adding && (
           <Button size="sm" className="shrink-0" onClick={() => pick("new")}>
             <Plus />
             Add {kind.title}
@@ -123,7 +126,7 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
             {selected ? (
               <>
                 <SourceRow source={selected} kind={kind} now={now} />
-                {!selected.locked && (
+                {canWrite && !selected.locked && (
                   <SourceForm
                     key={`${selected.id}/${formKey}`}
                     kind={kind}
@@ -136,20 +139,22 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
             ) : (
               <>
                 {sources.length === 0 && (
-                  <p className="text-sm text-muted-foreground">None yet. Add one to start collecting from it.</p>
+                  <p className="text-sm text-muted-foreground">
+                    None yet.{canWrite && " Add one to start collecting from it."}
+                  </p>
                 )}
-                <SourceForm
+                {canWrite && <SourceForm
                   key={`new/${formKey}`}
                   kind={kind}
                   onDone={(saved) => pick(saved?.id ?? null)}
                   onCancel={sources.length > 0 ? () => pick(null) : undefined}
-                />
+                />}
               </>
             )}
           </CardContent>
         </Card>
       </div>
-    </div>
+    </section>
   )
 }
 

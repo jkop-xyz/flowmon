@@ -2,7 +2,7 @@
 
 This guide says what to set on a MikroTik router running RouterOS 7 and where to find it. It deliberately has no copy-paste scripts: the settings are few, and doing them in WinBox or WebFig shows you what each one does. Every section links to MikroTik's own documentation, which is the reference.
 
-The same guide is in Flowmon itself, linked from the Exporters page.
+The same guide is in Flowmon itself, linked from the Sources page.
 
 ## 1. Traffic Flow settings
 
@@ -43,7 +43,7 @@ Make sure these fields are enabled:
 
 ## 4. In Flowmon
 
-1. Open **Exporters**. The router appears as **waiting for approval** as soon as its first packet arrives.
+1. Open **Sources**. The router appears as **waiting for approval** as soon as its first packet arrives.
 2. Give it a name and approve it. Choose **By interface** if it is offered (it is when the router sends interface numbers).
 3. Under **Interfaces**, name each interface number (or let SNMP do it, below) and set roles: your internet uplink is **WAN**, bridges and VLANs are **LAN**, WireGuard and other VPNs are **Tunnel**. Flowmon marks the interface that looks like your WAN.
 4. Save the classification. Flowmon offers to reprocess the Flows it already has.
@@ -64,7 +64,7 @@ SNMP fills in interface names, and lets Flowmon check Flow totals against the ro
    - Passwords of at least 8 characters.
    - **Read Access** only.
 3. The default `public` community allows anyone to read without a password. Restrict its Addresses or disable it.
-4. In Flowmon, under **Settings → SNMP devices**, add an **SNMP device**:
+4. In Flowmon, on the **Sources** page, add an **SNMP device**:
    - Address: the router's address, the same as the Exporter's.
    - Version SNMPv3, with the community name as the user.
    - Authentication: SHA. Privacy: AES.

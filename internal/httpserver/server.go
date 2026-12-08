@@ -34,9 +34,9 @@ type Options struct {
 	UI fs.FS
 	// Logger receives request errors.
 	Logger *slog.Logger
-	// Collector provides the Exporters page. Nil serves an empty list.
+	// Collector provides the Sources page. Nil serves an empty list.
 	Collector interface{ Status() collector.Status }
-	// Timing adds per-Exporter timing to the Exporters page.
+	// Timing adds per-Exporter timing to the Sources page.
 	Timing interface {
 		Timing(exporter netip.Addr) *collector.TimingStatus
 		Sampling(exporter netip.Addr) *collector.SamplingStatus
@@ -95,7 +95,7 @@ type Options struct {
 	AppStore AppStoreHolder
 	// NoFlowsWarning is how long without Flows before the UI warns; 0 turns it off.
 	NoFlowsWarning time.Duration
-	// Metrics wires /metrics and the pipeline counters on the Exporters page.
+	// Metrics wires /metrics and the pipeline counters on the Sources page.
 	Metrics *MetricsOptions
 	// FlowStore wires the Flow Store card, backups and the disk cap.
 	FlowStore *FlowStoreOptions

@@ -967,7 +967,15 @@ export type SourceField = {
 }
 
 /** A kind of Data Source, such as AdGuard Home. */
-export type SourceKind = { name: string; title: string; description: string; fields: SourceField[] }
+export type SourceCategory = "enrichment" | "logs"
+
+export type SourceKind = {
+  name: string
+  title: string
+  category: SourceCategory
+  description: string
+  fields: SourceField[]
+}
 
 export type SourceState = "disabled" | "starting" | "ok" | "failing"
 

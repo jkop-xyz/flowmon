@@ -126,8 +126,8 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
           <p className="text-xs text-muted-foreground">
             Changes apply to Flows from now on, and charts mark when. To classify stored Flows again, reprocess an Exporter
             on the{" "}
-            <Link to="/exporters" className="underline underline-offset-4">
-              Exporters
+            <Link to="/sources" className="underline underline-offset-4">
+              Sources
             </Link>{" "}
             page.
           </p>

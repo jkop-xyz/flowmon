@@ -17,6 +17,7 @@ import {
   type SNMPInterface,
 } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes, formatDateTime, formatNumber } from "@/lib/format"
+import { sourcesLink } from "@/lib/sources"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 const series: TrafficSeries<"inBps" | "outBps">[] = [
@@ -82,7 +83,7 @@ export function SNMPDevicePage() {
             {d.exporter && (
               <span>
                 The Exporter{" "}
-                <Link to={{ pathname: "/exporters", search }} className="font-mono underline underline-offset-4">
+                <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
                   {d.exporter}
                 </Link>
               </span>
@@ -94,7 +95,7 @@ export function SNMPDevicePage() {
             )}
             {h.state === "failing" && h.error && <span className="text-destructive">{h.error}</span>}
             <Link
-              to={`/settings/sources/snmp?source=${encodeURIComponent(d.source.id)}`}
+              to={sourcesLink("snmp", d.source.id)}
               className="underline underline-offset-4"
             >
               Its settings

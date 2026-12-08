@@ -123,7 +123,11 @@ func New(opts Options) (*Manager, error) {
 		m.restartDelay = DefaultRestartDelay
 	}
 	for _, k := range opts.Kinds {
-		m.kinds[k.Info().Name] = k
+		info := k.Info()
+		if info.Category != CategoryEnrichment && info.Category != CategoryLogs {
+			return nil, fmt.Errorf("data source kind %s: unknown category %q", info.Name, info.Category)
+		}
+		m.kinds[info.Name] = k
 	}
 	for _, src := range opts.Env {
 		k, ok := m.kinds[src.Kind]

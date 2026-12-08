@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router"
 import { AlertTriangle, Cable, ChevronRight, Info } from "lucide-react"
 
@@ -8,7 +7,7 @@ import { ClassificationHistory } from "@/components/classification-history"
 import { InterfacesSection } from "@/components/interfaces-section"
 import { CollectorCard } from "@/components/collector-card"
 import { CountingSection } from "@/components/counting-section"
-import { EmptyState, Page, QueryError, Section, SectionHeading, Stat, TimeAgo, WriteGate } from "@/components/page"
+import { EmptyState, QueryError, Section, SectionHeading, Stat, TimeAgo, WriteGate } from "@/components/page"
 import { SamplingSection } from "@/components/sampling-section"
 import { SNMPSection } from "@/components/snmp-section"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -19,7 +18,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
-  fetchExporters,
   type DeviationStatus,
   type ExporterStatus,
   type Finding,
@@ -27,6 +25,8 @@ import {
   type TimingStatus,
 } from "@/lib/api"
 import { modeHelp } from "@/lib/classification-help"
+import { useExporters } from "@/lib/exporters"
+import { exportersAnchor } from "@/lib/anchors"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber, formatSeconds } from "@/lib/format"
 
@@ -64,27 +64,24 @@ function deviationLabel(kind: string) {
   return deviationLabels[kind] ?? kind.replaceAll("_", " ")
 }
 
-export function ExportersPage() {
+/** The Exporters part of the Sources page: the Collector, then each Exporter. */
+export function ExportersSection() {
   const { exporter: selected } = useExporterFilter()
-  const query = useQuery({
-    queryKey: ["exporters"],
-    queryFn: ({ signal }) => fetchExporters(signal),
-    refetchInterval: 15_000,
-  })
+  const query = useExporters()
 
   if (query.isPending) {
     return (
-      <Page>
+      <ExportersFrame>
         <Skeleton className="h-6 w-72" />
         <Skeleton className="h-48 w-full" />
-      </Page>
+      </ExportersFrame>
     )
   }
   if (query.isError) {
     return (
-      <Page>
+      <ExportersFrame>
         <QueryError title="Couldn't load Exporters" error={query.error} />
-      </Page>
+      </ExportersFrame>
     )
   }
 
@@ -98,7 +95,7 @@ export function ExportersPage() {
   const now = query.dataUpdatedAt
 
   return (
-    <Page>
+    <ExportersFrame>
       <CollectorCard status={query.data} now={now} />
 
       {droppedOverExporterLimit > 0 && (
@@ -146,7 +143,16 @@ export function ExportersPage() {
           ))}
         </div>
       )}
-    </Page>
+    </ExportersFrame>
+  )
+}
+
+function ExportersFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <section id={exportersAnchor} className="flex scroll-mt-4 flex-col gap-6">
+      <h2 className="text-xl font-semibold">Exporters</h2>
+      {children}
+    </section>
   )
 }
 

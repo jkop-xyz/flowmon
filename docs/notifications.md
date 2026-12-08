@@ -178,7 +178,7 @@ An empty part keeps the built-in text. **Reset to default** removes the Rule's o
 | `rate` | Bytes per second as `8 Mbit/s` |
 | `duration` | Seconds, or a duration, as `12 minutes` |
 | `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout follows, `{{time .X "15:04"}}` |
-| `link` | The address of a Flowmon path, `{{link "/exporters"}}`; empty without a Public URL |
+| `link` | The address of a Flowmon path, `{{link "/sources"}}`; empty without a Public URL |
 
 Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, and `range` works only over a list placeholder such as `.Lines`, never over a number.
 

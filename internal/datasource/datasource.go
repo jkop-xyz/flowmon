@@ -26,12 +26,25 @@ type Kind interface {
 	Run(ctx context.Context, src Source, r Reporter)
 }
 
+// Category groups Kinds on the Sources page.
+type Category string
+
+// Categories, in the order the Sources page shows them.
+const (
+	// CategoryEnrichment kinds add context to Flows: DNS lookups, device health.
+	CategoryEnrichment Category = "enrichment"
+	// CategoryLogs kinds collect log lines.
+	CategoryLogs Category = "logs"
+)
+
 // KindInfo describes a Kind.
 type KindInfo struct {
 	// Name identifies the kind in storage, environment variables and the API: "adguard".
 	Name string `json:"name"`
 	// Title is the kind's name for people: "AdGuard Home".
 	Title string `json:"title"`
+	// Category is the heading the Sources page lists the kind under.
+	Category Category `json:"category"`
 	// Description says what a Source of this kind collects, and what is kept for how long.
 	Description string  `json:"description"`
 	Fields      []Field `json:"fields"`

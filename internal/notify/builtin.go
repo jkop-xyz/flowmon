@@ -125,7 +125,7 @@ var flowsStoppedTemplate = RuleTemplate{
 				"\n\nCheck that the Exporter is still sending IPFIX to Flowmon.",
 		},
 		Sample: FlowsStoppedData{Quiet: "10 minutes", Last: "2026-12-07 09:30 UTC", From: "192.0.2.1"},
-		Link:   func(any) string { return "/exporters" },
+		Link:   func(any) string { return "/sources" },
 	}, {
 		Kind: KindFlowsResumed, Label: "Flows resumed", Recovery: true, Priority: Normal, Tags: []string{"white_check_mark"},
 		Message: MessageTemplate{
@@ -133,7 +133,7 @@ var flowsStoppedTemplate = RuleTemplate{
 			Body:  `Flows from {{.Exporter}} arrived again after {{.Gap}}.`,
 		},
 		Sample: FlowsResumedData{Exporter: "192.0.2.1", Gap: "12 minutes"},
-		Link:   func(any) string { return "/exporters" },
+		Link:   func(any) string { return "/sources" },
 	}},
 }
 
@@ -150,7 +150,7 @@ var sourceUnhealthyTemplate = RuleTemplate{
 			Body:  `{{.Kind}} source "{{.Name}}" can't be read: {{.Error}}`,
 		},
 		Sample: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Error: "connection refused"},
-		Link:   func(d any) string { return "/settings/sources/" + d.(SourceData).KindID },
+		Link:   func(d any) string { return "/sources#kind-" + d.(SourceData).KindID },
 	}, {
 		Kind: KindSourceRecovered, Label: "Data Source recovered", Recovery: true, Priority: Normal, Tags: []string{"white_check_mark"},
 		Message: MessageTemplate{
@@ -158,7 +158,7 @@ var sourceUnhealthyTemplate = RuleTemplate{
 			Body:  `{{.Kind}} source "{{.Name}}" was failing for {{.Down}} and works again.`,
 		},
 		Sample: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Down: "12 minutes"},
-		Link:   func(d any) string { return "/settings/sources/" + d.(SourceData).KindID },
+		Link:   func(d any) string { return "/sources#kind-" + d.(SourceData).KindID },
 	}},
 }
 
