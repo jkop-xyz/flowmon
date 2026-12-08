@@ -107,7 +107,11 @@ func (k *Kind) serveLogs(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &full):
 			secs := max(1, int(math.Ceil(full.RetryAfter.Seconds())))
 			w.Header().Set("Retry-After", strconv.Itoa(secs))
-			writeStatus(w, r, http.StatusServiceUnavailable, "Flowmon's log queue is full; retry later")
+			msg := "Flowmon's log queue is full; retry later"
+			if errors.Is(err, logstore.ErrUnavailable) {
+				msg = "Flowmon's Log Store is unavailable; keep the logs and retry later"
+			}
+			writeStatus(w, r, http.StatusServiceUnavailable, msg)
 		case errors.Is(err, logstore.ErrTooLarge):
 			writeStatus(w, r, http.StatusRequestEntityTooLarge, "the request holds more lines than the log queue can ever hold; send smaller batches")
 		case errors.Is(err, logstore.ErrClosed):

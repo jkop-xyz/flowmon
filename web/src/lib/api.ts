@@ -931,6 +931,8 @@ export function fetchFlowStore(signal?: AbortSignal) {
 export const flowStoreBackupURL = "/api/flow-store/backup"
 
 export type LogStoreInfo = {
+  /** Why the Log Store cannot be read, when it cannot. */
+  unavailable?: string
   engine: string
   /** The Log Store's file. */
   path: string

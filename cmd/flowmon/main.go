@@ -194,7 +194,7 @@ func serve(stderr io.Writer) int {
 	if err != nil {
 		// Flowmon keeps running without the Log Store, so System logs can still say why
 		// from the ring buffer. Flows and everything else don't depend on it (ADR 0008).
-		logsLogger.Error("the Log Store can't be opened; logs from Data Sources are refused and System logs shows memory only", "path", logStorePath, "err", err)
+		logsLogger.Error("the Log Store can't be opened; Data Sources are told to retry later and System logs shows memory only", "path", logStorePath, "err", err)
 		logEngine, logStoreOK = logstore.Unavailable(err), false
 	}
 	defer logEngine.Close()

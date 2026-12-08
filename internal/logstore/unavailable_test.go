@@ -28,3 +28,16 @@ func TestUnavailableEngineFailsEveryOperation(t *testing.T) {
 		t.Error("Close failed")
 	}
 }
+
+func TestQueueOnUnavailableRefusesAndCountsRefused(t *testing.T) {
+	q := NewQueue(Unavailable(errors.New("permission denied")), QueueOptions{})
+	defer q.Close(context.Background())
+	err := q.Append("src", []LogLine{{Time: time.Now(), Severity: Info, Message: "x"}})
+	var full *FullError
+	if !errors.As(err, &full) || !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrFull) || full.RetryAfter <= 0 {
+		t.Fatalf("Append = %v, want a FullError caused by ErrUnavailable with a retry time", err)
+	}
+	if c := q.Counts()["src"]; c.Accepted != 0 || c.Refused != 1 || c.Failed != 0 {
+		t.Errorf("counts %+v", c)
+	}
+}

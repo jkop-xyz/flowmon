@@ -420,3 +420,20 @@ func TestEndToEndIntoTheLogStore(t *testing.T) {
 		t.Errorf("session = %d lines", len(lines))
 	}
 }
+
+// With the Log Store unavailable, the receiver must not say "received": the sender keeps
+// its lines and retries, and the lines count as refused.
+func TestUnavailableLogStoreAnswers503AndKeepsTheLines(t *testing.T) {
+	ctx := context.Background()
+	q := logstore.NewQueue(logstore.Unavailable(errors.New("permission denied")), logstore.QueueOptions{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	defer q.Close(ctx)
+	srv, _, _ := start(t, q, otlplogs.Options{})
+	body, _ := proto.Marshal(request(authFailed()))
+	resp := post(t, srv, "application/x-protobuf", nil, body, key)
+	if resp.StatusCode != 503 || resp.Header.Get("Retry-After") == "" {
+		t.Errorf("%d Retry-After %q, want 503 with a Retry-After", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	if c := q.Counts()["src1"]; c.Accepted != 0 || c.Refused != 1 {
+		t.Errorf("counts %+v, want 0 accepted and 1 refused", c)
+	}
+}

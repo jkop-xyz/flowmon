@@ -21,7 +21,10 @@ func Unavailable(reason error) Engine {
 
 type unavailable struct{ err error }
 
-func (unavailable) Name() string                              { return "unavailable" }
+func (unavailable) Name() string { return "unavailable" }
+
+// Unavailable is why the Log Store cannot be used; a Queue on it refuses every batch.
+func (u unavailable) Unavailable() error                      { return u.err }
 func (u unavailable) Append(context.Context, []LogLine) error { return u.err }
 func (u unavailable) Search(context.Context, Filter, Cursor) (Page, error) {
 	return Page{}, u.err
