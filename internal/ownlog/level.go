@@ -35,7 +35,10 @@ type Change struct {
 	At       time.Time
 	Actor    Actor
 	From, To slog.Level
-	// Until is when the level goes back by itself; zero for "until restart" and for a revert.
+	// For is how long the change was asked to last; 0 means until restart.
+	For time.Duration
+	// Until is when the level goes back by itself; zero for "until restart", for a revert,
+	// and when the level set is the starting one so there is nothing to go back from.
 	Until time.Time
 	// Reverted marks the automatic return to the starting level.
 	Reverted bool
@@ -118,7 +121,7 @@ func (s *LevelSwitch) Set(level slog.Level, d time.Duration, who Actor) State {
 	st := State{Level: level, Base: s.base, RevertAt: s.end}
 	s.mu.Unlock()
 	if audit := s.auditFunc(); audit != nil {
-		audit(Change{At: now, Actor: who, From: from, To: level, Until: st.RevertAt})
+		audit(Change{At: now, Actor: who, From: from, To: level, For: d, Until: st.RevertAt})
 	}
 	return st
 }

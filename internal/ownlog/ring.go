@@ -18,21 +18,49 @@ import (
 // attributes. At Info that is days of an idle install; the Log Store keeps older records.
 const DefaultRingSize = 20_000
 
+// DefaultRingBytes caps the ring by the approximate size of what it holds, so records
+// with large values can't pin memory: the oldest go first, whichever limit is hit.
+const DefaultRingBytes = 16 << 20
+
+// Limits on what one record keeps, so a stack trace or a pasted body can't fill the ring.
+const (
+	maxMessageBytes = 8 << 10
+	maxFieldBytes   = 2 << 10
+)
+
+// lineBytes is the approximate memory of a record: its text and a fixed overhead.
+func lineBytes(l logstore.LogLine) int {
+	n := 300 + len(l.Message) + len(l.App) + len(l.Host) + len(l.Source) + len(l.Unit) + len(l.Container)
+	for k, v := range l.Fields {
+		n += len(k) + len(v) + 48
+	}
+	return n
+}
+
 // Ring is a fixed-size, in-memory buffer of Flowmon's own newest records. It needs no
 // store, so the System logs page works when the Log Store is broken.
 type Ring struct {
-	mu    sync.RWMutex
-	buf   []logstore.LogLine
-	total uint64 // records ever appended; record n (1-based) sits at buf[(n-1)%len]
-	boot  int64  // makes cursors from an earlier run recognisable
+	mu       sync.RWMutex
+	buf      []logstore.LogLine
+	total    uint64 // records ever appended; record n (1-based) sits at buf[(n-1)%len]
+	first    uint64 // the oldest record still held
+	bytes    int    // approximate size of what is held
+	maxBytes int
+	boot     int64 // makes cursors from an earlier run recognisable
 }
 
-// NewRing makes a ring holding size records.
-func NewRing(size int) *Ring {
+// NewRing makes a ring holding size records, and at most DefaultRingBytes.
+func NewRing(size int) *Ring { return NewRingBytes(size, DefaultRingBytes) }
+
+// NewRingBytes makes a ring that also drops its oldest records to stay near maxBytes.
+func NewRingBytes(size, maxBytes int) *Ring {
 	if size < 1 {
 		size = DefaultRingSize
 	}
-	return &Ring{buf: make([]logstore.LogLine, size), boot: time.Now().UnixNano()}
+	if maxBytes < 1 {
+		maxBytes = DefaultRingBytes
+	}
+	return &Ring{buf: make([]logstore.LogLine, size), first: 1, maxBytes: maxBytes, boot: time.Now().UnixNano()}
 }
 
 // Size is the ring's capacity.
@@ -42,15 +70,29 @@ func (r *Ring) Size() int { return len(r.buf) }
 func (r *Ring) Len() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return int(min(r.total, uint64(len(r.buf))))
+	return int(r.total - r.first + 1)
 }
 
-// Add appends a record, dropping the oldest when full.
+// Add appends a record, dropping the oldest when the ring is full by count or by size.
 func (r *Ring) Add(l logstore.LogLine) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	for r.total-r.first+1 >= uint64(len(r.buf)) {
+		r.evict()
+	}
 	r.buf[r.total%uint64(len(r.buf))] = l
 	r.total++
-	r.mu.Unlock()
+	r.bytes += lineBytes(l)
+	for r.bytes > r.maxBytes && r.first < r.total {
+		r.evict()
+	}
+}
+
+func (r *Ring) evict() {
+	i := (r.first - 1) % uint64(len(r.buf))
+	r.bytes -= lineBytes(r.buf[i])
+	r.buf[i] = logstore.LogLine{}
+	r.first++
 }
 
 // Snapshot returns the records oldest first.
@@ -78,41 +120,83 @@ func (r *Ring) Oldest() (time.Time, bool) {
 func (r *Ring) Wrapped() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.total > uint64(len(r.buf))
+	return r.first > 1
 }
 
-func (r *Ring) oldest() uint64 {
-	if r.total > uint64(len(r.buf)) {
-		return r.total - uint64(len(r.buf)) + 1
-	}
-	return 1
-}
+func (r *Ring) oldest() uint64 { return r.first }
 
 func (r *Ring) at(n uint64) logstore.LogLine { return r.buf[(n-1)%uint64(len(r.buf))] }
 
+// cursor marks record n, with its time, so a cursor that outlives the record (the ring
+// wrapped, or Flowmon restarted) still says where in time the reader was.
 func (r *Ring) cursor(n uint64) logstore.Cursor {
-	return logstore.Cursor(fmt.Sprintf("r%d.%d", r.boot, n))
+	var micros int64
+	if n >= r.first && n <= r.total {
+		micros = r.at(n).Time.UnixMicro()
+	} else if n > r.total && r.total > 0 {
+		micros = r.at(r.total).Time.UnixMicro()
+	}
+	return logstore.Cursor(fmt.Sprintf("r%d.%d.%d", r.boot, n, micros))
 }
 
-// parse reads a cursor made by this ring; a cursor from an earlier run reads as 0.
-func (r *Ring) parse(c logstore.Cursor) (uint64, error) {
+// parsedCursor is a ring cursor read back.
+type parsedCursor struct {
+	boot   int64
+	seq    uint64
+	micros int64
+}
+
+func parseRingCursor(c logstore.Cursor) (parsedCursor, error) {
 	s, ok := strings.CutPrefix(string(c), "r")
-	if !ok {
-		return 0, logstore.ErrBadCursor
+	parts := strings.Split(s, ".")
+	if !ok || len(parts) != 3 {
+		return parsedCursor{}, logstore.ErrBadCursor
 	}
-	boot, n, ok := strings.Cut(s, ".")
-	if !ok {
-		return 0, logstore.ErrBadCursor
+	b, err1 := strconv.ParseInt(parts[0], 10, 64)
+	v, err2 := strconv.ParseUint(parts[1], 10, 64)
+	m, err3 := strconv.ParseInt(parts[2], 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return parsedCursor{}, logstore.ErrBadCursor
 	}
-	b, err1 := strconv.ParseInt(boot, 10, 64)
-	v, err2 := strconv.ParseUint(n, 10, 64)
-	if err1 != nil || err2 != nil {
-		return 0, logstore.ErrBadCursor
+	return parsedCursor{b, v, m}, nil
+}
+
+// parse reads a cursor made by this ring. stale is set when the ring no longer holds the
+// place it names: it is from an earlier run, or the ring has since dropped that record.
+func (r *Ring) parse(c logstore.Cursor) (p parsedCursor, stale bool, err error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.parseLocked(c)
+}
+
+func (r *Ring) parseLocked(c logstore.Cursor) (p parsedCursor, stale bool, err error) {
+	if p, err = parseRingCursor(c); err != nil {
+		return p, false, err
 	}
-	if b != r.boot {
-		return 0, nil
+	return p, p.boot != r.boot || p.seq < r.first, nil
+}
+
+// Resolve reports whether a cursor can still be followed in the ring. When it can't, it
+// returns the time the cursor was at, so the reader can continue in the Log Store.
+func (r *Ring) Resolve(c logstore.Cursor) (stale bool, micros int64, err error) {
+	p, stale, err := r.parse(c)
+	return stale, p.micros, err
+}
+
+// AtMicro returns the records whose time is this microsecond.
+func (r *Ring) AtMicro(micros int64) []logstore.LogLine {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []logstore.LogLine
+	for n := r.total; n >= r.first && n >= 1; n-- {
+		l := r.at(n)
+		if t := l.Time.UnixMicro(); t == micros {
+			out = append(out, l)
+		} else if t < micros {
+			break
+		}
 	}
-	return v, nil
+	return out
 }
 
 // Search returns the matching records newest first. Next is empty when the ring has no
@@ -126,11 +210,14 @@ func (r *Ring) Search(_ context.Context, f logstore.Filter, page logstore.Cursor
 	defer r.mu.RUnlock()
 	start := r.total
 	if page != "" {
-		n, err := r.parse(page)
+		p, stale, err := r.parseLocked(page)
 		if err != nil {
 			return logstore.Page{}, err
 		}
-		start = min(n, r.total)
+		if stale {
+			return logstore.Page{}, nil // History continues below the cursor's time
+		}
+		start = min(p.seq, r.total)
 	}
 	limit := f.PageSize()
 	var out logstore.Page
@@ -170,9 +257,13 @@ func (r *Ring) Tail(_ context.Context, f logstore.Filter, after logstore.Cursor)
 		slices.Reverse(rev)
 		return logstore.TailPage{Lines: rev, Next: r.cursor(r.total)}, nil
 	}
-	n, err := r.parse(after)
+	p, stale, err := r.parseLocked(after)
 	if err != nil {
 		return logstore.TailPage{}, err
+	}
+	n := p.seq
+	if stale {
+		n = 0 // a cursor of an earlier run, or one the ring has dropped past: start from what it holds
 	}
 	var out logstore.TailPage
 	last := n

@@ -29,7 +29,7 @@ func newSystemLogsServer(t *testing.T) *systemLogsServer {
 	t.Helper()
 	ss := &systemLogsServer{ring: ownlog.NewRing(100)}
 	ss.levels = ownlog.NewLevelSwitch(slog.LevelInfo, nil, func(c ownlog.Change) { ss.changes = append(ss.changes, c) })
-	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowstore.DefaultRetention()}
+	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowstore.DefaultRetention(), LogRetention: 30 * 24 * time.Hour}
 	m, err := settings.Load(context.Background(), memSettings{}, env)
 	if err != nil {
 		t.Fatal(err)
@@ -215,3 +215,19 @@ func (fakeQueue) Counts() map[string]logstore.SourceCounts {
 type fakeKeeper struct{}
 
 func (fakeKeeper) Status() logstore.Status { return logstore.Status{} }
+
+// The Logs retention caps Flowmon's own logs, so the page can't promise more than it keeps.
+func TestSystemLogsRetentionIsCappedByTheLogsRetention(t *testing.T) {
+	s := newSystemLogsServer(t)
+	var st systemLevelJSON
+	_ = json.Unmarshal(s.admin.do("GET", "/api/system-logs/level", "").Body.Bytes(), &st)
+	if st.LogsRetentionDays != 30 || st.EffectiveRetentionDays != 7 {
+		t.Errorf("logs %v effective %v, want 30 and 7", st.LogsRetentionDays, st.EffectiveRetentionDays)
+	}
+	if w := s.admin.do("PUT", "/api/system-logs/retention", `{"days":31}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Logs retention") {
+		t.Errorf("31 days: %d %s", w.Code, w.Body.String())
+	}
+	if code := s.admin.do("PUT", "/api/system-logs/retention", `{"days":30}`).Code; code != http.StatusOK {
+		t.Errorf("30 days: %d", code)
+	}
+}

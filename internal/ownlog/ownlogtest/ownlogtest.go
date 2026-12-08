@@ -3,9 +3,9 @@
 package ownlogtest
 
 import (
-	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jkop-xyz/flowmon/internal/ownlog"
@@ -27,13 +27,13 @@ func Logger(t testing.TB) *slog.Logger {
 
 // New is Logger without the check: the logger, the ring it captures into, and what the
 // text handler wrote.
-func New() (*slog.Logger, *ownlog.Ring, *strings.Builder) {
-	var out strings.Builder
+func New() (*slog.Logger, *ownlog.Ring, *Output) {
+	out := &Output{}
 	lv := new(slog.LevelVar)
 	lv.Set(slog.LevelDebug)
 	ring := ownlog.NewRing(10_000)
-	h := ownlog.NewHandler(slog.NewTextHandler(syncWriter{&out}, &slog.HandlerOptions{Level: lv}), lv, ring, "test")
-	return slog.New(h), ring, &out
+	h := ownlog.NewHandler(slog.NewTextHandler(out, &slog.HandlerOptions{Level: lv}), lv, ring, "test")
+	return slog.New(h), ring, out
 }
 
 // AssertNoSecret fails t if Secret is in a record of ring or in text.
@@ -54,6 +54,20 @@ func AssertNoSecret(t testing.TB, ring *ownlog.Ring, text string) {
 	}
 }
 
-type syncWriter struct{ w io.Writer }
+// Output is what the text handler wrote, safe to read while other goroutines log.
+type Output struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
 
-func (s syncWriter) Write(p []byte) (int, error) { return s.w.Write(p) }
+func (o *Output) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.b.Write(p)
+}
+
+func (o *Output) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.b.String()
+}

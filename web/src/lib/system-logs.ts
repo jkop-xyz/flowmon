@@ -21,6 +21,10 @@ export type SystemLogLevel = {
   now: string
   ring: { size: number; len: number }
   retentionDays: number
+  /** The Logs retention, which also caps Flowmon's own logs. */
+  logsRetentionDays: number
+  /** The shorter of the two: what applies now. */
+  effectiveRetentionDays: number
   /** Records the Log Store queue turned away since start. */
   dropped: number
 }

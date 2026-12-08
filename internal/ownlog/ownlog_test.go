@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
+	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/ownlog"
 	"github.com/jkop-xyz/flowmon/internal/ownlog/ownlogtest"
 )
@@ -316,8 +317,8 @@ func TestHistoryContinuesIntoTheStoreBelowTheRing(t *testing.T) {
 	if err != nil || msgs(p.Lines) != "m2,m1,old1,old0" {
 		t.Fatalf("lines %s, %v", msgs(p.Lines), err)
 	}
-	if !store.saw.To.Equal(oldest) || len(store.saw.Sources) != 1 || store.saw.Sources[0] != "flowmon" || len(store.saw.ExcludeSources) != 0 {
-		t.Errorf("store asked with %+v: want records before the ring's oldest, of the Flowmon source", store.saw)
+	if !store.saw.To.Equal(oldest.Add(time.Microsecond)) || len(store.saw.Sources) != 1 || store.saw.Sources[0] != "flowmon" || len(store.saw.ExcludeSources) != 0 {
+		t.Errorf("store asked with %+v: want records up to and including the ring's oldest microsecond, of the Flowmon source", store.saw)
 	}
 	// A full ring page hands over to the store on the next page.
 	p, _ = h.Search(context.Background(), logstore.Filter{Limit: 2}, "")
@@ -327,5 +328,216 @@ func TestHistoryContinuesIntoTheStoreBelowTheRing(t *testing.T) {
 	p, _ = h.Search(context.Background(), logstore.Filter{Limit: 2}, p.Next)
 	if msgs(p.Lines) != "old1,old0" {
 		t.Errorf("store page: %s", msgs(p.Lines))
+	}
+}
+
+func TestHandlerMasksGroupsMoreNamesAndMapValues(t *testing.T) {
+	logger, ring, out := ownlogtest.New()
+	s := ownlogtest.Secret
+	type creds struct{ User, Pw string }
+	logger.Info("group named like a secret", slog.Group("credentials", "user", s, slog.Group("inner", "x", s)))
+	logger.WithGroup("password").Info("with group", "anything", s)
+	logger.WithGroup("password").With("also", s).Info("with group and attrs")
+	logger.Info("more names", "db_pass", s, "dbPass", s, "pwd", s, "cookie", s, "dsn", "postgres://u:"+s+"@h/d", "community", s, "session_cookie", s)
+	logger.Info("any values", "map_under_secret_name", "x", "api_secret", creds{"u", s}, "headers", map[string]string{"Authorization": s, "Accept": "json"},
+		"nested", map[string]any{"a": map[string]any{"token": s, "ok": "fine"}})
+	logger.Info("harmless", "bypass", "kept", "compass", "kept", "dnsBypass", "kept", "passed", "kept")
+	for _, l := range ring.Snapshot() {
+		for k, v := range l.Fields {
+			if strings.Contains(v, s) || strings.Contains(k, s) {
+				t.Errorf("%q: field %s = %q", l.Message, k, v)
+			}
+		}
+	}
+	if strings.Contains(out.String(), s) {
+		t.Errorf("stdout has the secret: %s", out)
+	}
+	snap := ring.Snapshot()
+	last := snap[len(snap)-1].Fields
+	for _, k := range []string{"bypass", "compass", "dnsBypass", "passed"} {
+		if last[k] != "kept" {
+			t.Errorf("%s = %q, a harmless name was masked", k, last[k])
+		}
+	}
+	if h := snap[len(snap)-2].Fields["headers"]; !strings.Contains(h, "Accept:json") || !strings.Contains(h, ownlog.Redacted) {
+		t.Errorf("a map under an innocent name: %q, want its secret key masked and the rest kept", h)
+	}
+}
+
+func openStore(t *testing.T) logstore.Engine {
+	t.Helper()
+	e, err := logduckdb.Open(context.Background(), t.TempDir()+"/logs.duckdb", logduckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	return e
+}
+
+func own(at time.Time, msg string) logstore.LogLine {
+	return logstore.LogLine{Time: at, Received: at, Source: logstore.FlowmonSource, App: "x", Severity: logstore.Info, Message: msg}
+}
+
+// pages follows every page of a search and returns the messages in the order shown.
+func pages(t *testing.T, h ownlog.History, limit int) []string {
+	t.Helper()
+	var got []string
+	cur := logstore.Cursor("")
+	for i := 0; i < 50; i++ {
+		p, err := h.Search(context.Background(), logstore.Filter{Limit: limit}, cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range p.Lines {
+			got = append(got, l.Message)
+		}
+		if p.Next == "" {
+			return got
+		}
+		cur = p.Next
+	}
+	t.Fatal("never reached the last page")
+	return nil
+}
+
+// Records that share the oldest ring record's microsecond are neither lost nor shown twice.
+func TestHistoryKeepsRecordsOfTheRingsOldestMicrosecond(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	// The Log Store has everything; the ring holds only the last two records, which share
+	// their microsecond with "same-1" that the ring already dropped.
+	var all []logstore.LogLine
+	for i, m := range []string{"old", "same-1", "same-2", "same-3", "new"} {
+		when := at.Add(time.Duration(i) * time.Second)
+		switch {
+		case strings.HasPrefix(m, "same"):
+			when = at.Add(10 * time.Second)
+		case m == "new":
+			when = at.Add(20 * time.Second)
+		}
+		all = append(all, own(when, m))
+	}
+	if err := store.Append(ctx, all); err != nil {
+		t.Fatal(err)
+	}
+	r := ownlog.NewRing(3)
+	for _, l := range all[2:] { // same-2, same-3, new
+		r.Add(l)
+	}
+	got := pages(t, ownlog.History{Ring: r, Store: store}, 100)
+	if fmt.Sprint(got) != "[new same-3 same-2 same-1 old]" {
+		t.Errorf("history %v, want [new same-3 same-2 same-1 old]: same-1 shares the oldest ring microsecond and must not be lost, nor same-2 and same-3 repeated", got)
+	}
+	// Small pages see the same.
+	if got := pages(t, ownlog.History{Ring: r, Store: store}, 2); fmt.Sprint(got) != "[new same-3 same-2 same-1 old]" {
+		t.Errorf("small pages: %v", got)
+	}
+}
+
+// A cursor the ring no longer holds (it wrapped, or Flowmon restarted) continues in the
+// Log Store below its time: no repeats, nothing newer.
+func TestHistoryContinuesFromAStaleCursor(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var all []logstore.LogLine
+	for i := 1; i <= 10; i++ {
+		all = append(all, own(at.Add(time.Duration(i)*time.Second), fmt.Sprintf("m%d", i)))
+	}
+	if err := store.Append(ctx, all); err != nil {
+		t.Fatal(err)
+	}
+	r := ownlog.NewRing(4)
+	for _, l := range all[:8] {
+		r.Add(l)
+	}
+	h := ownlog.History{Ring: r, Store: store}
+	first, _ := h.Search(ctx, logstore.Filter{Limit: 2}, "") // m8 m7, cursor at m6
+	if fmt.Sprint(msgs(first.Lines)) != "m8,m7" {
+		t.Fatalf("first page %s", msgs(first.Lines))
+	}
+	// The ring moves on and drops the cursor's record.
+	for _, l := range all[8:] {
+		r.Add(l)
+	}
+	next, err := h.Search(ctx, logstore.Filter{Limit: 3}, first.Next)
+	if err != nil || msgs(next.Lines) != "m6,m5,m4" {
+		t.Errorf("wrapped past the cursor: %s, %v; want m6,m5,m4 from the Log Store, none newer", msgs(next.Lines), err)
+	}
+	// After a restart the ring is another one: the cursor still names a time.
+	restarted := ownlog.History{Ring: ownlog.NewRing(4), Store: store}
+	restarted.Ring.Add(own(at.Add(time.Hour), "after the restart"))
+	next, err = restarted.Search(ctx, logstore.Filter{Limit: 3}, first.Next)
+	if err != nil || msgs(next.Lines) != "m6,m5,m4" {
+		t.Errorf("cursor of an earlier run: %s, %v; want m6,m5,m4 (from its time down) and not the new record", msgs(next.Lines), err)
+	}
+}
+
+func TestRingStaysUnderItsByteBudgetAndOneBigRecordCannotPinMemory(t *testing.T) {
+	r := ownlog.NewRingBytes(1000, 10_000)
+	for i := 0; i < 100; i++ {
+		r.Add(logstore.LogLine{Time: time.Now(), Message: strings.Repeat("x", 500)})
+	}
+	if n := r.Len(); n < 5 || n > 20 {
+		t.Errorf("ring holds %d records of ~800 bytes under a 10,000 byte budget", n)
+	}
+	r.Add(logstore.LogLine{Time: time.Now(), Message: strings.Repeat("y", 50_000)})
+	if r.Len() != 1 {
+		t.Errorf("a record over the budget leaves %d records, want only itself", r.Len())
+	}
+}
+
+func TestHandlerTruncatesHugeValues(t *testing.T) {
+	logger, ring, out := ownlogtest.New()
+	logger.Info(strings.Repeat("m", 20_000), "stack", strings.Repeat("s", 100_000))
+	l := ring.Snapshot()[0]
+	if len(l.Message) > 9_000 || len(l.Fields["stack"]) > 3_000 || !strings.HasSuffix(l.Fields["stack"], "[truncated]") {
+		t.Errorf("message %d bytes, stack %d bytes", len(l.Message), len(l.Fields["stack"]))
+	}
+	if !strings.Contains(out.String(), strings.Repeat("s", 100_000)) {
+		t.Error("stdout lost the full value")
+	}
+}
+
+// A record logged while Attach runs lands in the sink once: in the backlog or directly.
+func TestAttachWhileLoggingSendsEachRecordOnce(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		lv := new(slog.LevelVar)
+		h := ownlog.NewHandler(slog.NewTextHandler(&strings.Builder{}, nil), lv, ownlog.NewRing(10_000), "box")
+		l := slog.New(h)
+		sink := &captureSink{}
+		stop := make(chan struct{})
+		done := make(chan int)
+		go func() {
+			n := 0
+			for {
+				select {
+				case <-stop:
+					done <- n
+					return
+				default:
+					l.Info(fmt.Sprintf("r%d", n))
+					n++
+				}
+			}
+		}()
+		time.Sleep(time.Millisecond)
+		h.Attach(sink)
+		time.Sleep(time.Millisecond)
+		close(stop)
+		n := <-done
+		seen := map[string]int{}
+		for _, x := range sink.lines {
+			seen[x.Message]++
+		}
+		if len(seen) != n {
+			t.Fatalf("round %d: sink got %d distinct of %d records", round, len(seen), n)
+		}
+		for m, c := range seen {
+			if c != 1 {
+				t.Fatalf("round %d: %s sent %d times", round, m, c)
+			}
+		}
 	}
 }

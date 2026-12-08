@@ -75,6 +75,11 @@ type systemLevelJSON struct {
 		Len  int `json:"len"`
 	} `json:"ring"`
 	RetentionDays float64 `json:"retentionDays"`
+	// LogsRetentionDays is the Logs retention, which also caps Flowmon's own logs, as does
+	// the disk budget (FLOWMON_LOG_STORE_MAX_GB), which can drop days sooner.
+	LogsRetentionDays float64 `json:"logsRetentionDays"`
+	// EffectiveRetentionDays is what applies now: the shorter of the two retentions.
+	EffectiveRetentionDays float64 `json:"effectiveRetentionDays"`
 	// Dropped counts records the Log Store queue turned away since start.
 	Dropped int64 `json:"dropped"`
 }
@@ -92,7 +97,10 @@ func registerSystemLogs(rt *router, opts Options) {
 		out := systemLevelJSON{Level: levelName(st.Level), Base: levelName(st.Base), RevertAt: optionalTime(st.RevertAt), Now: opts.Now()}
 		out.Ring.Size, out.Ring.Len = so.Ring.Size(), so.Ring.Len()
 		if so.Settings != nil {
-			out.RetentionDays = so.Settings.Current().SystemLogRetention.Hours() / 24
+			v := so.Settings.Current()
+			out.RetentionDays = v.SystemLogRetention.Hours() / 24
+			out.LogsRetentionDays = v.LogRetention.Hours() / 24
+			out.EffectiveRetentionDays = min(out.RetentionDays, out.LogsRetentionDays)
 		}
 		if so.Dropped != nil {
 			out.Dropped = so.Dropped()
@@ -142,6 +150,10 @@ func registerSystemLogs(rt *router, opts Options) {
 			return
 		}
 		d := time.Duration(req.Days * float64(24*time.Hour))
+		if logs := so.Settings.Current().LogRetention; d > logs {
+			errorJSON(w, http.StatusBadRequest, "Flowmon's logs can't be kept longer than the Logs retention ("+strconv.FormatFloat(logs.Hours()/24, 'f', -1, 64)+" days, Settings, Retention): it drops whole days of every log")
+			return
+		}
 		_, err := so.Settings.Update(r.Context(), settings.Update{SystemLogs: &d})
 		switch {
 		case errors.Is(err, settings.ErrInvalid):

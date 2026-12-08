@@ -122,21 +122,27 @@ type debugWindow struct {
 	exporters                                       map[netip.Addr]struct{}
 }
 
-// add counts one datagram. It returns the finished minute when this one starts the next.
-func (w *debugWindow) add(now time.Time, src netip.Addr, bytes, records int) (done *debugWindow) {
-	if !w.start.IsZero() && now.Sub(w.start) >= time.Minute {
+// roll starts the window a datagram at now belongs to. It returns the finished minute
+// when this datagram opens the next, and starts an empty one when there is none, so
+// counters never carry over from an earlier window.
+func (w *debugWindow) roll(now time.Time) (done *debugWindow) {
+	if !w.start.IsZero() && now.Sub(w.start) < time.Minute {
+		return nil
+	}
+	if !w.start.IsZero() {
 		prev := *w
 		done = &prev
-		*w = debugWindow{}
 	}
-	if w.start.IsZero() {
-		w.start, w.exporters = now, map[netip.Addr]struct{}{}
-	}
+	*w = debugWindow{start: now, exporters: map[netip.Addr]struct{}{}}
+	return done
+}
+
+// add counts one datagram into the open window.
+func (w *debugWindow) add(src netip.Addr, bytes, records int) {
 	w.datagrams++
 	w.bytes += bytes
 	w.records += records
 	w.exporters[src] = struct{}{}
-	return done
 }
 
 func (c *Collector) logWindow(w *debugWindow) {
@@ -289,6 +295,16 @@ func (c *Collector) HandleDatagram(src, local netip.AddrPort, data []byte) {
 		return
 	}
 
+	// Debug counts a minute at a time, and only while Debug is on: turning it off drops
+	// the window, so turning it on again never reports a stale one.
+	var finished *debugWindow
+	debug := c.opts.Logger.Enabled(context.Background(), slog.LevelDebug)
+	if debug {
+		finished = c.win.roll(now)
+	} else {
+		c.win = debugWindow{}
+	}
+
 	var records []ipfix.Record
 	switch ipfix.PeekVersion(data) {
 	case ipfix.Version, ipfix.VersionNetFlowV9, ipfix.VersionNetFlowV5:
@@ -304,9 +320,8 @@ func (c *Collector) HandleDatagram(src, local netip.AddrPort, data []byte) {
 	if len(records) > 0 {
 		c.lastAccepted, c.lastAcceptedFrom = now, src.Addr()
 	}
-	var finished *debugWindow
-	if c.opts.Logger.Enabled(context.Background(), slog.LevelDebug) {
-		finished = c.win.add(now, src.Addr(), len(data), len(records))
+	if debug {
+		c.win.add(src.Addr(), len(data), len(records))
 	}
 	c.mu.Unlock()
 	if finished != nil {
@@ -357,7 +372,7 @@ func (c *Collector) exporterLocked(addr netip.Addr, admission Admission, now tim
 // can't stop collection.
 func (c *Collector) decodeLocked(exp *exporter, src, local netip.AddrPort, data []byte, now time.Time) (records []ipfix.Record) {
 	sess := exp.session(sessionKey{remote: src, local: local}, now, c.opts.Limits, c.opts.MaxSessionsPerExporter)
-	h := &decodeHandler{exp: exp, now: now, win: &c.win}
+	h := &decodeHandler{exp: exp, now: now, win: &c.win, counting: c.win.exporters != nil}
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -375,18 +390,24 @@ func (c *Collector) decodeLocked(exp *exporter, src, local netip.AddrPort, data 
 }
 
 type decodeHandler struct {
-	exp     *exporter
-	now     time.Time
-	win     *debugWindow
-	records []ipfix.Record
+	exp *exporter
+	now time.Time
+	win *debugWindow
+	// counting is set while a Debug window is open; Template events count into it only then.
+	counting bool
+	records  []ipfix.Record
 }
 
 func (h *decodeHandler) Template(od uint32, t *ipfix.Template, ev ipfix.TemplateEvent) {
 	h.exp.observationDomains[od] = struct{}{}
-	h.win.templates++
+	if h.counting {
+		h.win.templates++
+	}
 	if ev == ipfix.TemplateRedefined {
 		h.exp.templateRedefinitions++
-		h.win.redefined++
+		if h.counting {
+			h.win.redefined++
+		}
 	}
 }
 

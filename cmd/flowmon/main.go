@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -497,7 +498,7 @@ func serve(stderr io.Writer) int {
 		if st, err := setupCtl.Status(ctx); err == nil && st.Step != setup.StepDone {
 			// The token goes to the container's output only. It is a secret, so it never goes
 			// through the logger, which would keep it in System logs and the Log Store.
-			fmt.Fprintf(stderr, "first-run setup: open the web UI and enter this setup token: %s\n", setupCtl.Token())
+			printSetupToken(stderr, cfg.LogFormat, setupCtl.Token(), time.Now())
 			logger.Warn("first-run setup: open the web UI and enter the setup token printed in the container's output", "step", st.Step)
 		}
 	}
@@ -513,6 +514,7 @@ func serve(stderr io.Writer) int {
 					logger.Error("writing the audit log", "err", err)
 				}
 			}
+			auditLevelOnRestart(ctx, s, levels.State().Base, logger)
 			announceSetup()
 			go expireSessions(ctx, logger, s)
 		})
@@ -1010,4 +1012,16 @@ func deviceNamer(holder *appstore.Holder) notify.DeviceNamer {
 		}
 		return ref
 	}
+}
+
+// printSetupToken writes the first-run setup token to the container's output, as a JSON
+// line when the logs are JSON so a log shipper still parses every line.
+func printSetupToken(w io.Writer, format, token string, now time.Time) {
+	if format == "json" {
+		line, _ := json.Marshal(map[string]string{"time": now.Format(time.RFC3339Nano), "level": "WARN",
+			"msg": "first-run setup: open the web UI and enter the setup token", "setup_token": token})
+		fmt.Fprintf(w, "%s\n", line)
+		return
+	}
+	fmt.Fprintf(w, "first-run setup: open the web UI and enter this setup token: %s\n", token)
 }

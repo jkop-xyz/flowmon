@@ -100,8 +100,9 @@ func (k *Keeper) Once(ctx context.Context) error {
 		}
 		days = kept
 	}
+	// A source that can't be pruned must not stop the disk budget from being kept.
 	if err := k.pruneSources(ctx, now); err != nil {
-		return err
+		k.logger().Error("pruning a Data Source's old lines", "err", err)
 	}
 	var dropped []time.Time
 	over := false
