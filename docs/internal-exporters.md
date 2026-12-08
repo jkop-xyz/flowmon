@@ -6,7 +6,7 @@ An Internal Exporter sees much of what the router sees too: a VM's traffic to th
 
 ## Setting one up
 
-1. Point the Exporter at Flowmon. It appears on the Exporters page, waiting for approval.
+1. Point the Exporter at Flowmon. It appears on the Sources page, waiting for approval.
 2. Approve it with the role **Internal**, and list its **LAN subnets**: the network segments on its LAN side, such as the VM bridge's `10.0.20.0/24` and its IPv6 `/64`.
    - List each segment, not a whole Local Network. With `10.0.0.0/8`, every Flow the router routes between your VLANs would look like same-subnet traffic and be counted twice. Flowmon refuses subnets broader than /16 for IPv4 or /64 for IPv6.
    - A Flow counts when both of its addresses are in the **same** listed subnet. A VM on `10.0.20.0/24` talking to a host on `10.0.30.0/24` went through the router, so the router counts it.
@@ -16,7 +16,7 @@ You can change the role, the subnets and this switch later, in the Exporter's Co
 
 ## Observes multiple points
 
-Some Exporters see the same packets at more than one place: a router that exports on both its LAN and WAN interfaces, or one softflowd per VM tap (below), where a Flow between two VMs passes both VMs' taps. With **Observes multiple points**, Flowmon removes the repeats within that Exporter before counting: a Flow is a duplicate when it has the same addresses, ports and protocol as one already reported and their times overlap. Addresses are compared before and after NAT, so the same packets seen on both sides of the router's NAT match too. The Exporters page shows how many duplicates were removed.
+Some Exporters see the same packets at more than one place: a router that exports on both its LAN and WAN interfaces, or one softflowd per VM tap (below), where a Flow between two VMs passes both VMs' taps. With **Observes multiple points**, Flowmon removes the repeats within that Exporter before counting: a Flow is a duplicate when it has the same addresses, ports and protocol as one already reported and their times overlap. Addresses are compared before and after NAT, so the same packets seen on both sides of the router's NAT match too. The Sources page shows how many duplicates were removed.
 
 Duplicates are only removed within one Exporter, never between two: between an Edge and an Internal Exporter, the counting rule above already decides.
 

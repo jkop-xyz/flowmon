@@ -1,4 +1,7 @@
-/** The Exporters page anchor of one Exporter's classification history. */
+/** The Exporters section of the Sources page. */
+export const exportersAnchor = "exporters"
+
+/** The Sources page anchor of one Exporter's classification history. */
 export const classificationHistoryId = (address: string) => `classification-history-${address}`
 
 /** The MikroTik guide section on traffic Traffic Flow can't see (hardware offload). */

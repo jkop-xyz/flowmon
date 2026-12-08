@@ -42,8 +42,8 @@ function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
             <>No Flows have arrived since Flowmon started.</>
           )}{" "}
           Check that the router still exports to this host and that no firewall blocks the port. The{" "}
-          <Link to="/exporters" className="underline underline-offset-4">
-            Exporters
+          <Link to="/sources" className="underline underline-offset-4">
+            Sources
           </Link>{" "}
           page shows what arrives. This warning appears after {formatSeconds(c.warnAfterSeconds)} without Flows
           (FLOWMON_NO_FLOWS_WARNING).

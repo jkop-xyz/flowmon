@@ -22,7 +22,7 @@ type MetricsOptions struct {
 	Sources interface{ List() []datasource.Status }
 }
 
-// collectorStatus is the Exporters page's data: the collector, its Exporters with their
+// collectorStatus is the Sources page's data: the collector, its Exporters with their
 // approvals, and the write pipeline's counters.
 func collectorStatus(opts Options) (collector.Status, *ingest.Stats) {
 	st := CollectionStatus(opts.Collector, opts.Exporters)

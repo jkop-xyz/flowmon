@@ -5,7 +5,7 @@ A self-hosted dashboard that collects IPFIX flow records from network devices on
 ## Flow collection
 
 **Exporter**:
-A network device (typically a MikroTik router) that sends flow records to Flowmon. It is identified by its source address and Observation Domain.
+A network device (typically a MikroTik router) that sends flow records to Flowmon. It is identified by its source address and Observation Domain. Exporters are the first section of the Sources page, with the Data Sources below them.
 _Avoid_: Router, source, probe, device
 
 **Pending Exporter**:
@@ -29,14 +29,14 @@ One flow record sent by an Exporter. It describes packets that shared a key (add
 _Avoid_: Connection, session, conversation
 
 **Sampling Rate**:
-The share of packets an Exporter counts: at 1 in N it counts one packet in every N, so a Flow's real bytes and packets are about N times what it reported. Flowmon takes the rate the Exporter announces (in its records or Options records), or one set by hand on the Exporters page when it announces none, and scales the counts up. The results are estimates, and every chart, list and Flow made of them says so.
+The share of packets an Exporter counts: at 1 in N it counts one packet in every N, so a Flow's real bytes and packets are about N times what it reported. Flowmon takes the rate the Exporter announces (in its records or Options records), or one set by hand on the Sources page when it announces none, and scales the counts up. The results are estimates, and every chart, list and Flow made of them says so.
 _Avoid_: sample ratio, sampling interval (the IPFIX element names vary)
 
 **Template**:
 A description an Exporter sends of the field layout of its later Flows. Flows can't be read without it.
 
 **Data Source** _(v2)_:
-A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page.
+A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page. Kinds are grouped there by category: **Enrichment** (what adds context to Flows, such as DNS lookups and device health) and **Logs** (log lines).
 _Avoid_: Integration, plugin, input
 
 **Notification Channel** _(v2)_:

@@ -94,7 +94,7 @@ func (e *exporter) session(key sessionKey, now time.Time, limits ipfix.Limits, m
 	return s
 }
 
-// ExporterStatus is one Exporter on the Exporters page.
+// ExporterStatus is one Exporter on the Sources page.
 type ExporterStatus struct {
 	Address string `json:"address"`
 	// Approval is "pending", "approved" or "ignored".

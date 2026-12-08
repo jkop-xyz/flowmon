@@ -10,8 +10,9 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ApiError } from "@/lib/api"
 import { navItems } from "@/lib/navigation"
+import { redirects } from "@/lib/redirects"
+import { RedirectTo } from "@/components/redirect-to"
 import { WriteGate } from "@/components/page"
-import { ExportersPage } from "@/pages/exporters-page"
 import { FlowExplorerPage } from "@/pages/flow-explorer-page"
 import { DevicePage, LocalHostPage, LocalHostsPage } from "@/pages/host-pages"
 import { MikroTikGuidePage } from "@/pages/mikrotik-guide-page"
@@ -21,9 +22,9 @@ import { OverviewPage } from "@/pages/overview-page"
 import { NotFoundPage, PlaceholderPage } from "@/pages/placeholder-page"
 import { RemoteIPPage, RemoteIPsPage } from "@/pages/remote-pages"
 import { DNSDomainPage, DNSPage } from "@/pages/dns-pages"
+import { SourcesPage } from "@/pages/sources-page"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
-import { AuditSettings, StoresSettings, GeoIPCard, SettingsLayout, SourcesSettings, SSOSettings, UsersSettings } from "@/pages/settings-page"
-import { oldUrlRedirects } from "@/lib/redirects"
+import { AuditSettings, StoresSettings, GeoIPCard, SettingsLayout, SSOSettings, UsersSettings } from "@/pages/settings-page"
 import { ProfilePage } from "@/pages/profile-page"
 import { InternetLineCard, LocalNetworksCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
 import { ServiceNamesCard } from "@/components/service-names-card"
@@ -31,7 +32,7 @@ import { ServiceNamesCard } from "@/components/service-names-card"
 /** Screens that exist; every other navigation item shows a placeholder. */
 const screens: Record<string, React.ReactNode> = {
   "/": <OverviewPage />,
-  "/exporters": <ExportersPage />,
+  "/sources": <SourcesPage />,
   "/hosts": <LocalHostsPage />,
   "/flows": <FlowExplorerPage />,
   "/remote": <RemoteIPsPage />,
@@ -69,6 +70,9 @@ createRoot(document.getElementById("root")!).render(
                         element={screens[item.path] ?? <PlaceholderPage item={item} />}
                       />
                     ))}
+                  {redirects.map((r) => (
+                    <Route key={r.from} path={r.from} element={<RedirectTo />} />
+                  ))}
                   <Route path="/notifications" element={<Navigate to="/notifications/channels" replace />} />
                   <Route path="/notifications/:tab" element={<NotificationsPage />} />
                   <Route path="/settings" element={<SettingsLayout />}>
@@ -77,10 +81,6 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="internet-line" element={<WriteGate permission="settings:write"><InternetLineCard /></WriteGate>} />
                     <Route path="public-url" element={<WriteGate permission="settings:write"><PublicURLCard /></WriteGate>} />
                     <Route path="service-names"element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
-                    {oldUrlRedirects.map((r) => (
-                      <Route key={r.from} path={r.from} element={<Navigate to={r.to} replace />} />
-                    ))}
-                    <Route path="sources/:kind" element={<WriteGate permission="sources:write"><SourcesSettings /></WriteGate>} />
                     <Route path="retention" element={<WriteGate permission="settings:write"><RetentionCard /></WriteGate>} />
                     <Route path="stores" element={<StoresSettings />} />
                     <Route path="geoip" element={<WriteGate permission="settings:write"><GeoIPCard /></WriteGate>} />

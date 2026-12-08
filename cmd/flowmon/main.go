@@ -884,7 +884,7 @@ func moveExporterSNMP(ctx context.Context, logger *slog.Logger, store *flowstore
 		return
 	}
 	for _, a := range unreadable {
-		logger.Warn("an Exporter's SNMP credentials can't be decrypted, so its settings weren't moved: add it under Settings → Data Sources", "exporter", a.String())
+		logger.Warn("an Exporter's SNMP credentials can't be decrypted, so its settings weren't moved: add it on the Sources page", "exporter", a.String())
 	}
 	for a, c := range configs {
 		name := "SNMP on " + a.String()
@@ -893,7 +893,7 @@ func moveExporterSNMP(ctx context.Context, logger *slog.Logger, store *flowstore
 		}
 		st, err := sources.Create(ctx, datasource.Source{Kind: "snmp", Name: name, Enabled: c.Enabled, Settings: snmp.SettingsOf(c, a)})
 		if err != nil {
-			logger.Warn("an Exporter's SNMP settings couldn't be moved: add it under Settings → Data Sources", "exporter", a.String(), "err", err)
+			logger.Warn("an Exporter's SNMP settings couldn't be moved: add it on the Sources page", "exporter", a.String(), "err", err)
 			continue
 		}
 		logger.Info("an Exporter's SNMP settings moved to a Data Source", "exporter", a.String(), "source", st.ID, "enabled", st.Enabled)

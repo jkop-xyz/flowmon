@@ -146,7 +146,7 @@ func registerInterfaces(rt *router, opts Options) {
 			return
 		}
 		// Renaming alone doesn't change classification (roles follow names), so it isn't
-		// marked on charts; mapping changes are listed on the Exporters page instead.
+		// marked on charts; mapping changes are listed on the Sources page instead.
 		_ = changed
 		writeJSON(w, http.StatusOK, view(a))
 	})

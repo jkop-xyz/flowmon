@@ -1,5 +1,5 @@
 // Package collector receives flow export datagrams, decodes them per transport
-// session, and keeps the per-Exporter state shown on the Exporters page.
+// session, and keeps the per-Exporter state shown on the Sources page.
 package collector
 
 import (
@@ -365,7 +365,7 @@ func (c *Collector) Listeners() []ListenerStatus {
 	return out
 }
 
-// Status is a snapshot for the Exporters page.
+// Status is a snapshot for the Sources page.
 type Status struct {
 	Listeners []ListenerStatus `json:"listeners"`
 	// Started is when the collector started; LastAccepted when records from an

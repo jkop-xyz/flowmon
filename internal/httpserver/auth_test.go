@@ -101,7 +101,7 @@ func TestSetupLoginAndProtectedAPI(t *testing.T) {
 	}
 	// The UI itself is always served, so the login page can load.
 	anon := &client{t: t, h: c.h}
-	if w := anon.do("GET", "/exporters", ""); w.Code != http.StatusOK {
+	if w := anon.do("GET", "/sources", ""); w.Code != http.StatusOK {
 		t.Errorf("UI: %d", w.Code)
 	}
 }

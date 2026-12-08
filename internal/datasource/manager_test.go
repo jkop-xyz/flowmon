@@ -33,7 +33,7 @@ type fakeRun struct {
 }
 
 func (k *fakeKind) Info() datasource.KindInfo {
-	return datasource.KindInfo{Name: "fake", Title: "Fake", Fields: []datasource.Field{
+	return datasource.KindInfo{Name: "fake", Title: "Fake", Category: datasource.CategoryEnrichment, Fields: []datasource.Field{
 		{Key: "url", Label: "URL", Type: datasource.FieldURL, Required: true, Endpoint: true},
 		{Key: "user", Label: "User", Type: datasource.FieldText},
 		{Key: "password", Label: "Password", Type: datasource.FieldSecret},
@@ -564,3 +564,14 @@ func TestStoredSecretsStayWithTheirEndpoint(t *testing.T) {
 		t.Errorf("Update with the password entered: %v", err)
 	}
 }
+
+func TestNewRejectsAKindWithoutACategory(t *testing.T) {
+	_, err := datasource.New(datasource.Options{Kinds: []datasource.Kind{uncategorized{}}})
+	if err == nil || !strings.Contains(err.Error(), "category") {
+		t.Fatalf("New() error = %v, want one about the category", err)
+	}
+}
+
+type uncategorized struct{ *fakeKind }
+
+func (uncategorized) Info() datasource.KindInfo { return datasource.KindInfo{Name: "x", Title: "X"} }

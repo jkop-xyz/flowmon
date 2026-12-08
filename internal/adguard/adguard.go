@@ -77,15 +77,16 @@ func New(opts Options) *Kind {
 // Info describes the kind.
 func (k *Kind) Info() datasource.KindInfo {
 	return datasource.KindInfo{
-		Name:  "adguard",
-		Title: "AdGuard Home",
+		Name:     "adguard",
+		Title:    "AdGuard Home",
+		Category: datasource.CategoryEnrichment,
 		Description: "Reads AdGuard Home's query log every 15 seconds: every DNS lookup, with the device that asked, " +
 			"the name, the answer and whether it was blocked. DNS logs say much more about what people do than Flows, " +
 			"so nothing is collected until a source is added. DNS Queries are kept for the DNS retention under " +
 			"Settings › Retention (7 days unless changed), apart from Flows.",
 		Fields: []datasource.Field{
 			{Key: "url", Label: "Address", Type: datasource.FieldURL, Required: true, Endpoint: true,
-				Help: "AdGuard Home's web address, such as http://192.168.10.2:3000."},
+				Help: "AdGuard Home's web address, such as http://192.168.88.2:3000."},
 			{Key: "username", Label: "User name", Type: datasource.FieldText},
 			{Key: "password", Label: "Password", Type: datasource.FieldSecret},
 			{Key: "skip_tls_verify", Label: "Skip TLS verification", Type: datasource.FieldBool, Default: "false", Endpoint: true,
