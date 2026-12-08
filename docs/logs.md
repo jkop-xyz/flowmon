@@ -19,10 +19,12 @@ Log lines are kept for the log retention (30 days unless changed under **Setting
 
 - **Log level.** Starts at `FLOWMON_LOG_LEVEL`. Switch it to Debug, Info, Warn or Error for 15 minutes, 1 hour or until restart. It goes back to the starting level by itself, so debug logging isn't left on by mistake. The page shows the level and when it goes back. The change applies to the container's own log too, and the change and the return are both in the audit log.
 - **Debug records** say what the collector received (one summary a minute, not one record per datagram), each Data Source poll, each Rule evaluation and delivery attempt, OIDC sign-in steps, migrations, and Rollup and retention runs.
-- **Memory first.** Flowmon keeps its last 20,000 records in memory and writes every record to the Log Store too. The page reads memory first and continues from the Log Store for older records, so it still works when the Log Store can't be read; it then says so. A restart empties memory, and the Log Store keeps the history.
+- **Memory first.** Flowmon keeps its last 20,000 records in memory and writes every record to the Log Store too. The page reads memory first and continues from the Log Store for older records, so it still works when the Log Store can't be read; it then says so. If the Log Store file can't be opened at start, such as when it isn't writable, Flowmon still starts: it logs why, refuses logs from Data Sources, and System logs shows the memory buffer. A restart empties memory, and the Log Store keeps the history.
 - **Retention.** The Log Store keeps Flowmon's logs for 7 days unless you change it on this page. It is not part of Settings → Retention.
 - **No secrets.** An attribute named like `password`, `secret`, `token`, `key` or `authorization` is replaced with `[redacted]` before any output sees it, on stdout too.
 - Only Admins can read these logs (`system:logs`). The Logs page, its filters, Live tail and Sessions, and the Log Store card leave Flowmon's own lines out for everyone else.
+
+![System logs, wide](images/system-logs-wide-light.png)
 
 ## OTLP logs (Stalwart and other OpenTelemetry apps)
 

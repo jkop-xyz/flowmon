@@ -184,14 +184,18 @@ func serve(stderr io.Writer) int {
 	// The Log Store has its own file and its own writer, so a burst of logs never waits
 	// on, or slows, flow ingest (ADR 0008).
 	logStorePath := filepath.Join(cfg.DataDir, "logs.duckdb")
-	logEngine, err := logduckdb.Open(ctx, logStorePath, logduckdb.Options{
+	var logEngine logstore.Engine
+	logStoreOK := true
+	logEngine, err = logduckdb.Open(ctx, logStorePath, logduckdb.Options{
 		MemoryLimit: cfg.LogStoreMemoryLimit,
 		Threads:     cfg.LogStoreThreads,
 		Logger:      component("migrations"),
 	})
 	if err != nil {
-		logger.Error("log store", "err", err)
-		return 1
+		// Flowmon keeps running without the Log Store, so System logs can still say why
+		// from the ring buffer. Flows and everything else don't depend on it (ADR 0008).
+		logsLogger.Error("the Log Store can't be opened; logs from Data Sources are refused and System logs shows memory only", "path", logStorePath, "err", err)
+		logEngine, logStoreOK = logstore.Unavailable(err), false
 	}
 	defer logEngine.Close()
 	// Receivers write through the queue. It drains before the engine closes.
@@ -205,8 +209,10 @@ func serve(stderr io.Writer) int {
 		}
 	}()
 	// Flowmon's own records go to the Log Store too, from the ones logged on the way up.
-	logHandler.Attach(logQueue)
-	defer logHandler.Detach() // before the queue drains and closes
+	if logStoreOK {
+		logHandler.Attach(logQueue)
+		defer logHandler.Detach() // before the queue drains and closes
+	}
 	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
 			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
