@@ -180,11 +180,14 @@ The point in time, per Exporter, after which no more Flows are expected for a ti
 Traffic totals per time bucket (minute or hour) by Local Host or Device and Registrable Domain, kept apart from the Rollups so the domain dimension doesn't multiply their size.
 
 **Flow Data**:
-A code term, never shown to users, who see "Flow Store". The Flow Store's bulk data: raw Flows, Rollups, Domain Rollups, Top Remote IPs, DNS Queries, Interface Counters, Device Health readings and first-seen records. Kept in day partitions behind the `flowdata` interface, so an engine other than the embedded DuckDB can hold it. Everything else the Flow Store keeps is **state**: Exporter decisions, Data Sources, settings, Devices and their addresses, Host Labels, interfaces, neighbors and the notification tables. State always stays in the local DuckDB file.
+A code term, never shown to users, who see "Flow Store". The Flow Store's bulk data: raw Flows, Rollups, Domain Rollups, Top Remote IPs, DNS Queries, Interface Counters, Device Health readings, SNMP hours and first-seen records. Kept in day partitions (or, for what has no day, in Sets) behind the `flowdata` interface, so an engine other than the embedded DuckDB can hold it. Everything else the Flow Store keeps is **state**: Exporter decisions, Data Sources, settings, Devices and their addresses, Host Labels, interfaces, neighbors and the notification tables. State always stays in the local DuckDB file.
 _Avoid_: Flow Store (for the bulk data alone), bulk store
 
 **Day operation**:
 One of `ExportDay`, `ImportDay`, `CountDay`, `DropDay` and `ReplaceDay`: what Flow Data offers per UTC day of a table. Retention, reprocessing and the disk cap use only these.
+
+**Set** _(code term)_:
+Flow Data that has no day: ASN Owner names, first-seen records and markers (how far Domain Rollups are built). A move between engines copies every Table's days and then every Set with `ExportSet` and `ImportSet`. Retention and the disk cap never drop a Set.
 
 **Storage engine** _(clickhouse)_:
 What holds a store's data. DuckDB is built in and is the default; ClickHouse is the only external one. Each external engine is a package that registers its name, its connection fields (which are secret) and a `Ping`; the settings card builds its form from that.

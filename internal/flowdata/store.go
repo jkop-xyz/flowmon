@@ -21,6 +21,7 @@ import (
 // Store is the Flow Data interface.
 type Store interface {
 	Days
+	Sets
 
 	// Collection.
 

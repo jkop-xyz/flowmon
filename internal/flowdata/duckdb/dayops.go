@@ -79,6 +79,9 @@ func (s *Store) partition(t flowdata.Table, day time.Time) (partition, error) {
 	case flowdata.TableHealthMinute, flowdata.TableHealthHour:
 		w, a := rng("bucket")
 		return partition{name: string(t), where: w, args: a, exists: true}, nil
+	case flowdata.TableSNMPHour:
+		w, a := rng("hour")
+		return partition{name: string(t), where: w, args: a, exists: true}, nil
 	}
 	return partition{}, fmt.Errorf("unknown table %q", t)
 }
@@ -132,8 +135,12 @@ func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
 		add(s.ifaceTables, parseIfaceTable, flowdata.Minute)
 	case flowdata.TableIfaceHour:
 		add(s.ifaceTables, parseIfaceTable, flowdata.Hour)
-	case flowdata.TableTopRemoteHour, flowdata.TableTopRemoteDay, flowdata.TableHealthMinute, flowdata.TableHealthHour:
-		q, args := `SELECT DISTINCT date_trunc('day', bucket) FROM `+string(t)+` ORDER BY 1`, []any(nil)
+	case flowdata.TableTopRemoteHour, flowdata.TableTopRemoteDay, flowdata.TableHealthMinute, flowdata.TableHealthHour, flowdata.TableSNMPHour:
+		col := "bucket"
+		if t == flowdata.TableSNMPHour {
+			col = "hour"
+		}
+		q, args := `SELECT DISTINCT date_trunc('day', `+col+`) FROM `+string(t)+` ORDER BY 1`, []any(nil)
 		if t == flowdata.TableTopRemoteHour || t == flowdata.TableTopRemoteDay {
 			gran := "hour"
 			if t == flowdata.TableTopRemoteDay {
@@ -341,6 +348,9 @@ func (s *Store) afterImport(t flowdata.Table, name string, day time.Time) {
 func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
 	s.file.Lock()
 	defer s.file.Unlock()
+	if t == flowdata.TableSNMPHour {
+		return s.importSNMPHours(ctx, rows)
+	}
 	name, err := s.create(ctx, t, day)
 	if err != nil {
 		return err
