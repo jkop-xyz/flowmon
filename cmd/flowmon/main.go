@@ -41,6 +41,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/httpserver"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	"github.com/jkop-xyz/flowmon/internal/journalupload"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/notify"
@@ -361,7 +362,12 @@ func serve(stderr io.Writer) int {
 			return store.SaveNeighbors(ctx, src.ID, at, deviceNeighbors(ns, classifier.LocalNetworks(), assigner, at))
 		}})
 	otlpKind := otlplogs.New(otlplogs.Options{Sink: logQueue, Logger: logger})
-	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind}, Env: sourceEnv, Logger: logger})
+	journalKind := journalupload.New(journalupload.Options{Sink: logQueue, Logger: logger,
+		Recent: func(ctx context.Context, source string) ([]logstore.LogLine, error) {
+			page, err := logEngine.Tail(ctx, logstore.Filter{Sources: []string{source}, Limit: logstore.MaxLimit}, "")
+			return page.Lines, err
+		}})
+	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind}, Env: sourceEnv, Logger: logger})
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
@@ -640,7 +646,8 @@ func serve(stderr io.Writer) int {
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
 		FlowStore: &httpserver.FlowStoreOptions{Store: store, Engine: "duckdb", Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
-		OTLP: otlpKind.Handler(),
+		OTLP:    otlpKind.Handler(),
+		Journal: journalKind.Handler(),
 		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
 			RetentionDays: logRetentionDays},
 		AppStore: holder,
