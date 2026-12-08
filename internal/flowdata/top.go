@@ -79,9 +79,13 @@ type TopItem struct {
 
 // TopResult is a ranked list plus the total over every value, so the UI can show shares.
 type TopResult struct {
-	From       time.Time `json:"from"`
-	To         time.Time `json:"to"`
-	Source     Source    `json:"source"`
+	From   time.Time `json:"from"`
+	To     time.Time `json:"to"`
+	Source Source    `json:"source"`
+	// Items are ranked by TotalBytes, largest first. Items with equal bytes come in the
+	// order of the value ranked, smallest first (the host, the protocol and then the
+	// Service Port, the country or the ASN; TopDevices uses the host), so that which of
+	// them a Limit keeps is the same on every engine and every run.
 	Items      []TopItem `json:"items"`
 	TotalBytes float64   `json:"totalBytes"`
 	// EstimatedBytes is the part of TotalBytes scaled up from sampled Flows.

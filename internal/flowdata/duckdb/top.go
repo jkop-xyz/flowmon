@@ -14,8 +14,10 @@ import (
 // estimated parts.
 var estimateColumns = strings.NewReplacer("bytes_rx", "estimated_rx", "bytes_tx", "estimated_tx")
 
-// Top ranks Local Hosts, protocols, Service Ports, countries or ASN Owners by bytes. Ranges of a day or more are
-// answered from hour Rollups, shorter ones from minute Rollups.
+// Top ranks Local Hosts, protocols, Service Ports, countries or ASN Owners by bytes, and
+// orders equal totals by the value ranked (columns 1, 3, 4, 5 and 6 of g: host, protocol,
+// Service Port, country, ASN), so a Limit keeps the same ones every time. Ranges of a day
+// or more are answered from hour Rollups, shorter ones from minute Rollups.
 func (s *Store) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {
 	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
 		return flowdata.TopResult{}, flowdata.ErrInvalidRange
@@ -102,7 +104,7 @@ WITH r AS (%[1]s),
 g AS (SELECT %[2]s, %[3]s AS rx, %[4]s AS tx, %[5]s AS internal, %[8]s AS est FROM r GROUP BY %[6]s)
 SELECT *, rx + tx + internal AS total, sum(rx + tx + internal) OVER () AS grand_total, sum(est) OVER () AS grand_est,
 	count(*) OVER () AS n
-FROM g ORDER BY total DESC %[7]s`, union, selectKey, received, sent, internal, group, limit, estimated)
+FROM g ORDER BY total DESC, 1, 3, 4, 5, 6 %[7]s`, union, selectKey, received, sent, internal, group, limit, estimated)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

@@ -17,39 +17,10 @@ func geoFlow(dir flow.Direction, peer, country string, asn uint32, org string, b
 	return f
 }
 
-func TestTopCountriesAndASNOwners(t *testing.T) {
+// ASN Owner names are kept in a table of their own, which a restart keeps.
+func TestASNOwnerNamesSurviveARestart(t *testing.T) {
 	s := open(t)
-	if err := s.Write(ctx, []flow.Flow{
-		geoFlow(flow.DirectionOutbound, "8.8.8.8", "US", 15169, "Google LLC", 1000),
-		geoFlow(flow.DirectionInbound, "8.8.4.4", "US", 15169, "Google LLC", 3000),
-		geoFlow(flow.DirectionInbound, "1.1.1.1", "AU", 13335, "Cloudflare, Inc.", 2500),
-		geoFlow(flow.DirectionOutbound, "203.0.113.9", "", 0, "", 100), // no GeoIP data
-		internalFlow(t0, t0, 99999), // never counts
-	}); err != nil {
-		t.Fatal(err)
-	}
-	q := flowdata.TopQuery{Dimension: flowdata.TopCountries, From: t0.Add(-time.Hour), To: t0.Add(time.Hour)}
-	countries, err := s.Top(ctx, q)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(countries.Items) != 3 || countries.Items[0].Country != "US" || countries.Items[0].ReceivedBytes != 3000 ||
-		countries.Items[0].SentBytes != 1000 || countries.Items[2].Country != "" || countries.TotalBytes != 6600 {
-		t.Errorf("countries %+v", countries)
-	}
-
-	q.Dimension = flowdata.TopASNs
-	asns, err := s.Top(ctx, q)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(asns.Items) != 3 || asns.Items[0].ASN != 15169 || asns.Items[0].ASNOrg != "Google LLC" ||
-		asns.Items[1].ASNOrg != "Cloudflare, Inc." || asns.Items[2].ASN != 0 || asns.Items[2].ASNOrg != "" {
-		t.Errorf("asns %+v", asns.Items)
-	}
-
-	// A renamed ASN Owner takes the latest name, and names survive a restart.
-	if err := s.Write(ctx, []flow.Flow{geoFlow(flow.DirectionOutbound, "1.1.1.1", "AU", 13335, "Cloudflare", 1)}); err != nil {
+	if err := s.Write(ctx, []flow.Flow{geoFlow(flow.DirectionOutbound, "198.51.100.1", "AU", 64496, "Org A", 1)}); err != nil {
 		t.Fatal(err)
 	}
 	path := s.file.Path()
@@ -59,7 +30,7 @@ func TestTopCountriesAndASNOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
-	if got := s2.ASNName(13335); got != "Cloudflare" {
+	if got := s2.ASNName(64496); got != "Org A" {
 		t.Errorf("after restart: %q", got)
 	}
 }

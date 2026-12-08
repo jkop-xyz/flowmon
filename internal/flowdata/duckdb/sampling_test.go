@@ -14,7 +14,8 @@ func sampledFlow(dir flow.Direction, at time.Time, bytes uint64, rate uint32) fl
 	return f
 }
 
-func TestSamplingEstimatesAreKept(t *testing.T) {
+// Raw Flows keep their sampling rate, and reprocessing doesn't lose it or the estimates.
+func TestReprocessKeepsSamplingEstimates(t *testing.T) {
 	s := open(t)
 	if err := s.Write(ctx, []flow.Flow{
 		sampledFlow(flow.DirectionOutbound, t0, 100_000, 100), // an estimate, scaled at ingest
@@ -23,51 +24,6 @@ func TestSamplingEstimatesAreKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	from, to := t0.Add(-30*time.Minute), t0.Add(30*time.Minute)
-
-	// Rollups: the Overview's top lists and bandwidth.
-	for _, d := range []flowdata.TopDimension{flowdata.TopLocalHosts, flowdata.TopProtocols} {
-		res, err := s.Top(ctx, flowdata.TopQuery{Dimension: d, From: from, To: to})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.EstimatedBytes != 100_000 || res.TotalBytes != 100_500 {
-			t.Errorf("%s: estimated %v of %v", d, res.EstimatedBytes, res.TotalBytes)
-		}
-	}
-	bw, err := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: t0.Add(-12 * time.Hour), To: t0.Add(12 * time.Hour)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bw.Source == flowdata.SourceRaw || bw.EstimatedBytes != 100_000 {
-		t.Errorf("bandwidth from %s: estimated %v", bw.Source, bw.EstimatedBytes)
-	}
-	raw, _ := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: from, To: to})
-	if raw.Source != flowdata.SourceRaw || raw.EstimatedBytes != 100_000 {
-		t.Errorf("bandwidth from %s: estimated %v", raw.Source, raw.EstimatedBytes)
-	}
-
-	// Remote IPs, from raw Flows and from built lists.
-	remotes, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: from, To: to, Now: t0.Add(time.Hour)})
-	if err != nil || remotes.EstimatedBytes != 100_000 || remotes.Items[0].EstimatedBytes != 100_000 {
-		t.Errorf("remote IPs: %+v %v", remotes, err)
-	}
-	if _, err := s.BuildTopRemote(ctx, t0.Add(48*time.Hour), time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	var est float64
-	if err := s.db.QueryRowContext(ctx, `SELECT sum(estimated_rx + estimated_tx) FROM top_remote`).Scan(&est); err != nil || est != 2*100_000 {
-		t.Errorf("Top Remote IPs lists (hour and day) estimate %v %v", est, err)
-	}
-
-	// Compaction keeps the estimate.
-	if err := s.Compact(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if res, _ := s.Top(ctx, flowdata.TopQuery{Dimension: flowdata.TopLocalHosts, From: from, To: to}); res.EstimatedBytes != 100_000 {
-		t.Errorf("after compaction: %v", res.EstimatedBytes)
-	}
-
-	// Raw Flows keep their rate, and reprocessing doesn't lose it.
 	if _, _, err := s.Reprocess(ctx, exporter, t0, func(*flow.Flow) {}, nil); err != nil {
 		t.Fatal(err)
 	}

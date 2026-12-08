@@ -44,38 +44,6 @@ func (s *stores) DNSDays() []time.Time {
 
 func (s *stores) RawDays(from time.Time) []time.Time { return s.engine.rawDays(from) }
 
-func (s *stores) DNSUses(ctx context.Context, from, to time.Time) ([]flowdata.DNSUse, error) {
-	devs, err := s.state.DeviceState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.engine.DNSUses(ctx, from, to, devs)
-}
-
-func (s *stores) ObserveSeen(ctx context.Context, src flowdata.SeenSource, g flowdata.Granularity, from, to time.Time) ([]flowdata.Seen, error) {
-	devs, err := s.state.DeviceState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.engine.ObserveSeen(ctx, src, g, from, to, devs)
-}
-
-func (s *stores) SeenOf(ctx context.Context, mac string, limit int) ([]flowdata.Seen, error) {
-	merged, err := s.state.MergedMACs(ctx, mac)
-	if err != nil {
-		return nil, err
-	}
-	return s.engine.SeenOf(ctx, mac, merged, limit)
-}
-
-func (s *stores) MinuteTraffic(ctx context.Context, kind flowdata.TrafficKind, from, to time.Time, byPeer bool, only string) ([]flowdata.TrafficRow, error) {
-	devs, err := s.state.DeviceState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.engine.MinuteTraffic(ctx, kind, from, to, byPeer, only, devs)
-}
-
 func (s *stores) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {
 	devs, err := s.state.DeviceState(ctx)
 	if err != nil {
@@ -83,14 +51,6 @@ func (s *stores) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResu
 	}
 	q.Devices = devs
 	return s.engine.Top(ctx, q)
-}
-
-func (s *stores) UsageNow(ctx context.Context, from, to time.Time, groups []netip.Prefix, limit int) (flowdata.NowResult, error) {
-	devs, err := s.state.DeviceState(ctx)
-	if err != nil {
-		return flowdata.NowResult{}, err
-	}
-	return s.engine.UsageNow(ctx, from, to, groups, limit, devs)
 }
 
 func (s *stores) WriteInterfaces(ctx context.Context, now time.Time, ifaces []series.Interface, samples []series.InterfaceSample) error {
@@ -105,14 +65,6 @@ func (s *stores) WriteHealth(ctx context.Context, h series.Health) (time.Time, e
 		return time.Time{}, err
 	}
 	return s.state.NoteHealth(ctx, h)
-}
-
-func (s *stores) ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, from, to time.Time) ([]flowdata.SNMPHour, error) {
-	ix, err := s.state.InterfaceNumbers(ctx, source, ifName)
-	if err != nil {
-		return nil, err
-	}
-	return s.engine.ReconciliationHours(ctx, source, exporter, ifName, ix, from, to)
 }
 
 func (s *stores) LatestHealth(ctx context.Context, source string) (map[string]flowdata.HealthNow, error) {

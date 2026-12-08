@@ -52,17 +52,26 @@ func parseFlowKey(id string) (flowKey, error) {
 	if len(f) != 11 {
 		return flowKey{}, flowdata.ErrNotFound
 	}
-	var nums [8]uint64
-	for i, j := range []int{1, 2, 3, 4, 7, 8, 9, 10} {
+	var micros [3]int64
+	for i, j := range []int{2, 3, 4} {
 		v, err := strconv.ParseInt(f[j], 10, 64)
 		if err != nil {
 			return flowKey{}, flowdata.ErrNotFound
 		}
-		nums[i] = uint64(v)
+		micros[i] = v
 	}
-	return flowKey{exporter: f[0], domain: uint32(nums[0]), received: time.UnixMicro(int64(nums[1])).UTC(),
-		start: time.UnixMicro(int64(nums[2])).UTC(), end: time.UnixMicro(int64(nums[3])).UTC(), src: f[5], dst: f[6],
-		srcPort: uint16(nums[4]), dstPort: uint16(nums[5]), protocol: uint8(nums[6]), bytes: nums[7]}, nil
+	// Bytes can pass the int64 limit: a counter is unsigned.
+	var nums [5]uint64
+	for i, j := range []int{1, 7, 8, 9, 10} {
+		v, err := strconv.ParseUint(f[j], 10, 64)
+		if err != nil {
+			return flowKey{}, flowdata.ErrNotFound
+		}
+		nums[i] = v
+	}
+	return flowKey{exporter: f[0], domain: uint32(nums[0]), received: time.UnixMicro(micros[0]).UTC(),
+		start: time.UnixMicro(micros[1]).UTC(), end: time.UnixMicro(micros[2]).UTC(), src: f[5], dst: f[6],
+		srcPort: uint16(nums[1]), dstPort: uint16(nums[2]), protocol: uint8(nums[3]), bytes: nums[4]}, nil
 }
 
 // listColumns are the columns scanFlowItem reads.
@@ -214,8 +223,8 @@ func (s *Store) Flow(ctx context.Context, id string) (flowdata.FlowDetail, error
 	row := s.db.QueryRowContext(ctx, `SELECT `+listColumns+`, export_time, time_estimated, post_nat_src, post_nat_dst,
 	post_nat_src_port, post_nat_dst_port, ingress_interface, egress_interface, fields
 FROM `+table+` WHERE end_ts = $1 AND start_ts = $2 AND received = $3 AND exporter = $4 AND observation_domain = $5
-	AND src = $6 AND dst = $7 AND src_port = $8 AND dst_port = $9 AND protocol = $10 AND bytes = $11 LIMIT 1`,
-		k.end, k.start, k.received, k.exporter, k.domain, k.src, k.dst, k.srcPort, k.dstPort, k.protocol, k.bytes)
+	AND src = $6 AND dst = $7 AND src_port = $8 AND dst_port = $9 AND protocol = $10 AND bytes = $11::UBIGINT LIMIT 1`,
+		k.end, k.start, k.received, k.exporter, k.domain, k.src, k.dst, k.srcPort, k.dstPort, k.protocol, strconv.FormatUint(k.bytes, 10))
 	var d flowdata.FlowDetail
 	var postSrc, postDst sql.NullString
 	var fields []byte
