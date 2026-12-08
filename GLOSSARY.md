@@ -191,6 +191,13 @@ _Avoid_: Trace (a trace ID can cover several sessions), connection
 **Facets** _(logs)_:
 The hosts, apps, units, containers and Data Sources seen in a time range, each with how many Log Lines it has, for the Logs page's filter menus. Each list ignores the filter on its own field, so a menu still offers the other values.
 
+**Live tail** _(logs)_:
+The Logs page's switch that follows new Log Lines as they arrive, from `GET /api/logs/tail`. It is off, live, or paused: scrolling away from the top pauses it, and a "N new lines" pill resumes it. It ignores the time range.
+_Avoid_: Streaming, follow mode
+
+**Log group** _(logs)_:
+The Logs page's grouping of Log Lines by unit, container or app, each group with its line count (from Facets). Opening a group lists its lines.
+
 **OTLP logs** _(logs)_:
 A Data Source kind that receives logs over OTLP/HTTP at `/otlp/v1/logs`, from Stalwart or any app with an OpenTelemetry exporter. Its key is made by Flowmon, sealed with `secret.key`, shown in full once and replaced by rotating it. Its health is the time of the last line received and the lines in the last minute.
 _Avoid_: OpenTelemetry source, collector
