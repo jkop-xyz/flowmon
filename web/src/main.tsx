@@ -22,9 +22,10 @@ import { NotFoundPage, PlaceholderPage } from "@/pages/placeholder-page"
 import { RemoteIPPage, RemoteIPsPage } from "@/pages/remote-pages"
 import { DNSDomainPage, DNSPage } from "@/pages/dns-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
-import { AuditSettings, DatabasesSettings, GeoIPCard, SettingsLayout, SourcesSettings, SSOSettings, UsersSettings } from "@/pages/settings-page"
+import { AuditSettings, StoresSettings, GeoIPCard, SettingsLayout, SourcesSettings, SSOSettings, UsersSettings } from "@/pages/settings-page"
+import { oldUrlRedirects } from "@/lib/redirects"
 import { ProfilePage } from "@/pages/profile-page"
-import { InternetLineCard, LocalNetworksCard, LearningPeriodCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
+import { InternetLineCard, LocalNetworksCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
 import { ServiceNamesCard } from "@/components/service-names-card"
 
 /** Screens that exist; every other navigation item shows a placeholder. */
@@ -75,12 +76,13 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="local-networks" element={<WriteGate permission="settings:write"><LocalNetworksCard /></WriteGate>} />
                     <Route path="internet-line" element={<WriteGate permission="settings:write"><InternetLineCard /></WriteGate>} />
                     <Route path="public-url" element={<WriteGate permission="settings:write"><PublicURLCard /></WriteGate>} />
-                    <Route path="learning-period" element={<WriteGate permission="settings:write"><LearningPeriodCard /></WriteGate>} />
                     <Route path="service-names"element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
-                    <Route path="collector" element={<Navigate to="/exporters" replace />} />
+                    {oldUrlRedirects.map((r) => (
+                      <Route key={r.from} path={r.from} element={<Navigate to={r.to} replace />} />
+                    ))}
                     <Route path="sources/:kind" element={<WriteGate permission="sources:write"><SourcesSettings /></WriteGate>} />
                     <Route path="retention" element={<WriteGate permission="settings:write"><RetentionCard /></WriteGate>} />
-                    <Route path="databases" element={<DatabasesSettings />} />
+                    <Route path="stores" element={<StoresSettings />} />
                     <Route path="geoip" element={<WriteGate permission="settings:write"><GeoIPCard /></WriteGate>} />
                     <Route path="users" element={<UsersSettings />} />
                     <Route path="sso" element={<SSOSettings />} />
