@@ -75,6 +75,8 @@ type Options struct {
 	Notifications Notifications
 	// NotificationLog answers about notification Events, Rules and mutes.
 	NotificationLog NotificationLog
+	// Reports manages scheduled Reports.
+	Reports NotificationReports
 	// Devices answers about Devices.
 	Devices DeviceStore
 	// InterfaceCounters reads SNMP devices' Interface Counters.
@@ -162,6 +164,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerSources(rt, opts)
 	registerNotifications(rt, opts)
 	registerNotificationLog(rt, opts)
+	registerReports(rt, opts)
 	registerFlowStore(public, rt, opts)
 	rt.handle(auth.Read, "GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {

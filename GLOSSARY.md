@@ -51,6 +51,10 @@ _Avoid_: Alert, notification (those are the message, not the record)
 A kind of Rule defined in code: the Events it reports, its parameters and how each Event reads. "New Device" and "Flows stopped or resumed" are Rule Templates.
 _Avoid_: Rule type, detector
 
+**Report** _(v2)_:
+A summary Flowmon sends on a schedule: a name, a schedule (daily, weekly on a day, or monthly on the 1st, on the server's clock), the period it covers (the day, the 7 days or the month before), a list of sections in the order you choose, and Recipients. Email gets the full Report with a chart; other Channels get a short Markdown version.
+_Avoid_: digest, newsletter
+
 **Rule** _(v2)_:
 A Rule Template with its parameters filled in, its Recipients, a cooldown and an on/off switch. The built-in Rules exist from the first start and can be switched off, not deleted.
 _Avoid_: Alert rule, trigger

@@ -47,3 +47,9 @@ A new Device is announced once, ever. The Devices known when the detector first 
 ## First-time detection
 
 The `first_seen` table, `(mac, dimension, value) -> first_seen, last_seen`, holds what each Device did first: `asn`, `country`, `domain`, `inbound_port`. A detector fills it from minute Rollups only behind the Watermark, backfills once from hour Rollups, and emits Events for what is new to a Device that is more than a day old. A learning period (Settings, default 7 days from the oldest Rollup) records Events without sending them. Rollups carry no Remote IP, and their Service Port ignores which end it is on (ADR 0004), so `asn`, `country` and `domain` come from Rollups but `inbound_port` comes from raw Flows: a Flow with an internet peer whose Service Port is the Device's own port. Its backfill covers only what raw retention holds (7 days by default).
+
+## Reports
+
+Reports live in the Flow Store too: the table `notification_reports` holds the schedule, sections, Recipients and the user's title and intro (Message Templates, run through the same sandbox as a Rule's). A Report doesn't go through Events: its message differs per Channel (full HTML with a chart for email, short Markdown for the rest), and an Event holds one text.
+
+What a Report remembers is in `notification_state`: `report:<id>:done` is the end of the last period it started, and `report:<id>:run` is that period's sends with their attempts. The scheduler writes `done` and the pending sends in one transaction before sending anything, then retries each send after 1, 5 and 30 minutes. So a period starts at most once: after a restart a Report that was due while Flowmon was down is sent once, for its latest period only, and a period is never started twice, whatever the schedule is changed to. A crash between a Channel taking the message and Flowmon recording it can send that message twice, as for Events. A Report waits until the Watermark has passed the end of its period.

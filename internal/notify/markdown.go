@@ -19,12 +19,16 @@ type mdBlock struct {
 	items   []string
 	list    bool
 	ordered bool
+	// image is a picture sent with the message, written ![alt](cid:name); the block's
+	// items are its alt text and name.
+	image bool
 }
 
 var (
 	mdBullet  = regexp.MustCompile(`^\s{0,3}[-*+]\s+(.*)$`)
 	mdNumber  = regexp.MustCompile(`^\s{0,3}\d{1,3}[.)]\s+(.*)$`)
 	mdHeading = regexp.MustCompile(`^#{1,6}\s+(.*?)\s*#*$`)
+	mdImage   = regexp.MustCompile(`^!\[([^\]\n]*)\]\(cid:([a-z0-9-]+)\)$`)
 )
 
 func parseMarkdown(src string) []mdBlock {
@@ -44,6 +48,11 @@ func parseMarkdown(src string) []mdBlock {
 		}
 		var item string
 		ordered := false
+		if m := mdImage.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			flush()
+			blocks = append(blocks, mdBlock{items: []string{m[1], m[2]}, image: true})
+			continue
+		}
 		if m := mdBullet.FindStringSubmatch(line); m != nil {
 			item = m[1]
 		} else if m := mdNumber.FindStringSubmatch(line); m != nil {
@@ -120,6 +129,9 @@ func plainLink(text, href string) string {
 func telegramHTML(src string) string {
 	var parts []string
 	for _, bl := range parseMarkdown(src) {
+		if bl.image {
+			continue
+		}
 		var lines []string
 		for i, it := range bl.items {
 			text := inlineHTML(it, plainLink)

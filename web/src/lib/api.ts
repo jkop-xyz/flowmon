@@ -1558,3 +1558,61 @@ export async function resetOverviewLayout() {
   const response = await fetch(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
+
+export type ReportFrequency = "daily" | "weekly" | "monthly"
+
+/** A part of a Report; `image` says it has a chart that only email shows. */
+export type ReportSection = { id: string; name: string; help: string; image?: boolean }
+
+export const fetchReportSections = (signal?: AbortSignal) => getJSON<ReportSection[]>("/api/notifications/report-sections", signal)
+
+/** A Report as it is edited. `at` is "08:00", `weekday` 0 (Sunday) to 6; title and intro are Message Templates, empty for the built-in wording. */
+export type ReportInput = {
+  name: string
+  enabled: boolean
+  frequency: ReportFrequency
+  weekday: number
+  at: string
+  sections: string[]
+  recipients: string[]
+  title: string
+  intro: string
+}
+
+export type ReportRunItem = {
+  channel: string
+  channelName: string
+  state: "pending" | "sent" | "failed"
+  attempts: number
+  error?: string
+  next?: string
+  sentAt?: string
+}
+
+export type Report = ReportInput & {
+  id: string
+  schedule: string
+  next?: string
+  lastRun?: { from: string; to: string; started: string; items: ReportRunItem[] }
+  created: string
+  problem?: string
+}
+
+export const fetchReports = (signal?: AbortSignal) => getJSON<Report[]>("/api/notifications/reports", signal)
+export const createReport = (r: ReportInput) => postJSON<Report>("/api/notifications/reports", r)
+export const updateReport = (id: string, r: ReportInput) => putJSON<Report>(`/api/notifications/reports/${encodeURIComponent(id)}`, r)
+
+export async function deleteReport(id: string) {
+  const path = `/api/notifications/reports/${encodeURIComponent(id)}`
+  const response = await fetch(path, { method: "DELETE" })
+  if (!response.ok) await parse(path, response)
+}
+
+/** A Report written for the last complete period: `html` is the email, `markdown` what chat Channels get. */
+export type ReportPreview = { title: string; from: string; to: string; html: string; markdown: string }
+
+export const previewReport = (r: ReportInput) => postJSON<ReportPreview>("/api/notifications/reports/preview", r)
+
+export type ReportSendResult = { channel: string; channelName: string; ok: boolean; message: string }
+
+export const sendReportNow = (id: string) => postJSON<ReportSendResult[]>(`/api/notifications/reports/${encodeURIComponent(id)}/send`, {})

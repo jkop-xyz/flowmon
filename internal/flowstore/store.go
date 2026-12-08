@@ -393,6 +393,10 @@ var migrations = []migration{
 		}
 		return nil
 	},
+	// 28: Reports: scheduled summaries (see notificationreports.go).
+	stmt(`CREATE TABLE IF NOT EXISTS notification_reports (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, enabled BOOLEAN NOT NULL,
+		frequency VARCHAR NOT NULL, weekday INTEGER NOT NULL, at_minute INTEGER NOT NULL, sections VARCHAR NOT NULL,
+		recipients VARCHAR NOT NULL, title VARCHAR NOT NULL, intro VARCHAR NOT NULL, created TIMESTAMP NOT NULL, updated TIMESTAMP NOT NULL)`),
 }
 
 func (s *Store) migrate(ctx context.Context) error {

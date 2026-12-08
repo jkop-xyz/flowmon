@@ -1,10 +1,10 @@
-import { CalendarClock } from "lucide-react"
 import { NavLink, Navigate, useLocation, useParams } from "react-router"
 
 import { ActivityTab } from "@/components/notification-activity"
 import { ChannelsTab } from "@/components/notification-channels"
+import { ReportsTab } from "@/components/notification-reports"
 import { RulesTab } from "@/components/notification-rules"
-import { EmptyState, Page, WriteGate } from "@/components/page"
+import { Page, WriteGate } from "@/components/page"
 import { cn } from "@/lib/utils"
 
 type Tab = { id: string; title: string; content: React.ReactNode }
@@ -13,15 +13,7 @@ type Tab = { id: string; title: string; content: React.ReactNode }
 const tabs: Tab[] = [
   { id: "activity", title: "Activity", content: <ActivityTab /> },
   { id: "rules", title: "Rules", content: <WriteGate permission="rules:write"><RulesTab /></WriteGate> },
-  {
-    id: "reports",
-    title: "Reports",
-    content: (
-      <EmptyState icon={CalendarClock} title="Reports are coming">
-        <p>Scheduled summaries, such as a weekly message with WAN usage, the busiest Devices and everything new.</p>
-      </EmptyState>
-    ),
-  },
+  { id: "reports", title: "Reports", content: <WriteGate permission="rules:write"><ReportsTab /></WriteGate> },
   { id: "channels", title: "Channels", content: <WriteGate permission="channels:write"><ChannelsTab /></WriteGate> },
 ]
 
