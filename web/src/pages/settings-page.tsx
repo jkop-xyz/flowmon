@@ -38,6 +38,7 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
         { to: "internet-line", title: "Internet line" },
         { to: "public-url", title: "Public URL" },
         { to: "service-names", title: "Service names" },
+        { to: "geoip", title: "GeoIP" },
       ],
     },
     {
@@ -49,13 +50,11 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
         }),
       ],
     },
-    { title: "Notifications", links: [{ to: "learning-period", title: "Learning period" }] },
     {
       title: "Storage",
       links: [
         { to: "retention", title: "Retention" },
-        { to: "databases", title: "Databases" },
-        { to: "geoip", title: "GeoIP" },
+        { to: "stores", title: "Stores" },
       ],
     },
     ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }, { to: "audit", title: "Audit log" }] }] : []),
@@ -108,7 +107,7 @@ export function SettingsLayout() {
   )
 }
 
-export function DatabasesSettings() {
+export function StoresSettings() {
   return (
     <>
       <AppStoreCard />

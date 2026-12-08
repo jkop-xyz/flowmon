@@ -141,7 +141,7 @@ The three first-time Rules start off. Flowmon keeps recording while they are off
 - Only Rollups behind the Watermark are read, so a Flow that arrives late can't make something look new. Domains are read once Domain Rollups have counted them.
 - On first start Flowmon reads the hour Rollups (up to 730 days) without sending anything, so an existing install doesn't announce its history.
 - A Device first seen in the last 24 hours is new: what it does is recorded, not sent. The New Device Rule tells you about it.
-- **Learning period** (Settings → Learning period, default 7 days): for that long after the first Flows a Flowmon holds, first-time Events are recorded but not sent. An install with more history than that is past it. Activity shows them as "still learning what is normal".
+- **Learning period** (Notifications → Rules, default 7 days): for that long after the first Flows a Flowmon holds, first-time Events are recorded but not sent. An install with more history than that is past it. Activity shows them as "still learning what is normal".
 - A Device's new things found in one check go out as one message, and the Rule's cooldown applies as for any Rule.
 
 ### Noise control

@@ -188,7 +188,7 @@ If you chose **PostgreSQL** for the App Store, accounts, sessions, Host Labels, 
 
 Copying `flows.duckdb` while Flowmon runs can give a broken copy. Either stop Flowmon first (`docker compose stop`, or `systemctl stop flowmon`), or download a snapshot while it runs:
 
-- **In the UI:** Settings → Databases → **Download a backup**.
+- **In the UI:** Settings → Storage → Stores → **Download a backup**.
 - **From a script:** set `FLOWMON_BACKUP_TOKEN` (or `FLOWMON_BACKUP_TOKEN_FILE`) and send it as a bearer token:
 
   ```sh
