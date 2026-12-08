@@ -106,12 +106,18 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
           </div>
           <p className="text-sm text-muted-foreground">
             <TimeAgo iso={e.time} now={now} />
+            {e.link && (
+              <>
+                {" · "}
+                <Link to={e.link.path} className="underline underline-offset-4">
+                  {e.link.label}
+                </Link>
+              </>
+            )}
             {isDevice && (
               <>
                 {" · "}
-                <Link to={{ pathname: `/devices/${e.subject}`, search: params.has("range") ? `?range=${params.get("range")}` : "" }} className="underline underline-offset-4">
-                  {name}
-                </Link>
+                {name}
                 {params.get("device") !== e.subject && (
                   <button type="button" className="ml-2 underline underline-offset-4 hover:text-foreground" onClick={filterTo}>
                     Only this Device

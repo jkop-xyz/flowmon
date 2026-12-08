@@ -1226,7 +1226,8 @@ export type NotificationEvent = {
   subject: string
   title: string
   body: string
-  link?: string
+  /** The page of what caused it, a path from the Flowmon root; absent for a kind without one. */
+  link?: { label: string; path: string }
   /** Set when the message isn't the usual one, such as when the Rule's own template failed. */
   note?: string
   deliveries: NotificationDelivery[]

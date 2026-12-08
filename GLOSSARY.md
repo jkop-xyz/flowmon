@@ -45,6 +45,9 @@ _Avoid_: Integration, notifier, target
 
 **Event** _(v2)_:
 Something that happened, recorded once in the log on the Notifications page's Activity tab: a new Device, Flows stopped, a Data Source that failed. An Event has a kind, a subject (usually a Device) and the delivery of its message to each Recipient, with why it was held back or failed.
+
+**Event link**:
+The Flowmon page of what caused an Event: the Exporter or Data Source on the Sources page, the Device, the Local Host, or the Overview's WAN load on the window a threshold Rule measured. One table keyed by Event kind decides it, and the Activity tab and the message's link both read it. A message's link is built on the Public URL.
 _Avoid_: Alert, notification (those are the message, not the record)
 
 **Rule Template** _(v2)_:
