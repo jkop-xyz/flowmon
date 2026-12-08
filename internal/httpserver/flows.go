@@ -4,23 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+
 	"github.com/jkop-xyz/flowmon/internal/domains"
 	"github.com/jkop-xyz/flowmon/internal/flow"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/hosts"
 )
 
 // FlowStore answers the Flow Explorer.
 type FlowStore interface {
-	Flows(ctx context.Context, q flowstore.FlowQuery) (flowstore.FlowPage, error)
-	Flow(ctx context.Context, id string) (flowstore.FlowDetail, error)
-	HostAddresses(ctx context.Context, q flowstore.HostQuery) ([]string, error)
+	Flows(ctx context.Context, q flowdata.FlowQuery) (flowdata.FlowPage, error)
+	Flow(ctx context.Context, id string) (flowdata.FlowDetail, error)
+	HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
 }
 
 var directionNames = map[string]flow.Direction{
@@ -45,10 +46,15 @@ type hostMatchItem struct {
 
 // flowQuery reads the Flow Explorer's filters, sort and page from the URL. A Local Host
 // filter that isn't an address or prefix is a Host Name; match says what it matched.
-func flowQuery(ctx context.Context, r *http.Request, opts Options) (q flowstore.FlowQuery, match *hostMatch, err error) {
+func flowQuery(ctx context.Context, r *http.Request, opts Options) (q flowdata.FlowQuery, match *hostMatch, err error) {
 	q, err = parseFlowQuery(r, opts)
 	if err != nil {
 		return q, nil, badRequest{err}
+	}
+	if q.Device != "" {
+		if q.DeviceMACs, err = mergedMACs(ctx, opts, q.Device); err != nil {
+			return q, nil, err
+		}
 	}
 	s := strings.TrimSpace(r.URL.Query().Get("host"))
 	if s == "" {
@@ -56,7 +62,7 @@ func flowQuery(ctx context.Context, r *http.Request, opts Options) (q flowstore.
 	}
 	if key, err := hosts.ParseKey(s); err == nil {
 		// A Host Label's prefix stands for the addresses that count towards it.
-		q.LocalHosts, err = opts.Explorer.HostAddresses(ctx, flowstore.HostQuery{Host: key, From: q.From, To: q.To, HostGroups: hostGroups(ctx, opts)})
+		q.LocalHosts, err = opts.Explorer.HostAddresses(ctx, flowdata.HostQuery{Host: key, From: q.From, To: q.To, HostGroups: hostGroups(ctx, opts)})
 		return q, nil, err
 	}
 	if opts.Hosts == nil || opts.Hosts.Directory == nil {
@@ -76,7 +82,7 @@ func flowQuery(ctx context.Context, r *http.Request, opts Options) (q flowstore.
 // hostsNamed finds the Local Hosts a Host Name stands for (#60): a Host Label's exact
 // name selects the addresses that count towards it; otherwise the name matches, case
 // aside, part of the Host Name (label or reverse DNS) of the Local Hosts in the range.
-func hostsNamed(ctx context.Context, opts Options, name string, q flowstore.FlowQuery) (*hostMatch, error) {
+func hostsNamed(ctx context.Context, opts Options, name string, q flowdata.FlowQuery) (*hostMatch, error) {
 	dir := opts.Hosts.Directory
 	groups := hostGroups(ctx, opts)
 	m := &hostMatch{Name: name, Hosts: []hostMatchItem{}}
@@ -91,7 +97,7 @@ func hostsNamed(ctx context.Context, opts Options, name string, q flowstore.Flow
 		if !strings.EqualFold(l.Name, name) {
 			continue
 		}
-		addrs, err := opts.Explorer.HostAddresses(ctx, flowstore.HostQuery{Host: l.Prefix, From: q.From, To: q.To, HostGroups: groups})
+		addrs, err := opts.Explorer.HostAddresses(ctx, flowdata.HostQuery{Host: l.Prefix, From: q.From, To: q.To, HostGroups: groups})
 		if err != nil {
 			return nil, err
 		}
@@ -104,7 +110,7 @@ func hostsNamed(ctx context.Context, opts Options, name string, q flowstore.Flow
 	}
 	var keys []netip.Prefix
 	for _, all := range []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")} {
-		addrs, err := opts.Explorer.HostAddresses(ctx, flowstore.HostQuery{Host: all, From: q.From, To: q.To})
+		addrs, err := opts.Explorer.HostAddresses(ctx, flowdata.HostQuery{Host: all, From: q.From, To: q.To})
 		if err != nil {
 			return nil, err
 		}
@@ -124,13 +130,13 @@ func hostsNamed(ctx context.Context, opts Options, name string, q flowstore.Flow
 	return m, nil
 }
 
-func parseFlowQuery(r *http.Request, opts Options) (flowstore.FlowQuery, error) {
+func parseFlowQuery(r *http.Request, opts Options) (flowdata.FlowQuery, error) {
 	bq, err := bandwidthQuery(r, opts.Now())
 	if err != nil {
-		return flowstore.FlowQuery{}, err
+		return flowdata.FlowQuery{}, err
 	}
 	v := r.URL.Query()
-	q := flowstore.FlowQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Sort: flowstore.FlowSort(v.Get("sort")),
+	q := flowdata.FlowQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Sort: flowdata.FlowSort(v.Get("sort")),
 		Asc: v.Get("order") == "asc"}
 	number := func(name string, bits int) (uint64, bool, error) {
 		s := strings.TrimSpace(v.Get(name))
@@ -193,12 +199,12 @@ func parseFlowQuery(r *http.Request, opts Options) (flowstore.FlowQuery, error) 
 		}
 	}
 	limit, _, err := number("limit", 16)
-	if err != nil || limit > flowstore.MaxFlowList {
-		return q, fmt.Errorf("limit must be at most %d", flowstore.MaxFlowList)
+	if err != nil || limit > flowdata.MaxFlowList {
+		return q, fmt.Errorf("limit must be at most %d", flowdata.MaxFlowList)
 	}
 	offset, _, err := number("offset", 32)
-	if err != nil || offset > flowstore.MaxFlowOffset {
-		return q, fmt.Errorf("offset must be at most %d", flowstore.MaxFlowOffset)
+	if err != nil || offset > flowdata.MaxFlowOffset {
+		return q, fmt.Errorf("offset must be at most %d", flowdata.MaxFlowOffset)
 	}
 	q.Limit, q.Offset = int(limit), int(offset)
 	return q, nil
@@ -226,7 +232,7 @@ func registerFlows(rt *router, opts Options) {
 			return
 		}
 		page, err := opts.Explorer.Flows(r.Context(), q)
-		if errors.Is(err, flowstore.ErrUnknownSort) {
+		if errors.Is(err, flowdata.ErrUnknownSort) {
 			errorJSON(w, http.StatusBadRequest, "sort must be end, start, bytes, packets or duration")
 			return
 		}
@@ -234,7 +240,7 @@ func registerFlows(rt *router, opts Options) {
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {
-			flowstore.FlowPage
+			flowdata.FlowPage
 			Host *hostMatch `json:"hostMatch,omitempty"`
 		}{page, match})
 	})
@@ -243,7 +249,7 @@ func registerFlows(rt *router, opts Options) {
 			return
 		}
 		d, err := opts.Explorer.Flow(r.Context(), r.PathValue("id"))
-		if errors.Is(err, flowstore.ErrNotFound) {
+		if errors.Is(err, flowdata.ErrNotFound) {
 			errorJSON(w, http.StatusNotFound, "that Flow isn't stored any more")
 			return
 		}

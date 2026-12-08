@@ -13,6 +13,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -139,8 +140,8 @@ func (r *reportRig) restart(loc *time.Location) *Reports {
 				return &WANUsage{InBytes: 3e9, OutBytes: 1e9, PeakAt: from.Add(time.Hour), PeakInBps: 80e6, PeakOutBps: 5e6,
 					Points: []UsagePoint{{T: from.Add(time.Hour), InBytes: 3e9, OutBytes: 1e9}}}, nil
 			},
-			Top: func(_ context.Context, q flowstore.TopQuery) (flowstore.TopResult, error) {
-				return flowstore.TopResult{Items: []flowstore.TopItem{{Host: "192.0.2.10", Mac: "", TotalBytes: 2e9, ReceivedBytes: 1.5e9, SentBytes: 5e8, Country: "DE", ASN: 64500, ASNOrg: "Example Net"}}}, nil
+			Top: func(_ context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {
+				return flowdata.TopResult{Items: []flowdata.TopItem{{Host: "192.0.2.10", Mac: "", TotalBytes: 2e9, ReceivedBytes: 1.5e9, SentBytes: 5e8, Country: "DE", ASN: 64500, ASNOrg: "Example Net"}}}, nil
 			},
 		}})
 }

@@ -3,26 +3,27 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/flow"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/hosts"
 )
 
 // HostOptions wires Host Labels, Host Names and the Local Host screens.
 type HostOptions struct {
 	Store interface {
-		HostDetail(ctx context.Context, q flowstore.HostQuery) (flowstore.HostSummary, error)
-		HostTraffic(ctx context.Context, q flowstore.HostQuery) (flowstore.HostTrafficResult, error)
-		HostAddresses(ctx context.Context, q flowstore.HostQuery) ([]string, error)
-		TopRemoteIPs(ctx context.Context, q flowstore.RemoteQuery) (flowstore.RemoteResult, error)
+		HostDetail(ctx context.Context, q flowdata.HostQuery) (flowdata.HostSummary, error)
+		HostTraffic(ctx context.Context, q flowdata.HostQuery) (flowdata.HostTrafficResult, error)
+		HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
+		TopRemoteIPs(ctx context.Context, q flowdata.RemoteQuery) (flowdata.RemoteResult, error)
 	}
 	Directory *hosts.Directory
 }
@@ -148,22 +149,26 @@ func registerHosts(rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})
 
-	hostQuery := func(w http.ResponseWriter, r *http.Request) (flowstore.HostQuery, bool) {
+	hostQuery := func(w http.ResponseWriter, r *http.Request) (flowdata.HostQuery, bool) {
 		if ho == nil || ho.Store == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "flow store not available")
-			return flowstore.HostQuery{}, false
+			return flowdata.HostQuery{}, false
 		}
 		key, mac, err := parseSubject(r.URL.Query().Get("host"))
 		if err != nil {
 			errorJSON(w, http.StatusBadRequest, err.Error())
-			return flowstore.HostQuery{}, false
+			return flowdata.HostQuery{}, false
 		}
 		bq, err := bandwidthQuery(r, opts.Now())
 		if err != nil {
 			errorJSON(w, http.StatusBadRequest, err.Error())
-			return flowstore.HostQuery{}, false
+			return flowdata.HostQuery{}, false
 		}
-		return flowstore.HostQuery{Host: key, MAC: mac, From: bq.From, To: bq.To, Exporter: bq.Exporter,
+		merged, err := mergedMACs(r.Context(), opts, mac)
+		if queryError(w, opts.Logger, "hosts", err) {
+			return flowdata.HostQuery{}, false
+		}
+		return flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To, Exporter: bq.Exporter,
 			HostGroups: hostGroups(r.Context(), opts)}, true
 	}
 	rt.handle(auth.Read, "GET /api/local-hosts/summary", func(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +201,7 @@ func registerHosts(rt *router, opts Options) {
 		limit := 20
 		if s := r.URL.Query().Get("limit"); s != "" {
 			n, err := strconv.Atoi(s)
-			if err != nil || n < 1 || n > flowstore.MaxTopLimit {
+			if err != nil || n < 1 || n > flowdata.MaxTopLimit {
 				errorJSON(w, http.StatusBadRequest, "limit must be between 1 and 300")
 				return
 			}
@@ -206,7 +211,7 @@ func registerHosts(rt *router, opts Options) {
 		if queryError(w, opts.Logger, "local host addresses", err) {
 			return
 		}
-		rq := flowstore.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs, Limit: limit, Now: opts.Now()}
+		rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs, Limit: limit, Now: opts.Now()}
 		if !remoteSort(w, r, &rq) {
 			return
 		}

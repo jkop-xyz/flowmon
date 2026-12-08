@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -270,7 +271,7 @@ func (e *Engine) PreviewRule(ctx context.Context, in PreviewInput) (Preview, err
 		if err != nil {
 			return Preview{}, err
 		}
-		bySubject := map[string][]flowstore.TrafficRow{}
+		bySubject := map[string][]flowdata.TrafficRow{}
 		for _, r := range rows {
 			bySubject[r.Subject] = append(bySubject[r.Subject], r)
 			if out.DataSince == nil || r.Bucket.Before(*out.DataSince) {

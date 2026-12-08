@@ -12,6 +12,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -61,20 +62,28 @@ func (fakeDeviceStore) NeighborsOf(_ context.Context, m flow.MAC) ([]flowstore.N
 	return []flowstore.Neighbor{{Source: "core", MAC: m, Address: netip.MustParseAddr("192.168.10.77"), IfIndex: 2, Interface: "bridge", FirstSeen: t, LastSeen: t}}, nil
 }
 
-func (fakeDeviceStore) QuietDevices(context.Context, time.Time, time.Time) ([]flowstore.QuietDevice, error) {
+func (fakeDeviceStore) MergedMACs(context.Context, string) ([]string, error) { return nil, nil }
+func (fakeDeviceStore) DeviceState(context.Context) (flowdata.Devices, error) {
+	return flowdata.Devices{}, nil
+}
+func (fakeDeviceStore) BusyMACs(context.Context, time.Time, time.Time) ([]string, error) {
+	return nil, nil
+}
+
+func (fakeDeviceStore) QuietDevices(context.Context, time.Time, time.Time, []string) ([]flowstore.QuietDevice, error) {
 	return []flowstore.QuietDevice{{MAC: "00:1b:a9:00:00:60", Address: "192.168.10.60"}}, nil
 }
 
-func (fakeDeviceStore) SeenOf(context.Context, string, int) ([]flowstore.Seen, error) {
+func (fakeDeviceStore) SeenOf(context.Context, string, []string, int) ([]flowdata.Seen, error) {
 	t := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	return []flowstore.Seen{{Dimension: flowstore.SeenASN, Value: "64500", FirstSeen: t, LastSeen: t}}, nil
+	return []flowdata.Seen{{Dimension: flowdata.SeenASN, Value: "64500", FirstSeen: t, LastSeen: t}}, nil
 }
 
 func (fakeDeviceStore) ASNName(uint32) string { return "Example Networks" }
 
 func TestDeviceEndpoints(t *testing.T) {
 	store := fakeDeviceStore{merged: map[flow.MAC]flow.MAC{}}
-	h := New(Options{UI: builtUI, Devices: store, Sources: fakeSourceList{{Source: datasource.Source{ID: "core", Kind: "snmp", Name: "Core router"}}}})
+	h := New(Options{UI: builtUI, Devices: store, DeviceData: store, Sources: fakeSourceList{{Source: datasource.Source{ID: "core", Kind: "snmp", Name: "Core router"}}}})
 	rec := get(t, h, "/api/devices/3C:5A:B4:00:00:44")
 	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, `"vendor":"Google"`) || !strings.Contains(body, `"address":"192.168.10.77"`) ||
 		!strings.Contains(body, `"sourceName":"Core router"`) || !strings.Contains(body, `"interface":"bridge"`) {

@@ -175,3 +175,10 @@ The point in time, per Exporter, after which no more Flows are expected for a ti
 
 **Domain Rollup** _(v2)_:
 Traffic totals per time bucket (minute or hour) by Local Host or Device and Registrable Domain, kept apart from the Rollups so the domain dimension doesn't multiply their size.
+
+**Flow Data**:
+A code term, never shown to users, who see "Flow Store". The Flow Store's bulk data: raw Flows, Rollups, Domain Rollups, Top Remote IPs, DNS Queries, Interface Counters, Device Health readings and first-seen records. Kept in day partitions behind the `flowdata` interface, so an engine other than the embedded DuckDB can hold it. Everything else the Flow Store keeps is **state**: Exporter decisions, Data Sources, settings, Devices and their addresses, Host Labels, interfaces, neighbors and the notification tables. State always stays in the local DuckDB file.
+_Avoid_: Flow Store (for the bulk data alone), bulk store
+
+**Day operation**:
+One of `ExportDay`, `ImportDay`, `CountDay`, `DropDay` and `ReplaceDay`: what Flow Data offers per UTC day of a table. Retention, reprocessing and the disk cap use only these.

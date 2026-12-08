@@ -11,21 +11,26 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // FlowStoreInfo is what the Flow Store reports about itself, and its snapshots.
 type FlowStoreInfo interface {
-	Disk(ctx context.Context) (flowstore.Disk, error)
-	Memory(ctx context.Context) (flowstore.Memory, error)
-	CapStatus() flowstore.CapStatus
-	RawDays(from time.Time) []time.Time
-	Snapshot(ctx context.Context) (*flowstore.Snapshot, error)
+	Disk(ctx context.Context) (duckfile.Disk, error)
+	Memory(ctx context.Context) (duckfile.Memory, error)
+	Snapshot(ctx context.Context) (*duckfile.Snapshot, error)
 }
 
 // FlowStoreOptions wires the Flow Store card, backups and the disk cap warning.
 type FlowStoreOptions struct {
 	Store FlowStoreInfo
+	// Cap says what the disk cap last did.
+	Cap interface{ Status() flowdata.CapStatus }
+	// Data lists the days of Flow Data.
+	Data interface {
+		Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
+	}
 	// Path is the Flow Store's file, for the restore instructions.
 	Path string
 	// MaxBytes is FLOWMON_FLOW_STORE_MAX_GB; 0 means no cap.
@@ -77,7 +82,7 @@ func flowStoreStatus(ctx context.Context, opts Options) *flowStoreStatusJSON {
 		return nil
 	}
 	d, _ := fo.Store.Disk(ctx)
-	return &flowStoreStatusJSON{UsedBytes: d.Used, MaxBytes: fo.MaxBytes, OverCap: fo.Store.CapStatus().Over}
+	return &flowStoreStatusJSON{UsedBytes: d.Used, MaxBytes: fo.MaxBytes, OverCap: fo.Cap.Status().Over}
 }
 
 func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
@@ -97,13 +102,13 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 		out := flowStoreJSON{Path: fo.Path, UsedBytes: d.Used, FileBytes: d.File, MaxBytes: fo.MaxBytes,
 			MemoryBytes: m.Used, MemoryLimit: m.Limit, Threads: m.Threads, BackupToken: fo.BackupToken != ""}
 		if fo.MaxBytes > 0 {
-			c := fo.Store.CapStatus()
+			c := fo.Cap.Status()
 			out.Cap = &capJSON{Checked: optionalTime(c.Checked), Over: c.Over, LastDrop: optionalTime(c.LastDrop), Dropped: c.Dropped}
 			if out.Cap.Dropped == nil {
 				out.Cap.Dropped = []string{}
 			}
 		}
-		days := fo.Store.RawDays(time.Time{})
+		days, _ := fo.Data.Days(r.Context(), flowdata.TableFlows)
 		out.RawDays = len(days)
 		if len(days) > 0 {
 			out.OldestRaw = &days[0]
@@ -134,7 +139,7 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 func serveBackup(w http.ResponseWriter, r *http.Request, opts Options, by string) {
 	start := time.Now()
 	sn, err := opts.FlowStore.Store.Snapshot(r.Context())
-	if errors.Is(err, flowstore.ErrSnapshotRunning) {
+	if errors.Is(err, duckfile.ErrSnapshotRunning) {
 		errorJSON(w, http.StatusConflict, "a backup is already being taken; try again when it's done")
 		return
 	}

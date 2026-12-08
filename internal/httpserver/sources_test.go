@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 type testKind struct{}
@@ -35,7 +35,7 @@ func (testKind) Run(ctx context.Context, _ datasource.Source, r datasource.Repor
 
 func TestSourceEndpoints(t *testing.T) {
 	dir := t.TempDir()
-	store, err := flowstore.Open(context.Background(), filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(context.Background(), filepath.Join(dir, "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}

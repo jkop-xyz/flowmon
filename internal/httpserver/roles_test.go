@@ -12,9 +12,9 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
 	"github.com/jkop-xyz/flowmon/internal/setup"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // writePermissions is what each route that isn't plain reading needs, written down
@@ -121,7 +121,7 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 	m := auth.NewManager(holder.Get, auth.Options{})
 	ctrl := setup.New(setup.Options{Holder: holder, Auth: m, BootstrapPath: filepath.Join(dir, "bootstrap.json"), DefaultSQLitePath: filepath.Join(dir, "flowmon.db")})
 
-	fs, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	fs, err := storetest.Open(ctx, filepath.Join(dir, "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 	reg, _ := exporters.Load(ctx, exporters.Options{Persister: fs})
 	ifs, _ := interfaces.Load(ctx, fs)
 	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now,
-		FlowStore:  &FlowStoreOptions{Store: fs},
+		FlowStore:  &FlowStoreOptions{Store: fs.File, Cap: &fs.Cap, Data: fs},
 		Interfaces: &InterfaceOptions{Registry: ifs, Stats: fakeStats{}, Changes: fs, RawRetention: func() time.Duration { return time.Hour }}})
 
 	admin := &client{t: t, h: h}

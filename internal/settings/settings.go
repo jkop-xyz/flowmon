@@ -18,7 +18,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/classify"
 	"github.com/jkop-xyz/flowmon/internal/config"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // Store keeps settings. *flowstore.Store implements it.
@@ -50,7 +50,7 @@ const (
 // Values are the settings in effect.
 type Values struct {
 	LocalNetworks []netip.Prefix
-	Retention     flowstore.Retention
+	Retention     flowdata.Retention
 	// Line is the internet line's speed, which the Overview measures WAN load against.
 	Line Line
 	// PublicURL is the address Flowmon is reached at, without a trailing slash; links in
@@ -76,7 +76,7 @@ type Locks struct {
 type Env struct {
 	// LocalNetworks are the default Local Networks plus FLOWMON_LOCAL_NETWORKS.
 	LocalNetworks []netip.Prefix
-	Retention     flowstore.Retention
+	Retention     flowdata.Retention
 	// PublicURL is FLOWMON_PUBLIC_URL, already checked and normalized.
 	PublicURL string
 	Locks     Locks
@@ -97,7 +97,7 @@ func FromConfig(cfg config.Config) (Env, error) {
 	return Env{
 		PublicURL:     publicURL,
 		LocalNetworks: dedupe(append(classify.DefaultLocalNetworks(), extra...)),
-		Retention:     flowstore.Retention{Raw: cfg.RetentionRaw, Minute: cfg.RetentionMinute, Hour: cfg.RetentionHour, DNS: cfg.RetentionDNS},
+		Retention:     flowdata.Retention{Raw: cfg.RetentionRaw, Minute: cfg.RetentionMinute, Hour: cfg.RetentionHour, DNS: cfg.RetentionDNS},
 		Locks: Locks{LocalNetworks: len(extra) > 0, RetentionRaw: cfg.RetentionFromEnv.Raw,
 			RetentionMinute: cfg.RetentionFromEnv.Minute, RetentionHour: cfg.RetentionFromEnv.Hour, RetentionDNS: cfg.RetentionFromEnv.DNS, PublicURL: publicURL != ""},
 	}, nil
@@ -177,7 +177,7 @@ type retentionField struct {
 	locked bool
 }
 
-func (m *Manager) retentionFields(r *flowstore.Retention) []retentionField {
+func (m *Manager) retentionFields(r *flowdata.Retention) []retentionField {
 	return []retentionField{
 		{keyRetentionRaw, &r.Raw, m.env.Locks.RetentionRaw},
 		{keyRetentionMinute, &r.Minute, m.env.Locks.RetentionMinute},
@@ -232,7 +232,7 @@ const MaxLine = 100_000_000_000
 // rolled up and listed before it can go, and the longest range a query accepts.
 const (
 	MinRetention = 24 * time.Hour
-	MaxRetention = flowstore.MaxRange
+	MaxRetention = flowdata.MaxRange
 )
 
 // Update validates and saves a change, then applies it.

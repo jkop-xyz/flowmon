@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // DNSBypassDetector reports a Device that sends DNS to a server that isn't a DNS Data
@@ -14,7 +14,7 @@ type DNSBypassDetector struct {
 	State StateStore
 	Emit  Emitter
 	// Uses lists which Devices sent DNS to which servers in [from, to).
-	Uses func(ctx context.Context, from, to time.Time) ([]flowstore.DNSUse, error)
+	Uses func(ctx context.Context, from, to time.Time) ([]flowdata.DNSUse, error)
 	// Sources returns where DNS is meant to go: the DNS Data Sources' addresses. With
 	// none there is nothing to bypass.
 	Sources    func(ctx context.Context) map[netip.Addr]bool

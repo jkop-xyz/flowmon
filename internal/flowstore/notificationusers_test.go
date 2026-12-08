@@ -24,14 +24,10 @@ func TestDeliveriesKeepTheirRowsWhenTheyGainAUser(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
-	path := s.path
-	s.Close()
+	path := s.file.Path()
+	s.file.Close()
 
-	s2, err := Open(ctx, path, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s2.Close()
+	s2 := openAt(t, path)
 	logged, _, err := s2.NotificationEvents(ctx, NotificationEventQuery{})
 	if err != nil || len(logged) != 1 || len(logged[0].Deliveries) != 1 || logged[0].Deliveries[0].State != DeliverySent || logged[0].Deliveries[0].User != "" {
 		t.Fatalf("after the migration: %+v, %v", logged, err)

@@ -2,12 +2,14 @@ package httpserver
 
 import (
 	"context"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
@@ -18,11 +20,11 @@ import (
 // InterfaceStore reads Interface Counters. *flowstore.Store implements it.
 type InterfaceStore interface {
 	SNMPInterfaces(ctx context.Context, source string) ([]flowstore.SNMPInterface, error)
-	InterfacesNow(ctx context.Context, source string, now time.Time) (map[uint32]flowstore.InterfaceNow, error)
-	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowstore.InterfacePoint, error)
-	InterfacePeaks(ctx context.Context, ifaces []flowstore.InterfaceRef, from, to time.Time, step time.Duration) ([]flowstore.InterfacePeak, error)
-	LatestHealth(ctx context.Context, source string) (map[string]flowstore.HealthNow, error)
-	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowstore.HealthPoint, error)
+	InterfacesNow(ctx context.Context, source string, now time.Time) (map[uint32]flowdata.InterfaceNow, error)
+	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, error)
+	InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceRef, from, to time.Time, step time.Duration) ([]flowdata.InterfacePeak, error)
+	LatestHealth(ctx context.Context, source string) (map[string]flowdata.HealthNow, error)
+	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, error)
 	Restarts(ctx context.Context, source string, from, to time.Time) ([]time.Time, error)
 	WifiClients(ctx context.Context, source string) ([]flowstore.WifiClient, error)
 	Software(ctx context.Context) (map[string]flowstore.SoftwareNow, error)
@@ -31,7 +33,7 @@ type InterfaceStore interface {
 type snmpInterfaceJSON struct {
 	flowstore.SNMPInterface
 	// Now is its latest minute and last hour; absent without recent counters.
-	Now *flowstore.InterfaceNow `json:"now,omitempty"`
+	Now *flowdata.InterfaceNow `json:"now,omitempty"`
 }
 
 // snmpSource finds an SNMP Data Source by id.
@@ -186,7 +188,7 @@ func writeHealthMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 	}
 	type device struct {
 		name string
-		h    flowstore.HealthNow
+		h    flowdata.HealthNow
 	}
 	var devices []device
 	for _, src := range opts.Sources.List() {
@@ -232,7 +234,7 @@ func writeInterfaceMetrics(ctx context.Context, m *metrics.Writer, opts Options)
 	type row struct {
 		labels []string
 		i      flowstore.SNMPInterface
-		now    *flowstore.InterfaceNow
+		now    *flowdata.InterfaceNow
 	}
 	var rows []row
 	for _, src := range opts.Sources.List() {

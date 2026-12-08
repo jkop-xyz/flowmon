@@ -16,13 +16,13 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/domains"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // Store keeps DNS Queries. *flowstore.Store implements it.
 type Store interface {
-	WriteDNS(ctx context.Context, qs []flowstore.DNSQuery) error
-	LatestDNS(ctx context.Context, source string, within time.Duration) (time.Time, []flowstore.DNSQuery, error)
+	WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error
+	LatestDNS(ctx context.Context, source string, within time.Duration) (time.Time, []flowdata.DNSQuery, error)
 }
 
 // Options configure the kind.
@@ -40,7 +40,7 @@ type Options struct {
 	// PageSize is how many entries a request asks for; 500 when 0.
 	PageSize int
 	// Stored, if set, is called with the queries each poll stored, oldest first.
-	Stored func([]flowstore.DNSQuery)
+	Stored func([]flowdata.DNSQuery)
 }
 
 // FirstBackfill is how far back the first poll of a new source reaches.
@@ -180,7 +180,7 @@ const (
 	relayMin   = 200
 )
 
-func key(q flowstore.DNSQuery) string {
+func key(q flowdata.DNSQuery) string {
 	return q.Time.UTC().Format(time.RFC3339Nano) + "|" + q.Client.String() + "|" + q.Name + "|" + q.Type
 }
 
@@ -207,7 +207,7 @@ func (p *poller) poll(ctx context.Context) error {
 		}
 	}
 
-	var fresh []flowstore.DNSQuery
+	var fresh []flowdata.DNSQuery
 	inPoll := map[string]bool{} // pages can overlap
 	olderThan, reachedFloor, endOfLog := "", false, false
 	var oldestSeen time.Time
@@ -244,7 +244,7 @@ func (p *poller) poll(ctx context.Context) error {
 	}
 
 	if len(fresh) > 0 {
-		slices.SortFunc(fresh, func(a, b flowstore.DNSQuery) int { return a.Time.Compare(b.Time) })
+		slices.SortFunc(fresh, func(a, b flowdata.DNSQuery) int { return a.Time.Compare(b.Time) })
 		if err := p.k.opts.Store.WriteDNS(ctx, fresh); err != nil {
 			return fmt.Errorf("storing queries: %w", err)
 		}
@@ -304,17 +304,17 @@ var blockedReasons = map[string]bool{
 }
 
 // convert turns a log entry into a DNS Query, or false for one Flowmon can't use.
-func convert(e logEntry, src string) (flowstore.DNSQuery, bool) {
+func convert(e logEntry, src string) (flowdata.DNSQuery, bool) {
 	t, err := time.Parse(time.RFC3339Nano, e.Time)
 	if err != nil {
-		return flowstore.DNSQuery{}, false
+		return flowdata.DNSQuery{}, false
 	}
 	client, err := netip.ParseAddr(e.Client)
 	if err != nil {
-		return flowstore.DNSQuery{}, false
+		return flowdata.DNSQuery{}, false
 	}
 	name := domains.Normalize(e.Question.Name)
-	q := flowstore.DNSQuery{
+	q := flowdata.DNSQuery{
 		// To the microsecond, as the Flow Store keeps it, so that a stored query matches
 		// its log entry in the next poll.
 		Time: t.UTC().Truncate(time.Microsecond), Source: src, Client: client.Unmap(), ClientName: e.ClientInfo.Name,

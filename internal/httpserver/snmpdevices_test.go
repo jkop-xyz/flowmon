@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/series"
 )
@@ -36,21 +37,21 @@ func (f fakeInterfaces) SNMPInterfaces(_ context.Context, source string) ([]flow
 	}, nil
 }
 
-func (f fakeInterfaces) InterfacesNow(context.Context, string, time.Time) (map[uint32]flowstore.InterfaceNow, error) {
-	return map[uint32]flowstore.InterfaceNow{1: {IfIndex: 1, At: f.now.Add(-time.Minute), InBps: 250_000_000, OutBps: 20_000_000, HourErrors: 3}}, nil
+func (f fakeInterfaces) InterfacesNow(context.Context, string, time.Time) (map[uint32]flowdata.InterfaceNow, error) {
+	return map[uint32]flowdata.InterfaceNow{1: {IfIndex: 1, At: f.now.Add(-time.Minute), InBps: 250_000_000, OutBps: 20_000_000, HourErrors: 3}}, nil
 }
 
-func (f fakeInterfaces) InterfaceSeries(_ context.Context, _ string, idx uint32, _, _ time.Time) ([]flowstore.InterfacePoint, error) {
-	return []flowstore.InterfacePoint{{T: f.now, InBps: float64(idx)}}, nil
+func (f fakeInterfaces) InterfaceSeries(_ context.Context, _ string, idx uint32, _, _ time.Time) ([]flowdata.InterfacePoint, error) {
+	return []flowdata.InterfacePoint{{T: f.now, InBps: float64(idx)}}, nil
 }
 
-func (f fakeInterfaces) LatestHealth(context.Context, string) (map[string]flowstore.HealthNow, error) {
-	return map[string]flowstore.HealthNow{"sw1": {At: f.now.Add(-time.Minute), Metrics: map[string]float64{
+func (f fakeInterfaces) LatestHealth(context.Context, string) (map[string]flowdata.HealthNow, error) {
+	return map[string]flowdata.HealthNow{"sw1": {At: f.now.Add(-time.Minute), Metrics: map[string]float64{
 		"cpu": 12.5, "uptime": 86400, "temperature:cpu-temperature": 51, "temperature:board-temperature1": 40, "voltage:voltage": 24.1}}}, nil
 }
 
-func (f fakeInterfaces) HealthSeries(context.Context, string, time.Time, time.Time) ([]flowstore.HealthPoint, error) {
-	return []flowstore.HealthPoint{{T: f.now, Metrics: map[string]float64{"cpu": 7}}}, nil
+func (f fakeInterfaces) HealthSeries(context.Context, string, time.Time, time.Time) ([]flowdata.HealthPoint, error) {
+	return []flowdata.HealthPoint{{T: f.now, Metrics: map[string]float64{"cpu": 7}}}, nil
 }
 
 func (f fakeInterfaces) Restarts(context.Context, string, time.Time, time.Time) ([]time.Time, error) {
@@ -112,6 +113,6 @@ func TestSNMPDeviceEndpoints(t *testing.T) {
 	}
 }
 
-func (f fakeInterfaces) InterfacePeaks(context.Context, []flowstore.InterfaceRef, time.Time, time.Time, time.Duration) ([]flowstore.InterfacePeak, error) {
+func (f fakeInterfaces) InterfacePeaks(context.Context, []flowdata.InterfaceRef, time.Time, time.Time, time.Duration) ([]flowdata.InterfacePeak, error) {
 	return nil, nil
 }

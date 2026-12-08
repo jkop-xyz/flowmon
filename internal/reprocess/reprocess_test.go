@@ -7,23 +7,43 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
+// fakeStore has one raw day holding one Flow.
 type fakeStore struct{ release chan struct{} }
 
-func (f fakeStore) Reprocess(_ context.Context, _ netip.Addr, from time.Time, classify func(*flow.Flow), progress func(time.Time, int)) (int, time.Time, error) {
-	<-f.release
-	fl := flow.Flow{}
-	classify(&fl)
-	progress(from, 1)
-	return 1, from.Truncate(24 * time.Hour), nil
+func (fakeStore) CountDay(context.Context, flowdata.Table, time.Time) (int64, error) { return 0, nil }
+func (fakeStore) ImportDay(context.Context, flowdata.Table, time.Time, flowdata.Rows) error {
+	return nil
 }
-func (fakeStore) Compact(context.Context) error { return nil }
+func (fakeStore) DropDay(context.Context, flowdata.Table, time.Time) (bool, error) { return false, nil }
+func (fakeStore) Size(context.Context) (int64, error)                              { return 0, nil }
+
+func (f fakeStore) Days(_ context.Context, tb flowdata.Table) ([]time.Time, error) {
+	if tb != flowdata.TableFlows {
+		return nil, nil
+	}
+	return []time.Time{time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)}, nil
+}
+
+func (f fakeStore) ExportDay(_ context.Context, _ flowdata.Table, _ time.Time, yield func([]flowdata.Row) error) error {
+	<-f.release
+	fl := flow.Flow{Exporter: netip.MustParseAddr("192.168.10.1")}
+	return yield([]flowdata.Row{flowdata.FlowRow(&fl)})
+}
+
+func (f fakeStore) ReplaceDay(_ context.Context, _ flowdata.Table, _ time.Time, rows flowdata.Rows) error {
+	return rows(func([]flowdata.Row) error { return nil })
+}
+
+func (fakeStore) RebuildDomainRollups(context.Context, netip.Addr, time.Time) error { return nil }
+func (fakeStore) Compact(context.Context) error                                     { return nil }
 
 func TestRunner(t *testing.T) {
 	release := make(chan struct{})
 	classified := 0
-	r := New(fakeStore{release}, func(*flow.Flow) { classified++ }, nil)
+	r := New(fakeStore{release: release}, nil, func(*flow.Flow) { classified++ }, nil)
 	exp := netip.MustParseAddr("192.168.10.1")
 	from := time.Date(2026, 11, 11, 15, 0, 0, 0, time.UTC)
 	if err := r.Start(exp, from); err != nil {

@@ -1,6 +1,8 @@
 // Package series is how collectors write time series (ADR 0005): through Writer, so a
 // time-series database (ClickHouse, InfluxDB, Prometheus) can be added later without
-// touching them. The Flow Store is the one implementation for now.
+// touching them. Flow Data (internal/flowdata) holds the series; what a poll says about the
+// device itself, such as its interfaces now and its boot time, is state
+// (internal/flowstore).
 package series
 
 import (
@@ -35,8 +37,14 @@ type InterfaceSample struct {
 
 // Writer stores time series.
 type Writer interface {
-	// WriteInterfaces records interfaces as they are now and their samples.
-	WriteInterfaces(ctx context.Context, now time.Time, ifaces []Interface, samples []InterfaceSample) error
+	// WriteInterfaceSamples records interface counter samples.
+	WriteInterfaceSamples(ctx context.Context, samples []InterfaceSample) error
+}
+
+// InterfaceWriter keeps interfaces as they are now.
+type InterfaceWriter interface {
+	// SaveInterfaces records interfaces as of now.
+	SaveInterfaces(ctx context.Context, now time.Time, ifaces []Interface) error
 }
 
 // Health is an SNMP device's Device Health at one poll (ADR 0005).
@@ -78,9 +86,15 @@ type WifiClient struct {
 	Connected      time.Duration
 }
 
-// HealthWriter stores Device Health.
+// HealthWriter stores a poll's Device Health readings.
 type HealthWriter interface {
-	// WriteHealth records a poll's readings. restart is the boot time when the device
-	// restarted since the last poll (or while nothing polled it), else zero.
-	WriteHealth(ctx context.Context, h Health) (restart time.Time, err error)
+	WriteHealth(ctx context.Context, h Health) error
+}
+
+// HealthStateWriter keeps what a poll says about the device itself: when it booted, its
+// Wi-Fi registrations and its software.
+type HealthStateWriter interface {
+	// NoteHealth records them. restart is the boot time when the device restarted since
+	// the last poll (or while nothing polled it), else zero.
+	NoteHealth(ctx context.Context, h Health) (restart time.Time, err error)
 }
