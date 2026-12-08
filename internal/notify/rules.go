@@ -30,9 +30,6 @@ type EventKind struct {
 	Message MessageTemplate
 	// Sample is a filled-in data value of the kind's type; tests render Message with it.
 	Sample any
-	// Link is the Flowmon path the message is about, such as "/devices/aa:bb:...", from
-	// the Event's data. Nil for none.
-	Link func(data any) string
 }
 
 // RuleTemplate is a kind of Rule defined in code: its parameters, the Events it

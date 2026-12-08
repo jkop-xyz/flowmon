@@ -85,6 +85,8 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
   const isDevice = macPattern.test(e.subject)
   const name = subjectName(e.subject, labels)
   const muted = mutes[e.subject]
+  // A Device's own link reads as its name, as the row did before Events had links.
+  const namedLink = isDevice && e.link?.label === "Device"
   const filterTo = () =>
     setParams((prev) => {
       const next = new URLSearchParams(prev)
@@ -106,12 +108,22 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
           </div>
           <p className="text-sm text-muted-foreground">
             <TimeAgo iso={e.time} now={now} />
-            {isDevice && (
+            {e.link && (
               <>
                 {" · "}
-                <Link to={{ pathname: `/devices/${e.subject}`, search: params.has("range") ? `?range=${params.get("range")}` : "" }} className="underline underline-offset-4">
-                  {name}
+                <Link to={e.link.path} className="underline underline-offset-4">
+                  {namedLink ? name : e.link.label}
                 </Link>
+              </>
+            )}
+            {isDevice && (
+              <>
+                {!namedLink && (
+                  <>
+                    {" · "}
+                    {name}
+                  </>
+                )}
                 {params.get("device") !== e.subject && (
                   <button type="button" className="ml-2 underline underline-offset-4 hover:text-foreground" onClick={filterTo}>
                     Only this Device

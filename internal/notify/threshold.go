@@ -48,17 +48,8 @@ type ThresholdData struct {
 	// Measured is what the Rule measured, such as "2.4 GB", and Limit its limit.
 	Measured string
 	Limit    string
-}
-
-func thresholdLink(d any) string {
-	t := d.(ThresholdData)
-	switch {
-	case t.Device.MAC != "":
-		return devicePath(t.Device.MAC)
-	case t.Host != "":
-		return "/hosts/" + t.Host
-	}
-	return "/"
+	// From and To are the window the Rule measured; the link opens the page on it.
+	From, To time.Time
 }
 
 var thresholdKind = EventKind{
@@ -69,7 +60,6 @@ var thresholdKind = EventKind{
 	},
 	Sample: ThresholdData{Subject: "Laptop", Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Laptop"}, Headline: "Laptop downloaded 2.4 GB in 1 hour",
 		Rule: "When Laptop downloads more than 2 GB in 1 hour.", Measured: "2.4 GB", Limit: "2 GB"},
-	Link: thresholdLink,
 }
 
 func subjectFields(extra ...Option) []Field {
