@@ -44,6 +44,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/notify"
+	"github.com/jkop-xyz/flowmon/internal/otlplogs"
 	"github.com/jkop-xyz/flowmon/internal/oui"
 	"github.com/jkop-xyz/flowmon/internal/reprocess"
 	"github.com/jkop-xyz/flowmon/internal/routeros"
@@ -180,7 +181,8 @@ func serve(stderr io.Writer) int {
 	}
 	defer logEngine.Close()
 	// Receivers write through the queue. It drains before the engine closes.
-	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logger})
+	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
+	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logger, RetentionDays: logRetentionDays})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -188,7 +190,6 @@ func serve(stderr io.Writer) int {
 			logger.Warn("writing the last logs", "err", err)
 		}
 	}()
-	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
 	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logger, RetentionDays: logRetentionDays}
 	go logKeeper.Run(ctx, 10*time.Minute)
 
@@ -359,7 +360,8 @@ func serve(stderr io.Writer) int {
 		Neighbors: func(ctx context.Context, src datasource.Source, at time.Time, ns []snmp.Neighbor) error {
 			return store.SaveNeighbors(ctx, src.ID, at, deviceNeighbors(ns, classifier.LocalNetworks(), assigner, at))
 		}})
-	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind}, Env: sourceEnv, Logger: logger})
+	otlpKind := otlplogs.New(otlplogs.Options{Sink: logQueue, Logger: logger})
+	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind}, Env: sourceEnv, Logger: logger})
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
@@ -638,6 +640,7 @@ func serve(stderr io.Writer) int {
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
 		FlowStore: &httpserver.FlowStoreOptions{Store: store, Engine: "duckdb", Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
+		OTLP: otlpKind.Handler(),
 		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
 			RetentionDays: logRetentionDays},
 		AppStore: holder,

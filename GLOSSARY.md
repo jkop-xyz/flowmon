@@ -190,3 +190,10 @@ _Avoid_: Trace (a trace ID can cover several sessions), connection
 
 **Facets** _(logs)_:
 The hosts, apps, units, containers and Data Sources seen in a time range, each with how many Log Lines it has, for the Logs page's filter menus. Each list ignores the filter on its own field, so a menu still offers the other values.
+
+**OTLP logs** _(logs)_:
+A Data Source kind that receives logs over OTLP/HTTP at `/otlp/v1/logs`, from Stalwart or any app with an OpenTelemetry exporter. Its key is made by Flowmon, sealed with `secret.key`, shown in full once and replaced by rotating it. Its health is the time of the last line received and the lines in the last minute.
+_Avoid_: OpenTelemetry source, collector
+
+**Sender time** _(logs)_:
+The field `sender_time` on a Log Line whose own time was older than the log retention or more than a day ahead. The line is filed at the time Flowmon received it, and this field keeps what the sender said.

@@ -108,6 +108,7 @@ var writePermissions = map[string]auth.Permission{
 	"GET /api/logs/session/{spanId}":                             auth.LogsRead,
 	"POST /api/sources":                                          auth.SourcesWrite,
 	"POST /api/sources/test":                                     auth.SourcesWrite,
+	"POST /api/sources/{id}/rotate":                              auth.SourcesWrite,
 	"PUT /api/sources/{id}":                                      auth.SourcesWrite,
 	"DELETE /api/sources/{id}":                                   auth.SourcesWrite,
 }
