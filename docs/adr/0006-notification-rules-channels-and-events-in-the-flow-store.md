@@ -46,7 +46,7 @@ A new Device is announced once, ever. The Devices known when the detector first 
 
 ## First-time detection
 
-The `first_seen` table, `(mac, dimension, value) -> first_seen, last_seen`, holds what each Device did first: `asn`, `country`, `domain`, `inbound_port`. A detector fills it from minute Rollups only behind the Watermark, backfills once from hour Rollups, and emits Events for what is new to a Device that is more than a day old. A learning period (Settings, default 7 days from the oldest Rollup) records Events without sending them. Rollups carry no Remote IP, and their Service Port ignores which end it is on (ADR 0004), so `asn`, `country` and `domain` come from Rollups but `inbound_port` comes from raw Flows: a Flow with an internet peer whose Service Port is the Device's own port. Its backfill covers only what raw retention holds (7 days by default).
+The `first_seen` table, `(mac, dimension, value) -> first_seen, last_seen`, holds what each Device did first: `asn`, `country`, `domain`, `inbound_port`. A detector fills it from minute Rollups only behind the Watermark, backfills once from hour Rollups, and emits Events for what is new to a Device that is more than a day old. A learning period (set on Notifications → Rules, default 7 days from the oldest Rollup) records Events without sending them. Rollups carry no Remote IP, and their Service Port ignores which end it is on (ADR 0004), so `asn`, `country` and `domain` come from Rollups but `inbound_port` comes from raw Flows: a Flow with an internet peer whose Service Port is the Device's own port. Its backfill covers only what raw retention holds (7 days by default).
 
 ## Reports
 
