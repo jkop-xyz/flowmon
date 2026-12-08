@@ -28,11 +28,13 @@ const (
 	TableTopRemoteDay  Table = "top_remote_day"
 	TableHealthMinute  Table = "health_minute"
 	TableHealthHour    Table = "health_hour"
+	// TableSNMPHour is the SNMP counter deltas of each interface per hour.
+	TableSNMPHour Table = "snmp_hours"
 )
 
 // Tables lists every Table.
 var Tables = []Table{TableFlows, TableDNS, TableRollupMinute, TableRollupHour, TableDomainMinute, TableDomainHour,
-	TableIfaceMinute, TableIfaceHour, TableTopRemoteHour, TableTopRemoteDay, TableHealthMinute, TableHealthHour}
+	TableIfaceMinute, TableIfaceHour, TableTopRemoteHour, TableTopRemoteDay, TableHealthMinute, TableHealthHour, TableSNMPHour}
 
 // Row is one row of a Table in the column order Columns gives, with Go values: string,
 // bool, float64, []byte, time.Time (UTC), uint8, uint16, uint32 or uint64 for the column's
@@ -59,6 +61,7 @@ var columns = map[Table][]string{
 	TableTopRemoteHour: topRemoteColumnNames, TableTopRemoteDay: topRemoteColumnNames,
 	TableHealthMinute: {"bucket", "source", "metric", "value"},
 	TableHealthHour:   {"bucket", "source", "metric", "total", "n", "lo", "hi"},
+	TableSNMPHour:     {"exporter", "if_name", "hour", "in_octets", "out_octets", "in_packets", "out_packets", "complete"},
 }
 
 var rollupColumnNames = []string{"bucket", "exporter", "local_host", "local_is_exporter_host", "peer_kind", "peer_local_host", "peer_asn",

@@ -35,6 +35,8 @@ func (r Retention) of(t Table) time.Duration {
 	case TableTopRemoteHour:
 		return TopRemoteHourRetention
 	}
+	// TableSNMPHour is kept, as it always was: an hour of counter deltas is a few rows, and
+	// Reconciliation reads hours older than the Interface Counters kept by the minute.
 	return 0
 }
 
