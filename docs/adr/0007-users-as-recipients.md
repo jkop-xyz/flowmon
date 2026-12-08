@@ -15,5 +15,5 @@ A Rule or Report can name a user. Users live in the App Store, but sending must 
 ## Consequences
 
 - A user created through single sign-on appears in the copy within a minute, not at once.
-- Anyone with `preferences:write` can add a personal webhook, so any signed-in user can make Flowmon send an HTTP request to an address of their choosing. On a home network this is accepted; a deployment that doesn't trust its users should restrict the role.
+- Anyone with `preferences:write` can add a personal webhook, so any signed-in user can make Flowmon send an HTTP request to an address of their choosing. Errors from a personal Channel keep only the far end's status, never its answer, so this can't be used to read pages from addresses the user can't reach themselves. What remains, learning whether an address answers, is accepted on a home network; a deployment that doesn't trust its users should restrict the role.
 - The user list on the Rules tab (usernames only) is readable by every signed-in user, as the Rules naming them already are.

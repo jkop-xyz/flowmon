@@ -293,7 +293,7 @@ func (m *Manager) TestFor(ctx context.Context, owner, id string) error {
 	if problem != "" {
 		err = errors.New(problem)
 	} else {
-		err = m.send(ctx, kind, settings, secrets)
+		err = m.send(ctx, owner, kind, settings, secrets)
 	}
 	res := &TestResult{At: m.now().UTC(), OK: err == nil, Message: "Sent."}
 	if err != nil {
@@ -338,12 +338,13 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 	if err != nil {
 		return err
 	}
-	return m.send(ctx, in.Kind, settings, secrets)
+	return m.send(ctx, owner, in.Kind, settings, secrets)
 }
 
-func (m *Manager) send(ctx context.Context, kind Kind, settings, secrets map[string]string) error {
+// send sends the test message. owner is the Channel's owner, "" for a shared one.
+func (m *Manager) send(ctx context.Context, owner string, kind Kind, settings, secrets map[string]string) error {
 	pub := m.publicURL()
-	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub})
+	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub, HideReplyBody: owner != ""})
 	if err != nil {
 		return err
 	}

@@ -86,6 +86,11 @@ type Env struct {
 	UserAgent string
 	// PublicURL is where Flowmon is reached; empty when unset.
 	PublicURL string
+	// HideReplyBody leaves the far end's answer out of errors, keeping only its status.
+	// A personal Channel is set up by any user, to an address of their choosing, and
+	// its errors are shown to them: with the body, Flowmon would read them pages from
+	// the network they can't reach themselves.
+	HideReplyBody bool
 }
 
 // ClientTimeout is how long a send may take.
@@ -104,9 +109,14 @@ type reply struct {
 
 func (r reply) ok() bool { return r.status/100 == 2 }
 
-// err is the error for a reply that isn't 2xx, such as `ntfy: 401 Unauthorized: {"code":40101}`.
-func (r reply) err(what string) error {
-	return fmt.Errorf("%s: %d %s%s", what, r.status, http.StatusText(r.status), trimmedBody(r.body))
+// replyErr is the error for a reply that isn't 2xx, such as
+// `ntfy: 401 Unauthorized: {"code":40101}`, without the body when e.HideReplyBody.
+func (e Env) replyErr(r reply, what string) error {
+	body := trimmedBody(r.body)
+	if e.HideReplyBody {
+		body = ""
+	}
+	return fmt.Errorf("%s: %d %s%s", what, r.status, http.StatusText(r.status), body)
 }
 
 // exchange sends req and reads the answer.
@@ -139,7 +149,7 @@ func (e Env) do(req *http.Request, what string) error {
 		return err
 	}
 	if !r.ok() {
-		return r.err(what)
+		return e.replyErr(r, what)
 	}
 	return nil
 }
@@ -171,7 +181,7 @@ func (e Env) doRetrying(ctx context.Context, req *http.Request, what string, ret
 		wait = min(retryAfter(r), maxRetryWait)
 	}
 	if wait <= 0 {
-		return r.err(what)
+		return e.replyErr(r, what)
 	}
 	t := time.NewTimer(wait)
 	defer t.Stop()
@@ -185,7 +195,7 @@ func (e Env) doRetrying(ctx context.Context, req *http.Request, what string, ret
 		return err
 	}
 	if !r.ok() {
-		return r.err(what)
+		return e.replyErr(r, what)
 	}
 	return nil
 }

@@ -3,6 +3,8 @@ package notify
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -397,5 +399,38 @@ func TestReportsSendToUsers(t *testing.T) {
 		t.Fatalf("last run = %+v", views[0].LastRun)
 	} else if got := run.Items[1]; got.State != "suppressed" || got.ChannelName != "bob" {
 		t.Errorf("bob's item = %+v", got)
+	}
+}
+
+// A personal Channel points wherever its owner likes, and its errors are shown to them,
+// so they carry only the far end's status, never its page.
+func TestPersonalChannelErrorsLeaveOutTheReply(t *testing.T) {
+	ctx := context.Background()
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("router admin page"))
+	}))
+	t.Cleanup(far.Close)
+	r := newRig(t, "")
+	in := Input{Kind: "webhook", Name: "Hook", Enabled: true, Settings: map[string]string{"url": far.URL}}
+	shared, err := r.m.Create(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, err := r.m.CreateFor(ctx, "user-1", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Test(ctx, shared.ID); err == nil || !strings.Contains(err.Error(), "router admin page") {
+		t.Errorf("shared Channel test: %v", err)
+	}
+	for name, err := range map[string]error{
+		"test":       r.m.TestFor(ctx, "user-1", mine.ID),
+		"test input": r.m.TestInputFor(ctx, "user-1", mine.ID, in),
+		"send":       r.m.SendMessage(ctx, mine.ID, Message{Title: "t", Body: "b"}),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "403") || strings.Contains(err.Error(), "router admin page") {
+			t.Errorf("personal Channel %s: %v", name, err)
+		}
 	}
 }
