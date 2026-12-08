@@ -1,11 +1,19 @@
+import type { Permission } from "@/lib/auth"
 import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, Settings, Signpost, UserRound, type LucideIcon } from "lucide-react"
 
 /** Each area of the app has its own colour (index.css, [data-area]). */
 export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "exporters" | "notifications" | "settings"
 
+/** The sidebar's labelled groups, in order. */
+export const navGroups = ["Monitor", "Manage"] as const
+export type NavGroup = (typeof navGroups)[number]
+
 export type NavItem = {
   title: string
   path: string
+  group: NavGroup
+  /** What a user must hold to see this item in the sidebar and to open its routes. One field, read by both. */
+  permission: Permission
   area: Area
   icon: LucideIcon
   /** What the screen will show; displayed on placeholder pages until the screen exists. */
@@ -23,6 +31,8 @@ const none: Filters = { exporter: false, timeRange: false }
 export const navItems: NavItem[] = [
   {
     title: "Overview",
+    group: "Monitor",
+    permission: "read",
     path: "/",
     area: "overview",
     ready: true,
@@ -32,6 +42,8 @@ export const navItems: NavItem[] = [
   },
   {
     title: "Devices",
+    group: "Monitor",
+    permission: "read",
     path: "/hosts",
     area: "hosts",
     ready: true,
@@ -41,6 +53,8 @@ export const navItems: NavItem[] = [
   },
   {
     title: "Remote IPs",
+    group: "Monitor",
+    permission: "read",
     path: "/remote",
     area: "remote",
     ready: true,
@@ -50,6 +64,8 @@ export const navItems: NavItem[] = [
   },
   {
     title: "DNS",
+    group: "Monitor",
+    permission: "read",
     path: "/dns",
     area: "dns",
     ready: true,
@@ -59,6 +75,8 @@ export const navItems: NavItem[] = [
   },
   {
     title: "Flow Explorer",
+    group: "Monitor",
+    permission: "read",
     path: "/flows",
     area: "explorer",
     ready: true,
@@ -68,6 +86,8 @@ export const navItems: NavItem[] = [
   },
   {
     title: "Sources",
+    group: "Manage",
+    permission: "read",
     path: "/sources",
     area: "exporters",
     ready: true,
@@ -77,6 +97,8 @@ export const navItems: NavItem[] = [
   },
   {
     title: "Notifications",
+    group: "Manage",
+    permission: "read",
     path: "/notifications",
     area: "notifications",
     ready: true,
@@ -86,6 +108,8 @@ export const navItems: NavItem[] = [
   },
   {
     title: "Settings",
+    group: "Manage",
+    permission: "read",
     path: "/settings",
     area: "settings",
     ready: true,
@@ -94,6 +118,18 @@ export const navItems: NavItem[] = [
     summary: "Local Networks, the Public URL, retention, databases and GeoIP.",
   },
 ]
+
+/** The items a user holding these permissions sees in the sidebar, in order. */
+export function visibleNavItems(permissions: readonly Permission[], items: readonly NavItem[] = navItems): NavItem[] {
+  return items.filter((i) => permissions.includes(i.permission))
+}
+
+/** Whether these permissions open a path: the sidebar item it belongs to must be one they see. Paths outside every item stay open (the not-found page). */
+export function canOpenPath(pathname: string, permissions: readonly Permission[], items: readonly NavItem[] = navItems): boolean {
+  const activePath = routeMeta(pathname).activePath
+  const item = items.find((i) => i.path === activePath || i.path === pathname)
+  return !item || permissions.includes(item.permission)
+}
 
 export type RouteMeta = {
   title: string
