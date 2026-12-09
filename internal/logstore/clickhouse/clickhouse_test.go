@@ -10,6 +10,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	"github.com/jkop-xyz/flowmon/internal/logstore/logstoretest"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhousetest"
 )
 
@@ -180,9 +181,9 @@ func TestSlowReadsDoNotStarveAppend(t *testing.T) {
 
 func fastOwnership(t *testing.T) {
 	t.Helper()
-	beat, stale := ownerBeat, ownerStale
-	ownerBeat, ownerStale = 200*time.Millisecond, time.Second
-	t.Cleanup(func() { ownerBeat, ownerStale = beat, stale })
+	beat, stale := chconn.Beat, chconn.Stale
+	chconn.Beat, chconn.Stale = 200*time.Millisecond, time.Second
+	t.Cleanup(func() { chconn.Beat, chconn.Stale = beat, stale })
 }
 
 // Two Flowmons on one database: the second is refused while the first lives, gets in
@@ -201,7 +202,7 @@ func TestOneOwnerPerDatabase(t *testing.T) {
 	a.Close()
 	b := open(t, v)
 	// b dies without releasing: its heartbeat stops.
-	b.stopHeartbeat()
+	b.own.StopHeartbeat()
 	c := open(t, v) // waits for b's claim to go stale
 	if err := c.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 1, 0, time.UTC), Message: "y"}}); err != nil {
 		t.Fatal(err)
@@ -215,11 +216,11 @@ func TestStalledOwnerStopsWriting(t *testing.T) {
 	v := clickhousetest.NewDatabase(t)
 	a := open(t, v)
 	// Another instance claims earlier than a, as if a had stalled and it took over.
-	if err := a.write.Exec(ctx, `INSERT INTO `+a.owner()+` (instance, claimed, beat, released) SELECT 'other', now64(6, 'UTC') - toIntervalSecond(60), now64(6, 'UTC') + toIntervalSecond(60), 0`); err != nil {
+	if err := a.write.Exec(ctx, `INSERT INTO `+a.own.Table()+` (instance, claimed, beat, released) SELECT 'other', now64(6, 'UTC') - toIntervalSecond(60), now64(6, 'UTC') + toIntervalSecond(60), 0`); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for !a.lost.Load() && time.Now().Before(deadline) {
+	for !a.own.Lost() && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if err := a.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Message: "x"}}); !errors.Is(err, ErrLostOwnership) {
