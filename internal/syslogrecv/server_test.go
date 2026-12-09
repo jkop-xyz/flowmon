@@ -63,6 +63,7 @@ func (r *reporter) Failed(err error) {
 	r.failed = append(r.failed, err.Error())
 	r.mu.Unlock()
 }
+func (r *reporter) Received(int)    { r.Succeeded("") }
 func (r *reporter) Warn(w []string) { r.mu.Lock(); r.warnings = w; r.mu.Unlock() }
 func (r *reporter) warned() string {
 	r.mu.Lock()

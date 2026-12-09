@@ -325,13 +325,18 @@ func (r *Ring) Facets(_ context.Context, f logstore.Filter, perFacet int) (logst
 type matcher struct {
 	f  logstore.Filter
 	re *regexp.Regexp
-	lc string
+	// mention is logstore.MentionRegex of the filter's Mention.
+	mention *regexp.Regexp
+	lc      string
 }
 
 func newMatcher(f logstore.Filter) matcher {
 	m := matcher{f: f, lc: strings.ToLower(f.Text)}
 	if f.Regex != "" {
 		m.re = regexp.MustCompile(f.Regex) // Validate has accepted it
+	}
+	if f.Mention != "" {
+		m.mention = regexp.MustCompile(logstore.MentionRegex(f.Mention))
 	}
 	return m
 }
@@ -353,6 +358,9 @@ func (m matcher) match(l logstore.LogLine) bool {
 		return false
 	}
 	if m.lc != "" && !strings.Contains(strings.ToLower(l.Message), m.lc) {
+		return false
+	}
+	if !f.Origin.Matches(l) || !f.Mentions(l, m.mention) {
 		return false
 	}
 	for k, v := range f.Fields {

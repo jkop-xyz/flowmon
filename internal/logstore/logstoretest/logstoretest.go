@@ -165,7 +165,50 @@ func match(f logstore.Filter, l logstore.LogLine) bool {
 			return false
 		}
 	}
+	if o := f.Origin; !o.IsZero() {
+		byHost := slices.ContainsFunc(o.Hosts, func(h string) bool { return strings.EqualFold(h, l.Host) }) && !slices.Contains(o.HostsExceptSenders, l.Sender)
+		if o.None || (!slices.Contains(o.Senders, l.Sender) && !byHost) {
+			return false
+		}
+	}
+	if f.Mention != "" && !mentions(f.Mention, l) {
+		return false
+	}
 	return (f.TraceID == "" || l.TraceID == f.TraceID) && (f.SpanID == "" || l.SpanID == f.SpanID)
+}
+
+// mentions is the model of Filter.Mention: the address is the sender, a known field's
+// value, or a whole word of the message (an IPv4 word may carry a port or a label).
+func mentions(ip string, l logstore.LogLine) bool {
+	if l.Sender == ip {
+		return true
+	}
+	for _, name := range logstore.IPFields {
+		if l.Fields[name] == ip {
+			return true
+		}
+	}
+	v4 := !strings.Contains(ip, ":")
+	allDigits := func(s string) bool {
+		for _, r := range s {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	for _, w := range strings.FieldsFunc(strings.ToLower(l.Message), func(r rune) bool { return !(r == '.' || r == ':' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z') }) {
+		w = strings.TrimRight(w, ".")
+		switch {
+		case w == ip:
+			return true
+		case v4 && strings.HasPrefix(w, ip+":") && allDigits(strings.TrimPrefix(w, ip+":")):
+			return true
+		case v4 && strings.HasSuffix(w, ":"+ip):
+			return true
+		}
+	}
+	return false
 }
 
 // newestFirst is what Search must return: by Time, newest first, equal Times with the
@@ -234,48 +277,60 @@ func testSearchFilters(t *testing.T, newEngine NewEngine) {
 	ls := stamp(fixture())
 	e := load(t, newEngine, ls)
 	filters := map[string]logstore.Filter{
-		"none":                    {},
-		"source":                  {Sources: []string{"ds-otlp"}},
-		"two sources":             {Sources: []string{"ds-otlp", "ds-journal"}},
-		"unknown source":          {Sources: []string{"nope"}},
-		"host":                    {Hosts: []string{"mail"}},
-		"app":                     {Apps: []string{"caddy", "sshd"}},
-		"unit":                    {Units: []string{"podman.service"}},
-		"container":               {Containers: []string{"caddy"}},
-		"severity warning":        {AtLeast: sev(logstore.Warning)},
-		"severity emerg":          {AtLeast: sev(logstore.Emergency)},
-		"severity debug":          {AtLeast: sev(logstore.Debug)},
-		"severity info":           {AtLeast: sev(logstore.Info)},
-		"text":                    {Text: "timeout"},
-		"text mixed case":         {Text: "SMTP SESSION"},
-		"text percent":            {Text: "100%"},
-		"text underscore":         {Text: "done_ok"},
-		"text unicode":            {Text: "日本語"},
-		"text none":               {Text: "nothing like this"},
-		"exclude source":          {ExcludeSources: []string{"ds-otlp"}},
-		"exclude beats include":   {Sources: []string{"ds-otlp", "ds-journal"}, ExcludeSources: []string{"ds-otlp"}},
-		"exclude everything":      {ExcludeSources: []string{"ds-otlp", "ds-journal"}},
-		"regex":                   {Regex: `smtp (session|\d+%)`},
-		"regex is case sensitive": {Regex: `timeout`},
-		"regex case insensitive":  {Regex: `(?i)timeout`},
-		"regex anchored":          {Regex: `^smtp session (start|end)$`},
-		"regex unicode":           {Regex: `na.ve 日本`},
-		"regex none":              {Regex: `^zzz$`},
-		"regex and text":          {Regex: `session`, Text: "FAILED"},
-		"regex special in text":   {Text: "(", Regex: `.`},
-		"field":                   {Fields: map[string]string{"remoteIp": "198.51.100.7"}},
-		"two fields":              {Fields: map[string]string{"remoteIp": "198.51.100.7", "listener": "smtp"}},
-		"missing field":           {Fields: map[string]string{"nope": "x"}},
-		"odd field":               {Fields: map[string]string{"k'q\"": "v\n"}},
-		"trace":                   {TraceID: "t1"},
-		"span":                    {SpanID: "s2"},
-		"from":                    {From: base.Add(-2 * time.Hour)},
-		"to":                      {To: base.Add(-2 * time.Hour)},
-		"from is inclusive":       {From: base, To: base.Add(time.Hour)},
-		"to is exclusive":         {From: base.Add(-2 * time.Hour), To: base},
-		"empty range":             {From: base, To: base},
-		"across midnight":         {From: base.Add(-13 * time.Hour), To: base.Add(-11 * time.Hour)},
-		"combined":                {Hosts: []string{"mail"}, AtLeast: sev(logstore.Notice), Fields: map[string]string{"listener": "smtp"}, From: base.Add(-30 * time.Hour)},
+		"none":                     {},
+		"source":                   {Sources: []string{"ds-otlp"}},
+		"two sources":              {Sources: []string{"ds-otlp", "ds-journal"}},
+		"unknown source":           {Sources: []string{"nope"}},
+		"host":                     {Hosts: []string{"mail"}},
+		"app":                      {Apps: []string{"caddy", "sshd"}},
+		"unit":                     {Units: []string{"podman.service"}},
+		"container":                {Containers: []string{"caddy"}},
+		"severity warning":         {AtLeast: sev(logstore.Warning)},
+		"severity emerg":           {AtLeast: sev(logstore.Emergency)},
+		"severity debug":           {AtLeast: sev(logstore.Debug)},
+		"severity info":            {AtLeast: sev(logstore.Info)},
+		"text":                     {Text: "timeout"},
+		"text mixed case":          {Text: "SMTP SESSION"},
+		"text percent":             {Text: "100%"},
+		"text underscore":          {Text: "done_ok"},
+		"text unicode":             {Text: "日本語"},
+		"text none":                {Text: "nothing like this"},
+		"exclude source":           {ExcludeSources: []string{"ds-otlp"}},
+		"exclude beats include":    {Sources: []string{"ds-otlp", "ds-journal"}, ExcludeSources: []string{"ds-otlp"}},
+		"exclude everything":       {ExcludeSources: []string{"ds-otlp", "ds-journal"}},
+		"regex":                    {Regex: `smtp (session|\d+%)`},
+		"regex is case sensitive":  {Regex: `timeout`},
+		"regex case insensitive":   {Regex: `(?i)timeout`},
+		"regex anchored":           {Regex: `^smtp session (start|end)$`},
+		"regex unicode":            {Regex: `na.ve 日本`},
+		"regex none":               {Regex: `^zzz$`},
+		"regex and text":           {Regex: `session`, Text: "FAILED"},
+		"regex special in text":    {Text: "(", Regex: `.`},
+		"field":                    {Fields: map[string]string{"remoteIp": "198.51.100.7"}},
+		"two fields":               {Fields: map[string]string{"remoteIp": "198.51.100.7", "listener": "smtp"}},
+		"missing field":            {Fields: map[string]string{"nope": "x"}},
+		"odd field":                {Fields: map[string]string{"k'q\"": "v\n"}},
+		"origin sender":            {Origin: logstore.Origin{Senders: []string{"192.0.2.10"}}},
+		"origin host any case":     {Origin: logstore.Origin{Hosts: []string{"MAIL"}}},
+		"origin sender or host":    {Origin: logstore.Origin{Senders: []string{"192.0.2.10"}, Hosts: []string{"mail"}}},
+		"origin none match":        {Origin: logstore.Origin{Senders: []string{"192.0.2.99"}}},
+		"origin none":              {Origin: logstore.Origin{None: true}},
+		"origin host except":       {Origin: logstore.Origin{Hosts: []string{"mail"}, HostsExceptSenders: []string{"192.0.2.20"}}},
+		"origin host except other": {Origin: logstore.Origin{Hosts: []string{"mail"}, HostsExceptSenders: []string{"192.0.2.10"}}},
+		"mention in message":       {Mention: "198.51.100.7"},
+		"mention in field":         {Mention: "198.51.100.8"},
+		"mention a prefix":         {Mention: "198.51.100.70"},
+		"mention the sender":       {Mention: "192.0.2.20"},
+		"mention and host":         {Mention: "198.51.100.7", Hosts: []string{"mail"}},
+		"trace":                    {TraceID: "t1"},
+		"span":                     {SpanID: "s2"},
+		"from":                     {From: base.Add(-2 * time.Hour)},
+		"to":                       {To: base.Add(-2 * time.Hour)},
+		"from is inclusive":        {From: base, To: base.Add(time.Hour)},
+		"to is exclusive":          {From: base.Add(-2 * time.Hour), To: base},
+		"empty range":              {From: base, To: base},
+		"across midnight":          {From: base.Add(-13 * time.Hour), To: base.Add(-11 * time.Hour)},
+		"combined":                 {Hosts: []string{"mail"}, AtLeast: sev(logstore.Notice), Fields: map[string]string{"listener": "smtp"}, From: base.Add(-30 * time.Hour)},
 	}
 	for name, f := range filters {
 		f.Limit = logstore.MaxLimit
@@ -555,6 +610,10 @@ func testCountBy(t *testing.T, newEngine NewEngine) {
 		"no field":          {logstore.Filter{}, logstore.Group{Field: "nothing"}, 0},
 		"only some hosts":   {logstore.Filter{}, logstore.Group{Column: "host", Only: []string{"mail"}}, time.Hour},
 		"only some ips":     {logstore.Filter{}, logstore.Group{Field: "remoteIp", Only: []string{"198.51.100.7", "x"}}, 0},
+		"origin":            {logstore.Filter{Origin: logstore.Origin{Senders: []string{"192.0.2.10"}}}, logstore.Group{Column: "host"}, 0},
+		"origin by host":    {logstore.Filter{Origin: logstore.Origin{Hosts: []string{"MAIL"}, HostsExceptSenders: []string{"192.0.2.10"}}}, logstore.Group{Column: "app"}, time.Hour},
+		"mention":           {logstore.Filter{Mention: "198.51.100.7"}, logstore.Group{Column: "host"}, 0},
+		"mention in hours":  {logstore.Filter{Mention: "198.51.100.7"}, logstore.Group{Field: "remoteIp"}, time.Hour},
 	} {
 		want := map[string]int64{}
 		for _, l := range ls {
@@ -639,6 +698,8 @@ func testTopBy(t *testing.T, newEngine NewEngine) {
 		"nothing over":     {logstore.Filter{}, logstore.Group{Column: "host"}, 1000, 0},
 		"range off table":  {logstore.Filter{From: base.Add(1000 * time.Hour)}, logstore.Group{Column: "host"}, 0, 0},
 		"only some values": {logstore.Filter{}, logstore.Group{Column: "host", Only: []string{"pod1"}}, 0, 0},
+		"origin":           {logstore.Filter{Origin: logstore.Origin{Senders: []string{"192.0.2.20"}}}, logstore.Group{Field: "remoteIp"}, 0, 0},
+		"mention":          {logstore.Filter{Mention: "198.51.100.7"}, logstore.Group{Column: "host"}, 0, 0},
 	} {
 		counts := map[string]int64{}
 		for _, l := range ls {
