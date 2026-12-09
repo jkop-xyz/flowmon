@@ -404,7 +404,7 @@ func TestReportSectionsReadTheEventLog(t *testing.T) {
 	add("5", "new_device", KindNewDevice, "bb", day.Add(-time.Hour), NewDeviceData{Device: DeviceRef{MAC: "aa:bb:cc:dd:ee:02", Name: "Outside"}})
 
 	d := reportDef{ID: "x", Name: "N", Schedule: Schedule{Frequency: Daily}, Sections: []Section{SectionNew, SectionNotifications, SectionHealth, SectionDevices, SectionDestinations}}
-	b, err := r.rep.build(ctx, d, Period{From: day, To: day.Add(24 * time.Hour)})
+	b, err := r.rep.build(ctx, d, Period{From: day, To: day.Add(24 * time.Hour)}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

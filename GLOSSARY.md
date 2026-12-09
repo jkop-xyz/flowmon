@@ -128,6 +128,15 @@ The name shown for a Service Port and protocol, such as `443/tcp https`. A name 
 A port on an Exporter that a Flow entered or left by. It is identified by its name, because interface numbers can change. Flows carry the number, and Flowmon maps it to the name.
 _Avoid_: Port (that word is reserved for transport ports)
 
+## Navigation
+
+**Search** _(v2)_:
+The box in the top bar (⌘K, Ctrl+K or `/` opens it) that takes an IP, a MAC address, a network or a name and goes to the right page. What was typed is recognised first: an IP in a Local Network opens its Device or Local Host, any other IP its Remote IP page, a MAC address its Device, a network the Flow Explorer filtered to it, and other text lists matching Devices, Local Hosts, Exporters, Data Sources, Registrable Domains and ASN Owners. Answers come from `GET /api/search`, which needs `read`; a result for something only some roles may open, such as Logs, is added by the browser for the roles that hold its permission.
+_Avoid_: Command palette, omnibox, global search
+
+**Recent searches**:
+The last searches that opened something, kept per user in the browser's own storage, and shown when the search box is empty.
+
 ## Enrichment
 
 **IP Enrichment**:
@@ -238,3 +247,11 @@ _Avoid_: Whitelist, ACL
 **Sender rate limit** _(logs)_:
 How many Log Lines a second a Syslog Data Source takes from one sender address. UDP lines over it are counted as dropped; TCP and TLS are read more slowly, so the sender's own buffer holds the rest and nothing is lost.
 _Avoid_: Throttle, quota
+
+**Log Rule** _(logs)_:
+A Rule made from the "Log lines match" Rule Template, or one of its two built-in Rules ("A sender's lines contain errors" and "Repeated sign-in failures"). It counts the Log Lines a filter matches in a window, once a minute, and notifies when there are more than a number: "When more than 10 log lines (field event=auth.failed) arrive in 5 minutes, per remoteIp." Its filter is the one `/api/logs` takes. It never matches Flowmon's own logs. Only users who can read logs see it, its Events and its mutes, and a user Recipient who can't read logs gets none of its messages; a Channel named directly gets the lines and so does everyone who reads that Channel.
+_Avoid_: Log alert, log monitor
+
+**Per** _(logs)_:
+The part of a Log Rule that counts each value on its own: nothing, Data Source, host, unit, app, container or a field such as `remoteIp`. The value is the Event's subject (`logs:<value>`), so cooldowns and mutes work per value. A Data Source value is written by its name in messages.
+

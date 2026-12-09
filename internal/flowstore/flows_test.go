@@ -59,16 +59,25 @@ func TestFlowsFilterSortAndPage(t *testing.T) {
 		want int
 	}{
 		// .5 is the Local Host of two Flows and the Peer of the Internal one.
-		"local host":     {with(func(q *FlowQuery) { q.LocalHosts = []string{"192.168.1.5"} }), 3},
-		"no local hosts": {with(func(q *FlowQuery) { q.LocalHosts = []string{} }), 0},
-		"remote":         {with(func(q *FlowQuery) { q.Remote = netip.MustParseAddr("8.8.8.8") }), 2},
-		"asn":            {with(func(q *FlowQuery) { q.ASN, q.HasASN = 15169, true }), 2},
-		"unknown asn":    {with(func(q *FlowQuery) { q.ASN, q.HasASN = 0, true }), 0},
-		"country":        {with(func(q *FlowQuery) { q.Country = "AU" }), 1},
-		"protocol":       {with(func(q *FlowQuery) { q.Protocol, q.HasProtocol = 17, true }), 0},
-		"port":           {with(func(q *FlowQuery) { q.Port = 53 }), 2},
-		"transit port":   {with(func(q *FlowQuery) { q.Port = 6000 }), 1},
-		"directions":     {with(func(q *FlowQuery) { q.Directions = []flow.Direction{flow.DirectionInternal, flow.DirectionTransit} }), 2},
+		"local host":            {with(func(q *FlowQuery) { q.LocalHosts = []string{"192.168.1.5"} }), 3},
+		"no local hosts":        {with(func(q *FlowQuery) { q.LocalHosts = []string{} }), 0},
+		"remote":                {with(func(q *FlowQuery) { q.Remote = netip.MustParseAddr("8.8.8.8") }), 2},
+		"remote network":        {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("8.8.0.0/16") }), 2},
+		"octet-aligned /8":      {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("8.0.0.0/8") }), 2},
+		"octet-aligned /24":     {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("8.8.8.0/24") }), 2},
+		"not another /24":       {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("8.8.80.0/24") }), 0},
+		"narrow network":        {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("8.8.8.8/32") }), 2},
+		"other network":         {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("1.1.1.0/24") }), 1},
+		"network without flows": {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("8.8.9.0/24") }), 0},
+		// Internal Flows have no Remote IP, whatever network is asked for.
+		"every network": {with(func(q *FlowQuery) { q.RemoteNet = netip.MustParsePrefix("0.0.0.0/0") }), 3},
+		"asn":           {with(func(q *FlowQuery) { q.ASN, q.HasASN = 15169, true }), 2},
+		"unknown asn":   {with(func(q *FlowQuery) { q.ASN, q.HasASN = 0, true }), 0},
+		"country":       {with(func(q *FlowQuery) { q.Country = "AU" }), 1},
+		"protocol":      {with(func(q *FlowQuery) { q.Protocol, q.HasProtocol = 17, true }), 0},
+		"port":          {with(func(q *FlowQuery) { q.Port = 53 }), 2},
+		"transit port":  {with(func(q *FlowQuery) { q.Port = 6000 }), 1},
+		"directions":    {with(func(q *FlowQuery) { q.Directions = []flow.Direction{flow.DirectionInternal, flow.DirectionTransit} }), 2},
 	} {
 		if n, _ := count(c.q); n != c.want {
 			t.Errorf("%s: %d, want %d", name, n, c.want)

@@ -325,10 +325,12 @@ type NotificationEventQuery struct {
 	Kind    string
 	Rule    string
 	Subject string
-	From    time.Time
-	To      time.Time
-	Limit   int
-	Offset  int
+	// ExcludeKinds leaves out Events of these kinds.
+	ExcludeKinds []string
+	From         time.Time
+	To           time.Time
+	Limit        int
+	Offset       int
 }
 
 // LoggedEvent is an Event with what became of it for each Channel.
@@ -350,6 +352,9 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	}
 	if q.Rule != "" {
 		add("rule = ?", q.Rule)
+	}
+	for _, k := range q.ExcludeKinds {
+		add("kind <> ?", k)
 	}
 	if q.Subject != "" {
 		add("subject = ?", q.Subject)

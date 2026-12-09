@@ -393,7 +393,7 @@ func (r *Reports) view(ctx context.Context, s flowstore.NotificationReport, stat
 		return ReportView{}, err
 	}
 	usable := 0
-	for _, t := range book.targets(d.Recipients, "", chans) {
+	for _, t := range book.targets(d.Recipients, "", false, chans) {
 		if c, ok := chans[t.Channel]; t.Reason == "" && ok && c.Enabled && c.Problem == "" {
 			usable++
 		}
@@ -457,7 +457,7 @@ func (r *Reports) Check(ctx context.Context, now time.Time) error {
 					errs = append(errs, err)
 					continue
 				}
-				for _, t := range book.targets(d.Recipients, "", channelMap(r.channels.List())) {
+				for _, t := range book.targets(d.Recipients, "", false, channelMap(r.channels.List())) {
 					it := runItem{Channel: t.Channel, User: t.User, State: flowstore.DeliveryPending, Next: now.Unix()}
 					if t.Reason != "" {
 						it.State, it.Error, it.Next = flowstore.DeliverySuppressed, t.Reason, 0
@@ -507,15 +507,16 @@ func (r *Reports) sendDue(ctx context.Context, d reportDef, run *runState, now t
 		return nil
 	}
 	p := Period{From: time.Unix(run.From, 0), To: time.Unix(run.To, 0)}
-	msgs, err := r.messages(ctx, d, p)
+	set := &messageSet{r: r, ctx: ctx, d: d, p: p}
 	chans := channelMap(r.channels.List())
 	book, berr := loadUserBook(ctx, r.store)
 	for _, i := range due {
 		it := &run.Items[i]
 		it.Attempts++
-		serr := err
+		serr := berr
+		var msgs reportMessages
 		if serr == nil {
-			serr = berr
+			msgs, serr = set.get(book.readsLogs(it.User))
 		}
 		skip := ""
 		if serr == nil {
@@ -526,7 +527,7 @@ func (r *Reports) sendDue(ctx context.Context, d reportDef, run *runState, now t
 			if it.User != "" {
 				// A message for a user is checked again as it goes, as an Event's is.
 				var address string
-				if address, skip = book.stillWanted(it.User, "", chans[it.Channel]); skip == "" && chans[it.Channel].Kind == KindEmail {
+				if address, skip = book.stillWanted(it.User, "", false, chans[it.Channel]); skip == "" && chans[it.Channel].Kind == KindEmail {
 					msg.To = []string{address}
 				}
 			}
@@ -558,9 +559,39 @@ func (r *Reports) sendDue(ctx context.Context, d reportDef, run *runState, now t
 
 type reportMessages struct{ full, short Message }
 
+// messageSet writes a Report for a period once for readers of logs and once, only if asked,
+// without the log Rules' Events, for users who may not read logs. Channels named directly
+// get the first: whoever picked them can read logs.
+type messageSet struct {
+	r   *Reports
+	ctx context.Context
+	d   reportDef
+	p   Period
+	got [2]*reportMessages
+	err [2]error
+}
+
+func (m *messageSet) get(logs bool) (reportMessages, error) {
+	i := 0
+	if logs {
+		i = 1
+	}
+	if m.got[i] == nil && m.err[i] == nil {
+		msgs, err := m.r.messages(m.ctx, m.d, m.p, logs)
+		m.got[i], m.err[i] = &msgs, err
+	}
+	if m.err[i] != nil {
+		return reportMessages{}, m.err[i]
+	}
+	return *m.got[i], nil
+}
+
+// readsLogs says a Report for this user may carry log Rules' Events; "" is a Channel named directly.
+func (b userBook) readsLogs(user string) bool { return user == "" || b.users[user].ReadsLogs }
+
 // messages writes a Report for a period, as the email and the chat Messages.
-func (r *Reports) messages(ctx context.Context, d reportDef, p Period) (reportMessages, error) {
-	b, err := r.build(ctx, d, p)
+func (r *Reports) messages(ctx context.Context, d reportDef, p Period, logs bool) (reportMessages, error) {
+	b, err := r.build(ctx, d, p, logs)
 	if err != nil {
 		return reportMessages{}, err
 	}
@@ -590,23 +621,24 @@ func (r *Reports) SendNow(ctx context.Context, id string) ([]SendResult, error) 
 		return nil, err
 	}
 	d := defOf(s)
-	msgs, err := r.messages(ctx, d, r.lastComplete(d.Schedule, r.now()))
-	if err != nil {
-		return nil, err
-	}
+	set := &messageSet{r: r, ctx: ctx, d: d, p: r.lastComplete(d.Schedule, r.now())}
 	var out []SendResult
 	chans := channelMap(r.channels.List())
 	book, err := loadUserBook(ctx, r.store)
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range book.targets(d.Recipients, "", chans) {
+	for _, t := range book.targets(d.Recipients, "", false, chans) {
 		c := chans[t.Channel]
 		name := c.Name
 		if t.User != "" {
 			name = book.label(t.User, c)
 		}
 		res := SendResult{Channel: t.Channel, ChannelName: name, OK: true, Message: "Sent."}
+		msgs, err := set.get(book.readsLogs(t.User))
+		if err != nil {
+			return nil, err
+		}
 		msg := msgs.short
 		if c.Kind == KindEmail {
 			msg = msgs.full
@@ -618,7 +650,7 @@ func (r *Reports) SendNow(ctx context.Context, id string) ([]SendResult, error) 
 			var skip string
 			if t.User != "" {
 				var address string
-				if address, skip = book.stillWanted(t.User, "", c); skip == "" && c.Kind == KindEmail {
+				if address, skip = book.stillWanted(t.User, "", false, c); skip == "" && c.Kind == KindEmail {
 					msg.To = []string{address}
 				}
 			}
@@ -656,7 +688,7 @@ func (r *Reports) Preview(ctx context.Context, in ReportInput) (ReportPreview, e
 	}
 	d := defOf(rec)
 	p := r.lastComplete(d.Schedule, r.now())
-	b, err := r.build(ctx, d, p)
+	b, err := r.build(ctx, d, p, true)
 	if err != nil {
 		return ReportPreview{}, err
 	}
