@@ -236,7 +236,12 @@ type Group struct {
 	Column string
 	// Field is the key of a field. Set at most one of Column and Field.
 	Field string
+	// Only, when set, counts just the lines whose value is one of these.
+	Only []string
 }
+
+// IsZero says g counts every line together.
+func (g Group) IsZero() bool { return g.Column == "" && g.Field == "" }
 
 // GroupColumns are the columns a Group can name.
 var GroupColumns = []string{"source", "host", "app", "unit", "container"}
@@ -259,6 +264,14 @@ type GroupCount struct {
 	// Start is the start of the span; zero when CountBy was asked for no buckets.
 	Start time.Time
 	Count int64
+}
+
+// Top is the values TopBy found: the busiest ones, and how many there were in all.
+type Top struct {
+	// Values are the values with more lines than asked for, most lines first, then by value.
+	Values []Facet
+	// Total is how many values had more than that, which can be more than len(Values).
+	Total int
 }
 
 // Disk is the space a store takes.
@@ -312,6 +325,11 @@ type Engine interface {
 	// value has one GroupCount with a zero Start; otherwise one per non-empty span of that
 	// width, aligned to the Unix epoch. The result is sorted by Value, then Start.
 	CountBy(ctx context.Context, f Filter, by Group, bucket time.Duration) ([]GroupCount, error)
+	// TopBy counts the lines matching f (its Limit is ignored) per value of by, keeps the
+	// values with more than moreThan lines, and returns the limit busiest of them (all of
+	// them when limit is 0). The work is done in the store, so a field with a different value
+	// on every line costs memory for limit values, not for every line.
+	TopBy(ctx context.Context, f Filter, by Group, moreThan int64, limit int) (Top, error)
 	// Facets lists the values of Sources, Hosts, Apps, Units and Containers among the
 	// lines matching f, with counts, most frequent first, at most perFacet of each (f's
 	// Limit is ignored). Each list is counted without f's own condition on that field,

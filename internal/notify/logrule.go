@@ -1,12 +1,14 @@
 package notify
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
@@ -25,8 +27,14 @@ const (
 // KindLogMatch is the one kind of Event the log templates report.
 const KindLogMatch = "log_match"
 
-// LogSubject is the subject of a Rule that counts all matching lines together.
-const LogSubject = "logs"
+// SubjectPrefix starts the subject of every Event of a log Rule, so a mute of one is a
+// mute of log Events and is hidden from users who can't read logs. The subject of a Rule
+// that counts per value is "logs:<value>", so muting a value mutes it for every log Rule;
+// one that counts all lines together has "logs:<rule id>", so muting it mutes that Rule only.
+const SubjectPrefix = "logs:"
+
+// IsLogSubject says a mute's subject is one of a log Rule's.
+func IsLogSubject(subject string) bool { return strings.HasPrefix(subject, SubjectPrefix) }
 
 // isLogKind says an Event's message holds Log Lines, so only users who may read logs get it.
 func isLogKind(kind string) bool { return kind == KindLogMatch }
@@ -90,6 +98,16 @@ func logPath(ev Event) string {
 		q += sep + d.Query
 	}
 	return "/logs" + q
+}
+
+// SourceNamer names a Data Source by its ID; it gives the ID back when the Source is gone.
+type SourceNamer func(id string) string
+
+func (n SourceNamer) name(id string) string {
+	if n == nil {
+		return id
+	}
+	return n(id)
 }
 
 // logDefaults are what a log template's fields start as.
@@ -159,10 +177,26 @@ type logSpec struct {
 
 func (s logSpec) window() time.Duration { return time.Duration(s.minutes) * time.Minute }
 
-// subjectOf is the Event subject of a counted value.
-func (s logSpec) subjectOf(value string) string {
+// subjectOf is the Event subject of a counted value of Rule rule.
+func (s logSpec) subjectOf(rule, value string) string {
 	if s.per == "none" {
-		return LogSubject
+		return SubjectPrefix + rule
+	}
+	return SubjectPrefix + value
+}
+
+// valueOf is the counted value an Event subject of this Rule stands for.
+func (s logSpec) valueOf(subject string) string {
+	if s.per == "none" {
+		return ""
+	}
+	return strings.TrimPrefix(subject, SubjectPrefix)
+}
+
+// label is a counted value as a message writes it: a Data Source by its name.
+func (s logSpec) label(value string, names SourceNamer) string {
+	if s.per == "source" {
+		return names.name(value)
 	}
 	return value
 }
@@ -203,9 +237,9 @@ func (s logSpec) filterFor(value string) (logstore.Filter, url.Values) {
 }
 
 // sentence says what the Rule does.
-func (s logSpec) sentence() string {
+func (s logSpec) sentence(names SourceNamer) string {
 	what := "log lines"
-	if w := s.words(); w != "" {
+	if w := s.words(names); w != "" {
 		what += " (" + w + ")"
 	}
 	out := fmt.Sprintf("When more than %d %s arrive in %s", s.limit, what, formatDuration(s.window()))
@@ -223,7 +257,7 @@ func (s logSpec) perLabel() string {
 }
 
 // words describes the filter.
-func (s logSpec) words() string {
+func (s logSpec) words(names SourceNamer) string {
 	v := s.values
 	var parts []string
 	if sev := v.Get("severity"); sev != "" {
@@ -233,7 +267,7 @@ func (s logSpec) words() string {
 		if x := v.Get(k); x != "" {
 			label := k
 			if k == "source" {
-				label = "Data Source"
+				label, x = "Data Source", names.name(x)
 			}
 			parts = append(parts, label+" "+x)
 		}
@@ -251,7 +285,7 @@ func (s logSpec) words() string {
 }
 
 // headline is the Event's one line.
-func (s logSpec) headline(value string, count int64) string {
+func (s logSpec) headline(label string, count int64) string {
 	lines := strconv.FormatInt(count, 10) + " log lines matched"
 	if count == 1 {
 		lines = "1 log line matched"
@@ -260,7 +294,7 @@ func (s logSpec) headline(value string, count int64) string {
 	if s.per == "none" {
 		return lines
 	}
-	return value + ": " + lines
+	return label + ": " + lines
 }
 
 // parseLog checks params against the template and returns the Rule's spec and the params
@@ -306,8 +340,21 @@ func parseLog(id TemplateID, params map[string]string) (logSpec, map[string]stri
 	switch s.per {
 	case "none":
 	case "field":
-		s.by = logstore.Group{Field: strings.TrimSpace(prepared["per_field"])}
-		s.perName = s.by.Field
+		key := strings.TrimSpace(prepared["per_field"])
+		if err := checkFieldName(key); err != nil {
+			return logSpec{}, nil, invalid("per_field", "%s", err)
+		}
+		prepared["per_field"] = key
+		s.by = logstore.Group{Field: key}
+		s.perName = key
+		// A value's lines are read with its field in the filter, so both count toward the limit.
+		fields := len(s.filter.Fields)
+		if _, has := s.filter.Fields[key]; !has {
+			fields++
+		}
+		if fields > logstore.MaxFields {
+			return logSpec{}, nil, invalid("per_field", "the filter's fields and this one are more than %d", logstore.MaxFields)
+		}
 	default:
 		s.by, s.perName = logstore.Group{Column: s.per}, s.per
 	}
@@ -318,6 +365,27 @@ func parseLog(id TemplateID, params map[string]string) (logSpec, map[string]stri
 		prepared["filter"] = s.values.Encode()
 	}
 	return s, prepared, nil
+}
+
+// maxFieldNameLen bounds a field's name.
+const maxFieldNameLen = 100
+
+// checkFieldName rejects a field name the Logs page's "name=value" filter can't carry.
+func checkFieldName(key string) error {
+	switch {
+	case key == "":
+		return errors.New("Field is required")
+	case len(key) > maxFieldNameLen:
+		return fmt.Errorf("Field is at most %d characters", maxFieldNameLen)
+	case strings.ContainsAny(key, "=&#"):
+		return errors.New("Field can't contain =, & or #")
+	}
+	for _, r := range key {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return errors.New("Field can't contain spaces or control characters")
+		}
+	}
+	return nil
 }
 
 // MaxLogLimit is the largest "more than" a log Rule takes.

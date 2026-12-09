@@ -114,7 +114,7 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 		case IsLogTemplate(t.ID):
 			v.Values = paramsOf(r)
 			if spec, prepared, err := parseLog(t.ID, v.Values); err == nil {
-				v.Sentence, v.Values = spec.sentence(), prepared
+				v.Sentence, v.Values = spec.sentence(e.sourceName), prepared
 			}
 		}
 		var ids []string

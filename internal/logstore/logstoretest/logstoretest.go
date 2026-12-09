@@ -44,6 +44,7 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"SearchScanned", testScanned},
 		{"Count", testCount},
 		{"CountBy", testCountBy},
+		{"TopBy", testTopBy},
 		{"Days", testDays},
 		{"DropDay", testDropDay},
 		{"DiskShrinksWhenDayDropped", testDisk},
@@ -525,11 +526,13 @@ func testCountBy(t *testing.T, newEngine NewEngine) {
 		"field in buckets":  {logstore.Filter{}, logstore.Group{Field: "remoteIp"}, time.Hour},
 		"host in minutes":   {logstore.Filter{From: base.Add(-3 * time.Hour), To: base.Add(time.Hour)}, logstore.Group{Column: "host"}, time.Minute},
 		"no field":          {logstore.Filter{}, logstore.Group{Field: "nothing"}, 0},
+		"only some hosts":   {logstore.Filter{}, logstore.Group{Column: "host", Only: []string{"mail"}}, time.Hour},
+		"only some ips":     {logstore.Filter{}, logstore.Group{Field: "remoteIp", Only: []string{"198.51.100.7", "x"}}, 0},
 	} {
 		want := map[string]int64{}
 		for _, l := range ls {
 			v := valueOf(tc.by, l)
-			if !match(tc.f, l) || (tc.by != logstore.Group{} && v == "") {
+			if !match(tc.f, l) || (!tc.by.IsZero() && v == "") || (len(tc.by.Only) > 0 && !slices.Contains(tc.by.Only, v)) {
 				continue
 			}
 			start := time.Time{}
@@ -567,6 +570,80 @@ func testCountBy(t *testing.T, newEngine NewEngine) {
 		}
 	}
 	if _, err := e.CountBy(ctx, logstore.Filter{Regex: "("}, logstore.Group{}, 0); !errors.Is(err, logstore.ErrBadFilter) {
+		t.Errorf("bad filter: %v", err)
+	}
+}
+
+// valueOf is what a line has in the group, "" for none.
+func testValue(by logstore.Group, l logstore.LogLine) string {
+	if by.IsZero() {
+		return ""
+	}
+	switch by.Column {
+	case "host":
+		return l.Host
+	case "unit":
+		return l.Unit
+	}
+	return l.Fields[by.Field]
+}
+
+func testTopBy(t *testing.T, newEngine NewEngine) {
+	ls := stamp(fixture())
+	// Lines of one more day, so a value's lines are in several day tables; and many values
+	// with one line each.
+	for i := range 40 {
+		ls = append(ls, logstore.LogLine{Time: base.Add(-time.Duration(i) * 30 * time.Hour), Received: base, Source: "ds-otlp", Host: "mail",
+			Message: "x", Fields: map[string]string{"remoteIp": fmt.Sprintf("192.0.2.%d", i), "listener": "smtp"}})
+	}
+	e := load(t, newEngine, ls)
+	for name, tc := range map[string]struct {
+		f        logstore.Filter
+		by       logstore.Group
+		moreThan int64
+		limit    int
+	}{
+		"hosts":            {logstore.Filter{}, logstore.Group{Column: "host"}, 0, 0},
+		"more than one":    {logstore.Filter{}, logstore.Group{Column: "host"}, 20, 0},
+		"limited":          {logstore.Filter{}, logstore.Group{Field: "remoteIp"}, 0, 5},
+		"over the days":    {logstore.Filter{}, logstore.Group{Field: "remoteIp"}, 1, 3},
+		"filtered":         {logstore.Filter{Hosts: []string{"mail"}}, logstore.Group{Field: "listener"}, 2, 0},
+		"all together":     {logstore.Filter{}, logstore.Group{}, 10, 0},
+		"nothing over":     {logstore.Filter{}, logstore.Group{Column: "host"}, 1000, 0},
+		"range off table":  {logstore.Filter{From: base.Add(1000 * time.Hour)}, logstore.Group{Column: "host"}, 0, 0},
+		"only some values": {logstore.Filter{}, logstore.Group{Column: "host", Only: []string{"pod1"}}, 0, 0},
+	} {
+		counts := map[string]int64{}
+		for _, l := range ls {
+			v := testValue(tc.by, l)
+			if !match(tc.f, l) || (!tc.by.IsZero() && v == "") || (len(tc.by.Only) > 0 && !slices.Contains(tc.by.Only, v)) {
+				continue
+			}
+			counts[v]++
+		}
+		var want []logstore.Facet
+		for v, n := range counts {
+			if n > tc.moreThan {
+				want = append(want, logstore.Facet{Value: v, Count: n})
+			}
+		}
+		slices.SortFunc(want, func(a, b logstore.Facet) int {
+			if a.Count != b.Count {
+				return int(b.Count - a.Count)
+			}
+			return strings.Compare(a.Value, b.Value)
+		})
+		total := len(want)
+		if tc.limit > 0 && len(want) > tc.limit {
+			want = want[:tc.limit]
+		}
+		got, err := e.TopBy(ctx, tc.f, tc.by, tc.moreThan, tc.limit)
+		must(t, err)
+		if got.Total != total || !slices.Equal(got.Values, want) && !(len(got.Values) == 0 && len(want) == 0) {
+			t.Errorf("%s: got %+v, want %+v of %d", name, got, want, total)
+		}
+	}
+	if _, err := e.TopBy(ctx, logstore.Filter{Regex: "("}, logstore.Group{}, 0, 1); !errors.Is(err, logstore.ErrBadFilter) {
 		t.Errorf("bad filter: %v", err)
 	}
 }
