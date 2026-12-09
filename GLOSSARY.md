@@ -202,7 +202,7 @@ Where Log Lines are kept: a store of its own, separate from the Flow Store, in `
 _Avoid_: Log database, log table
 
 **Arrival id** _(code term)_:
-The number a Log Store engine gives each Log Line as it is written, rising in arrival order. Search breaks ties on it, and Tail's Cursor is one. A late line with an old time still gets a new id, so Tail never skips it. The ClickHouse engine keeps its counter in the process, so one Flowmon writes to a database.
+The number a Log Store engine gives each Log Line as it is written, rising in arrival order. Search breaks ties on it, and Tail's Cursor is one. A late line with an old time still gets a new id, so Tail never skips it. The ClickHouse engine keeps its counter in the process and enforces one Flowmon per database with a claim row (ADR 0010).
 
 **Log Line** _(logs)_:
 One line of a log from a server, an app or Flowmon itself: when it happened, which Data Source it arrived through, the host, app, unit and container that wrote it, a severity on the syslog scale (0 emergency to 7 debug), the message, its other fields, and a trace and span ID when the sender gave them.

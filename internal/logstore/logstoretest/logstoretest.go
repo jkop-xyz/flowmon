@@ -33,6 +33,7 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"AppendRoundTrip", testRoundTrip},
 		{"AppendRejectsInvalidLines", testInvalid},
 		{"SearchFilters", testSearchFilters},
+		{"RegexAndTextOnMultilineMessages", testMultiline},
 		{"SearchPaging", testSearchPaging},
 		{"SearchDefaultLimit", testDefaultLimit},
 		{"Tail", testTail},
@@ -286,6 +287,32 @@ func testSearchFilters(t *testing.T, newEngine NewEngine) {
 	// The model is not trivially empty or full for the cases above.
 	if n := len(newestFirst(filters["severity warning"], ls)); n == 0 || n == len(ls) {
 		t.Fatalf("fixture can't tell severity filters apart: %d of %d", n, len(ls))
+	}
+}
+
+// A message of several lines: . doesn't match the newline and ^ and $ mean the whole
+// message, unless the pattern says (?s) or (?m), as in Go's regexp.
+func testMultiline(t *testing.T, newEngine NewEngine) {
+	ls := stamp([]logstore.LogLine{
+		{Time: base, Message: "first\nsecond"},
+		{Time: base.Add(time.Second), Message: "first second"},
+		{Time: base.Add(2 * time.Second), Message: "line one\r\nline two\n"},
+	})
+	e := load(t, newEngine, ls)
+	for _, f := range []logstore.Filter{
+		{Regex: `first.second`}, {Regex: `(?s)first.second`}, {Regex: `^second`}, {Regex: `(?m)^second`},
+		{Regex: `first$`}, {Regex: `(?m)first$`}, {Regex: `two$`}, {Regex: `(?m)one.$`}, {Regex: `one\s+line`},
+		{Text: "first\nsec"}, {Text: "FIRST\nSECOND"},
+	} {
+		f.Limit = logstore.MaxLimit
+		p, err := e.Search(ctx, f, "")
+		must(t, err)
+		same(t, fmt.Sprintf("regex %q text %q", f.Regex, f.Text), p.Lines, newestFirst(f, ls))
+		bs, err := e.Count(ctx, f, 0)
+		must(t, err)
+		if want := int64(len(newestFirst(f, ls))); bs[0].Count != want {
+			t.Errorf("Count regex %q text %q: %d, want %d", f.Regex, f.Text, bs[0].Count, want)
+		}
 	}
 }
 

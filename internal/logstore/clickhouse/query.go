@@ -44,7 +44,7 @@ func scanRow(rows driver.Rows) (row, error) {
 }
 
 func (e *Engine) query(ctx context.Context, q string, args ...any) ([]row, error) {
-	rows, err := e.conn.Query(ctx, q, args...)
+	rows, err := e.read.Query(e.rctx(ctx), q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,8 @@ func where(f logstore.Filter) (string, []any) {
 		add(`lowerUTF8(message) LIKE lowerUTF8(?)`, "%"+likeEscaper.Replace(f.Text)+"%")
 	}
 	if f.Regex != "" {
-		add(`match(message, ?)`, f.Regex)
+		// (?-s) keeps . from matching a newline, as it does in Go and DuckDB.
+		add(`match(message, ?)`, "(?-s)"+f.Regex)
 	}
 	// A map answers a missing key with "", so ask that the key is there too.
 	for k, v := range f.Fields {
@@ -263,7 +264,7 @@ func (e *Engine) queryDay(ctx context.Context, q string, args []any, day time.Ti
 func (e *Engine) scanned(ctx context.Context, day time.Time, f logstore.Filter) (int64, error) {
 	cond, args := where(inDay(logstore.Filter{From: f.From, To: f.To}, day))
 	var n uint64
-	err := e.conn.QueryRow(ctx, `SELECT count() FROM `+e.table()+` WHERE `+cond, args...).Scan(&n)
+	err := e.read.QueryRow(e.rctx(ctx), `SELECT count() FROM `+e.table()+` WHERE `+cond, args...).Scan(&n)
 	return int64(n), err
 }
 
@@ -325,12 +326,12 @@ func (e *Engine) Count(ctx context.Context, f logstore.Filter, bucket time.Durat
 	width := bucket.Microseconds()
 	if width <= 0 {
 		var n uint64
-		if err := e.conn.QueryRow(ctx, `SELECT count() FROM `+e.table()+` WHERE `+cond, args...).Scan(&n); err != nil {
+		if err := e.read.QueryRow(e.rctx(ctx), `SELECT count() FROM `+e.table()+` WHERE `+cond, args...).Scan(&n); err != nil {
 			return nil, err
 		}
 		return []logstore.Bucket{{Start: f.From.UTC(), Count: int64(n)}}, nil
 	}
-	rows, err := e.conn.Query(ctx, `SELECT intDiv(toUnixTimestamp64Micro(time), toInt64(?)) * toInt64(?) AS b, count() FROM `+
+	rows, err := e.read.Query(e.rctx(ctx), `SELECT intDiv(toUnixTimestamp64Micro(time), toInt64(?)) * toInt64(?) AS b, count() FROM `+
 		e.table()+` WHERE `+cond+` GROUP BY b ORDER BY b`, append([]any{width, width}, args...)...)
 	if err != nil {
 		return nil, err
@@ -380,7 +381,7 @@ func (e *Engine) Facets(ctx context.Context, f logstore.Filter, perFacet int) (l
 		counts := map[string]int64{}
 		for _, day := range days {
 			cond, args := where(inDay(own, day))
-			rows, err := e.conn.Query(ctx, `SELECT `+d.col+`, count() FROM `+e.table()+` WHERE `+cond+` AND `+d.col+` != '' GROUP BY `+d.col, args...)
+			rows, err := e.read.Query(e.rctx(ctx), `SELECT `+d.col+`, count() FROM `+e.table()+` WHERE `+cond+` AND `+d.col+` != '' GROUP BY `+d.col, args...)
 			if isDeadline(ctx, err) {
 				out.Incomplete = true
 				break
@@ -429,7 +430,7 @@ func (e *Engine) Facets(ctx context.Context, f logstore.Filter, perFacet int) (l
 // so the server reads the day in order and sends rows as it goes.
 func (e *Engine) ExportDay(ctx context.Context, day time.Time) iter.Seq2[logstore.LogLine, error] {
 	return func(yield func(logstore.LogLine, error) bool) {
-		rows, err := e.conn.Query(ctx, `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
+		rows, err := e.read.Query(e.rctx(ctx), `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
 		if err != nil {
 			yield(logstore.LogLine{}, err)
 			return
@@ -457,12 +458,15 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 	day = logstore.Day(day)
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	staging := e.importTable()
-	drop := func() { _ = e.conn.Exec(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+staging+` SYNC`) }
-	if err := e.conn.Exec(ctx, `DROP TABLE IF EXISTS `+staging+` SYNC`); err != nil {
+	if err := e.owned(); err != nil {
 		return 0, err
 	}
-	if err := e.conn.Exec(ctx, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
+	staging := e.importTable()
+	drop := func() { _ = e.write.Exec(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+staging+` SYNC`) }
+	if err := e.write.Exec(ctx, `DROP TABLE IF EXISTS `+staging+` SYNC`); err != nil {
+		return 0, err
+	}
+	if err := e.write.Exec(ctx, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
 		return 0, err
 	}
 	defer drop()
@@ -474,7 +478,7 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		// An empty day has no partition.
 		return 0, e.dropPartition(ctx, day)
 	}
-	if err := e.conn.Exec(ctx, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
+	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
 		return 0, fmt.Errorf("replacing %s: %w", partitionID(day), err)
 	}
 	if top > e.committed.Load() {
@@ -496,6 +500,7 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 	}
 	for l, lerr := range lines {
 		if lerr == nil {
+			l = norm(l)
 			if lerr = validate(l); lerr == nil && !logstore.Day(l.Time).Equal(day) {
 				lerr = fmt.Errorf("%w: %s on %s", logstore.ErrWrongDay, l.Time.UTC().Format(time.RFC3339), day.Format("2006-01-02"))
 			}
@@ -507,7 +512,7 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 			return 0, 0, lerr
 		}
 		if b == nil {
-			if b, err = e.conn.PrepareBatch(ctx, `INSERT INTO `+table+` (`+insertColumns+`)`); err != nil {
+			if b, err = e.write.PrepareBatch(ctx, `INSERT INTO `+table+` (`+insertColumns+`)`); err != nil {
 				return 0, 0, err
 			}
 		}

@@ -2,6 +2,8 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,9 +74,10 @@ func TestMigrations(t *testing.T) {
 	if got, _ := e.SchemaVersion(ctx); got != len(migrations) {
 		t.Errorf("after reopening: version %d", got)
 	}
-	if err := e.conn.Exec(ctx, `INSERT INTO `+e.migrations()+` (version, applied_at) VALUES (?, now64(6, 'UTC'))`, uint32(len(migrations)+1)); err != nil {
+	if err := e.write.Exec(ctx, `INSERT INTO `+e.migrations()+` (version, applied_at) VALUES (?, now64(6, 'UTC'))`, uint32(len(migrations)+1)); err != nil {
 		t.Fatal(err)
 	}
+	e.Close()
 	if _, err := Open(ctx, v); err == nil {
 		t.Error("opened a store from a newer Flowmon")
 	}
@@ -132,5 +135,112 @@ func TestUnrepresentableTimes(t *testing.T) {
 	}
 	if err := e.Append(ctx, []logstore.LogLine{{Time: time.Date(2400, 1, 1, 0, 0, 0, 0, time.UTC)}}); err == nil {
 		t.Error("a line from the year 2400 was accepted")
+	}
+}
+
+// A crash between creating the table and recording the version leaves the table and no
+// version. The next Open runs the migration again and must succeed.
+func TestMigrationRerunsAfterACrash(t *testing.T) {
+	ctx := context.Background()
+	v := clickhousetest.NewDatabase(t)
+	e := open(t, v)
+	if err := e.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Message: "kept"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.write.Exec(ctx, `TRUNCATE TABLE `+e.migrations()); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e = open(t, v)
+	if got, err := e.SchemaVersion(ctx); err != nil || got != len(migrations) {
+		t.Fatalf("version %d, %v; want %d", got, err, len(migrations))
+	}
+	if n, _ := e.CountDay(ctx, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)); n != 1 {
+		t.Errorf("the rerun lost data: %d lines", n)
+	}
+}
+
+// Slow reads fill the read pool. An Append must still get a connection at once, because
+// the Queue drops a batch whose Append fails.
+func TestSlowReadsDoNotStarveAppend(t *testing.T) {
+	ctx := context.Background()
+	e := open(t, clickhousetest.NewDatabase(t))
+	var wg sync.WaitGroup
+	for range 5 { // more than the pool holds
+		wg.Go(func() { _ = e.read.Exec(ctx, `SELECT sleep(2)`) })
+	}
+	time.Sleep(500 * time.Millisecond)
+	start := time.Now()
+	err := e.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Message: "x"}})
+	if err != nil || time.Since(start) > 2*time.Second {
+		t.Errorf("Append took %s, err %v, while reads ran", time.Since(start), err)
+	}
+	wg.Wait()
+}
+
+func fastOwnership(t *testing.T) {
+	t.Helper()
+	beat, stale := ownerBeat, ownerStale
+	ownerBeat, ownerStale = 200*time.Millisecond, time.Second
+	t.Cleanup(func() { ownerBeat, ownerStale = beat, stale })
+}
+
+// Two Flowmons on one database: the second is refused while the first lives, gets in
+// once it lets go, and takes over a first that died without letting go.
+func TestOneOwnerPerDatabase(t *testing.T) {
+	fastOwnership(t)
+	ctx := context.Background()
+	v := clickhousetest.NewDatabase(t)
+	a := open(t, v)
+	if _, err := Open(ctx, v); !errors.Is(err, ErrInUse) {
+		t.Fatalf("a second Open while the first lives: %v", err)
+	}
+	if err := a.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Message: "x"}}); err != nil {
+		t.Fatalf("the refused Open disturbed the owner: %v", err)
+	}
+	a.Close()
+	b := open(t, v)
+	// b dies without releasing: its heartbeat stops.
+	b.stopHeartbeat()
+	c := open(t, v) // waits for b's claim to go stale
+	if err := c.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 1, 0, time.UTC), Message: "y"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An owner that stalls past the stale time and finds another Flowmon in its place stops writing.
+func TestStalledOwnerStopsWriting(t *testing.T) {
+	fastOwnership(t)
+	ctx := context.Background()
+	v := clickhousetest.NewDatabase(t)
+	a := open(t, v)
+	// Another instance claims earlier than a, as if a had stalled and it took over.
+	if err := a.write.Exec(ctx, `INSERT INTO `+a.owner()+` (instance, claimed, beat, released) SELECT 'other', now64(6, 'UTC') - toIntervalSecond(60), now64(6, 'UTC') + toIntervalSecond(60), 0`); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !a.lost.Load() && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := a.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Message: "x"}}); !errors.Is(err, ErrLostOwnership) {
+		t.Errorf("Append after losing the database: %v", err)
+	}
+}
+
+// Times before 1970 with a fraction of a microsecond stay in their day.
+func TestPre1970SubMicrosecond(t *testing.T) {
+	ctx := context.Background()
+	e := open(t, clickhousetest.NewDatabase(t))
+	at := time.Date(1969, 12, 31, 23, 59, 59, 999_999_999, time.UTC)
+	if err := e.Append(ctx, []logstore.LogLine{{Time: at, Message: "just before"}}); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+	if n, _ := e.CountDay(ctx, day); n != 1 {
+		t.Errorf("CountDay(1969-12-31) = %d, want 1", n)
+	}
+	p, _ := e.Search(ctx, logstore.Filter{}, "")
+	if len(p.Lines) != 1 || !p.Lines[0].Time.Equal(at.Truncate(time.Microsecond)) {
+		t.Errorf("got %v, want the time cut to the microsecond", p.Lines)
 	}
 }
