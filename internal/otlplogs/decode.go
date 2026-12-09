@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -171,12 +172,31 @@ func value(v *commonpb.AnyValue) string {
 	case *commonpb.AnyValue_DoubleValue:
 		return strconv.FormatFloat(x.DoubleValue, 'g', -1, 64)
 	case *commonpb.AnyValue_BytesValue:
-		return base64.StdEncoding.EncodeToString(x.BytesValue)
+		return base64.StdEncoding.EncodeToString(logreceive.RedactBytes(x.BytesValue))
 	case *commonpb.AnyValue_ArrayValue, *commonpb.AnyValue_KvlistValue:
-		b, _ := protojson.Marshal(v)
+		// JSON carries bytes as base64, so keys are taken out of them before.
+		c := proto.Clone(v).(*commonpb.AnyValue)
+		redactBytesIn(c)
+		b, _ := protojson.Marshal(c)
 		return string(b)
 	}
 	return ""
+}
+
+// redactBytesIn takes keys out of every bytes value inside v.
+func redactBytesIn(v *commonpb.AnyValue) {
+	switch x := v.GetValue().(type) {
+	case *commonpb.AnyValue_BytesValue:
+		x.BytesValue = logreceive.RedactBytes(x.BytesValue)
+	case *commonpb.AnyValue_ArrayValue:
+		for _, e := range x.ArrayValue.GetValues() {
+			redactBytesIn(e)
+		}
+	case *commonpb.AnyValue_KvlistValue:
+		for _, kv := range x.KvlistValue.GetValues() {
+			redactBytesIn(kv.GetValue())
+		}
+	}
 }
 
 // recordTime is the sender's time for the record: its own time, else when the sender

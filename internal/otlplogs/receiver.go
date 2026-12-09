@@ -2,12 +2,9 @@ package otlplogs
 
 import (
 	"compress/gzip"
-	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -17,6 +14,7 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -27,9 +25,7 @@ const (
 )
 
 // Sink takes batches of Log Lines. *logstore.Queue implements it.
-type Sink interface {
-	Append(source string, lines []logstore.LogLine) error
-}
+type Sink = logreceive.Sink
 
 // Handler serves /otlp/v1/logs. It needs the Kind's running Sources, which hold the keys.
 func (k *Kind) Handler() http.Handler {
@@ -101,26 +97,17 @@ func (k *Kind) serveLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := mapLogs(d, senderAddr(r))
-	if err := k.append(src.id, res.Lines); err != nil {
-		var full *logstore.FullError
-		switch {
-		case errors.As(err, &full):
-			secs := max(1, int(math.Ceil(full.RetryAfter.Seconds())))
-			w.Header().Set("Retry-After", strconv.Itoa(secs))
-			writeStatus(w, r, http.StatusServiceUnavailable, "Flowmon's log queue is full; retry later")
-		case errors.Is(err, logstore.ErrTooLarge):
-			writeStatus(w, r, http.StatusRequestEntityTooLarge, "the request holds more lines than the log queue can ever hold; send smaller batches")
-		case errors.Is(err, logstore.ErrClosed):
-			w.Header().Set("Retry-After", "5")
-			writeStatus(w, r, http.StatusServiceUnavailable, "Flowmon is shutting down")
-		default:
-			k.opts.Logger.Error("queuing OTLP logs", "source", src.id, "err", err)
-			writeStatus(w, r, http.StatusInternalServerError, "could not queue the logs")
+	if err := k.append(src.ID, res.Lines); err != nil {
+		refusal := logreceive.RefusalFor(err)
+		if refusal.Internal {
+			k.opts.Logger.Error("queuing OTLP logs", "source", src.ID, "err", err)
 		}
+		refusal.SetRetryAfter(w.Header())
+		writeStatus(w, r, refusal.Status, refusal.Message)
 		return
 	}
 	if len(res.Lines) > 0 {
-		src.received(len(res.Lines), k.opts.Now())
+		src.Received(len(res.Lines), k.opts.Now())
 	}
 	writeSuccess(w, enc, res.Rejected)
 }
@@ -148,24 +135,14 @@ func encodingOf(r *http.Request) contentKind {
 	return protobuf
 }
 
-// authenticate finds the running Source whose key is the request's Bearer token. It
-// compares against every key, so the time taken doesn't say which prefix matched.
-func (k *Kind) authenticate(r *http.Request) (*running, bool) {
+// authenticate finds the running Source whose key is the request's Bearer token.
+func (k *Kind) authenticate(r *http.Request) (*logreceive.Receiver, bool) {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	token = strings.TrimSpace(token)
-	if !strings.EqualFold(scheme, "bearer") || token == "" {
+	if !strings.EqualFold(scheme, "bearer") {
 		return nil, false
 	}
-	sum := sha256.Sum256([]byte(token))
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	var found *running
-	for _, run := range k.running {
-		if subtle.ConstantTimeCompare(sum[:], run.keySum[:]) == 1 {
-			found = run
-		}
-	}
-	return found, found != nil
+	return k.Authenticate(token)
 }
 
 // senderAddr is the peer's address without the port. A proxy in front shows as the sender.
