@@ -99,6 +99,28 @@ func where(f logstore.Filter) (string, []any) {
 	for k, v := range f.Fields {
 		add(`element_at(fields, ?)[1] = ?`, k, v)
 	}
+	if !f.Origin.IsZero() {
+		var ors []string
+		var oargs []any
+		if n := len(f.Origin.Senders); n > 0 {
+			ors = append(ors, `sender IN (`+strings.TrimSuffix(strings.Repeat("?,", n), ",")+`)`)
+			oargs = append(oargs, anySlice(f.Origin.Senders)...)
+		}
+		if n := len(f.Origin.Hosts); n > 0 {
+			ors = append(ors, `lower(host) IN (`+strings.TrimSuffix(strings.Repeat("lower(?),", n), ",")+`)`)
+			oargs = append(oargs, anySlice(f.Origin.Hosts)...)
+		}
+		add(`(`+strings.Join(ors, ` OR `)+`)`, oargs...)
+	}
+	if f.Mention != "" {
+		ors := []string{`sender = ?`, `regexp_matches(message, ?)`}
+		oargs := []any{f.Mention, logstore.MentionRegex(f.Mention)}
+		for _, name := range logstore.IPFields {
+			ors = append(ors, `element_at(fields, ?)[1] = ?`)
+			oargs = append(oargs, name, f.Mention)
+		}
+		add(`(`+strings.Join(ors, ` OR `)+`)`, oargs...)
+	}
 	if f.TraceID != "" {
 		add(`trace_id = ?`, f.TraceID)
 	}

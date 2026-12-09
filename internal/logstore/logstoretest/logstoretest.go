@@ -162,7 +162,34 @@ func match(f logstore.Filter, l logstore.LogLine) bool {
 			return false
 		}
 	}
+	if !f.Origin.IsZero() && !slices.Contains(f.Origin.Senders, l.Sender) && !slices.ContainsFunc(f.Origin.Hosts, func(h string) bool { return strings.EqualFold(h, l.Host) }) {
+		return false
+	}
+	if f.Mention != "" && !mentions(f.Mention, l) {
+		return false
+	}
 	return (f.TraceID == "" || l.TraceID == f.TraceID) && (f.SpanID == "" || l.SpanID == f.SpanID)
+}
+
+// mentions is the model of Filter.Mention: the address is the sender, a known field's
+// value, or a whole word of the message.
+func mentions(ip string, l logstore.LogLine) bool {
+	if l.Sender == ip {
+		return true
+	}
+	for _, name := range logstore.IPFields {
+		if l.Fields[name] == ip {
+			return true
+		}
+	}
+	for _, w := range strings.FieldsFunc(l.Message, func(r rune) bool {
+		return !(r == '.' || r == ':' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) {
+		if strings.TrimRight(w, ".") == ip {
+			return true
+		}
+	}
+	return false
 }
 
 // newestFirst is what Search must return: by Time, newest first, equal Times with the
@@ -264,6 +291,15 @@ func testSearchFilters(t *testing.T, newEngine NewEngine) {
 		"two fields":              {Fields: map[string]string{"remoteIp": "198.51.100.7", "listener": "smtp"}},
 		"missing field":           {Fields: map[string]string{"nope": "x"}},
 		"odd field":               {Fields: map[string]string{"k'q\"": "v\n"}},
+		"origin sender":           {Origin: logstore.Origin{Senders: []string{"192.0.2.10"}}},
+		"origin host any case":    {Origin: logstore.Origin{Hosts: []string{"MAIL"}}},
+		"origin sender or host":   {Origin: logstore.Origin{Senders: []string{"192.0.2.10"}, Hosts: []string{"mail"}}},
+		"origin none match":       {Origin: logstore.Origin{Senders: []string{"192.0.2.99"}}},
+		"mention in message":      {Mention: "198.51.100.7"},
+		"mention in field":        {Mention: "198.51.100.8"},
+		"mention a prefix":        {Mention: "198.51.100.70"},
+		"mention the sender":      {Mention: "192.0.2.20"},
+		"mention and host":        {Mention: "198.51.100.7", Hosts: []string{"mail"}},
 		"trace":                   {TraceID: "t1"},
 		"span":                    {SpanID: "s2"},
 		"from":                    {From: base.Add(-2 * time.Hour)},

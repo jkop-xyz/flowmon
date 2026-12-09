@@ -13,6 +13,9 @@ Filters, the same on `GET /api/logs`, `/api/logs/facets` and `/api/logs/tail`. A
 | `regex` | Message matches this RE2 expression, case sensitive unless it starts with `(?i)`. Searches at most the newest 24 hours of the range. |
 | `field` | `name=value`; repeat for several. The line must have every one. |
 | `span`, `trace` | Span or trace ID. |
+| `device` | A Device's MAC. Lines from any address it used (merged Devices included), or from a host named like it. Not on `/api/system-logs`. |
+| `address` | An IP address. Lines from it, or from the Device that used it. Not on `/api/system-logs`. |
+| `mention` | An IP address in its short form. Lines whose sender, one of the fields known to hold an IP (`logstore.IPFields`), or message names it as a whole address (`192.0.2.1` is not in `192.0.2.10`). |
 
 ## `GET /api/logs`
 
@@ -25,6 +28,8 @@ Also `limit` (1 to 5000, default 100) and `cursor`. Newest first. The cursor is 
  "next": "", "scanned": 714285, "cutShort": [], "searched": {"from": "...", "to": "..."}}
 ```
 
+On `/api/logs` each line also has `device` (`{"mac", "label", "vendor"}`), the Device matched by its sender address, else by its host being the Device's name, and `ips`, the addresses it names: `[{"field": "sender", "address": "192.168.88.20", "local": true}, {"field": "remoteIp", ...}]`. `local` says the address is in the Local Networks. Flowmon's own lines have neither.
+
 `scanned` is how many lines in the time range were searched through. `cutShort` lists the limits that ended the search early, and the answer is still 200 with what was found: `"regexRange"` (the range was cut to the newest 24 hours, `searched` says to what) and `"timeout"` (the query ran out of its 10 seconds; `next` continues from where it stopped).
 
 ## `GET /api/logs/facets`
@@ -34,6 +39,10 @@ Also `facetLimit` (1 to 1000, default 50). Each list is most frequent first.
 ```json
 {"sources": [{"value": "ds-otlp", "count": 3}], "hosts": [], "apps": [], "units": [], "containers": [], "cutShort": []}
 ```
+
+## `GET /api/logs/count`
+
+Takes the filters above (`limit` and `cursor` don't apply) and answers how many lines match: `{"count": 12, "cutShort": []}`. The Remote IP page and the Flow detail use it. It counts what the caller may see, so Flowmon's own lines are never in it without `system:logs`.
 
 ## `GET /api/logs/session/{spanId}`
 

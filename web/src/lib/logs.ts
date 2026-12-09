@@ -4,6 +4,17 @@ import { getJSON } from "@/lib/api"
 export const severityNames = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"] as const
 export type SeverityName = (typeof severityNames)[number]
 
+/** The Device a Log Line came from, matched by its sender address or its host name. */
+export type LogDevice = { mac: string; label?: string; vendor?: string }
+
+/** What a Device is called: the name it was given, else its vendor, else its MAC. */
+export function deviceTitle(d: LogDevice): string {
+  return d.label || (d.vendor ? `${d.vendor} device` : d.mac)
+}
+
+/** An address a line names: "sender" is where it came from, any other is one of the fields known to hold an IP. */
+export type LogIP = { field: string; address: string; /** In the Local Networks: it has a Local Host page, not a Remote IP page. */ local: boolean }
+
 export type LogLine = {
   time: string
   received: string
@@ -19,6 +30,8 @@ export type LogLine = {
   fields?: Record<string, string>
   traceId?: string
   spanId?: string
+  device?: LogDevice
+  ips?: LogIP[]
 }
 
 /** "store": System logs couldn't read the Log Store, so it shows the ring buffer only. */
@@ -79,6 +92,12 @@ export type LogView = {
   /** Other fields, each as "name=value". */
   fields: string[]
   trace: string
+  /** A Device's MAC: lines from any address it used, or its name. */
+  device: string
+  /** An address: lines from it, or from the Device that used it. */
+  address: string
+  /** An IP address: lines whose sender, a field known to hold an IP, or message names it. */
+  mention: string
   group: Grouping | ""
   /** The span ID whose Session is open. */
   session: string
@@ -95,11 +114,17 @@ export const emptyView: LogView = {
   container: "",
   fields: [],
   trace: "",
+  device: "",
+  address: "",
+  mention: "",
   group: "",
   session: "",
 }
 
-const viewKeys = ["q", "regex", "severity", ...dimensions, "field", "trace", "group", "session"] as const
+/** The filters a link can set that no menu shows. */
+const originKeys = ["device", "address", "mention"] as const
+
+const viewKeys = ["q", "regex", "severity", ...dimensions, "field", "trace", ...originKeys, "group", "session"] as const
 
 /** The view a URL names; what it names badly is left unset. */
 export function parseLogView(params: URLSearchParams): LogView {
@@ -116,6 +141,9 @@ export function parseLogView(params: URLSearchParams): LogView {
     container: params.get("container") ?? "",
     fields: params.getAll("field").filter((f) => f.indexOf("=") > 0),
     trace: params.get("trace") ?? "",
+    device: params.get("device") ?? "",
+    address: params.get("address") ?? "",
+    mention: params.get("mention") ?? "",
     group: groupings.find((g) => g === group) ?? "",
     session: params.get("session") ?? "",
   }
@@ -125,7 +153,7 @@ export function parseLogView(params: URLSearchParams): LogView {
 export function withLogView(params: URLSearchParams, view: LogView): URLSearchParams {
   const next = new URLSearchParams(params)
   for (const key of viewKeys) next.delete(key)
-  for (const key of ["q", "regex", "severity", ...dimensions, "trace", "group", "session"] as const) {
+  for (const key of ["q", "regex", "severity", ...dimensions, "trace", ...originKeys, "group", "session"] as const) {
     if (view[key]) next.set(key, view[key])
   }
   for (const f of view.fields) next.append("field", f)
@@ -144,7 +172,7 @@ export function logQuery(view: LogView, window?: { from: Date; to: Date }): URLS
     p.set("from", window.from.toISOString())
     p.set("to", window.to.toISOString())
   }
-  for (const key of ["severity", ...dimensions, "q", "regex", "trace"] as const) {
+  for (const key of ["severity", ...dimensions, "q", "regex", "trace", ...originKeys] as const) {
     if (view[key]) p.set(key, view[key])
   }
   for (const f of view.fields) p.append("field", f)
@@ -153,15 +181,20 @@ export function logQuery(view: LogView, window?: { from: Date; to: Date }): URLS
 
 export const LOG_PAGE_SIZE = 100
 
-export function fetchLogs(api: LogApi, query: URLSearchParams, cursor: string, signal?: AbortSignal) {
+export function fetchLogs(api: LogApi, query: URLSearchParams, cursor: string, signal?: AbortSignal, limit = LOG_PAGE_SIZE) {
   const p = new URLSearchParams(query)
-  p.set("limit", String(LOG_PAGE_SIZE))
+  p.set("limit", String(limit))
   if (cursor) p.set("cursor", cursor)
   return getJSON<LogSearch>(`${api.base}?${p}`, signal)
 }
 
 export function fetchLogFacets(api: LogApi, query: URLSearchParams, signal?: AbortSignal) {
   return getJSON<LogFacets>(`${api.base}/facets?${query}`, signal)
+}
+
+/** How many lines match, for a count beside a link to them. */
+export function fetchLogCount(query: URLSearchParams, signal?: AbortSignal) {
+  return getJSON<{ count: number; cutShort: LogCutShort[] }>(`${logsApi.base}/count?${query}`, signal)
 }
 
 export function fetchLogSession(api: LogApi, spanId: string, signal?: AbortSignal) {

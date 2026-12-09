@@ -8,6 +8,7 @@ import { BarList, BarRow } from "@/components/bar-list"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
 import { HostLink } from "@/components/host"
+import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, Stat, TimeAgo } from "@/components/page"
 import { CoverageNote, RemoteIPLink } from "@/components/remote"
@@ -477,6 +478,7 @@ export function DevicePage() {
     <Page actions={<AuditHistoryLink filter={{ target: mac.toLowerCase() }} />}>
       <DeviceIdentityCard mac={mac.toLowerCase()} />
       <FirstSeenCard mac={mac.toLowerCase()} />
+      <DeviceLogsCard mac={mac.toLowerCase()} />
       <HostBody host={`device:${mac.toLowerCase()}`} />
     </Page>
   )
