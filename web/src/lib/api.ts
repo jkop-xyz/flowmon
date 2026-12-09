@@ -1016,6 +1016,8 @@ export type SourceKind = {
   successLabel?: string
   /** For kinds senders push to: the path after the address, such as "/otlp". */
   receivePath?: string
+  /** The sender can't send a header: the key is the last part of the address, after receivePath. */
+  keyInPath?: boolean
   fields: SourceField[]
 }
 
