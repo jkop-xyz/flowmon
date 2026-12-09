@@ -2,8 +2,8 @@ package httpserver
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
