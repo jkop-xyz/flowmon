@@ -224,7 +224,11 @@ func RefusalFor(err error) Refusal {
 	var full *logstore.FullError
 	switch {
 	case errors.As(err, &full):
-		return Refusal{http.StatusServiceUnavailable, max(1, int(math.Ceil(full.RetryAfter.Seconds()))), "Flowmon's log queue is full; retry later", false}
+		msg := "Flowmon's log queue is full; retry later"
+		if errors.Is(err, logstore.ErrUnavailable) {
+			msg = "Flowmon's Log Store is unavailable; keep the logs and retry later"
+		}
+		return Refusal{http.StatusServiceUnavailable, max(1, int(math.Ceil(full.RetryAfter.Seconds()))), msg, false}
 	case errors.Is(err, logstore.ErrTooLarge):
 		return Refusal{http.StatusRequestEntityTooLarge, 0, "the request holds more lines than the log queue can ever hold; send smaller batches", false}
 	case errors.Is(err, logstore.ErrClosed):

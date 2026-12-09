@@ -17,6 +17,7 @@ import { WriteGate } from "@/components/page"
 import { FlowExplorerPage } from "@/pages/flow-explorer-page"
 import { DevicePage, LocalHostPage, LocalHostsPage } from "@/pages/host-pages"
 import { LogsPage } from "@/pages/logs-page"
+import { SystemLogsPage } from "@/pages/system-logs-page"
 import { MikroTikGuidePage } from "@/pages/mikrotik-guide-page"
 import { ClassificationGuidePage } from "@/pages/classification-guide-page"
 import { NotificationsPage } from "@/pages/notifications-page"
@@ -38,6 +39,7 @@ const screens: Record<string, React.ReactNode> = {
   "/hosts": <LocalHostsPage />,
   "/flows": <FlowExplorerPage />,
   "/logs": <LogsPage />,
+  "/system-logs": <SystemLogsPage />,
   "/remote": <RemoteIPsPage />,
   "/dns": <DNSPage />,
 }

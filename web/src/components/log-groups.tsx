@@ -7,17 +7,21 @@ import { QueryError, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { formatNumber } from "@/lib/format"
-import { fetchLogs, type Dimension, type LogFacet } from "@/lib/logs"
+import { fetchLogs, type Dimension, type LogApi, type LogFacet } from "@/lib/logs"
 import { cn } from "@/lib/utils"
 
 /** The groups of a grouping, each with its count; opening one lists its lines. */
 export function LogGroups({
+  api,
   dimension,
   groups,
   query,
   rangeKey,
   actions,
+  hideHost,
 }: {
+  hideHost?: boolean
+  api: LogApi
   dimension: Dimension
   groups: LogFacet[]
   /** The filters and time range, without the grouped field. */
@@ -30,19 +34,19 @@ export function LogGroups({
   return (
     <div className="flex flex-col divide-y rounded-lg border">
       {shown.map((g) => (
-        <Group key={g.value} dimension={dimension} group={g} query={query} rangeKey={rangeKey} actions={actions} />
+        <Group key={g.value} api={api} dimension={dimension} group={g} query={query} rangeKey={rangeKey} actions={actions} hideHost={hideHost} />
       ))}
     </div>
   )
 }
 
-function Group({ dimension, group, query, rangeKey, actions }: { dimension: Dimension; group: LogFacet; query: URLSearchParams; rangeKey: string; actions: LineActions }) {
+function Group({ api, dimension, group, query, rangeKey, actions, hideHost }: { hideHost?: boolean; api: LogApi; dimension: Dimension; group: LogFacet; query: URLSearchParams; rangeKey: string; actions: LineActions }) {
   const [open, setOpen] = useState(false)
   const q = new URLSearchParams(query)
   q.set(dimension, group.value)
   const lines = useInfiniteQuery({
-    queryKey: ["logs", "group", dimension, group.value, rangeKey, q.toString()],
-    queryFn: ({ pageParam, signal }) => fetchLogs(q, pageParam, signal),
+    queryKey: [api.base, "group", dimension, group.value, rangeKey, q.toString()],
+    queryFn: ({ pageParam, signal }) => fetchLogs(api, q, pageParam, signal),
     initialPageParam: "",
     getNextPageParam: (last) => last.next || undefined,
     enabled: open,
@@ -62,7 +66,7 @@ function Group({ dimension, group, query, rangeKey, actions }: { dimension: Dime
           <QueryError title="Couldn't load the lines" error={lines.error} />
         ) : (
           <>
-            <LogTable lines={all} actions={actions} />
+            <LogTable lines={all} actions={actions} hideHost={hideHost} />
             {lines.hasNextPage && (
               <div className="p-2">
                 <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>

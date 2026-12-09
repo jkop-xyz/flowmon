@@ -47,6 +47,16 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
 
   return (
     <>
+      {info.unavailable && (
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertTitle>The Log Store can't be read</AlertTitle>
+          <AlertDescription>
+            Log senders are told to retry later and keep their lines. Admins can read Flowmon's own logs on System logs, from memory.
+            <span className="mt-1 block font-mono text-xs break-all">{info.unavailable}</span>
+          </AlertDescription>
+        </Alert>
+      )}
       {budget?.over && (
         <Alert variant="destructive">
           <AlertTriangle />

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,45 @@ func TestStoredLinks(t *testing.T) {
 		}
 		if got := pathOfLink(c.stored); got != c.path {
 			t.Errorf("pathOfLink(%q) = %q, want %q", c.stored, got, c.path)
+		}
+	}
+}
+
+// System logs around this time is for readers who hold system:logs. It follows the
+// Event's own link; the message and the stored link carry the first only.
+func TestSystemLogsLinkIsForAdminsAndAfterTheEventsOwn(t *testing.T) {
+	ev := sampleEvent(KindFlowsStopped, FlowsStoppedData{From: "192.0.2.1"})
+	if l := linksOf(ev, LinkAccess{}); len(l) != 1 || l[0].Label != "Exporter" {
+		t.Errorf("without access: %+v", l)
+	}
+	l := linksOf(ev, LinkAccess{SystemLogs: true})
+	want := "/system-logs?from=2026-12-07T09:20:00Z&to=2026-12-07T09:35:00Z"
+	if len(l) != 2 || l[0].Label != "Exporter" || l[1].Label != SystemLogsLabel || l[1].Path != want {
+		t.Errorf("with access: %+v, want the Exporter link then %s", l, want)
+	}
+	if got := linkPath(ev); got != "/sources#exporter-192.0.2.1" {
+		t.Errorf("a message's link = %q, want the first link only", got)
+	}
+}
+
+func TestActivityViewsGetTheSystemLogsLinkOnlyForAdmins(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "", newSink(t, 200))
+	mac := "aa:bb:cc:00:00:01"
+	if err := r.eng.Emit(ctx, Event{Rule: string(TemplateNewDevice), Kind: KindNewDevice, Subject: mac, Data: NewDeviceData{Device: DeviceRef{MAC: mac}, Seen: "now"}}); err != nil {
+		t.Fatal(err)
+	}
+	for who, access := range map[string]LinkAccess{"operator": {}, "admin": {SystemLogs: true}} {
+		page, err := r.eng.Events(ctx, EventQuery{Limit: 10}, access)
+		if err != nil || len(page.Events) != 1 {
+			t.Fatalf("%s: %v %d", who, err, len(page.Events))
+		}
+		ev := page.Events[0]
+		if ev.Link == nil || ev.Link.Path != "/devices/"+mac {
+			t.Errorf("%s: the stored link changed: %+v", who, ev.Link)
+		}
+		if has := len(ev.MoreLinks) == 1 && ev.MoreLinks[0].Label == SystemLogsLabel; has != (who == "admin") {
+			t.Errorf("%s: more links %+v", who, ev.MoreLinks)
 		}
 	}
 }

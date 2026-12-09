@@ -21,7 +21,16 @@ export type LogLine = {
   spanId?: string
 }
 
-export type LogCutShort = "regexRange" | "timeout" | "limit"
+/** "store": System logs couldn't read the Log Store, so it shows the ring buffer only. */
+export type LogCutShort = "regexRange" | "timeout" | "limit" | "store"
+
+/**
+ * Where the log views read from. The Logs page reads the Log Store; System logs reads
+ * Flowmon's own log (the ring buffer, then the Log Store). Same routes, same shapes.
+ */
+export type LogApi = { base: string }
+export const logsApi: LogApi = { base: "/api/logs" }
+export const systemLogsApi: LogApi = { base: "/api/system-logs" }
 
 export type LogSearch = {
   lines: LogLine[]
@@ -144,24 +153,29 @@ export function logQuery(view: LogView, window?: { from: Date; to: Date }): URLS
 
 export const LOG_PAGE_SIZE = 100
 
-export function fetchLogs(query: URLSearchParams, cursor: string, signal?: AbortSignal) {
+export function fetchLogs(api: LogApi, query: URLSearchParams, cursor: string, signal?: AbortSignal) {
   const p = new URLSearchParams(query)
   p.set("limit", String(LOG_PAGE_SIZE))
   if (cursor) p.set("cursor", cursor)
-  return getJSON<LogSearch>(`/api/logs?${p}`, signal)
+  return getJSON<LogSearch>(`${api.base}?${p}`, signal)
 }
 
-export function fetchLogFacets(query: URLSearchParams, signal?: AbortSignal) {
-  return getJSON<LogFacets>(`/api/logs/facets?${query}`, signal)
+export function fetchLogFacets(api: LogApi, query: URLSearchParams, signal?: AbortSignal) {
+  return getJSON<LogFacets>(`${api.base}/facets?${query}`, signal)
 }
 
-export function fetchLogSession(spanId: string, signal?: AbortSignal) {
-  return getJSON<LogSession>(`/api/logs/session/${encodeURIComponent(spanId)}`, signal)
+export function fetchLogSession(api: LogApi, spanId: string, signal?: AbortSignal) {
+  return getJSON<LogSession>(`${api.base}/session/${encodeURIComponent(spanId)}`, signal)
 }
 
 /** The Live tail stream for these filters: the newest lines first, then each new line as it arrives. */
-export function logTailURL(query: URLSearchParams) {
-  return `/api/logs/tail?${query}`
+export function logTailURL(api: LogApi, query: URLSearchParams) {
+  return `${api.base}/tail?${query}`
+}
+
+/** Lines as JSON Lines, one JSON object per line, newest first as shown. For attaching to a bug report. */
+export function toJSONL(lines: LogLine[]): string {
+  return lines.map((l) => JSON.stringify(l)).join("\n") + (lines.length > 0 ? "\n" : "")
 }
 
 /** A line's own message and where it came from: the unit if it has one, else the app. */

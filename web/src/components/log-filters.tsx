@@ -11,7 +11,7 @@ import { formatNumber } from "@/lib/format"
 
 const ANY = "any"
 
-const menus: { dim: Dimension; label: string }[] = [
+const defaultMenus: { dim: Dimension; label: string }[] = [
   { dim: "source", label: "Data Source" },
   { dim: "host", label: "Host" },
   { dim: "app", label: "App" },
@@ -64,7 +64,13 @@ export function LogFilters({
   tailOn,
   onTail,
   onChange,
+  hide = [],
+  labels = {},
 }: {
+  /** Dimensions with no menu, and no grouping. */
+  hide?: Dimension[]
+  /** Another name for a dimension's menu. */
+  labels?: Partial<Record<Dimension, string>>
   view: LogView
   facets: LogFacets | undefined
   /** Data Source IDs to their names. */
@@ -99,7 +105,8 @@ export function LogFilters({
             </SelectContent>
           </Select>
         </Field>
-        {menus.map(({ dim, label }) => {
+        {defaultMenus.filter(({ dim }) => !hide.includes(dim)).map(({ dim, label: defaultLabel }) => {
+          const label = labels[dim] ?? defaultLabel
           const list = facetsOf(facets, dim)
           const names = dim === "source" ? sourceNames : new Map<string, string>()
           const current = view[dim]
@@ -132,7 +139,7 @@ export function LogFilters({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ANY}>No grouping</SelectItem>
-              {groupings.map((g) => (
+              {groupings.filter((g) => !hide.includes(g)).map((g) => (
                 <SelectItem key={g} value={g}>
                   {g[0].toUpperCase() + g.slice(1)}
                 </SelectItem>

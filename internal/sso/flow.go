@@ -148,6 +148,7 @@ func (m *Manager) provider(ctx context.Context, issuer string) (*provided, error
 		EndSession string `json:"end_session_endpoint"`
 	}
 	_ = prov.Claims(&doc)
+	m.opts.Logger.Debug("OIDC provider discovered", "issuer", issuer, "end_session", doc.EndSession != "")
 	m.provided = &provided{issuer: issuer, provider: prov, endSession: doc.EndSession, at: m.opts.Now()}
 	return m.provided, nil
 }
@@ -200,6 +201,7 @@ func (m *Manager) Begin(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return "", refuse(msgProvider, err)
 	}
+	m.opts.Logger.Debug("OIDC sign-in started", "intent", string(intent), "issuer", cfg.Issuer, "scopes", len(cfg.Scopes))
 	st := flowState{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(), Intent: intent, UserID: userID,
 		Expires: m.opts.Now().Add(stateTTL).Unix()}
 	raw, err := json.Marshal(st)
@@ -274,6 +276,7 @@ func (m *Manager) Complete(ctx context.Context, w http.ResponseWriter, r *http.R
 	if err != nil {
 		return Outcome{}, refuse(msgProvider, err)
 	}
+	m.opts.Logger.Debug("OIDC callback received", "intent", string(st.Intent), "issuer", cfg.Issuer)
 	tok, err := m.oauth(cfg, p).Exchange(m.ctx(ctx), q.Get("code"), oauth2.VerifierOption(st.Verifier))
 	if err != nil {
 		return Outcome{}, refuse(msgFailed, fmt.Errorf("exchanging the code: %w", err))
@@ -289,11 +292,13 @@ func (m *Manager) Complete(ctx context.Context, w http.ResponseWriter, r *http.R
 	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(st.Nonce)) != 1 {
 		return Outcome{}, refuse(msgFailed, errors.New("nonce does not match"))
 	}
+	m.opts.Logger.Debug("OIDC code exchanged and ID verified", "issuer", cfg.Issuer)
 	var claims map[string]any
 	if err := idt.Claims(&claims); err != nil {
 		return Outcome{}, refuse(msgFailed, err)
 	}
 	who := identity{subject: idt.Subject, claims: claims}
+	m.opts.Logger.Debug("OIDC claims read", "claims", len(claims), "groups", len(who.groups(cfg.GroupsClaim)))
 	if who.subject == "" {
 		return Outcome{}, refuse(msgFailed, errors.New("the ID token has no subject"))
 	}
