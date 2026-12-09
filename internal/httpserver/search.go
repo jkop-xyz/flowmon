@@ -457,14 +457,16 @@ func (s searcher) hostMatches(ctx context.Context, needle string) searchGroup {
 	var rs []searchResult
 	for _, f := range ho.Directory.Find(ctx, needle) {
 		detail := "Local Host"
-		if f.Name.Source == hosts.SourceLabel {
-			detail = "Host Label on " + hosts.KeyString(f.Key)
+		switch {
+		case f.Name.Source == hosts.SourceLabel && f.Key.IsSingleIP():
+			detail = f.Key.Addr().String() + " · Host Label"
+		case f.Name.Source == hosts.SourceLabel:
+			detail = "Host Label on " + f.Key.String()
+		default:
+			detail = f.Key.Addr().String() + " · Host Name from reverse DNS"
 		}
-		if f.Key.IsSingleIP() {
-			rs = append(rs, searchResult{Title: f.Name.Name, Detail: f.Key.Addr().String() + " · " + detail, Path: "/hosts/" + f.Key.Addr().String()})
-		} else {
-			rs = append(rs, searchResult{Title: f.Name.Name, Detail: detail, Path: "/hosts/" + f.Key.String()})
-		}
+		path := "/hosts/" + hosts.KeyString(f.Key)
+		rs = append(rs, searchResult{Title: f.Name.Name, Detail: detail, Path: path})
 		if len(rs) > searchGroupLimit {
 			break
 		}

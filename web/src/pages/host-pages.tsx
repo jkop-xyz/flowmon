@@ -124,9 +124,9 @@ function DataTable({ head, children }: { head: ReactNode; children: ReactNode })
 export function LocalHostsPage() {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const [filter, setFilter] = useState("")
-  // By Device unless the page asks for addresses (?by=address).
+  // By Device unless the page asks for addresses (?by=address). The search box's "show all" fills the filter (?q=).
   const [params, setParams] = useSearchParams()
+  const [filter, setFilter] = useState(params.get("q") ?? "")
   const dimension = params.get("by") === "address" ? "hosts" : "devices"
   const setBy = (by: "device" | "address") =>
     setParams(
