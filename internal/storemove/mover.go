@@ -47,17 +47,18 @@ type Subject interface {
 	// Active is the engine that serves reads and writes now.
 	Active() Side
 	// CopyDay replaces day on to with day on from, all at once or not at all, and returns
-	// how many records it copied. It uses ExportDay and ImportDay.
+	// how many records the day holds on to afterwards. It uses ExportDay and ImportDay.
+	// Writes to the active engine never wait for it: what is written to the day meanwhile
+	// is kept and written to to once the copy is in, so none is lost or doubled.
 	CopyDay(ctx context.Context, from, to Side, day time.Time) (int64, error)
 	// BeginDual starts writing new data to to as well as to the active engine, taking gate
 	// around every write. It is called again after a restart.
 	BeginDual(to Side, gate *Gate)
+	// CancelDual stops writing to the engine passed to BeginDual, which stays as it is.
+	CancelDual()
 	// Promote makes the engine passed to BeginDual the one that serves reads, stops
 	// writing to the old one and returns it.
 	Promote() (old Side)
-	// Discard frees what is left of the engine with id once its days are dropped, such as
-	// the DuckDB file, which doesn't shrink on its own.
-	Discard(ctx context.Context, id string) error
 }
 
 // State is a move's progress, kept in the Ledger.
@@ -159,10 +160,12 @@ type Mover struct {
 	st       State
 	running  bool // a move goroutine is going
 	deleting bool
-	cancel   context.CancelFunc
-	done     chan struct{} // closed when the move goroutine has ended
-	wake     chan struct{}
-	gate     *Gate
+	// opening is the engine Start is connecting to, so nobody removes its connection meanwhile.
+	opening string
+	cancel  context.CancelFunc
+	done    chan struct{} // closed when the move goroutine has ended
+	wake    chan struct{}
+	gate    *Gate
 
 	// progress, guarded by mu
 	daysTotal     int
@@ -172,6 +175,9 @@ type Mover struct {
 	copyTime      time.Duration // time spent copying them
 	remaining     int64         // records in days not yet copied
 	waiting       string
+	planDays      map[time.Time]bool // the days of the current plan
+	// closers are the delayed closes of an old engine, which Close runs at once.
+	closers map[*time.Timer]Side
 }
 
 // New returns a Mover for the store named by subject. Call Resume once to pick up a move
@@ -192,7 +198,8 @@ func New(name string, o Options) *Mover {
 	if o.Describe == nil {
 		o.Describe = func(id string) string { return id }
 	}
-	return &Mover{o: o, name: name, wake: make(chan struct{}, 1), st: State{Store: name, Active: Builtin, Copied: map[time.Time]int64{}}}
+	return &Mover{o: o, name: name, wake: make(chan struct{}, 1), st: State{Store: name, Active: Builtin, Copied: map[time.Time]int64{}},
+		closers: map[*time.Timer]Side{}}
 }
 
 // Name is the store's name in state, such as "logs".
@@ -241,6 +248,14 @@ func (m *Mover) Close() {
 		cancel()
 		<-done
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for t, side := range m.closers {
+		if t.Stop() {
+			_ = side.Close()
+		}
+		delete(m.closers, t)
+	}
 }
 
 // Start begins moving the store to the engine with id. The new engine is opened first, so
@@ -258,12 +273,12 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 		m.mu.Unlock()
 		return ErrOldCopy
 	}
-	m.deleting = true // holds the others off while the engine opens
+	m.deleting, m.opening = true, target // holds the others off while the engine opens
 	m.mu.Unlock()
 	side, err := m.o.Subject.Open(ctx, target)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.deleting = false
+	m.deleting, m.opening = false, ""
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrOpen, err)
 	}
@@ -284,6 +299,7 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 func (m *Mover) resetProgress() {
 	m.daysTotal, m.recordsTotal, m.recordsCopied, m.remaining, m.waiting = 0, 0, 0, 0, ""
 	m.copiedRun, m.copyTime = 0, 0
+	m.planDays = nil
 }
 
 // launch starts the goroutine that carries the move out. m.mu is held. side is the new
@@ -334,8 +350,41 @@ func (m *Mover) setPaused(ctx context.Context, paused bool) error {
 	return nil
 }
 
-// DeleteOld deletes the old copy after a switch: every day on the old engine, then
-// whatever is left of it. It returns how many days it dropped. Nothing else deletes it.
+// Cancel abandons a move: it stops copying, stops writing to the new engine and closes it,
+// and forgets the progress. The store goes on as before, on the engine it was on. What
+// was copied stays on the new engine until a move to it copies over it or someone deletes
+// it there. It works while the new engine is down.
+func (m *Mover) Cancel(ctx context.Context) error {
+	m.mu.Lock()
+	if m.st.Target == "" {
+		m.mu.Unlock()
+		return ErrNotMoving
+	}
+	cancel, done := m.cancel, m.done
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.st.Target == "" {
+		return ErrNotMoving // it switched while this waited
+	}
+	m.o.Subject.CancelDual()
+	next := m.st
+	next.Target, next.Paused, next.Started, next.Copied = "", false, time.Time{}, map[time.Time]int64{}
+	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
+		return err
+	}
+	m.st = next
+	m.resetProgress()
+	return nil
+}
+
+// DeleteOld deletes the old copy after a switch: every day on the old engine. A dropped
+// day frees its space (DuckDB checkpoints, ClickHouse drops the partition). It returns how
+// many days it dropped. Nothing else deletes it.
 func (m *Mover) DeleteOld(ctx context.Context) (int, error) {
 	m.mu.Lock()
 	if m.st.Old == "" {
@@ -384,9 +433,6 @@ func (m *Mover) deleteOld(ctx context.Context, old string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("deleting the old copy: %w", err)
 	}
-	if err := m.o.Subject.Discard(ctx, old); err != nil {
-		return len(days), fmt.Errorf("deleting the old copy: %w", err)
-	}
 	return len(days), nil
 }
 
@@ -396,6 +442,9 @@ func (m *Mover) Status() Status {
 	defer m.mu.Unlock()
 	s := Status{Store: m.name, Label: m.o.Label, Phase: Idle, Active: m.st.Active, Target: m.st.Target, Old: m.st.Old,
 		Started: m.st.Started, Switched: m.st.Switched}
+	if s.Target == "" {
+		s.Target = m.opening // not moving yet, but its connection is in use
+	}
 	switch {
 	case m.st.Target != "" && m.st.Paused:
 		s.Phase = Paused
@@ -407,7 +456,13 @@ func (m *Mover) Status() Status {
 	if m.st.Target == "" {
 		return s
 	}
-	s.DaysTotal, s.DaysCopied = m.daysTotal, len(m.st.Copied)
+	copied := 0
+	for d := range m.st.Copied {
+		if m.planDays[d] {
+			copied++
+		}
+	}
+	s.DaysTotal, s.DaysCopied = m.daysTotal, copied
 	s.RecordsTotal, s.RecordsCopied = m.recordsTotal, m.recordsCopied
 	s.Waiting = m.waiting
 	if m.copiedRun > 0 && m.copyTime > 0 {
@@ -509,6 +564,9 @@ func (m *Mover) pass(ctx context.Context, to Side) (bool, error) {
 			return false, fmt.Errorf("copying %s: %w", day.Format("2006-01-02"), err)
 		}
 	}
+	if m.isPaused() {
+		return false, nil
+	}
 	return m.switchIfEqual(ctx, from, to)
 }
 
@@ -547,36 +605,19 @@ func (m *Mover) plan(ctx context.Context, from, to Side) ([]time.Time, map[time.
 	}
 	slices.SortFunc(todo, func(a, b time.Time) int { return a.Compare(b) })
 	m.mu.Lock()
-	m.daysTotal, m.recordsTotal, m.remaining = len(all), total, remaining
+	m.daysTotal, m.recordsTotal, m.remaining, m.planDays = len(all), total, remaining, all
 	m.recordsCopied = total - remaining
 	m.waiting = ""
 	m.mu.Unlock()
 	return todo, counts, nil
 }
 
-// copyDay copies one day with writes to it held, and checks the counts before letting
-// them go on.
+// copyDay copies one day and checks the counts. Writes go on meanwhile (see Subject.CopyDay).
 func (m *Mover) copyDay(ctx context.Context, from, to Side, day time.Time, expected int64) error {
-	release, err := m.gate.Hold(ctx, day)
-	if err != nil {
-		return err
-	}
-	defer release()
 	began := time.Now()
 	n, err := m.o.Subject.CopyDay(ctx, from, to, day)
 	if err != nil {
 		return err
-	}
-	a, err := from.CountDay(ctx, day)
-	if err != nil {
-		return err
-	}
-	b, err := to.CountDay(ctx, day)
-	if err != nil {
-		return err
-	}
-	if a != b {
-		return fmt.Errorf("the old engine holds %d and the new one %d after the copy", a, b)
 	}
 	if err := m.o.Ledger.SaveCopied(ctx, m.name, day, n); err != nil {
 		return err
@@ -651,7 +692,17 @@ func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) 
 	}
 	m.st = next
 	old := m.o.Subject.Promote()
-	time.AfterFunc(m.o.CloseDelay, func() { _ = old.Close() })
+	var closer *time.Timer
+	closer = time.AfterFunc(m.o.CloseDelay, func() {
+		m.mu.Lock()
+		_, pending := m.closers[closer]
+		delete(m.closers, closer)
+		m.mu.Unlock()
+		if pending {
+			_ = old.Close()
+		}
+	})
+	m.closers[closer] = old
 	if m.o.Audit != nil {
 		m.o.Audit(fmt.Sprintf("%s now reads from %s. The old copy on %s stays until it is deleted.",
 			m.o.Label, m.o.Describe(next.Active), m.o.Describe(next.Old)))

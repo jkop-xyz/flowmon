@@ -164,7 +164,10 @@ func (c *Connections) List(ctx context.Context) ([]Connection, error) {
 	}
 	for _, r := range rows {
 		e, ok := c.reg.Engine(r.Engine)
-		if !ok || c.locked(r.Engine) {
+		// While the environment sets an engine its saved connections are ignored, unless a
+		// store still uses one: that one keeps working and shows, so it can be seen and
+		// moved away from.
+		if !ok || (c.locked(r.Engine) && !c.used(r.ID)) {
 			continue
 		}
 		v, err := c.open(e, r)
@@ -178,6 +181,8 @@ func (c *Connections) List(ctx context.Context) ([]Connection, error) {
 }
 
 func (c *Connections) locked(engine string) bool { _, ok := c.env[engine]; return ok }
+
+func (c *Connections) used(id string) bool { return c.inUse != nil && c.inUse(id) }
 
 // open reads a row's settings with secrets opened.
 func (c *Connections) open(e Engine, r Row) (Values, error) {
@@ -278,8 +283,10 @@ func (c *Connections) Values(ctx context.Context, id string) (engine string, v V
 		if r.ID != id {
 			continue
 		}
+		// Whatever the environment says: a store that was moved to this connection must
+		// find it again, or it would come up unavailable.
 		e, ok := c.reg.Engine(r.Engine)
-		if !ok || c.locked(r.Engine) {
+		if !ok {
 			return "", nil, ErrNotFound
 		}
 		v, err := c.open(e, r)

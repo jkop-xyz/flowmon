@@ -941,8 +941,10 @@ export type LogStoreInfo = {
   /** Why the Log Store cannot be read, when it cannot. */
   unavailable?: string
   engine: string
-  /** The Log Store's file. */
+  /** The Log Store's file; empty when an external engine holds it. */
   path: string
+  /** Where an external engine holds it: the connection's name. */
+  location?: string
   usedBytes: number
   fileBytes: number
   /** The disk budget; 0 without one. */
@@ -1811,6 +1813,7 @@ const movePath = (store: string) => `/api/storage/moves/${encodeURIComponent(sto
 
 export const startStoreMove = (store: string, target: string) => postJSON<StoreMove>(movePath(store), { target })
 export const pauseStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/pause`, {})
+export const cancelStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/cancel`, {})
 export const resumeStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/resume`, {})
 export const deleteOldCopy = (store: string) => deleteJSON<StoreMove>(`${movePath(store)}/old-copy`)
 

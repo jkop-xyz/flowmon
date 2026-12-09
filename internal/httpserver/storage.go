@@ -194,6 +194,7 @@ func registerMoves(rt *router, opts Options, answer func(http.ResponseWriter, st
 	}
 	simple("POST /api/storage/moves/{store}/pause", "Paused the move.", func(m *storemove.Mover, r *http.Request) error { return m.Pause(r.Context()) })
 	simple("POST /api/storage/moves/{store}/resume", "Resumed the move.", func(m *storemove.Mover, r *http.Request) error { return m.Continue(r.Context()) })
+	simple("POST /api/storage/moves/{store}/cancel", "Cancelled the move.", func(m *storemove.Mover, r *http.Request) error { return m.Cancel(r.Context()) })
 	rt.handle(auth.SettingsWrite, "DELETE /api/storage/moves/{store}/old-copy", func(w http.ResponseWriter, r *http.Request) {
 		m := find(w, r)
 		if m == nil {

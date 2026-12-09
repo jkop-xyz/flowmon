@@ -254,3 +254,37 @@ func TestDeleteRefusesAConnectionInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A store moved to a saved connection must find it again after the environment starts to
+// set that engine: Values still opens it, and the page lists it while a store uses it.
+func TestSavedConnectionOutlivesTheEnvironmentSettingTheEngine(t *testing.T) {
+	ctx := context.Background()
+	box, err := secret.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &memStore{}
+	open := func(env map[string]string) *storeengine.Connections {
+		c, err := storeengine.NewConnections(storeengine.NewRegistry(fake()), st, box, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	added, err := open(nil).Add(ctx, "Saved", "fakedb", storeengine.Values{"host": "192.0.2.9", "password": "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := open(map[string]string{"FLOWMON_FAKEDB_HOST": "192.0.2.77"})
+	engine, v, err := c.Values(ctx, added.ID)
+	if err != nil || engine != "fakedb" || v["host"] != "192.0.2.9" || v["password"] != "pw" {
+		t.Fatalf("the saved connection under the environment: %q %v %v", engine, v, err)
+	}
+	if list, _ := c.List(ctx); len(list) != 1 || !list[0].FromEnv {
+		t.Fatalf("the list shows a saved connection nothing uses: %+v", list)
+	}
+	c.Guard(func(id string) bool { return id == added.ID })
+	if list, _ := c.List(ctx); len(list) != 2 || list[1].ID != added.ID {
+		t.Fatalf("the list hides the connection a store uses: %+v", list)
+	}
+}

@@ -131,6 +131,7 @@ var writePermissions = map[string]auth.Permission{
 	"POST /api/storage/moves/{store}":                            auth.SettingsWrite,
 	"POST /api/storage/moves/{store}/pause":                      auth.SettingsWrite,
 	"POST /api/storage/moves/{store}/resume":                     auth.SettingsWrite,
+	"POST /api/storage/moves/{store}/cancel":                     auth.SettingsWrite,
 	"DELETE /api/storage/moves/{store}/old-copy":                 auth.SettingsWrite,
 }
 

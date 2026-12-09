@@ -14,7 +14,7 @@ import (
 // retryLogEngine opens the Log Store's engine again every 30 seconds until it opens, for
 // an external engine that was down at start. Until then the Queue refuses lines and the
 // senders retry.
-func retryLogEngine(ctx context.Context, logger *slog.Logger, r *logstore.Router, open func(context.Context) (logstore.Engine, error)) {
+func retryLogEngine(ctx context.Context, logger *slog.Logger, r *logstore.Router, open func(context.Context) (logstore.Engine, error), opened func()) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
@@ -29,6 +29,7 @@ func retryLogEngine(ctx context.Context, logger *slog.Logger, r *logstore.Router
 		}
 		r.SetActive(e)
 		logger.Info("the Log Store is open again")
+		opened()
 		return
 	}
 }

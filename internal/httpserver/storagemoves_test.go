@@ -2,11 +2,13 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +48,8 @@ func (m *memSide) DropDay(_ context.Context, d time.Time) error {
 func (m *memSide) Close() error { return nil }
 
 type memSubject struct {
+	// down makes Open fail, as a server that isn't answering.
+	down   atomic.Bool
 	mu     sync.Mutex
 	active *memSide
 	target *memSide
@@ -53,6 +57,9 @@ type memSubject struct {
 }
 
 func (s *memSubject) Open(_ context.Context, id string) (storemove.Side, error) {
+	if s.down.Load() {
+		return nil, errors.New("connection refused")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sides[id] == nil {
@@ -85,7 +92,7 @@ func (s *memSubject) Promote() storemove.Side {
 	s.active, s.target = s.target, nil
 	return old
 }
-func (s *memSubject) Discard(context.Context, string) error { return nil }
+func (s *memSubject) CancelDual() { s.mu.Lock(); defer s.mu.Unlock(); s.target = nil }
 
 func TestStorageMoves(t *testing.T) {
 	dir := t.TempDir()
@@ -171,4 +178,66 @@ func TestStorageMoves(t *testing.T) {
 	if !strings.Contains(deleted.Summary, "Deleted the old copy of the Log Store on engine duckdb (2 days)") {
 		t.Errorf("delete: %+v", deleted)
 	}
+}
+
+// A move to a server that stops answering can be cancelled, and its connection removed;
+// the store goes on as before.
+func TestCancelAMoveToAnUnreachableServer(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := storetest.Open(context.Background(), filepath.Join(dir, "f.duckdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	box, _ := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
+	conns, _ := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), fs, box, func(string) (string, bool) { return "", false })
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	first := &memSide{days: map[time.Time]int64{day: 3}}
+	subj := &memSubject{active: first, sides: map[string]*memSide{"duckdb": first}}
+	newMover := func() *storemove.Mover {
+		return storemove.New("logs", storemove.Options{Subject: subj, Ledger: fs, Label: "Log Store", Retry: 10 * time.Millisecond, CloseDelay: time.Millisecond})
+	}
+	mover := newMover()
+	conns.Guard(func(id string) bool { s := mover.Status(); return s.Active == id || s.Target == id || s.Old == id })
+	s := newUsersServer(t, func(o *Options) { o.Storage = conns; o.Moves = []*storemove.Mover{mover} })
+	c := s.admin
+	if w := c.do("POST", "/api/auth/login", `{"username":"admin","password":"`+goodPassword+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("login: %d %s", w.Code, w.Body)
+	}
+	w := c.do("POST", "/api/storage/connections", `{"name":"Main","engine":"clickhouse","values":{"host":"192.0.2.30"}}`)
+	var added struct{ ID string }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &added) != nil {
+		t.Fatalf("add: %d %s", w.Code, w.Body)
+	}
+	if w = c.do("POST", "/api/storage/moves/logs/cancel", ``); w.Code != http.StatusBadRequest {
+		t.Errorf("cancelling with no move: %d %s", w.Code, w.Body)
+	}
+	if w = c.do("POST", "/api/storage/moves/logs", `{"target":"`+added.ID+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+	if w = c.do("POST", "/api/storage/moves/logs/pause", ``); w.Code != http.StatusOK {
+		t.Fatalf("pause: %d %s", w.Code, w.Body)
+	}
+	// Flowmon restarts while the server is down: the move waits for it.
+	mover.Close()
+	subj.down.Store(true)
+	mover = newMover()
+	if err := mover.Resume(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer mover.Close()
+	s.opts.Moves[0] = mover
+	if w = c.do("DELETE", "/api/storage/connections/"+added.ID, ``); w.Code != http.StatusBadRequest {
+		t.Fatalf("removing the connection of a move: %d %s", w.Code, w.Body)
+	}
+	if w = c.do("POST", "/api/storage/moves/logs/cancel", ``); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"phase":"idle"`) {
+		t.Fatalf("cancel: %d %s", w.Code, w.Body)
+	}
+	if w = c.do("DELETE", "/api/storage/connections/"+added.ID, ``); w.Code != http.StatusNoContent {
+		t.Fatalf("removing the connection after the cancel: %d %s", w.Code, w.Body)
+	}
+	if st := mover.Status(); st.Phase != storemove.Idle || st.Active != "duckdb" || st.Target != "" {
+		t.Errorf("%+v", st)
+	}
+	find(t, auditEntries(t, c, ""), "settings:write cancel", "logs")
 }

@@ -269,9 +269,6 @@ func serve(stderr io.Writer) int {
 	logRouter := logstore.NewRouter(logEngine, logsLogger)
 	logEngine = logRouter
 	defer logEngine.Close()
-	if !logStoreOK {
-		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) })
-	}
 	// Receivers write through the queue. It drains before the engine closes.
 	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
 	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: logRetentionDays})
@@ -285,8 +282,13 @@ func serve(stderr io.Writer) int {
 	// Flowmon's own records go to the Log Store too, from the ones logged on the way up.
 	if logStoreOK {
 		logHandler.Attach(logQueue)
-		defer logHandler.Detach() // before the queue drains and closes
+	} else {
+		// An external engine that was down at start is opened again when it is back, and
+		// Flowmon's own logs then go to it too.
+		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) },
+			func() { logHandler.Attach(logQueue) })
 	}
+	defer logHandler.Detach() // before the queue drains and closes
 	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
 			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -64,7 +65,6 @@ type rig struct {
 	failOpen atomic.Bool
 	// chValues, when set, is the ClickHouse database the engine "ch" is.
 	chValues storeengine.Values
-	removed  atomic.Int32
 }
 
 func (r *rig) open(ctx context.Context, id string) (logstore.Engine, error) {
@@ -94,7 +94,7 @@ func (r *rig) boot() {
 	}
 	r.router = logstore.NewRouter(e, nil)
 	r.mover = storemove.New("logs", storemove.Options{
-		Subject: logstore.MoveSubject{Router: r.router, Opener: r.open, Remover: func(context.Context, string) error { r.removed.Add(1); return nil }},
+		Subject: logstore.MoveSubject{Router: r.router, Opener: r.open},
 		Ledger:  r.ledger, Label: "Log Store", Retry: 20 * time.Millisecond, CloseDelay: time.Millisecond,
 	})
 	if err := r.mover.Resume(ctx); err != nil {
@@ -260,8 +260,8 @@ func TestMoveWithLinesArrivingAndRestarts(t *testing.T) {
 	if _, err := r.mover.DeleteOld(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r.removed.Load() != 1 || r.mover.Status().Phase != storemove.Idle {
-		t.Errorf("removed %d, %+v", r.removed.Load(), r.mover.Status())
+	if r.mover.Status().Phase != storemove.Idle {
+		t.Errorf("%+v", r.mover.Status())
 	}
 	if c := r.counts(storemove.Builtin); len(c) != 0 {
 		t.Errorf("old copy still has %v", c)
@@ -426,5 +426,232 @@ func TestMoveToClickHouseAndBack(t *testing.T) {
 	}
 	if got := chDay(); len(got) != 0 {
 		t.Errorf("the old copy on ClickHouse still has %v", got)
+	}
+}
+
+// hangingEngine is an engine whose Append never answers: a host that went dark.
+type hangingEngine struct{ logstore.Engine }
+
+func (hangingEngine) Append(ctx context.Context, _ []logstore.LogLine) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func newDuck(t *testing.T) logstore.Engine {
+	t.Helper()
+	e, err := logduckdb.Open(context.Background(), filepath.Join(t.TempDir(), "l.duckdb"), logduckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	return e
+}
+
+// A new engine that stops answering must not slow the old one: writes to it have a short
+// limit, and after a failure it is left alone, so the Queue's only writer keeps going.
+func TestADeadTargetNeverStallsWritesToTheOldEngine(t *testing.T) {
+	ctx := context.Background()
+	defer logstore.SetTargetLimits(100*time.Millisecond, time.Minute)()
+	src := newDuck(t)
+	router := logstore.NewRouter(src, nil)
+	router.BeginDual(hangingEngine{newDuck(t)}, storemove.NewGate())
+	began := time.Now()
+	for i := 0; i < 200; i++ {
+		if err := router.Append(ctx, []logstore.LogLine{line(0, i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One write paid the limit; the other 199 didn't wait at all.
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatalf("200 writes took %v with a dead target", took)
+	}
+	if n, _ := src.CountDay(ctx, base); n != 200 {
+		t.Fatalf("the old engine holds %d of 200 lines", n)
+	}
+}
+
+// slowCopyEngine makes the copy of a day long: the export starts late and the import ends late.
+type slowCopyEngine struct {
+	logstore.Engine
+	exportDelay, importDelay time.Duration
+}
+
+func (s slowCopyEngine) ExportDay(ctx context.Context, day time.Time) iter.Seq2[logstore.LogLine, error] {
+	return func(yield func(logstore.LogLine, error) bool) {
+		time.Sleep(s.exportDelay)
+		for l, err := range s.Engine.ExportDay(ctx, day) {
+			if !yield(l, err) {
+				return
+			}
+		}
+	}
+}
+
+func (s slowCopyEngine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[logstore.LogLine, error]) (int64, error) {
+	n, err := s.Engine.ImportDay(ctx, day, lines)
+	time.Sleep(s.importDelay)
+	return n, err
+}
+
+func messages(t *testing.T, e logstore.Engine, day time.Time) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for l, err := range e.ExportDay(context.Background(), day) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[l.Message]++
+	}
+	return out
+}
+
+// While today is copied, which takes a while, writes to the old engine don't wait for it,
+// and every line written meanwhile ends up once, and only once, in the new engine, whether
+// the export was cut before it or after.
+func TestWritesDontWaitForACopyOfToday(t *testing.T) {
+	ctx := context.Background()
+	src, dst := newDuck(t), newDuck(t)
+	router := logstore.NewRouter(src, nil)
+	var seed []logstore.LogLine
+	for i := 0; i < 3000; i++ {
+		seed = append(seed, line(0, i))
+	}
+	if err := router.Append(ctx, seed); err != nil {
+		t.Fatal(err)
+	}
+	router.BeginDual(dst, storemove.NewGate())
+	subject := logstore.MoveSubject{Router: router}
+	copied := make(chan error, 1)
+	var copiedLines atomic.Int64
+	go func() {
+		// The export is read 300 ms after the cut and the import ends 700 ms later.
+		n, err := subject.CopyDay(ctx, slowCopyEngine{Engine: src, exportDelay: 300 * time.Millisecond}, slowCopyEngine{Engine: dst, importDelay: 700 * time.Millisecond}, base)
+		copiedLines.Store(n)
+		copied <- err
+	}()
+	var slowest time.Duration
+	written := 0
+	deadline := time.Now().Add(1300 * time.Millisecond)
+	for i := 0; time.Now().Before(deadline); i++ {
+		t0 := time.Now()
+		if err := router.Append(ctx, []logstore.LogLine{line(0, 10000+i), line(2, 20000+i)}); err != nil {
+			t.Fatal(err)
+		}
+		slowest = max(slowest, time.Since(t0))
+		written++
+		time.Sleep(3 * time.Millisecond)
+	}
+	if err := <-copied; err != nil {
+		t.Fatal(err)
+	}
+	if slowest > 150*time.Millisecond {
+		t.Errorf("a write waited %v for the copy of today", slowest)
+	}
+	if written < 100 {
+		t.Fatalf("only %d writes in 1.3 s", written)
+	}
+	// Today is the same on both engines, line for line: no line lost, none doubled.
+	want, got := messages(t, src, base), messages(t, dst, base)
+	if len(want) != 3000+written {
+		t.Fatalf("source holds %d lines, want %d", len(want), 3000+written)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("new engine holds %d lines of today, old one %d", len(got), len(want))
+	}
+	for m, n := range got {
+		if n != 1 || want[m] != 1 {
+			t.Fatalf("%q is %d times in the new engine and %d in the old", m, n, want[m])
+		}
+	}
+	// Lines written after the copy ended went to the new engine directly, and aren't in its count.
+	if n := copiedLines.Load(); n < 3000 || n > int64(len(want)) {
+		t.Errorf("CopyDay says %d lines, the day holds %d", n, len(want))
+	}
+	// The other day was written to the new engine as it went, not kept.
+	if n, _ := dst.CountDay(ctx, base.AddDate(0, 0, -2)); n != int64(written) {
+		t.Errorf("another day holds %d lines in the new engine, want %d", n, written)
+	}
+}
+
+func TestCancelStopsTheMoveAndTheNextOneStartsOver(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.fill(6, 50)
+	if err := r.mover.Cancel(ctx); !errors.Is(err, storemove.ErrNotMoving) {
+		t.Fatalf("%v", err)
+	}
+	if err := r.mover.Start(ctx, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.mover.Pause(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.mover.Cancel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.mover.Status(); s.Phase != storemove.Idle || s.Target != "" || s.Active != storemove.Builtin {
+		t.Fatalf("%+v", s)
+	}
+	// Lines written now go to the old engine only.
+	if err := r.router.Append(ctx, []logstore.LogLine{line(0, 9999)}); err != nil {
+		t.Fatal(err)
+	}
+	// A restart doesn't bring the move back.
+	r.stop()
+	r.boot()
+	if s := r.mover.Status(); s.Phase != storemove.Idle {
+		t.Fatalf("a cancelled move came back: %+v", s)
+	}
+	if err := r.mover.Start(ctx, "new"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitPhase(storemove.Switched)
+	if n, _ := r.router.CountDay(ctx, base); n != 1 {
+		t.Errorf("today holds %d lines, want the 1 written during the cancel", n)
+	}
+}
+
+// A Tail cursor from before the Log Store switched engines is refused as stale, not read
+// by the new engine.
+func TestTailCursorFromBeforeASwitchIsStale(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.fill(2, 10)
+	p, err := r.router.Tail(ctx, logstore.Filter{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.router.Tail(ctx, logstore.Filter{}, p.Next); err != nil {
+		t.Fatalf("a fresh cursor: %v", err)
+	}
+	if err := r.mover.Start(ctx, "new"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitPhase(storemove.Switched)
+	if _, err := r.router.Tail(ctx, logstore.Filter{}, p.Next); !errors.Is(err, logstore.ErrStaleCursor) {
+		t.Fatalf("after the switch: %v", err)
+	}
+	if _, err := r.router.Tail(ctx, logstore.Filter{}, "x"); !errors.Is(err, logstore.ErrBadCursor) {
+		t.Fatalf("a bad cursor: %v", err)
+	}
+	if p, err = r.router.Tail(ctx, logstore.Filter{}, ""); err != nil || len(p.Lines) == 0 {
+		t.Fatalf("a new tail: %v %d", err, len(p.Lines))
+	}
+}
+
+// Progress never shows more days copied than there are to copy, and nothing before the
+// first count of the days.
+func TestProgressStaysWithinTheCurrentPlan(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.fill(12, 100)
+	if err := r.mover.Start(ctx, "new"); err != nil {
+		t.Fatal(err)
+	}
+	for r.mover.Status().Phase == storemove.Moving {
+		if s := r.mover.Status(); s.DaysCopied > s.DaysTotal {
+			t.Fatalf("%d of %d days copied", s.DaysCopied, s.DaysTotal)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import {
   addStorageConnection,
+  cancelStoreMove,
   deleteOldCopy,
   fetchStatus,
   fetchStorage,
@@ -127,6 +128,7 @@ function StoreMovePanel({
   const start = useMutation({ mutationFn: () => startStoreMove(m.store, chosen), onSuccess: done })
   const pause = useMutation({ mutationFn: () => pauseStoreMove(m.store), onSuccess: done })
   const resume = useMutation({ mutationFn: () => resumeStoreMove(m.store), onSuccess: done })
+  const cancel = useMutation({ mutationFn: () => cancelStoreMove(m.store), onSuccess: done })
   const remove = useMutation({ mutationFn: () => deleteOldCopy(m.store), onSuccess: done })
   const moving = m.phase === "moving" || m.phase === "paused"
   const percent = m.daysTotal > 0 ? Math.round((m.daysCopied / m.daysTotal) * 100) : 0
@@ -150,7 +152,7 @@ function StoreMovePanel({
             <div className="h-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
           </div>
           <p className="text-sm">
-            {moveProgress(m)}
+            {m.daysTotal === 0 ? "Counting the days…" : moveProgress(m)}
             {m.phase === "paused" ? " · paused" : eta ? ` · ${eta}` : ""}
           </p>
           <p className="text-xs text-muted-foreground">
@@ -158,7 +160,7 @@ function StoreMovePanel({
             once every day matches.
           </p>
           {m.waiting && <p className="text-sm text-destructive">Waiting: {m.waiting}</p>}
-          <div>
+          <div className="flex flex-wrap gap-2">
             {m.phase === "paused" ? (
               <Button size="sm" variant="outline" disabled={resume.isPending} onClick={() => resume.mutate()}>
                 Resume
@@ -168,6 +170,16 @@ function StoreMovePanel({
                 Pause
               </Button>
             )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={cancel.isPending}
+              onClick={() => {
+                if (confirm(`Cancel moving the ${m.label}? It stays on ${name(m.active)}. What was copied stays on the new engine until a move to it copies over it.`)) cancel.mutate()
+              }}
+            >
+              Cancel move
+            </Button>
           </div>
         </>
       )}
@@ -211,7 +223,7 @@ function StoreMovePanel({
           </Button>
         </div>
       )}
-      <FormError error={start.error ?? pause.error ?? resume.error ?? remove.error} />
+      <FormError error={start.error ?? pause.error ?? resume.error ?? cancel.error ?? remove.error} />
     </div>
   )
 }

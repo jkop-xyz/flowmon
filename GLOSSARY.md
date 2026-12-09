@@ -207,7 +207,7 @@ The settings for reaching one server of an external Storage engine: host, port, 
 _Avoid_: Database URL (the App Store's), credentials
 
 **Move** _(clickhouse)_:
-Taking a store from one Storage engine to another without a gap, from the Stores card (**Move to ClickHouse**, and back). New data is written to both engines; each older day is copied with `ExportDay` and `ImportDay` and its count checked; when every day matches, reads switch to the new engine in one step and writing to the old one stops. The card shows days copied out of the total and the time left, and has **Pause**. Progress is kept in local state, so a move resumes after a restart; if the new engine is down the move waits while writes go on to the old one. The footer says "Log Store: moving to ClickHouse" meanwhile. Every move and every deletion of an old copy is in the audit log.
+Taking a store from one Storage engine to another without a gap, from the Stores card (**Move to ClickHouse**, and back). New data is written to both engines; each older day is copied with `ExportDay` and `ImportDay` and its count checked; when every day matches, reads switch to the new engine in one step and writing to the old one stops. The card shows days copied out of the total and the time left, and has **Pause** and **Cancel move**. Progress is kept in local state, so a move resumes after a restart; if the new engine is down the move waits while writes go on to the old one. The footer says "Log Store: moving to ClickHouse" meanwhile. Every move and every deletion of an old copy is in the audit log.
 _Avoid_: Migration (that is for schema changes), copy, sync
 
 **Old copy** _(clickhouse)_:
