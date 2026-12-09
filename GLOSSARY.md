@@ -207,3 +207,6 @@ _Avoid_: OpenTelemetry source, collector
 
 **Sender time** _(logs)_:
 The field `sender_time` on a Log Line whose own time was older than the log retention or more than a day ahead. The line is filed at the time Flowmon received it, and this field keeps what the sender said.
+
+**Journal** _(logs)_:
+A Data Source kind that receives a systemd journal from `systemd-journal-upload` at `/journal/<key>/upload`, for Podman servers with quadlets and containers and for any systemd host. The key is the last part of the address, because the uploader can't send a header. Flowmon drops entries it has stored already by their `__CURSOR`, so a resent batch stores nothing twice. Its health is the same as OTLP logs: the time of the last line received and the lines in the last minute.
