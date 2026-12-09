@@ -35,6 +35,7 @@ func (r *reports) Succeeded(d string) {
 	r.mu.Unlock()
 }
 func (r *reports) Failed(err error) { r.mu.Lock(); r.failures = append(r.failures, err); r.mu.Unlock() }
+func (r *reports) Received(int)     {}
 func (r *reports) Warn(w []string)  { r.mu.Lock(); r.warnings = w; r.mu.Unlock() }
 
 type rig struct {

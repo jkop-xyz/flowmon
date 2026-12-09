@@ -3,6 +3,7 @@ package logreceive_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ type reporter struct {
 func (r *reporter) Succeeded(d string) { r.mu.Lock(); r.details = append(r.details, d); r.mu.Unlock() }
 func (r *reporter) Failed(err error)   { r.mu.Lock(); r.failed = err; r.mu.Unlock() }
 func (r *reporter) Warn([]string)      {}
+func (r *reporter) Received(n int)     { r.Succeeded(fmt.Sprintf("%d lines in the last minute", n)) }
 
 func runSource(t *testing.T, rs *logreceive.Receivers, id, key string, rep *reporter) context.CancelFunc {
 	t.Helper()
@@ -97,19 +99,15 @@ func TestASourceWithoutAKeyFails(t *testing.T) {
 	}
 }
 
-func TestReceivedReportsTheLinesOfTheLastMinute(t *testing.T) {
+func TestReceivedGoesToTheReporter(t *testing.T) {
 	rs := logreceive.New(nil)
 	rep := &reporter{}
 	cancel := runSource(t, rs, "a", "flm_aaaa", rep)
 	defer cancel()
 	r, _ := rs.Authenticate("flm_aaaa")
-	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
-	r.Received(3, t0)
-	r.Received(4, t0.Add(30*time.Second))
-	r.Received(1, t0.Add(70*time.Second)) // the first 3 are over a minute old now
-	want := []string{"3 lines in the last minute", "7 lines in the last minute", "5 lines in the last minute"}
-	if strings.Join(rep.details, "|") != strings.Join(want, "|") {
-		t.Errorf("details = %v", rep.details)
+	r.Received(3)
+	if got := strings.Join(rep.details, "|"); got != "3 lines in the last minute" {
+		t.Errorf("details = %q", got)
 	}
 }
 

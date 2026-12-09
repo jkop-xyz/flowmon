@@ -56,6 +56,7 @@ func (k *Kind) Info() datasource.KindInfo {
 		Name:         "otlp",
 		Title:        "OTLP logs",
 		Category:     datasource.CategoryLogs,
+		Push:         true,
 		SuccessLabel: "Last line received",
 		ReceivePath:  "/otlp",
 		Description: "Receives logs over OTLP/HTTP, from Stalwart or any app with an OpenTelemetry exporter. " +
