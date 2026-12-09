@@ -216,6 +216,22 @@ Without a WAN Interface, or without a line speed for Line busy, the Rule's card 
 
 Not covered by these templates: a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source unhealthy" Rules cover it.
 
+### Log lines
+
+**Log lines match** counts Log Lines. Only users who can read logs (Admins and Operators) see it and its Events in Flowmon: the Rule's filter, its Events, its mutes and the lines in its messages are theirs alone. A user named as a Recipient who can't read logs gets nothing from a log Rule, and the Activity tab says why. Their Reports leave log Rules' Events out of the Notifications section. A Channel named directly is different: it gets the log lines, and so does everyone who reads it, so name only Channels whose readers may see your logs. The Rule form says so.
+
+"When *filter* matches more than *N* lines in *window*, per *nothing, Data Source, host, unit, app, container or a field such as `remoteIp`*." The filter is the one the Logs page and `GET /api/logs` take, chosen with the same controls: message text or regex, minimum severity, Data Source, host, app, unit, container and fields. The window is 1 minute to 24 hours. The filter's fields and the *per* field are at most 20, and a field name can't contain `=`, `&`, `#` or spaces.
+
+- It is checked every minute, over the window that ends at that minute. Each value of *per* is counted alone, so cooldowns and quiet-until-it-drops-back work per value, as for the other Rules. A minute that was skipped, such as when the Log Store was slow, isn't counted again for a 1-minute window.
+- At most 20 values are reported in one minute. If more are over the limit, one more Event says "and *N* more `remoteIp` values over the limit" and links to the Logs page on that window and filter.
+- A message has the count, the value (a Data Source by its name), the first (oldest) matching line of the window, and a link to the Logs page on that window and filter. In a minute with more than 1,500 matching lines the first line is the oldest of the newest 1,500. The link adds only the Rule's own filter and the value, so it opens the lines that were counted.
+- Mutes work per subject. An Event's subject is `logs:<value>`, so muting a value mutes it for every log Rule, and a Rule without *per* has `logs:<rule id>`, so muting it mutes that Rule only. These mutes are shown only to users who can read logs.
+- **Flowmon's own logs are never matched** by a Log Rule, whatever its filter. An Admin who opens the link sees what the page shows an Admin, which can include Flowmon's own lines if the filter would match them.
+- Preview counts the last 7 days the same way the Rule would have. It follows the 1,000 busiest values and stops after 10 seconds.
+- Two built-in Rules are off until you switch them on: **A sender's lines contain errors** (error or worse, more than 5 in 5 minutes, per Data Source) and **Repeated sign-in failures** (Stalwart's `auth.failed`, more than 10 in 5 minutes, per `remoteIp`). Stalwart sends `auth.failed` only if you raised its level; see [Logs](logs.md).
+
+A Log Rule reads from the Log Store with one grouped count per Rule per minute; a regex filter is the costliest, so keep its window short.
+
 ## Reports
 
 Notifications → Reports → **New Report** makes a summary that arrives on a schedule, for example "every Monday at 08:00, last week's WAN usage, the busiest Devices and everything new".

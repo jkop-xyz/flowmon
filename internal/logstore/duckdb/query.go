@@ -411,6 +411,123 @@ func (e *Engine) Count(ctx context.Context, f logstore.Filter, bucket time.Durat
 	return out, nil
 }
 
+// groupSQL is the SQL of what lines are grouped by and the conditions that follow from it,
+// each with its arguments. Lines with no value are left out of a real group.
+func groupSQL(by logstore.Group) (value string, valueArgs []any, cond string, condArgs []any) {
+	value = `''`
+	switch {
+	case by.Field != "":
+		value, valueArgs = `coalesce(element_at(fields, ?)[1], '')`, []any{by.Field}
+	case by.Column != "":
+		value = by.Column
+	default:
+		return value, nil, "", nil
+	}
+	cond, condArgs = ` AND `+value+` <> ''`, slices.Clone(valueArgs)
+	if len(by.Only) > 0 {
+		cond += ` AND ` + value + ` IN (` + strings.TrimSuffix(strings.Repeat("?,", len(by.Only)), ",") + `)`
+		condArgs = slices.Concat(condArgs, valueArgs, anySlice(by.Only))
+	}
+	return value, valueArgs, cond, condArgs
+}
+
+// CountBy counts matching lines per value of a column or field.
+func (e *Engine) CountBy(ctx context.Context, f logstore.Filter, by logstore.Group, bucket time.Duration) ([]logstore.GroupCount, error) {
+	if err := errors.Join(f.Validate(), by.Validate()); err != nil {
+		return nil, err
+	}
+	cond, condArgs := where(f)
+	value, valueArgs, extra, extraArgs := groupSQL(by)
+	cond, condArgs = cond+extra, append(condArgs, extraArgs...)
+	width := bucket.Microseconds()
+	span, spanArgs := `0`, []any(nil)
+	if width > 0 {
+		span, spanArgs = `(epoch_us(time) // ?) * ?`, []any{width, width}
+	}
+	args := slices.Concat(valueArgs, spanArgs, condArgs)
+	type key struct {
+		value string
+		start int64
+	}
+	totals := map[key]int64{}
+	for _, t := range e.tables(f) {
+		rows, err := e.db.QueryContext(ctx, `SELECT `+value+` AS v, `+span+` AS b, count(*) FROM `+t+` WHERE `+cond+` GROUP BY v, b`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k key
+			var n int64
+			if err := rows.Scan(&k.value, &k.start, &n); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			totals[k] += n
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := make([]logstore.GroupCount, 0, len(totals))
+	for k, n := range totals {
+		if n > 0 {
+			gc := logstore.GroupCount{Value: k.value, Count: n}
+			if width > 0 {
+				gc.Start = time.UnixMicro(k.start).UTC()
+			}
+			out = append(out, gc)
+		}
+	}
+	slices.SortFunc(out, func(a, b logstore.GroupCount) int {
+		if c := strings.Compare(a.Value, b.Value); c != 0 {
+			return c
+		}
+		return a.Start.Compare(b.Start)
+	})
+	return out, nil
+}
+
+// TopBy counts matching lines per value and returns the busiest values with more than
+// moreThan lines. A value's lines may be in several day tables, so the tables are counted
+// together, not one by one.
+func (e *Engine) TopBy(ctx context.Context, f logstore.Filter, by logstore.Group, moreThan int64, limit int) (logstore.Top, error) {
+	if err := errors.Join(f.Validate(), by.Validate()); err != nil {
+		return logstore.Top{}, err
+	}
+	cond, condArgs := where(f)
+	value, valueArgs, extra, extraArgs := groupSQL(by)
+	cond, condArgs = cond+extra, append(condArgs, extraArgs...)
+	var parts []string
+	var args []any
+	for _, t := range e.tables(f) {
+		parts = append(parts, `SELECT `+value+` AS v FROM `+t+` WHERE `+cond)
+		args = slices.Concat(args, valueArgs, condArgs)
+	}
+	if len(parts) == 0 {
+		return logstore.Top{}, nil
+	}
+	if limit <= 0 {
+		limit = math.MaxInt32
+	}
+	rows, err := e.db.QueryContext(ctx, `SELECT v, c, count(*) OVER () FROM (SELECT v, count(*) AS c FROM (`+strings.Join(parts, ` UNION ALL `)+
+		`) GROUP BY v HAVING count(*) > ?) ORDER BY c DESC, v LIMIT ?`, append(args, moreThan, limit)...)
+	if err != nil {
+		return logstore.Top{}, err
+	}
+	defer rows.Close()
+	var out logstore.Top
+	for rows.Next() {
+		var fc logstore.Facet
+		if err := rows.Scan(&fc.Value, &fc.Count, &out.Total); err != nil {
+			return logstore.Top{}, err
+		}
+		out.Values = append(out.Values, fc)
+	}
+	return out, rows.Err()
+}
+
 // ExportDay streams the day's lines, oldest first.
 func (e *Engine) ExportDay(ctx context.Context, day time.Time) iter.Seq2[logstore.LogLine, error] {
 	return func(yield func(logstore.LogLine, error) bool) {

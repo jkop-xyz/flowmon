@@ -246,3 +246,10 @@ A field of a Log Line known to hold an IP address, such as Stalwart's `remoteIp`
 **Mention** _(logs)_:
 A Log Line mentions an IP address when the address is its sender, the value of an IP field, or a whole address in its message. "Lines mentioning this IP" is the Logs page filtered that way, and the Remote IP page counts them.
 
+**Log Rule** _(logs)_:
+A Rule made from the "Log lines match" Rule Template, or one of its two built-in Rules ("A sender's lines contain errors" and "Repeated sign-in failures"). It counts the Log Lines a filter matches in a window, once a minute, and notifies when there are more than a number: "When more than 10 log lines (field event=auth.failed) arrive in 5 minutes, per remoteIp." Its filter is the one `/api/logs` takes. It never matches Flowmon's own logs. Only users who can read logs see it, its Events and its mutes, and a user Recipient who can't read logs gets none of its messages; a Channel named directly gets the lines and so does everyone who reads that Channel.
+_Avoid_: Log alert, log monitor
+
+**Per** _(logs)_:
+The part of a Log Rule that counts each value on its own: nothing, Data Source, host, unit, app, container or a field such as `remoteIp`. The value is the Event's subject (`logs:<value>`), so cooldowns and mutes work per value. A Data Source value is written by its name in messages.
+

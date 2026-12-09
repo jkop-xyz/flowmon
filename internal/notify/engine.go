@@ -87,6 +87,11 @@ type EngineOptions struct {
 	Backoff []time.Duration
 	// Traffic answers Rule previews; nil turns previews off.
 	Traffic TrafficSource
+	// Logs answers log Rule previews; nil turns them off.
+	Logs LogSource
+	// SourceName names a Data Source by its ID in log Rules' sentences and messages; nil
+	// writes the ID.
+	SourceName SourceNamer
 	// WAN reads the WAN load for Rules about it; nil means none is known.
 	WAN WANReader
 	// DeviceName names a Device in a Rule's sentence; nil uses its MAC.
@@ -106,17 +111,19 @@ const Retention = 90 * 24 * time.Hour
 // Engine records Events, decides whether each is sent, and sends them. State lives in
 // the Flow Store, so a restart loses nothing (ADR 0006).
 type Engine struct {
-	store     EngineStore
-	channels  Channels
-	publicURL func() string
-	logger    *slog.Logger
-	now       func() time.Time
-	window    time.Duration
-	backoff   []time.Duration
-	traffic   TrafficSource
-	wan       WANReader
-	name      DeviceNamer
-	watermark func() time.Duration
+	store      EngineStore
+	channels   Channels
+	publicURL  func() string
+	logger     *slog.Logger
+	now        func() time.Time
+	window     time.Duration
+	backoff    []time.Duration
+	traffic    TrafficSource
+	logs       LogSource
+	sourceName SourceNamer
+	wan        WANReader
+	name       DeviceNamer
+	watermark  func() time.Duration
 
 	wake chan struct{}
 	// emitMu makes deciding and recording one Event atomic, so two Events of one batch
@@ -128,7 +135,7 @@ type Engine struct {
 // NewEngine returns an Engine. Seed creates the built-in Rules; Run starts sending.
 func NewEngine(opts EngineOptions) *Engine {
 	e := &Engine{store: opts.Store, channels: opts.Channels, publicURL: opts.PublicURL, logger: opts.Logger, now: opts.Now,
-		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
+		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, logs: opts.Logs, sourceName: opts.SourceName, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
 	if e.logger == nil {
 		e.logger = slog.Default()
 	}
@@ -311,7 +318,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	}
 	joined := false
 	var deliveries []flowstore.NotificationDelivery
-	for _, t := range book.targets(recipients, rule.ID, known) {
+	for _, t := range book.targets(recipients, rule.ID, isLogKind(ev.Kind), known) {
 		d := flowstore.NotificationDelivery{Event: id, Channel: t.Channel, User: t.User, State: flowstore.DeliverySuppressed, Batch: id}
 		ch, exists := known[t.Channel]
 		switch {

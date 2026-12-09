@@ -39,6 +39,7 @@ var eventLinks = map[string]linkSpec{
 		return devicePath(ev.Data.(NewInboundPortsData).Device.MAC) + hourBefore(ev.Time)
 	}},
 	KindThreshold: {"At that time", thresholdPath},
+	KindLogMatch:  {"Log lines", logPath},
 }
 
 // LinkAccess says which optional links a reader may see. The API that builds Activity
