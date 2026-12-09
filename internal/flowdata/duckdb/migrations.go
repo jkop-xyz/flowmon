@@ -15,7 +15,8 @@ import (
 // The first 29 are the Flow Data halves of the migrations the Flow Store had before it
 // was split into Flow Data and state (internal/flowstore keeps the other halves, with
 // the same numbers). A file from before the split starts this track at the version its
-// old track had reached, 29 at most (duckfile.File.LegacyVersion), so none of them run again.
+// old track had reached (duckfile.File.LegacyVersion), capped at 29, so none of them run
+// again. The release with log Rules reached 30, but its 30 is state only.
 var migrations = []duckfile.Migration{
 	// 1: catalogue of day tables.
 	duckfile.Stmt(`CREATE TABLE flow_days (day DATE PRIMARY KEY, table_name VARCHAR NOT NULL UNIQUE)`),

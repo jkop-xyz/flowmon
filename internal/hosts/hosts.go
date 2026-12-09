@@ -191,6 +191,62 @@ func (d *Directory) Names(ctx context.Context, keys []netip.Prefix) map[netip.Pr
 	return out
 }
 
+// Finder is a Resolver that can also list the names it has cached. *enrichment.ReverseDNS
+// implements it.
+type Finder interface {
+	Find(needle string) map[netip.Addr]string
+}
+
+// Found is a Local Host whose Host Name contains what was searched for.
+type Found struct {
+	// Key is the address or, for a Host Label on a prefix, the prefix.
+	Key  netip.Prefix
+	Name Name
+}
+
+// Find returns the Local Hosts whose Host Name contains needle (any case): every Host Label,
+// then the reverse DNS names already known, which it doesn't ask for. Best match first:
+// an exact name, then one that starts with needle, then the rest by name.
+func (d *Directory) Find(ctx context.Context, needle string) []Found {
+	needle = strings.ToLower(needle)
+	var out []Found
+	for _, l := range d.Labels(ctx) {
+		if strings.Contains(strings.ToLower(l.Name), needle) {
+			out = append(out, Found{l.Prefix, Name{Name: l.Name, Source: SourceLabel, Status: enrichment.NameResolved,
+				Label: &LabelRef{ID: l.ID, Prefix: KeyString(l.Prefix), Name: l.Name}}})
+		}
+	}
+	if f, ok := d.dns.(Finder); ok {
+		labels := d.Labels(ctx)
+		for a, n := range f.Find(needle) {
+			// A Host Label on the address names it already, and was listed above.
+			if _, named := Match(labels, a); named {
+				continue
+			}
+			out = append(out, Found{netip.PrefixFrom(a, a.BitLen()), Name{Name: n, Source: SourceDNS, Status: enrichment.NameResolved}})
+		}
+	}
+	rank := func(f Found) int {
+		switch n := strings.ToLower(f.Name.Name); {
+		case n == needle:
+			return 0
+		case strings.HasPrefix(n, needle):
+			return 1
+		}
+		return 2
+	}
+	slices.SortFunc(out, func(a, b Found) int {
+		if ra, rb := rank(a), rank(b); ra != rb {
+			return ra - rb
+		}
+		if c := strings.Compare(strings.ToLower(a.Name.Name), strings.ToLower(b.Name.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key.String(), b.Key.String())
+	})
+	return out
+}
+
 // LabelInput is a new or changed Host Label.
 type LabelInput struct {
 	Prefix string

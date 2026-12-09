@@ -1,0 +1,18 @@
+# Reconstructed from each vendor's documented and commonly seen line format, not captured
+# from a device. Addresses and MACs are example ones (RFC 5737, locally administered MACs).
+# A sample is "> raw line" then "= expected Log Line as JSON". The test reads them with
+# sender 192.0.2.1 and now = 2025-12-09T10:20:00Z, in UTC. "time" is "" when the line has none.
+# OpenWrt (logd remote logging). The day is not padded, and kernel lines carry the uptime.
+
+> <30>Dec  9 10:15:01 OpenWrt dnsmasq-dhcp[1523]: DHCPACK(br-lan) 192.168.88.60 02:00:00:00:00:05 laptop
+= {"time": "2025-12-09T10:15:01Z", "host": "OpenWrt", "app": "dnsmasq-dhcp", "severity": "info", "message": "DHCPACK(br-lan) 192.168.88.60 02:00:00:00:00:05 laptop", "fields": {"facility": "daemon", "pid": "1523"}}
+
+> <6>Dec  9 10:15:02 OpenWrt kernel: [12345.678901] br-lan: port 2(lan2) entered forwarding state
+= {"time": "2025-12-09T10:15:02Z", "host": "OpenWrt", "app": "kernel", "severity": "info", "message": "[12345.678901] br-lan: port 2(lan2) entered forwarding state", "fields": {"facility": "kern"}}
+
+> <27>Dec  9 10:15:03 OpenWrt hostapd: phy0-ap0: STA 02:00:00:00:00:06 IEEE 802.11: authentication failed
+= {"time": "2025-12-09T10:15:03Z", "host": "OpenWrt", "app": "hostapd", "severity": "error", "message": "phy0-ap0: STA 02:00:00:00:00:06 IEEE 802.11: authentication failed", "fields": {"facility": "daemon"}}
+
+> <86>Dec 9 10:15:04 OpenWrt dropbear[2010]: Bad password attempt for 'root' from 192.168.88.99:51000
+= {"time": "2025-12-09T10:15:04Z", "host": "OpenWrt", "app": "dropbear", "severity": "info", "message": "Bad password attempt for 'root' from 192.168.88.99:51000", "fields": {"facility": "authpriv", "pid": "2010"}}
+

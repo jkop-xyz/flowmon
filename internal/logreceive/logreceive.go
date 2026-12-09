@@ -150,6 +150,10 @@ func (r *Receivers) Run(ctx context.Context, src datasource.Source, rep datasour
 	}
 }
 
+// NewReceiver is the health of a Source that has no key to check, for a kind that decides
+// who may send some other way (syslog has an allowlist of addresses).
+func NewReceiver(id string, rep datasource.Reporter) *Receiver { return &Receiver{ID: id, rep: rep} }
+
 // Authenticate finds the running Source whose key is token. It compares against every
 // key, so the time taken doesn't say which prefix matched.
 func (r *Receivers) Authenticate(token string) (*Receiver, bool) {

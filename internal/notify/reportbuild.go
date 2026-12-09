@@ -112,7 +112,9 @@ type builtReport struct {
 
 type partOut struct{ full, short string }
 
-func (r *Reports) build(ctx context.Context, rep reportDef, p Period) (builtReport, error) {
+// build writes a Report for one period. Without logs, Events of log Rules are left out of
+// it, for a Recipient who may not read logs.
+func (r *Reports) build(ctx context.Context, rep reportDef, p Period, logs bool) (builtReport, error) {
 	hdr := ReportHeader{Name: rep.Name, Period: p.describe(r.loc), From: p.From, To: p.To, Frequency: string(rep.Schedule.Frequency)}
 	title, intro := r.words(rep, hdr)
 	out := builtReport{Title: title, Link: r.periodLink(p)}
@@ -135,7 +137,7 @@ func (r *Reports) build(ctx context.Context, rep reportDef, p Period) (builtRepo
 		case SectionNew:
 			part, err = r.newSection(ctx, p)
 		case SectionNotifications:
-			part, err = r.notificationsSection(ctx, p)
+			part, err = r.notificationsSection(ctx, p, logs)
 		case SectionHealth:
 			part, err = r.healthSection(ctx, p)
 		}
@@ -470,7 +472,7 @@ func capList(items []string, n int) []string {
 	return append(slices.Clone(items[:n]), fmt.Sprintf("and %d more", len(items)-n))
 }
 
-func (r *Reports) notificationsSection(ctx context.Context, p Period) (partOut, error) {
+func (r *Reports) notificationsSection(ctx context.Context, p Period, logs bool) (partOut, error) {
 	rules, err := r.store.NotificationRules(ctx)
 	if err != nil {
 		return partOut{}, err
@@ -483,8 +485,13 @@ func (r *Reports) notificationsSection(ctx context.Context, p Period) (partOut, 
 	}
 	counts := map[string]int{}
 	total := 0
+	q := flowstore.NotificationEventQuery{From: p.From, To: p.To, Limit: 500}
+	if !logs {
+		q.ExcludeKinds = LogKinds
+	}
 	for offset := 0; ; offset += 500 {
-		page, _, err := r.store.NotificationEvents(ctx, flowstore.NotificationEventQuery{From: p.From, To: p.To, Limit: 500, Offset: offset})
+		q.Offset = offset
+		page, _, err := r.store.NotificationEvents(ctx, q)
 		if err != nil {
 			return partOut{}, err
 		}

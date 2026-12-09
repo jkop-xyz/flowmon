@@ -48,7 +48,7 @@ import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { hostPath, useHostLabels, useHostNames } from "@/lib/hosts"
-import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
+import { deviceLabelsKey, macMatches, useDeviceLabels } from "@/lib/devices"
 import { useReverseDNS } from "@/lib/reverse-dns"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort, type Sort } from "@/lib/sort"
@@ -124,9 +124,16 @@ function DataTable({ head, children }: { head: ReactNode; children: ReactNode })
 export function LocalHostsPage() {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const [filter, setFilter] = useState("")
-  // By Device unless the page asks for addresses (?by=address).
+  // By Device unless the page asks for addresses (?by=address). The search box's "show all" fills the filter (?q=).
   const [params, setParams] = useSearchParams()
+  const qParam = params.get("q") ?? ""
+  const [filter, setFilter] = useState(qParam)
+  // The search box's "show all" can land here when the page is already open: follow ?q=.
+  const [seenQ, setSeenQ] = useState(qParam)
+  if (seenQ !== qParam) {
+    setSeenQ(qParam)
+    setFilter(qParam)
+  }
   const dimension = params.get("by") === "address" ? "hosts" : "devices"
   const setBy = (by: "device" | "address") =>
     setParams(
@@ -160,7 +167,7 @@ export function LocalHostsPage() {
     ? items.filter(
         (i) =>
           i.host?.toLowerCase().includes(needle) ||
-          i.mac?.includes(needle) ||
+          macMatches(i.mac, needle) ||
           (i.mac && deviceLabels[i.mac]?.toLowerCase().includes(needle)) ||
           i.vendor?.toLowerCase().includes(needle) ||
           names[i.host ?? ""]?.name?.toLowerCase().includes(needle),
@@ -173,7 +180,7 @@ export function LocalHostsPage() {
             !items.some((i) => i.mac === d.mac) &&
             (!needle ||
               d.address.includes(needle) ||
-              d.mac.includes(needle) ||
+              macMatches(d.mac, needle) ||
               deviceLabels[d.mac]?.toLowerCase().includes(needle) ||
               d.vendor?.toLowerCase().includes(needle)),
         )

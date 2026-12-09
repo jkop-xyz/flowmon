@@ -30,7 +30,7 @@ type NewEngine func(t *testing.T) flowdata.Store
 func Run(t *testing.T, newEngine NewEngine) {
 	for _, group := range [][]testCase{
 		flowCases, bandwidthCases, topCases, hostCases, remoteCases, domainCases, dnsCases,
-		interfaceCases, healthCases, seenCases, dayCases, edgeCases,
+		interfaceCases, healthCases, seenCases, searchCases, dayCases, edgeCases,
 	} {
 		for _, c := range group {
 			t.Run(c.name, func(t *testing.T) { c.fn(t, newEngine) })

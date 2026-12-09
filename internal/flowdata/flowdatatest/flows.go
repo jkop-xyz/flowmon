@@ -77,20 +77,29 @@ func testFlowsFilterSortAndPage(t *testing.T, newEngine NewEngine) {
 		change func(q *flowdata.FlowQuery)
 		want   int
 	}{
-		"local host .5":      {func(q *flowdata.FlowQuery) { q.LocalHosts = []string{"192.168.88.5"} }, 4}, // F1 F2 F6 F4
-		"local host .6":      {func(q *flowdata.FlowQuery) { q.LocalHosts = []string{"192.168.88.6"} }, 2}, // F3 F4
-		"no local hosts":     {func(q *flowdata.FlowQuery) { q.LocalHosts = []string{} }, 0},               // none, not all
-		"remote .2":          {func(q *flowdata.FlowQuery) { q.Remote = addr("198.51.100.2") }, 2},         // F2 F3
-		"asn 64497":          {func(q *flowdata.FlowQuery) { q.ASN, q.HasASN = 64497, true }, 2},           // F2 F3
-		"unknown asn":        {func(q *flowdata.FlowQuery) { q.ASN, q.HasASN = 0, true }, 1},               // F6 only: Remote IPs without GeoIP data
-		"country AU":         {func(q *flowdata.FlowQuery) { q.Country = "AU" }, 1},                        // F1
-		"country US":         {func(q *flowdata.FlowQuery) { q.Country = "US" }, 2},                        // F2 F3
-		"protocol udp":       {func(q *flowdata.FlowQuery) { q.Protocol, q.HasProtocol = 17, true }, 2},    // F2 F3
-		"protocol tcp":       {func(q *flowdata.FlowQuery) { q.Protocol, q.HasProtocol = 6, true }, 4},     // the rest
-		"protocol 0 is none": {func(q *flowdata.FlowQuery) { q.Protocol, q.HasProtocol = 0, true }, 0},     // set, and nothing has it
-		"port 53":            {func(q *flowdata.FlowQuery) { q.Port = 53 }, 2},                             // F2 F3
-		"port of a transit":  {func(q *flowdata.FlowQuery) { q.Port = 6000 }, 1},                           // F5's destination port
-		"source port":        {func(q *flowdata.FlowQuery) { q.Port = 5000 }, 1},                           // F5's source port
+		"local host .5":  {func(q *flowdata.FlowQuery) { q.LocalHosts = []string{"192.168.88.5"} }, 4}, // F1 F2 F6 F4
+		"local host .6":  {func(q *flowdata.FlowQuery) { q.LocalHosts = []string{"192.168.88.6"} }, 2}, // F3 F4
+		"no local hosts": {func(q *flowdata.FlowQuery) { q.LocalHosts = []string{} }, 0},               // none, not all
+		"remote .2":      {func(q *flowdata.FlowQuery) { q.Remote = addr("198.51.100.2") }, 2},         // F2 F3
+		// A Remote IP network. F4 is Internal and F5 Transit: neither has a Remote IP.
+		"network /24":           {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("198.51.100.0/24") }, 4}, // F1 F2 F3 F6
+		"network /16":           {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("198.51.0.0/16") }, 4},
+		"network /8":            {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("198.0.0.0/8") }, 4},
+		"network /31":           {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("198.51.100.2/31") }, 3}, // .2 and .3: F2 F3 F6
+		"network /32":           {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("198.51.100.2/32") }, 2}, // F2 F3
+		"not a longer octet":    {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("198.51.10.0/24") }, 0},  // 198.51.100.x isn't in it
+		"network without flows": {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("203.0.113.0/24") }, 0},  // only F5's transit addresses
+		"every network":         {func(q *flowdata.FlowQuery) { q.RemoteNet = prefix("0.0.0.0/0") }, 4},
+		"asn 64497":             {func(q *flowdata.FlowQuery) { q.ASN, q.HasASN = 64497, true }, 2},        // F2 F3
+		"unknown asn":           {func(q *flowdata.FlowQuery) { q.ASN, q.HasASN = 0, true }, 1},            // F6 only: Remote IPs without GeoIP data
+		"country AU":            {func(q *flowdata.FlowQuery) { q.Country = "AU" }, 1},                     // F1
+		"country US":            {func(q *flowdata.FlowQuery) { q.Country = "US" }, 2},                     // F2 F3
+		"protocol udp":          {func(q *flowdata.FlowQuery) { q.Protocol, q.HasProtocol = 17, true }, 2}, // F2 F3
+		"protocol tcp":          {func(q *flowdata.FlowQuery) { q.Protocol, q.HasProtocol = 6, true }, 4},  // the rest
+		"protocol 0 is none":    {func(q *flowdata.FlowQuery) { q.Protocol, q.HasProtocol = 0, true }, 0},  // set, and nothing has it
+		"port 53":               {func(q *flowdata.FlowQuery) { q.Port = 53 }, 2},                          // F2 F3
+		"port of a transit":     {func(q *flowdata.FlowQuery) { q.Port = 6000 }, 1},                        // F5's destination port
+		"source port":           {func(q *flowdata.FlowQuery) { q.Port = 5000 }, 1},                        // F5's source port
 		"internal and transit": {func(q *flowdata.FlowQuery) {
 			q.Directions = []flow.Direction{flow.DirectionInternal, flow.DirectionTransit}
 		}, 2}, // F4 F5

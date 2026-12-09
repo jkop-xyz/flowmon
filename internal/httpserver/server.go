@@ -86,6 +86,10 @@ type Options struct {
 	Devices DeviceStore
 	// DeviceData reads the Flow Data the Device pages show.
 	DeviceData DeviceData
+	// Search and SearchData answer the search box from the Flow Store's state and its Flow
+	// Data; nil leaves out what each knows.
+	Search     SearchStore
+	SearchData SearchData
 	// InterfaceCounters reads SNMP devices' Interface Counters.
 	InterfaceCounters InterfaceStore
 	// Usage says who is using the internet now, for the Overview.
@@ -165,6 +169,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerHosts(rt, opts)
 	registerDomains(rt, opts)
 	registerDevices(rt, opts)
+	registerSearch(rt, opts)
 	registerSNMPDevices(rt, opts)
 	registerOverview(rt, opts)
 	registerRouterOS(rt, opts)

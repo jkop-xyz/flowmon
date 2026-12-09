@@ -39,6 +39,8 @@ type FlowQuery struct {
 	LocalHosts []string
 	// Remote keeps Flows with this Remote IP.
 	Remote netip.Addr
+	// RemoteNet keeps Flows whose Remote IP is in this IPv4 network; the zero value keeps all.
+	RemoteNet netip.Prefix
 	// ASN and Country keep Flows whose Remote IP had them; HasASN says ASN is set (ASN
 	// 0 is "unknown").
 	ASN     uint32

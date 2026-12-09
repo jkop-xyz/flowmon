@@ -22,7 +22,8 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/rollup"
 )
 
-// preSplitVersion is the last version of the one track the Flow Store had before the split.
+// preSplitVersion is the last version of the one track the Flow Store had before the split
+// that has a Flow Data half. The release with log Rules went on to 30, which is state only.
 const preSplitVersion = 29
 
 // dataTable is the migration table of this engine's track.
@@ -54,7 +55,8 @@ type Store struct {
 // closes f.
 func New(ctx context.Context, f *duckfile.File) (*Store, error) {
 	// A file from before the split has Flow Data tables and one track that stopped at
-	// preSplitVersion at most: the state track has since moved on without Flow Data.
+	// preSplitVersion, or at 30 (state only) in the release with log Rules: the state
+	// track has since moved on without Flow Data.
 	// Without Flow Data tables the file is new, or a crash stopped it after the state
 	// track and before this one, and every Flow Data migration still has to run.
 	baseline := 0

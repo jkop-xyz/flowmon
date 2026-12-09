@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -104,6 +105,24 @@ func (s *Store) scanFlowItem(rows interface{ Scan(...any) error }) (flowdata.Flo
 	return f, nil
 }
 
+// inIPv4Net is a condition that holds when col, an address as text, is an IPv4 address in
+// p. An IPv6 address, or anything else that isn't four numbers, doesn't hold it.
+func inIPv4Net(a *sqlArgs, col string, p netip.Prefix) string {
+	// A network on a whole-octet boundary is a text prefix: "198.51.100." for a /24. No IPv6
+	// address starts with digits and a dot, so it doesn't match.
+	if b := p.Bits(); b == 8 || b == 16 || b == 24 {
+		octets := strings.Split(p.Masked().Addr().String(), ".")
+		return fmt.Sprintf(`starts_with(%s, %s)`, col, a.add(strings.Join(octets[:b/8], ".")+"."))
+	}
+	lo := uint64(0)
+	for _, b := range p.Masked().Addr().As4() {
+		lo = lo<<8 | uint64(b)
+	}
+	hi := lo | (1<<(32-p.Bits()) - 1)
+	part := func(i int) string { return fmt.Sprintf("TRY_CAST(split_part(%s, '.', %d) AS BIGINT)", col, i) }
+	return fmt.Sprintf(`(%s * 16777216 + %s * 65536 + %s * 256 + %s) BETWEEN %s AND %s`, part(1), part(2), part(3), part(4), a.add(lo), a.add(hi))
+}
+
 // where returns the query's filters as SQL.
 func flowWhere(q flowdata.FlowQuery, a *sqlArgs) string {
 	w := fmt.Sprintf(`end_ts >= %s AND start_ts < %s`, a.add(q.From.UTC()), a.add(q.To.UTC()))
@@ -115,6 +134,9 @@ func flowWhere(q flowdata.FlowQuery, a *sqlArgs) string {
 	}
 	if q.Remote.IsValid() {
 		w += ` AND direction IN (1, 2) AND peer = ` + a.add(q.Remote.Unmap().String())
+	}
+	if q.RemoteNet.IsValid() {
+		w += ` AND direction IN (1, 2) AND ` + inIPv4Net(a, "peer", q.RemoteNet)
 	}
 	if q.HasASN {
 		w += ` AND direction IN (1, 2) AND peer_asn = ` + a.add(q.ASN)

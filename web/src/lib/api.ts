@@ -1074,7 +1074,7 @@ export async function deleteSource(id: string) {
 export const testSource = (s: SourceInput & { id?: string }) =>
   postJSON<{ ok: boolean; message: string }>("/api/sources/test", s)
 
-export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device"
+export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device" | "logfilter"
 
 /** One setting of a kind of Notification Channel; the form is rendered from these. */
 export type ChannelField = {
@@ -1159,7 +1159,7 @@ export const fetchChannels = (signal?: AbortSignal) => getJSON<Channel[]>("/api/
 export const sharedChannels = channelApi("/api/notifications", fetchChannels)
 
 /** A user as a Recipient: `problem` says why a message to them would go nowhere. */
-export type NotificationUser = { id: string; username: string; disabled: boolean; problem?: string }
+export type NotificationUser = { id: string; username: string; disabled: boolean; readsLogs: boolean; problem?: string }
 
 export const fetchNotificationUsers = (signal?: AbortSignal) => getJSON<NotificationUser[]>("/api/notifications/users", signal)
 

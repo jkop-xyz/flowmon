@@ -2,6 +2,7 @@ package duckdb
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -73,7 +74,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v, err := s.SchemaVersion(ctx); err != nil || v != 31 {
+		if v, err := s.SchemaVersion(ctx); err != nil || v != 32 {
 			t.Errorf("open %d: state version %d, %v", i, v, err)
 		}
 		if v, err := s.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
@@ -157,44 +158,61 @@ func TestSNMPStorage(t *testing.T) {
 	}
 }
 
-// A file from before Flow Data was split from the state has one migration track, at the
-// last version. It opens with none of the Flow Data migrations run again, and keeps its data.
+// A file from before Flow Data was split from the state has one migration track. It
+// opens with none of the Flow Data migrations run again, and keeps its data. 2.6.0 left
+// that track at 29; the release with log Rules (epic/logs) at 30, reads_logs.
 func TestFileFromBeforeTheSplitOpensWithoutMigrating(t *testing.T) {
-	s := open(t)
-	if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, t0, t0, 100)}); err != nil {
-		t.Fatal(err)
-	}
-	// The shape a 2.6.0 file has: only flowmon_migrations, at version 29, and the domain
-	// marker kept as a setting.
-	for _, q := range []string{
-		`DROP TABLE flowdata_migrations`,
-		`DROP TABLE flowdata_markers`,
-		`INSERT INTO settings VALUES ('domain_rollups_built', '2026-11-18T12:00:00Z')`,
-	} {
-		if _, err := s.db.ExecContext(ctx, q); err != nil {
-			t.Fatal(q, err)
-		}
-	}
-	path := s.file.Path()
-	s.Close()
-	r := openAt(t, path)
-	if v, err := r.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
-		t.Errorf("Flow Data version %d, %v", v, err)
-	}
-	if v, _ := r.state.SchemaVersion(ctx); v != 31 {
-		t.Errorf("state version %d, want 31, past what 2.6.0 knows", v)
-	}
-	var applied int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM flowdata_migrations WHERE version <= 29`).Scan(&applied); err != nil || applied != 29 {
-		t.Errorf("baseline versions recorded: %d %v", applied, err)
-	}
-	built, err := r.DomainRollupsBuilt(ctx)
-	if err != nil || !built.Equal(time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)) {
-		t.Errorf("domain marker carried over: %v %v", built, err)
-	}
-	page, err := r.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Limit: 10})
-	if err != nil || page.Total != 1 {
-		t.Errorf("flows after reopening: %d %v", page.Total, err)
+	for name, legacy := range map[string]int{"2.6.0": 29, "log Rules release": 30} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, t0, t0, 100)}); err != nil {
+				t.Fatal(err)
+			}
+			// The shape such a file has: only flowmon_migrations, at its version, no
+			// storage connections, and the domain marker kept as a setting.
+			qs := []string{
+				`DROP TABLE flowdata_migrations`,
+				`DROP TABLE flowdata_markers`,
+				`DROP TABLE storage_connections`,
+				fmt.Sprintf(`DELETE FROM flowmon_migrations WHERE version > %d`, legacy),
+				`INSERT INTO settings VALUES ('domain_rollups_built', '2026-11-18T12:00:00Z')`,
+			}
+			if legacy < 30 {
+				qs = append(qs, `ALTER TABLE notification_users DROP COLUMN reads_logs`)
+			}
+			for _, q := range qs {
+				if _, err := s.db.ExecContext(ctx, q); err != nil {
+					t.Fatal(q, err)
+				}
+			}
+			path := s.file.Path()
+			s.Close()
+			r := openAt(t, path)
+			if v, err := r.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
+				t.Errorf("Flow Data version %d, %v", v, err)
+			}
+			if v, _ := r.state.SchemaVersion(ctx); v != 32 {
+				t.Errorf("state version %d, want 32, past what %s knows", v, name)
+			}
+			var applied int
+			if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM flowdata_migrations WHERE version <= 29`).Scan(&applied); err != nil || applied != 29 {
+				t.Errorf("baseline versions recorded: %d %v", applied, err)
+			}
+			built, err := r.DomainRollupsBuilt(ctx)
+			if err != nil || !built.Equal(time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)) {
+				t.Errorf("domain marker carried over: %v %v", built, err)
+			}
+			if _, err := r.state.NotificationUsers(ctx); err != nil {
+				t.Errorf("notification users with reads_logs: %v", err)
+			}
+			if _, err := r.state.StorageConnections(ctx); err != nil {
+				t.Errorf("storage connections: %v", err)
+			}
+			page, err := r.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Limit: 10})
+			if err != nil || page.Total != 1 {
+				t.Errorf("flows after reopening: %d %v", page.Total, err)
+			}
+		})
 	}
 }
 
