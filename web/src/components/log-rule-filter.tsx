@@ -45,7 +45,16 @@ export function LogRuleFilter({ id, value, onChange }: { id: string; value: stri
   return (
     <div className="flex flex-col gap-3" id={id}>
       <div className="flex gap-2">
-        <Select value={mode} onValueChange={(m) => setMode(m as "q" | "regex")}>
+        <Select
+          value={mode}
+          onValueChange={(m) => {
+            // The text stays, now as the other kind of search, so the stored filter follows the choice.
+            const next = m as "q" | "regex"
+            const text = view.regex || view.q
+            setMode(next)
+            set({ ...view, q: next === "q" ? text : "", regex: next === "regex" ? text : "" })
+          }}
+        >
           <SelectTrigger size="sm" aria-label="Search mode" className="w-[5.5rem] shrink-0">
             <SelectValue />
           </SelectTrigger>

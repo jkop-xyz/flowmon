@@ -61,6 +61,27 @@ func TestLogRulesAreHiddenFromThoseWhoCannotReadLogs(t *testing.T) {
 		t.Errorf("viewer lost the other Events: %s", w.Body)
 	}
 
+	// Mutes of log Events are hidden too, and a token that can't read logs can't make or lift one.
+	if w := s.admin.do("POST", "/api/notifications/mutes", `{"subject":"logs:198.51.100.7","duration":"1d"}`); w.Code != http.StatusOK {
+		t.Fatalf("mute: %d %s", w.Code, w.Body)
+	}
+	if w := s.admin.do("POST", "/api/notifications/mutes", `{"subject":"aa:bb:cc:00:00:01","duration":"1d"}`); w.Code != http.StatusOK {
+		t.Fatalf("mute: %d %s", w.Code, w.Body)
+	}
+	if w := operator.do("GET", "/api/notifications/mutes", ""); !strings.Contains(w.Body.String(), "logs:198.51.100.7") {
+		t.Errorf("operator mutes: %s", w.Body)
+	}
+	if w := viewer.do("GET", "/api/notifications/mutes", ""); strings.Contains(w.Body.String(), "logs:") || !strings.Contains(w.Body.String(), "aa:bb:cc:00:00:01") {
+		t.Errorf("viewer mutes: %s", w.Body)
+	}
+	muteTok, _ := issue(t, s.admin, "mute-only", "30d", "read", "notifications:mute")
+	if code := s.withToken(muteTok, "POST", "/api/notifications/mutes", `{"subject":"logs:x","duration":"1d"}`); code != http.StatusForbidden {
+		t.Errorf("mute a log subject without logs:read: %d", code)
+	}
+	if code := s.withToken(muteTok, "DELETE", "/api/notifications/mutes/logs:198.51.100.7", ``); code != http.StatusForbidden {
+		t.Errorf("unmute a log subject without logs:read: %d", code)
+	}
+
 	// A token that may write Rules but not read logs can't make, preview, change or delete one.
 	secretTok, _ := issue(t, s.admin, "rules-only", "30d", "read", "rules:write")
 	for _, call := range [][3]string{

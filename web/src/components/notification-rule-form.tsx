@@ -295,7 +295,7 @@ function RuleForm({
             </Field>
           )
         })}
-        <ChannelPicker id={id("channels")} channels={channels} chosen={recipients} onChange={setRecipients} />
+        <ChannelPicker id={id("channels")} channels={channels} chosen={recipients} onChange={setRecipients} logs={template.params.some((p) => p.type === "logfilter")} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <span className="font-medium" id={id("cooldown")}>
             Cooldown

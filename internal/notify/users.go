@@ -94,7 +94,9 @@ type UserRef struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
 	Disabled bool   `json:"disabled"`
-	Problem  string `json:"problem,omitempty"`
+	// ReadsLogs says the user's role may read logs, so a log Rule's message can reach them.
+	ReadsLogs bool   `json:"readsLogs"`
+	Problem   string `json:"problem,omitempty"`
 }
 
 // Directory lists the users, by username, with whether a message reaches each.
@@ -111,7 +113,7 @@ func (u *Users) Directory(ctx context.Context) ([]UserRef, error) {
 	out := make([]UserRef, 0, len(list))
 	for _, c := range list {
 		reason, _ := book.problem(c.ID, "", false, chans)
-		out = append(out, UserRef{ID: c.ID, Username: c.Username, Disabled: c.Disabled, Problem: reason})
+		out = append(out, UserRef{ID: c.ID, Username: c.Username, Disabled: c.Disabled, ReadsLogs: c.ReadsLogs, Problem: reason})
 	}
 	return out, nil
 }

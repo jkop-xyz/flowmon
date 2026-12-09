@@ -2,12 +2,14 @@ package notify
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 )
@@ -109,7 +111,7 @@ func TestAuthFailuresFireOnceAndPreviewAgrees(t *testing.T) {
 		t.Fatalf("%d events, want 1: %+v", len(evs), evs)
 	}
 	ev := evs[0]
-	if ev.Subject != "198.51.100.7" || ev.Title != "198.51.100.7: 11 log lines matched in 5 minutes" || !strings.Contains(ev.Body, "Authentication failed") {
+	if ev.Subject != "logs:198.51.100.7" || ev.Title != "198.51.100.7: 11 log lines matched in 5 minutes" || !strings.Contains(ev.Body, "Authentication failed") {
 		t.Errorf("event %q about %q: %s", ev.Title, ev.Subject, ev.Body)
 	}
 	eq(t, states(evs), []string{"A:pending"})
@@ -232,4 +234,210 @@ func TestLogMessagesNeverGoToUsersWhoCannotReadLogs(t *testing.T) {
 		t.Errorf("reader got %q, viewer got %q", a.titles(), b.titles())
 	}
 	eq(t, states(r.events(t)), []string{"op via Webhook:sent", "vw:suppressed" + ReasonUserNoLogs})
+}
+
+// countingLogs counts what the detector reads from the Log Store.
+type countingLogs struct {
+	LogSource
+	searches, counts int
+}
+
+func (c *countingLogs) Search(ctx context.Context, f logstore.Filter, p logstore.Cursor) (logstore.Page, error) {
+	c.searches++
+	return c.LogSource.Search(ctx, f, p)
+}
+
+func (c *countingLogs) CountBy(ctx context.Context, f logstore.Filter, by logstore.Group, b time.Duration) ([]logstore.GroupCount, error) {
+	c.counts++
+	return c.LogSource.CountBy(ctx, f, by, b)
+}
+
+// 400 values over the limit give at most maxLogFires Events and one summary, with a bounded
+// number of reads of the Log Store.
+func TestManyValuesOverTheLimitAreCappedAndSummed(t *testing.T) {
+	r := newLogRig(t)
+	enable(t, r.rig, string(TemplateAuthFailed))
+	spy := &countingLogs{LogSource: r.logs.(LogSource)}
+	r.det.Logs = spy
+	at := func(m, s int) time.Time { return time.Date(2026, 12, 7, 9, m, s, 0, time.UTC) }
+	r.clock.Advance(at(3, 0).Sub(r.clock.Now()))
+	for i := range 400 {
+		r.add(t, failures(at(7, 0), fmt.Sprintf("198.51.100.%d", i), 11, "otlp")...)
+	}
+	for m := 4; m <= 12; m++ {
+		r.step(t, at(m, 20))
+	}
+	evs := r.events(t)
+	if len(evs) != maxLogFires+1 {
+		t.Fatalf("%d events, want %d and one summary", len(evs), maxLogFires)
+	}
+	summaries := 0
+	for _, e := range evs {
+		if strings.HasPrefix(e.Title, "and ") {
+			summaries++
+			if e.Title != "and 380 more remoteIp values over the limit" || e.Link == nil || !strings.Contains(e.Link.Path, "/logs?from=") {
+				t.Errorf("summary %q link %+v", e.Title, e.Link)
+			}
+		}
+	}
+	if summaries != 1 {
+		t.Errorf("%d summaries", summaries)
+	}
+	// One minute read per message; a minute holds 11 lines, so one page each.
+	if spy.searches > maxLogFires*firstLinePages {
+		t.Errorf("%d searches for %d messages", spy.searches, maxLogFires)
+	}
+	// Minutes after the first stay quiet: the values over the limit are remembered, not repeated.
+	r.step(t, at(13, 20))
+	if n := len(r.events(t)); n != maxLogFires+1 {
+		t.Errorf("%d events after the next minute", n)
+	}
+}
+
+func TestLogRulesNameDataSources(t *testing.T) {
+	r := newLogRig(t)
+	names := SourceNamer(func(id string) string {
+		if id == "ds-1" {
+			return "Stalwart"
+		}
+		return id
+	})
+	r.det.SourceName, r.eng.sourceName = names, names
+	enable(t, r.rig, string(TemplateLogErrors))
+	at := func(m, s int) time.Time { return time.Date(2026, 12, 7, 9, m, s, 0, time.UTC) }
+	r.clock.Advance(at(3, 0).Sub(r.clock.Now()))
+	var ls []logstore.LogLine
+	for range 6 {
+		ls = append(ls, logstore.LogLine{Time: at(7, 0), Source: "ds-1", Severity: logstore.Error, Message: "boom"},
+			logstore.LogLine{Time: at(7, 0), Source: "ds-gone", Severity: logstore.Error, Message: "boom"})
+	}
+	r.add(t, ls...)
+	for m := 4; m <= 9; m++ {
+		r.step(t, at(m, 20))
+	}
+	got := map[string]string{}
+	for _, e := range r.events(t) {
+		got[e.Subject] = e.Title
+	}
+	if got["logs:ds-1"] != "Stalwart: 6 log lines matched in 5 minutes" || got["logs:ds-gone"] != "ds-gone: 6 log lines matched in 5 minutes" {
+		t.Errorf("titles by subject: %v", got)
+	}
+	rule := r.newRule(t, TemplateLogMatch, map[string]string{"filter": "source=ds-1", "per": "none"})
+	if rule.Sentence != "When more than 10 log lines (Data Source Stalwart) arrive in 5 minutes." {
+		t.Errorf("sentence %q", rule.Sentence)
+	}
+	p, err := r.eng.PreviewRule(context.Background(), PreviewInput{Template: TemplateLogErrors})
+	if err != nil || len(p.Fires) != 2 {
+		t.Fatalf("preview %+v %v", p, err)
+	}
+	labels := []string{p.Fires[0].Subject, p.Fires[1].Subject}
+	if !(strings.Contains(strings.Join(labels, ","), "Stalwart") && strings.Contains(strings.Join(labels, ","), "ds-gone")) {
+		t.Errorf("preview labels %v", labels)
+	}
+}
+
+// A Rule that counts all lines together has a subject of its own, so muting one mutes only it.
+func TestPerNothingSubjectIsUniquePerRule(t *testing.T) {
+	r := newLogRig(t)
+	a := r.newRule(t, TemplateLogMatch, map[string]string{"filter": "severity=error", "count": "0"})
+	b := r.newRule(t, TemplateLogMatch, map[string]string{"filter": "severity=error", "count": "0"})
+	at := time.Date(2026, 12, 7, 9, 1, 0, 0, time.UTC)
+	r.clock.Advance(at.Add(-time.Minute).Sub(r.clock.Now()))
+	r.add(t, logstore.LogLine{Time: at, Source: "j", Severity: logstore.Error, Message: "x"})
+	r.step(t, at.Add(2*time.Minute))
+	subjects := map[string]bool{}
+	for _, e := range r.events(t) {
+		subjects[e.Subject] = true
+	}
+	if !subjects["logs:"+a.ID] || !subjects["logs:"+b.ID] || len(subjects) != 2 {
+		t.Errorf("subjects %v", subjects)
+	}
+}
+
+func TestLogRuleSettingsAreChecked(t *testing.T) {
+	many := []string{}
+	for i := range 20 {
+		many = append(many, fmt.Sprintf("field=k%d%%3Dv", i))
+	}
+	for name, params := range map[string]map[string]string{
+		"= in the name":        {"per": "field", "per_field": "a=b"},
+		"& in the name":        {"per": "field", "per_field": "a&b"},
+		"space in the name":    {"per": "field", "per_field": "a b"},
+		"too many fields":      {"per": "field", "per_field": "remoteIp", "filter": strings.Join(many, "&")},
+		"long name":            {"per": "field", "per_field": strings.Repeat("k", 101)},
+		"window too long":      {"window": "25", "window_unit": "hours"},
+		"unknown setting":      {"nope": "1"},
+		"per without a source": {"per": "sender"},
+	} {
+		if _, _, err := parseLog(TemplateLogMatch, params); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	// 19 filter fields and the per field make 20, which is allowed; a per field already in the filter adds none.
+	if _, _, err := parseLog(TemplateLogMatch, map[string]string{"per": "field", "per_field": "x", "filter": strings.Join(many[:19], "&")}); err != nil {
+		t.Errorf("20 fields: %v", err)
+	}
+	if _, _, err := parseLog(TemplateLogMatch, map[string]string{"per": "field", "per_field": "k0", "filter": strings.Join(many, "&")}); err != nil {
+		t.Errorf("per field in the filter: %v", err)
+	}
+}
+
+// A field with a different value on every line can't blow up a Preview: the Log Store picks the busiest.
+func TestPreviewOfAUniqueValuePerLineIsBounded(t *testing.T) {
+	r := newLogRig(t)
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	r.clock.Advance(now.Sub(r.clock.Now()))
+	var ls []logstore.LogLine
+	for i := range 5000 {
+		ls = append(ls, logstore.LogLine{Time: now.Add(-time.Duration(i) * time.Minute), Source: "j", Message: "x", Fields: map[string]string{"id": fmt.Sprint(i)}})
+	}
+	// Two values that really are busy.
+	ls = append(ls, failures(now.Add(-time.Hour), "198.51.100.7", 15, "otlp")...)
+	r.add(t, ls...)
+	p, err := r.eng.PreviewRule(context.Background(), PreviewInput{Template: TemplateLogMatch, Params: map[string]string{"filter": "", "count": "10", "per": "field", "per_field": "remoteIp"}})
+	if err != nil || p.Sent != 1 || p.Fires[0].Subject != "198.51.100.7" {
+		t.Errorf("remoteIp preview: %+v %v", p, err)
+	}
+	// Every id has one line: none is over the limit, and the answer comes back at once.
+	p, err = r.eng.PreviewRule(context.Background(), PreviewInput{Template: TemplateLogMatch, Params: map[string]string{"count": "0", "per": "field", "per_field": "id"}})
+	if err != nil || p.Sent+p.Held == 0 || len(p.Fires) > maxPreviewFires {
+		t.Errorf("id preview: sent %d held %d fires %d %v", p.Sent, p.Held, len(p.Fires), err)
+	}
+	top, err := r.logs.TopBy(context.Background(), logstore.Filter{}, logstore.Group{Field: "id"}, 0, maxPreviewSubjects)
+	if err != nil || len(top.Values) != maxPreviewSubjects || top.Total != 5000 {
+		t.Errorf("the Log Store returned %d of %d values: %v", len(top.Values), top.Total, err)
+	}
+}
+
+// Report Recipients who can't read logs get the Notifications section without log Rules' Events.
+func TestReportsLeaveLogEventsOutForUsersWhoCannotReadLogs(t *testing.T) {
+	ctx := context.Background()
+	r := newReportRig(t, time.Date(2026, 12, 7, 7, 0, 0, 0, time.UTC), time.UTC)
+	day := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	for _, ru := range []flowstore.NotificationRule{
+		{ID: "auth_failed", Template: "auth_failed", Params: "{}", Recipients: "[]", Enabled: true, Builtin: true, Created: day, Updated: day},
+		{ID: "new_device", Template: "new_device", Params: "{}", Recipients: "[]", Enabled: true, Builtin: true, Created: day, Updated: day},
+	} {
+		if _, err := r.store.AddNotificationRule(ctx, ru); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, k := range [][2]string{{"auth_failed", KindLogMatch}, {"new_device", KindNewDevice}} {
+		if err := r.store.AddNotificationEvent(ctx, flowstore.NotificationEvent{ID: fmt.Sprint(i), At: day.Add(time.Hour), Rule: k[0], Kind: k[1], Subject: "s", Title: "t", Body: "b", Payload: "{}"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := reportDef{ID: "x", Name: "N", Schedule: Schedule{Frequency: Daily}, Sections: []Section{SectionNotifications}}
+	p := Period{From: day, To: day.Add(24 * time.Hour)}
+	all, err := r.rep.build(ctx, d, p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited, err := r.rep.build(ctx, d, p, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(all.Full, "Repeated sign-in failures") || strings.Contains(limited.Full, "Repeated sign-in failures") || !strings.Contains(limited.Full, "**New Device**: 1") {
+		t.Errorf("with logs:\n%s\nwithout:\n%s", all.Full, limited.Full)
+	}
 }

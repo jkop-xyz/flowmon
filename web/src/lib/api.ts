@@ -1159,7 +1159,7 @@ export const fetchChannels = (signal?: AbortSignal) => getJSON<Channel[]>("/api/
 export const sharedChannels = channelApi("/api/notifications", fetchChannels)
 
 /** A user as a Recipient: `problem` says why a message to them would go nowhere. */
-export type NotificationUser = { id: string; username: string; disabled: boolean; problem?: string }
+export type NotificationUser = { id: string; username: string; disabled: boolean; readsLogs: boolean; problem?: string }
 
 export const fetchNotificationUsers = (signal?: AbortSignal) => getJSON<NotificationUser[]>("/api/notifications/users", signal)
 

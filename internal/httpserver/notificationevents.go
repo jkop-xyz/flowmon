@@ -219,6 +219,9 @@ func registerNotificationLog(rt *router, opts Options) {
 		if fail(w, "reading notification mutes", err) {
 			return
 		}
+		if !readsLogs(r) {
+			mutes = slices.DeleteFunc(mutes, func(m notify.MuteView) bool { return notify.IsLogSubject(m.Subject) })
+		}
 		writeJSON(w, http.StatusOK, mutes)
 	})
 	rt.handle(auth.NotificationsMute, "POST /api/notifications/mutes", func(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +230,10 @@ func registerNotificationLog(rt *router, opts Options) {
 			Duration notify.MuteFor `json:"duration"`
 		}
 		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		if notify.IsLogSubject(req.Subject) && !readsLogs(r) {
+			errorJSON(w, http.StatusForbidden, "forbidden")
 			return
 		}
 		m, err := opts.NotificationLog.Mute(r.Context(), req.Subject, req.Duration, currentUser(r.Context()))
@@ -241,6 +248,10 @@ func registerNotificationLog(rt *router, opts Options) {
 			return
 		}
 		subject := r.PathValue("subject")
+		if notify.IsLogSubject(subject) && !readsLogs(r) {
+			errorJSON(w, http.StatusForbidden, "forbidden")
+			return
+		}
 		if fail(w, "unmuting a subject", opts.NotificationLog.Unmute(r.Context(), subject)) {
 			return
 		}
