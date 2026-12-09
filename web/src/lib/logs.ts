@@ -35,7 +35,7 @@ export type LogLine = {
 }
 
 /** "store": System logs couldn't read the Log Store, so it shows the ring buffer only. */
-export type LogCutShort = "regexRange" | "timeout" | "limit" | "store"
+export type LogCutShort = "regexRange" | "timeout" | "limit" | "store" | "deviceAddresses"
 
 /**
  * Where the log views read from. The Logs page reads the Log Store; System logs reads

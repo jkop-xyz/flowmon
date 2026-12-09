@@ -90,12 +90,13 @@ export function RemoteIPLogsCard({ ip }: { ip: string }) {
   })
   if (!allowed || count.isError) return null
   const n = count.data?.count
+  const atLeast = count.data?.cutShort.includes("timeout") ? "at least " : ""
   return (
     <Card>
       <CardHeader>
         <CardTitle>Log lines</CardTitle>
         <CardDescription>
-          {n === undefined ? "Counting" : `${formatNumber(n)} ${n === 1 ? "line mentions" : "lines mention"}`} this address as a sender, in a field that holds an IP or in the message, {range.phrase}.
+          {n === undefined ? "Counting" : `${atLeast}${formatNumber(n)} ${n === 1 && !atLeast ? "line mentions" : "lines mention"}`} this address as a sender, in a field that holds an IP or in the message, {range.phrase}.
         </CardDescription>
         {n !== undefined && n > 0 && (
           <CardAction>
@@ -125,6 +126,7 @@ export function FlowLogLines({ localHost, start, end }: { localHost?: string; st
   })
   if (!allowed || !localHost || !count.data || count.data.count === 0) return null
   const n = count.data.count
+  const atLeast = count.data.cutShort.includes("timeout") ? "at least " : ""
   const window = new URLSearchParams(windowSearch("", new Date(query!.get("from")!), new Date(query!.get("to")!)))
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
@@ -132,7 +134,7 @@ export function FlowLogLines({ localHost, start, end }: { localHost?: string; st
         <span className="font-medium">Log lines from this host at this time</span>
         <span className="text-muted-foreground">
           {" "}
-          · {formatNumber(n)} from <span className="font-mono">{localHost}</span>
+          · {atLeast}{formatNumber(n)} from <span className="font-mono">{localHost}</span>
         </span>
       </span>
       <Button asChild size="sm" variant="outline">

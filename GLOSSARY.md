@@ -237,7 +237,7 @@ The level Flowmon logs at: Debug, Info, Warn or Error. It starts at `FLOWMON_LOG
 A Data Source kind that receives a systemd journal from `systemd-journal-upload` at `/journal/<key>/upload`, for Podman servers with quadlets and containers and for any systemd host. The key is the last part of the address, because the uploader can't send a header. Flowmon drops entries it has stored already by their `__CURSOR`, so a resent batch stores nothing twice. Its health is the same as OTLP logs: the time of the last line received and the lines in the last minute.
 
 **Log origin** _(logs)_:
-Where a Log Line came from, for matching it to a Device: its sender address, or its host name. A line belongs to the Device that used its sender address, found the way Flows are matched (the addresses each Device used, kept in the Flow Store), else to the Device whose name is the line's host. Flowmon's own lines have none.
+Where a Log Line came from, for matching it to a Device: its sender address, or its host name. A line belongs to the Device that held its sender address at its time, found the way Flows are matched (the addresses each Device used, and when, kept in the Flow Store). A sender no Device held falls back to the Device whose name is the line's host, unless two Devices share the name. A trusted proxy's address names no Device. Flowmon's own lines have none.
 _Avoid_: Log device, source (that is the Data Source)
 
 **IP field** _(logs)_:

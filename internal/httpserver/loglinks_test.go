@@ -15,39 +15,34 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
-// logDevices is a Flow Store with two Devices: a mail server and a Podman host, each at
-// one address, the Podman host with a second address on another MAC merged into it.
-type logDevices struct{ fakeDeviceStore }
+// logDevices is a Flow Store with Devices and the spans they held addresses over. now is
+// the test server's clock.
+type logDevices struct {
+	fakeDeviceStore
+	rows []flowstore.DeviceAddress
+}
 
 var (
 	macMail, _   = flow.ParseMAC("02:00:5e:00:00:20")
 	macPod, _    = flow.ParseMAC("02:00:5e:00:00:30")
 	macPodOld, _ = flow.ParseMAC("02:00:5e:00:00:31")
 	macRouter, _ = flow.ParseMAC("02:00:5e:00:00:01")
+	macLaptop, _ = flow.ParseMAC("02:00:5e:00:00:50")
+	macPhone, _  = flow.ParseMAC("02:00:5e:00:00:51")
+	macBusy, _   = flow.ParseMAC("02:00:5e:00:00:60")
+	macTwinA, _  = flow.ParseMAC("02:00:5e:00:00:70")
+	macTwinB, _  = flow.ParseMAC("02:00:5e:00:00:71")
 )
 
-func (logDevices) addrs() map[flow.MAC][]string {
-	return map[flow.MAC][]string{macMail: {"192.168.88.20"}, macPod: {"192.168.88.30"}, macPodOld: {"192.168.88.31"}, macRouter: {"192.168.88.1"}}
-}
-
-func (d logDevices) DevicesAt(_ context.Context, a netip.Addr) ([]flowstore.DeviceAddress, error) {
-	var out []flowstore.DeviceAddress
-	for m, as := range d.addrs() {
-		if slices.Contains(as, a.String()) {
-			out = append(out, flowstore.DeviceAddress{MAC: m, Address: a})
-		}
-	}
-	return out, nil
+func (d logDevices) DeviceAddresses(context.Context) ([]flowstore.DeviceAddress, error) {
+	return d.rows, nil
 }
 
 func (d logDevices) DeviceAddressesOf(_ context.Context, m flow.MAC) ([]flowstore.DeviceAddress, error) {
 	var out []flowstore.DeviceAddress
-	for _, mm := range []flow.MAC{m, macPodOld} {
-		if mm == macPodOld && m != macPod {
-			continue
-		}
-		for _, a := range d.addrs()[mm] {
-			out = append(out, flowstore.DeviceAddress{MAC: mm, Address: netip.MustParseAddr(a)})
+	for _, r := range d.rows {
+		if r.MAC == m || (m == macPod && r.MAC == macPodOld) {
+			out = append(out, r)
 		}
 	}
 	return out, nil
@@ -61,11 +56,37 @@ func (logDevices) DeviceMerges(context.Context) ([]flowstore.DeviceMerge, error)
 	return []flowstore.DeviceMerge{{MAC: macPodOld, Into: macPod, Reason: "manual"}}, nil
 }
 
+func devicesAt(now time.Time) logDevices {
+	span := func(m flow.MAC, a string, from, to time.Duration) flowstore.DeviceAddress {
+		return flowstore.DeviceAddress{MAC: m, Address: netip.MustParseAddr(a), FirstSeen: now.Add(from), LastSeen: now.Add(to)}
+	}
+	d := logDevices{rows: []flowstore.DeviceAddress{
+		span(macMail, "192.168.88.20", -48*time.Hour, 0),
+		span(macPod, "192.168.88.30", -48*time.Hour, 0),
+		span(macPodOld, "192.168.88.31", -48*time.Hour, 0),
+		span(macRouter, "192.168.88.1", -48*time.Hour, 0),
+		// DHCP gave 192.168.88.50 to the laptop, then to the phone.
+		span(macLaptop, "192.168.88.50", -48*time.Hour, -10*time.Hour),
+		span(macPhone, "192.168.88.50", -9*time.Hour, 0),
+		span(macTwinA, "192.168.88.70", -48*time.Hour, 0),
+		span(macTwinB, "192.168.88.71", -48*time.Hour, 0),
+	}}
+	// A Device that used 600 addresses, one an hour.
+	for i := range 600 {
+		a := netip.AddrFrom4([4]byte{10, 20, byte(i / 250), byte(i%250 + 1)})
+		d.rows = append(d.rows, flowstore.DeviceAddress{MAC: macBusy, Address: a, FirstSeen: now.Add(-time.Duration(i+1) * time.Hour), LastSeen: now.Add(-time.Duration(i) * time.Hour)})
+	}
+	return d
+}
+
 func newLinkServer(t *testing.T) *logServer {
 	t.Helper()
-	s := newLogServer(t, LogSearchLimits{}, func(o *Options) { o.Devices = logDevices{} })
-	if err := s.holder.Get().SetDeviceLabel(context.Background(), macMail.String(), "Mail server", s.now); err != nil {
-		t.Fatal(err)
+	var s *logServer
+	s = newLogServer(t, LogSearchLimits{}, func(o *Options) { o.Devices = devicesAt(o.Now()) })
+	for m, name := range map[flow.MAC]string{macMail: "Mail server", macTwinA: "Twin", macTwinB: "twin"} {
+		if err := s.holder.Get().SetDeviceLabel(context.Background(), m.String(), name, s.now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	at := func(d time.Duration) time.Time { return s.now.Add(d) }
 	s.append(
@@ -245,4 +266,157 @@ func TestSystemLogsKeepNoDevicesButHonourMention(t *testing.T) {
 			t.Errorf("a system line has a Device or addresses: %+v", l)
 		}
 	}
+}
+
+func (s *logServer) lineAt(sender, host, msg string, at time.Duration) logstore.LogLine {
+	return logstore.LogLine{Time: s.now.Add(at), Source: "ds-journal", Sender: sender, Host: host, App: "app", Message: msg}
+}
+
+func TestDeviceFollowsDHCPReassignment(t *testing.T) {
+	s := newLinkServer(t)
+	s.append(
+		s.lineAt("192.168.88.50", "x", "while laptop", -20*time.Hour),
+		s.lineAt("192.168.88.50", "x", "while phone", -5*time.Hour),
+	)
+	devOf := map[string]string{}
+	_, all := s.search(s.operator, "q=while")
+	for _, l := range all.Lines {
+		devOf[l.Message] = l.Device.MAC
+	}
+	if devOf["while laptop"] != macLaptop.String() || devOf["while phone"] != macPhone.String() {
+		t.Errorf("lines' Devices = %v", devOf)
+	}
+	from := func(d time.Duration) string { return url.QueryEscape(s.now.Add(d).Format(time.RFC3339)) }
+	for name, tc := range map[string]struct {
+		q    string
+		want []string
+	}{
+		"the laptop in its days":     {"device=" + macLaptop.String() + "&q=while&from=" + from(-30*time.Hour) + "&to=" + from(-15*time.Hour), []string{"while laptop"}},
+		"the laptop, not the phone":  {"device=" + macLaptop.String() + "&q=while&from=" + from(-6*time.Hour), nil},
+		"the phone in its days":      {"device=" + macPhone.String() + "&q=while&from=" + from(-6*time.Hour), []string{"while phone"}},
+		"the phone, not the laptop":  {"device=" + macPhone.String() + "&q=while&from=" + from(-30*time.Hour) + "&to=" + from(-15*time.Hour), nil},
+		"an address then":            {"address=192.168.88.50&q=while&from=" + from(-30*time.Hour) + "&to=" + from(-15*time.Hour), []string{"while laptop"}},
+		"device and address":         {"device=" + macPhone.String() + "&address=192.168.88.50&q=while&from=" + from(-6*time.Hour), []string{"while phone"}},
+		"device and another address": {"device=" + macPhone.String() + "&address=192.168.88.20&q=while", nil},
+	} {
+		code, got := s.search(s.operator, tc.q)
+		if code != http.StatusOK || (len(got.Lines)+len(tc.want) > 0 && !slices.Equal(messages(got.Lines), tc.want)) {
+			t.Errorf("%s: %d %v, want %v", name, code, messages(got.Lines), tc.want)
+		}
+	}
+}
+
+func TestDeviceWithManyAddressesIsCutNotRefused(t *testing.T) {
+	s := newLinkServer(t)
+	var out logSearchJSON
+	if code := s.get(s.operator, "/api/logs?device="+macBusy.String(), &out); code != http.StatusOK || !slices.Contains(out.CutShort, "deviceAddresses") {
+		t.Errorf("600 addresses: %d cutShort %v", code, out.CutShort)
+	}
+	var n logCountJSON
+	if code := s.get(s.operator, "/api/logs/count?device="+macBusy.String(), &n); code != http.StatusOK || !slices.Contains(n.CutShort, "deviceAddresses") {
+		t.Errorf("count: %d %v", code, n.CutShort)
+	}
+	// Narrowed to a few hours, it fits.
+	from := url.QueryEscape(s.now.Add(-3 * time.Hour).Format(time.RFC3339))
+	if code := s.get(s.operator, "/api/logs?device="+macBusy.String()+"&from="+from, &out); code != http.StatusOK || slices.Contains(out.CutShort, "deviceAddresses") {
+		t.Errorf("narrow: %d %v", code, out.CutShort)
+	}
+}
+
+func TestHostNamesDoNotClaimOtherDevicesLines(t *testing.T) {
+	s := newLinkServer(t)
+	s.append(
+		// A container on the Podman host, named after the mail server.
+		s.lineAt("192.168.88.30", "Mail server", "container named like mail", -time.Minute),
+		// Another Device's address spoofing the mail server's host name.
+		s.lineAt("192.168.88.50", "mail server", "spoof from the phone", -2*time.Minute),
+		// Twin and twin are two Devices with one name: it names neither.
+		s.lineAt("192.0.2.60", "TWIN", "host with a shared name", -3*time.Minute),
+		// A sender no Device held, named like the mail server.
+		s.lineAt("192.0.2.61", "Mail Server", "unknown sender", -4*time.Minute),
+	)
+	_, all := s.search(s.operator, "")
+	dev := map[string]*logDeviceJSON{}
+	for _, l := range all.Lines {
+		dev[l.Message] = l.Device
+	}
+	if d := dev["container named like mail"]; d == nil || d.MAC != macPod.String() {
+		t.Errorf("a container on the Podman host: %+v", d)
+	}
+	if d := dev["spoof from the phone"]; d == nil || d.MAC != macPhone.String() {
+		t.Errorf("another Device's address wins over a host name: %+v", d)
+	}
+	if d := dev["host with a shared name"]; d != nil {
+		t.Errorf("a name two Devices share matched %+v", d)
+	}
+	if d := dev["unknown sender"]; d == nil || d.MAC != macMail.String() {
+		t.Errorf("an unknown sender named like a Device: %+v", d)
+	}
+	// The filter agrees with the lines.
+	for _, c := range []struct {
+		mac  flow.MAC
+		want []string
+	}{
+		{macMail, []string{"unknown sender"}},
+		{macTwinA, nil},
+		{macTwinB, nil},
+	} {
+		_, got := s.search(s.operator, "device="+c.mac.String()+"&q=+")
+		var msgs []string
+		for _, m := range messages(got.Lines) {
+			if slices.Contains([]string{"container named like mail", "spoof from the phone", "host with a shared name", "unknown sender"}, m) {
+				msgs = append(msgs, m)
+			}
+		}
+		if len(msgs) != len(c.want) || (len(msgs) > 0 && msgs[0] != c.want[0]) {
+			t.Errorf("device %s: %v, want %v", c.mac, msgs, c.want)
+		}
+	}
+}
+
+func TestDeviceAndAddressFiltersNeedRead(t *testing.T) {
+	s := newLinkServer(t)
+	secret, _ := issue(t, s.admin, "logs only", "30d", "logs:read")
+	for _, p := range []string{"device=" + macMail.String(), "address=192.168.88.20"} {
+		if code := s.withToken(secret, "GET", "/api/logs?"+p, ""); code != http.StatusForbidden {
+			t.Errorf("%s with only logs:read: %d, want 403", p, code)
+		}
+	}
+	w := s.withTokenBody(secret, "/api/logs?mention=198.51.100.7")
+	var out logSearchJSON
+	if err := json.Unmarshal(w, &out); err != nil || len(out.Lines) == 0 {
+		t.Fatalf("mention with only logs:read: %v %s", err, w)
+	}
+	for _, l := range out.Lines {
+		if l.Device != nil {
+			t.Errorf("a token without read sees a Device: %+v", l.Device)
+		}
+	}
+}
+
+func TestMentionFindsPorts(t *testing.T) {
+	s := newLinkServer(t)
+	s.append(s.lineAt("192.0.2.5", "h", "connect from 198.51.100.7:51234 refused", -time.Second), s.lineAt("192.0.2.5", "h", "peer addr:198.51.100.7", -time.Second))
+	_, got := s.search(s.operator, "mention=198.51.100.7&q=+")
+	var n int
+	for _, m := range messages(got.Lines) {
+		if m == "connect from 198.51.100.7:51234 refused" || m == "peer addr:198.51.100.7" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("lines with ports: %d of 2 in %v", n, messages(got.Lines))
+	}
+}
+
+func TestOldCountRoutesOfSystemLogsAreGone(t *testing.T) {
+	s := newSystemLogsServer(t)
+	if code := s.admin.do("GET", "/api/system-logs/count", "").Code; code == http.StatusOK {
+		t.Errorf("system-logs/count: %d", code)
+	}
+}
+
+func (s *logServer) withTokenBody(secret, path string) []byte {
+	c := &client{t: s.t, h: s.h}
+	return c.do("GET", path, "", "Authorization", "Bearer "+secret).Body.Bytes()
 }

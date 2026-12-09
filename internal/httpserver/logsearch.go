@@ -127,7 +127,9 @@ type logSessionJSON struct {
 
 // logQuery is a log request after parsing.
 type logQuery struct {
-	f      logstore.Filter
+	f logstore.Filter
+	// cut says which limits the Device filters met: they ride along in cutShort.
+	cut    []string
 	cursor logstore.Cursor
 	// after resumes Tail; backlog is how many past lines Tail starts with.
 	after   logstore.Cursor
@@ -283,11 +285,17 @@ func logQueryOf(w http.ResponseWriter, r *http.Request, links *logLinks) (logQue
 	if err == nil {
 		err = links.apply(r.Context(), &q, r.URL.Query())
 	}
-	if err != nil {
+	switch {
+	case err == nil:
+		return q, true
+	case errors.Is(err, errLogForbidden):
+		errorJSON(w, http.StatusForbidden, "forbidden")
+	case errors.Is(err, errLogLookup):
+		errorJSON(w, http.StatusInternalServerError, err.Error())
+	default:
 		errorJSON(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), errBadLogQuery.Error()+": "))
-		return q, false
 	}
-	return q, true
+	return q, false
 }
 
 // logEngineError answers an engine error: 400 for input the engine refused, 500 else.
@@ -357,7 +365,9 @@ func (lr logRoutes) lineJSON(ctx context.Context, ls []logstore.LogLine) []logLi
 func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 	src, p := lr.src, lr.prefix
 	lim := opts.LogStore.Search.withDefaults()
-	registerLogCount(rt, lr, lim, opts)
+	if lr.links != nil {
+		registerLogCount(rt, lr, lim, opts)
+	}
 
 	rt.handle(lr.perm, "GET "+p, func(w http.ResponseWriter, r *http.Request) {
 		q, ok := logQueryOf(w, r, lr.links)
@@ -372,7 +382,7 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 			return
 		}
 		writeJSON(w, http.StatusOK, logSearchJSON{Lines: lr.lineJSON(r.Context(), page.Lines), Next: string(page.Next),
-			Scanned: page.Scanned, CutShort: append(cutShortList(page.Incomplete, searched), extra...), Searched: searched})
+			Scanned: page.Scanned, CutShort: append(append(cutShortList(page.Incomplete, searched), extra...), q.cut...), Searched: searched})
 	})
 
 	rt.handle(lr.perm, "GET "+p+"/facets", func(w http.ResponseWriter, r *http.Request) {
@@ -388,7 +398,7 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 			return
 		}
 		writeJSON(w, http.StatusOK, logFacetsJSON{Sources: facetsJSON(fs.Sources), Hosts: facetsJSON(fs.Hosts), Apps: facetsJSON(fs.Apps),
-			Units: facetsJSON(fs.Units), Containers: facetsJSON(fs.Containers), CutShort: cutShortList(fs.Incomplete, searched), Searched: searched})
+			Units: facetsJSON(fs.Units), Containers: facetsJSON(fs.Containers), CutShort: append(cutShortList(fs.Incomplete, searched), q.cut...), Searched: searched})
 	})
 
 	rt.handle(lr.perm, "GET "+p+"/session/{spanId}", func(w http.ResponseWriter, r *http.Request) {

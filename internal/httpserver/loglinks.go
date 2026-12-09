@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -10,14 +11,33 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	"github.com/jkop-xyz/flowmon/internal/oui"
 )
 
-// logLinkTTL is how long a Device lookup for the log routes is reused. A Device's
-// addresses and names change over hours, and Live tail asks for every batch of lines.
-const logLinkTTL = 30 * time.Second
+const (
+	// logLinkTTL is how long the Device snapshot for the log routes is reused.
+	logLinkTTL = 30 * time.Second
+	// logLinkRetry is how soon a failed reload is tried again.
+	logLinkRetry = 5 * time.Second
+	// logLinkLoadTimeout bounds a reload, which runs apart from the request that asked.
+	logLinkLoadTimeout = 10 * time.Second
+	// logMatchSlack is how far either side of the span Flows saw a Device at an address a
+	// log line still counts as from it: Flows are exported after the fact, so a line can
+	// be newer than the last Flow seen.
+	logMatchSlack = 10 * time.Minute
+	// cutShortDeviceAddresses says a Device filter used only the newest addresses.
+	cutShortDeviceAddresses = "deviceAddresses"
+)
+
+// errLogForbidden is a filter the caller may not use.
+var errLogForbidden = errors.New("forbidden")
+
+// errLogLookup is a Device lookup that failed; the cause is logged, not sent.
+var errLogLookup = errors.New("looking up Devices failed")
 
 // logDeviceJSON is the Device a Log Line came from.
 type logDeviceJSON struct {
@@ -36,76 +56,20 @@ type logIPJSON struct {
 	Local bool `json:"local"`
 }
 
-// logLinks joins Log Lines to the network (#220): the Device a line came from and the
-// addresses it names. A Device is matched the way Flows are: the Flow Store keeps the
-// addresses each Device used, which is what DevicesAt reads. It also turns a Device or
-// an address into the Origin a Filter takes.
-//
-// It adds nothing a caller of the log routes couldn't read: every route that uses it
-// needs logs:read, and Flowmon's own lines never get a Device or addresses.
-type logLinks struct {
-	opts Options
-
-	mu     sync.Mutex
-	loaded time.Time
-	// names maps a lower-case Device name to its MAC; labels a MAC to its name.
-	names   map[string]flow.MAC
+// linkSnapshot is what the Flow Store knows about Devices, read once and reused.
+type linkSnapshot struct {
 	labels  map[flow.MAC]string
 	merged  map[flow.MAC]flow.MAC
-	senders map[string]senderDevice
+	routers map[flow.MAC]bool
+	byAddr  map[netip.Addr][]flowstore.DeviceAddress
+	all     []flowstore.DeviceAddress
+	// names maps a lower-case Device name to its Device. A name two Devices share is not in it.
+	names map[string]flow.MAC
 }
 
-type senderDevice struct {
-	mac flow.MAC
-	ok  bool
-	at  time.Time
-}
-
-func newLogLinks(opts Options) *logLinks { return &logLinks{opts: opts} }
-
-// refreshLocked reloads Device names and merges when they are older than logLinkTTL.
-func (l *logLinks) refreshLocked(ctx context.Context) {
-	now := l.opts.Now()
-	if l.names != nil && now.Sub(l.loaded) < logLinkTTL {
-		return
-	}
-	l.loaded = now
-	l.names, l.labels, l.merged, l.senders = map[string]flow.MAC{}, map[flow.MAC]string{}, map[flow.MAC]flow.MAC{}, map[string]senderDevice{}
-	if st := l.opts.AppStore; st != nil && st.Health().Available {
-		if s := st.Get(); s != nil {
-			if got, err := s.DeviceLabels(ctx); err != nil {
-				l.opts.Logger.Warn("device labels for log lines", "err", err)
-			} else {
-				for k, name := range got {
-					if m, err := flow.ParseMAC(strings.ToLower(k)); err == nil && name != "" {
-						l.labels[m] = name
-					}
-				}
-			}
-		}
-	}
-	// Equal names keep the lowest MAC, so a line's Device doesn't change between reloads.
-	for m, name := range l.labels {
-		k := strings.ToLower(name)
-		if prev, ok := l.names[k]; !ok || strings.Compare(m.String(), prev.String()) < 0 {
-			l.names[k] = m
-		}
-	}
-	if l.opts.Devices != nil {
-		if ms, err := l.opts.Devices.DeviceMerges(ctx); err != nil {
-			l.opts.Logger.Warn("device merges for log lines", "err", err)
-		} else {
-			for _, m := range ms {
-				l.merged[m.MAC] = m.Into
-			}
-		}
-	}
-}
-
-// canonical is the Device a MAC counts as, once merges are applied.
-func (l *logLinks) canonical(m flow.MAC) flow.MAC {
+func (s *linkSnapshot) canonical(m flow.MAC) flow.MAC {
 	for range 8 {
-		into, ok := l.merged[m]
+		into, ok := s.merged[m]
 		if !ok {
 			return m
 		}
@@ -114,60 +78,165 @@ func (l *logLinks) canonical(m flow.MAC) flow.MAC {
 	return m
 }
 
-// deviceAt is the Device that most recently used addr. Router hops are never Devices.
-func (l *logLinks) deviceAt(ctx context.Context, addr netip.Addr) (flow.MAC, bool) {
-	if l.opts.Devices == nil {
-		return flow.MAC{}, false
+// spanTouches says whether a Device's span at an address reaches [from, to], with the
+// slack; a zero bound is open.
+func spanTouches(a flowstore.DeviceAddress, from, to time.Time) bool {
+	return (to.IsZero() || !a.FirstSeen.Add(-logMatchSlack).After(to)) && (from.IsZero() || !a.LastSeen.Add(logMatchSlack).Before(from))
+}
+
+// deviceAt is the Device that held addr at the time: of those whose span, with slack,
+// holds it, the one that started last (DHCP gives an address to the next Device).
+func (s *linkSnapshot) deviceAt(addr netip.Addr, at time.Time) (flow.MAC, bool) {
+	var best flowstore.DeviceAddress
+	found := false
+	for _, a := range s.byAddr[addr.Unmap()] {
+		if s.routers[a.MAC] || !spanTouches(a, at, at) {
+			continue
+		}
+		if !found || a.FirstSeen.After(best.FirstSeen) {
+			best, found = a, true
+		}
 	}
+	return s.canonical(best.MAC), found
+}
+
+// logLinks joins Log Lines to the network (#220): the Device a line came from and the
+// addresses it names. A Device is matched the way Flows are: the Flow Store keeps the
+// addresses each Device used and when, and a line belongs to the Device that held its
+// sender address at its time, else to the Device named like its host (never for a
+// sender that is a trusted proxy, which stands for many senders). It also turns a
+// Device or an address into the Origin a Filter takes.
+//
+// Everything here needs logs:read to reach, and a Device or its addresses reach the
+// caller only when it also holds read, the permission the Devices pages need.
+type logLinks struct {
+	opts Options
+
+	mu       sync.Mutex
+	snap     *linkSnapshot
+	loadedAt time.Time
+	failedAt time.Time
+	// loading holds one slot while a reload runs.
+	loading chan struct{}
+}
+
+func newLogLinks(opts Options) *logLinks {
+	return &logLinks{opts: opts, loading: make(chan struct{}, 1)}
+}
+
+// snapshot is the current Device snapshot, or nil when there is none. A stale one is
+// reloaded, apart from ctx, so a cancelled request never leaves a half-loaded one; ctx
+// only ends the wait.
+func (l *logLinks) snapshot(ctx context.Context) *linkSnapshot {
+	if l.opts.Devices == nil {
+		return nil
+	}
+	now := l.opts.Now()
+	l.mu.Lock()
+	snap, fresh := l.snap, l.snap != nil && now.Sub(l.loadedAt) < logLinkTTL
+	retry := !l.failedAt.IsZero() && now.Sub(l.failedAt) < logLinkRetry
+	l.mu.Unlock()
+	if fresh || retry {
+		return snap
+	}
+	select {
+	case l.loading <- struct{}{}:
+	case <-ctx.Done():
+		return snap
+	}
+	defer func() { <-l.loading }()
+	l.mu.Lock()
+	snap, fresh = l.snap, l.snap != nil && l.opts.Now().Sub(l.loadedAt) < logLinkTTL
+	l.mu.Unlock()
+	if fresh {
+		return snap
+	}
+	lctx, cancel := context.WithTimeout(context.Background(), logLinkLoadTimeout)
+	defer cancel()
+	next, err := l.load(lctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.refreshLocked(ctx)
-	key := addr.Unmap().String()
-	if s, ok := l.senders[key]; ok {
-		return s.mac, s.ok
+	if err != nil {
+		l.opts.Logger.Warn("loading Devices for log lines", "err", err)
+		l.failedAt = l.opts.Now()
+		return l.snap // the old one, if any, is better than none
 	}
-	var out senderDevice
-	if at, err := l.opts.Devices.DevicesAt(ctx, addr); err != nil {
-		l.opts.Logger.Warn("devices for log lines", "err", err)
-		return flow.MAC{}, false // not cached: the next batch asks again
-	} else {
-		for _, d := range at {
-			if router, err := l.opts.Devices.IsRouterMAC(ctx, d.MAC); err == nil && !router {
-				out = senderDevice{mac: l.canonical(d.MAC), ok: true}
-				break
+	l.snap, l.loadedAt, l.failedAt = next, l.opts.Now(), time.Time{}
+	return next
+}
+
+func (l *logLinks) load(ctx context.Context) (*linkSnapshot, error) {
+	ds := l.opts.Devices
+	s := &linkSnapshot{labels: map[flow.MAC]string{}, merged: map[flow.MAC]flow.MAC{}, routers: map[flow.MAC]bool{},
+		byAddr: map[netip.Addr][]flowstore.DeviceAddress{}, names: map[string]flow.MAC{}}
+	var err error
+	if s.all, err = ds.DeviceAddresses(ctx); err != nil {
+		return nil, err
+	}
+	merges, err := ds.DeviceMerges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range merges {
+		s.merged[m.MAC] = m.Into
+	}
+	for _, a := range s.all {
+		s.byAddr[a.Address.Unmap()] = append(s.byAddr[a.Address.Unmap()], a)
+		if _, done := s.routers[a.MAC]; !done {
+			if s.routers[a.MAC], err = ds.IsRouterMAC(ctx, a.MAC); err != nil {
+				return nil, err
 			}
 		}
 	}
-	l.senders[key] = out
-	return out.mac, out.ok
+	if st := l.opts.AppStore; st != nil && st.Health().Available {
+		if app := st.Get(); app != nil {
+			got, err := app.DeviceLabels(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for k, name := range got {
+				if m, err := flow.ParseMAC(strings.ToLower(k)); err == nil && name != "" {
+					s.labels[m] = name
+				}
+			}
+		}
+	}
+	shared := map[string]bool{}
+	for m, name := range s.labels {
+		k, c := strings.ToLower(name), s.canonical(m)
+		if prev, ok := s.names[k]; ok && prev != c {
+			shared[k] = true
+		}
+		s.names[k] = c
+	}
+	for k := range shared {
+		delete(s.names, k)
+	}
+	return s, nil
 }
 
-// deviceOf is the Device a line came from: the one at its sender address, else the one
-// named like its host.
-func (l *logLinks) deviceOf(ctx context.Context, ln logstore.LogLine) (flow.MAC, bool) {
+// proxy says whether addr is a trusted proxy: it stands for every client behind it, so
+// it names no Device. (The receivers record the proxy's address as the sender.)
+func (l *logLinks) proxy(addr netip.Addr) bool {
+	return l.opts.Auth != nil && l.opts.Auth.Proxies().Trusts(addr)
+}
+
+// deviceOf is the Device a line came from: the one that held its sender address then,
+// else, for a sender no Device held, the one named like its host.
+func (l *logLinks) deviceOf(s *linkSnapshot, ln logstore.LogLine) (flow.MAC, bool) {
 	if a, err := netip.ParseAddr(ln.Sender); err == nil {
-		if m, ok := l.deviceAt(ctx, a); ok {
+		if l.proxy(a) {
+			return flow.MAC{}, false
+		}
+		if m, ok := s.deviceAt(a, ln.Time); ok {
 			return m, true
 		}
 	}
 	if ln.Host == "" {
 		return flow.MAC{}, false
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.refreshLocked(ctx)
-	m, ok := l.names[strings.ToLower(ln.Host)]
-	if ok {
-		m = l.canonical(m)
-	}
+	m, ok := s.names[strings.ToLower(ln.Host)]
 	return m, ok
-}
-
-func (l *logLinks) describe(m flow.MAC) *logDeviceJSON {
-	l.mu.Lock()
-	label := l.labels[m]
-	l.mu.Unlock()
-	return &logDeviceJSON{MAC: m.String(), Label: label, Vendor: oui.Vendor(net.HardwareAddr(m[:]))}
 }
 
 // isLocal says whether addr is in the Local Networks.
@@ -195,83 +264,93 @@ func (l *logLinks) ipsOf(ln logstore.LogLine) []logIPJSON {
 	return out
 }
 
-// lines is logLinesJSON with each line's Device and addresses. Flowmon's own lines get
-// neither.
+// lines is logLinesJSON with each line's addresses and, for a caller who holds read,
+// its Device. Flowmon's own lines get neither.
 func (l *logLinks) lines(ctx context.Context, ls []logstore.LogLine) []logLineJSON {
 	out := logLinesJSON(ls)
+	p, _ := auth.PrincipalFrom(ctx)
+	var snap *linkSnapshot
+	if p.Can(auth.Read) {
+		snap = l.snapshot(ctx)
+	}
 	for i, ln := range ls {
 		if ln.Source == logstore.FlowmonSource {
 			continue
 		}
-		if m, ok := l.deviceOf(ctx, ln); ok {
-			out[i].Device = l.describe(m)
-		}
 		out[i].IPs = l.ipsOf(ln)
+		if snap == nil {
+			continue
+		}
+		if m, ok := l.deviceOf(snap, ln); ok {
+			out[i].Device = &logDeviceJSON{MAC: m.String(), Label: snap.labels[m], Vendor: oui.Vendor(net.HardwareAddr(m[:]))}
+		}
 	}
 	return out
 }
 
-// originOf is the Origin of a Device: every address it and the Devices merged into it
-// used, and its name.
-func (l *logLinks) originOf(ctx context.Context, m flow.MAC) (logstore.Origin, error) {
-	var o logstore.Origin
-	if l.opts.Devices == nil {
-		return o, badQuery("devices aren't available")
+// originOf is the Origin of a Device over [from, to]: the addresses it and the Devices
+// merged into it held then (the newest MaxOriginSenders), and its name and those of its
+// merged MACs. A host name only counts for a sender no other Device held then (the
+// newest MaxOriginExcept of those). cut says when a limit applied.
+func (l *logLinks) originOf(s *linkSnapshot, m flow.MAC, from, to time.Time) (o logstore.Origin, cut []string) {
+	var mine, others []flowstore.DeviceAddress
+	for _, a := range s.all {
+		if s.routers[a.MAC] || !spanTouches(a, from, to) {
+			continue
+		}
+		if s.canonical(a.MAC) == m {
+			mine = append(mine, a)
+		} else {
+			others = append(others, a)
+		}
 	}
-	addrs, err := l.opts.Devices.DeviceAddressesOf(ctx, m)
-	if err != nil {
-		return o, err
+	newest := func(as []flowstore.DeviceAddress, max int) (out []string, cut bool) {
+		slices.SortFunc(as, func(a, b flowstore.DeviceAddress) int { return b.LastSeen.Compare(a.LastSeen) })
+		seen := map[string]bool{}
+		for _, a := range as {
+			k := a.Address.Unmap().String()
+			if seen[k] || (a.Address.IsValid() && l.proxy(a.Address)) {
+				continue
+			}
+			if len(out) == max {
+				return out, true
+			}
+			seen[k] = true
+			out = append(out, k)
+		}
+		return out, false
 	}
-	for _, a := range addrs {
-		o.Senders = append(o.Senders, a.Address.String())
+	var c1, c2 bool
+	o.Senders, c1 = newest(mine, logstore.MaxOriginSenders)
+	for k, c := range s.names {
+		if c == m {
+			o.Hosts = append(o.Hosts, k)
+		}
 	}
-	l.mu.Lock()
-	l.refreshLocked(ctx)
-	if name := l.labels[m]; name != "" {
-		o.Hosts = append(o.Hosts, name)
+	slices.Sort(o.Hosts)
+	if len(o.Hosts) > 0 {
+		o.HostsExceptSenders, c2 = newest(others, logstore.MaxOriginExcept)
 	}
-	l.mu.Unlock()
-	return o, nil
+	if c1 || c2 {
+		cut = []string{cutShortDeviceAddresses}
+	}
+	return o, cut
 }
 
-// apply adds the filters that need the Flow Store: device (a MAC) and address (an
-// address, widened to its Device when it has one).
-func (l *logLinks) apply(ctx context.Context, q *logQuery, v map[string][]string) error {
-	device, address := first(v["device"]), first(v["address"])
-	if device == "" && address == "" {
-		return nil
-	}
-	if l == nil {
-		return badQuery("device and address aren't filters here")
-	}
-	var o logstore.Origin
-	if device != "" {
-		m, err := flow.ParseMAC(strings.ToLower(device))
-		if err != nil || m.IsZero() {
-			return badQuery("device must be a MAC address such as aa:bb:cc:dd:ee:ff")
+// deviceAtWindow is the Device that held addr during [from, to]: of those whose span
+// touches it, the one seen last.
+func (s *linkSnapshot) deviceAtWindow(addr netip.Addr, from, to time.Time) (flow.MAC, bool) {
+	var best flowstore.DeviceAddress
+	found := false
+	for _, a := range s.byAddr[addr.Unmap()] {
+		if s.routers[a.MAC] || !spanTouches(a, from, to) {
+			continue
 		}
-		if o, err = l.originOf(ctx, m); err != nil {
-			return err
+		if !found || a.LastSeen.After(best.LastSeen) {
+			best, found = a, true
 		}
 	}
-	if address != "" {
-		a, err := netip.ParseAddr(address)
-		if err != nil || a.Zone() != "" {
-			return badQuery("address must be an IP address")
-		}
-		o.Senders = append(o.Senders, a.Unmap().String())
-		if m, ok := l.deviceAt(ctx, a); ok {
-			more, err := l.originOf(ctx, m)
-			if err != nil {
-				return err
-			}
-			o.Senders, o.Hosts = append(o.Senders, more.Senders...), append(o.Hosts, more.Hosts...)
-		}
-	}
-	slices.Sort(o.Senders)
-	o.Senders, o.Hosts = slices.Compact(o.Senders), slices.Compact(o.Hosts)
-	q.f.Origin = o
-	return q.f.Validate()
+	return s.canonical(best.MAC), found
 }
 
 func first(vals []string) string {
@@ -281,15 +360,106 @@ func first(vals []string) string {
 	return strings.TrimSpace(vals[0])
 }
 
-// logCountJSON is how many lines match a query.
+// intersect keeps what both Origins keep. Host names are dropped from it: an address
+// holds no host name.
+func intersect(a, b logstore.Origin) logstore.Origin {
+	out := logstore.Origin{None: true}
+	if !a.None && !b.None {
+		var senders []string
+		for _, s := range a.Senders {
+			if slices.Contains(b.Senders, s) {
+				senders = append(senders, s)
+			}
+		}
+		if len(senders) > 0 {
+			out = logstore.Origin{Senders: senders}
+		}
+	}
+	return out
+}
+
+// apply adds the filters that need the Flow Store: device (a MAC) and address (an
+// address, widened to the Device that held it in the query's time range). Both given,
+// a line must satisfy both. They are for callers who hold read.
+func (l *logLinks) apply(ctx context.Context, q *logQuery, v map[string][]string) error {
+	device, address := first(v["device"]), first(v["address"])
+	if device == "" && address == "" {
+		return nil
+	}
+	if l == nil {
+		return badQuery("device and address aren't filters here")
+	}
+	if p, _ := auth.PrincipalFrom(ctx); !p.Can(auth.Read) {
+		return errLogForbidden
+	}
+	var m flow.MAC
+	var addr netip.Addr
+	if device != "" {
+		var err error
+		if m, err = flow.ParseMAC(strings.ToLower(device)); err != nil || m.IsZero() {
+			return badQuery("device must be a MAC address such as aa:bb:cc:dd:ee:ff")
+		}
+	}
+	if address != "" {
+		var err error
+		if addr, err = netip.ParseAddr(address); err != nil || addr.Zone() != "" {
+			return badQuery("address must be an IP address")
+		}
+		addr = addr.Unmap()
+	}
+	snap := l.snapshot(ctx)
+	if snap == nil {
+		if l.opts.Devices == nil && device == "" {
+			q.f.Origin = logstore.Origin{Senders: []string{addr.String()}}
+			return q.f.Validate()
+		}
+		return errLogLookup
+	}
+	f := &q.f
+	var o logstore.Origin
+	switch {
+	case device != "" && address != "":
+		d, cut := l.originOf(snap, snap.canonical(m), f.From, f.To)
+		q.cut = append(q.cut, cut...)
+		o = intersect(d, logstore.Origin{Senders: []string{addr.String()}})
+	case device != "":
+		var cut []string
+		o, cut = l.originOf(snap, snap.canonical(m), f.From, f.To)
+		q.cut = append(q.cut, cut...)
+	default:
+		o = logstore.Origin{Senders: []string{addr.String()}}
+		if d, ok := snap.deviceAtWindow(addr, f.From, f.To); ok {
+			more, cut := l.originOf(snap, d, f.From, f.To)
+			q.cut = append(q.cut, cut...)
+			o.Senders = append(o.Senders, more.Senders...)
+			o.Hosts, o.HostsExceptSenders = more.Hosts, more.HostsExceptSenders
+			slices.Sort(o.Senders)
+			o.Senders = slices.Compact(o.Senders)
+			if len(o.Senders) > logstore.MaxOriginSenders {
+				o.Senders = o.Senders[:logstore.MaxOriginSenders]
+				q.cut = append(q.cut, cutShortDeviceAddresses)
+			}
+		}
+	}
+	if o.IsZero() {
+		o = logstore.Origin{None: true} // a Device with no address in the range keeps no line
+	}
+	f.Origin = o
+	return f.Validate()
+}
+
+// logCountJSON is how many lines match, or at least that many when cutShort says so.
 type logCountJSON struct {
 	Count    int64    `json:"count"`
 	CutShort []string `json:"cutShort"`
 }
 
 // registerLogCount serves GET {prefix}/count: how many lines match, for the "Log lines"
-// count on a Remote IP page and the Flow detail. It takes the same query as the search,
-// so Flowmon's own lines stay out for anyone without system:logs.
+// count on a Remote IP page and the Flow detail. It takes the same filters as the search,
+// so Flowmon's own lines stay out for anyone without system:logs. It counts day by day,
+// newest first, with one count(*) per day, and when the time limit hits it answers what
+// it has counted with cutShort "timeout" (the range is not capped). Only the Logs route
+// has it.
 func registerLogCount(rt *router, lr logRoutes, lim LogSearchLimits, opts Options) {
 	rt.handle(lr.perm, "GET "+lr.prefix+"/count", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := logQueryOf(w, r, lr.links)
@@ -299,18 +469,38 @@ func registerLogCount(rt *router, lr logRoutes, lim LogSearchLimits, opts Option
 		searched := capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
-		fs, err := lr.src.facets(ctx, q.f, maxFacetLimit)
+		eng := opts.LogStore.Engine
+		days, err := eng.Days(ctx)
 		if logEngineError(w, opts, "log count", err) {
 			return
 		}
-		// Every line has a Data Source, so the sources add up to every matching line. The
-		// list ignores the filter on sources, so a source filter is applied here.
 		var n int64
-		for _, s := range fs.Sources {
-			if len(q.f.Sources) == 0 || slices.Contains(q.f.Sources, s.Value) {
-				n += s.Count
+		cut := false
+		for i := len(days) - 1; i >= 0; i-- {
+			start, end := days[i], days[i].Add(24*time.Hour)
+			if (!q.f.To.IsZero() && !start.Before(q.f.To)) || !end.After(q.f.From) {
+				continue
+			}
+			f := q.f
+			f.From, f.To = start, end
+			if !q.f.From.IsZero() && q.f.From.After(start) {
+				f.From = q.f.From
+			}
+			if !q.f.To.IsZero() && q.f.To.Before(end) {
+				f.To = q.f.To
+			}
+			b, err := eng.Count(ctx, f, 0)
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				cut = true
+				break
+			}
+			if logEngineError(w, opts, "log count", err) {
+				return
+			}
+			for _, x := range b {
+				n += x.Count
 			}
 		}
-		writeJSON(w, http.StatusOK, logCountJSON{Count: n, CutShort: cutShortList(fs.Incomplete, searched)})
+		writeJSON(w, http.StatusOK, logCountJSON{Count: n, CutShort: append(cutShortList(cut, searched), q.cut...)})
 	})
 }
