@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
+import { LogRuleFilter } from "@/components/log-rule-filter"
 import { ChannelPicker, CooldownSelect } from "@/components/notification-pickers"
 import { Field, FormActions, FormError, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -105,6 +106,8 @@ function ParamInput({ f, id, value, onChange }: { f: RuleField; id: string; valu
           </SelectContent>
         </Select>
       )
+    case "logfilter":
+      return <LogRuleFilter id={id} value={value} onChange={onChange} />
     case "device":
       return <DevicePicker id={id} value={value} onChange={onChange} />
     case "number":
@@ -134,7 +137,7 @@ function PreviewResult({ preview, now }: { preview: RulePreview; now: number }) 
         Over the last 7 days it would have sent {sent} {sent === 1 ? "message" : "messages"}
         {held > 0 && `, and held back ${held} more with its cooldown`}.
       </p>
-      {!preview.dataSince && <p className="text-muted-foreground">There is no traffic data in that range, so this says nothing yet.</p>}
+      {!preview.dataSince && <p className="text-muted-foreground">There is no data in that range, so this says nothing yet.</p>}
       {preview.dataSince && (
         <p className="text-xs text-muted-foreground">
           Data goes back to <TimeAgo iso={preview.dataSince} now={now} />.

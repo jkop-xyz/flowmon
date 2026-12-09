@@ -165,14 +165,17 @@ func (d *LogsDetector) event(ctx context.Context, r logRule, subject, value stri
 }
 
 // firstLinePages bounds how far back firstLine pages to find the oldest line.
-const firstLinePages = 5
+const (
+	firstLinePages    = 3
+	firstLinePageSize = 500
+)
 
-// firstLine is the oldest line f matches, or the oldest of the newest firstLinePages pages
-// when it matches more than that.
+// firstLine is the oldest line f matches, or the oldest of the newest firstLinePages*firstLinePageSize
+// when it matches more than that: reading every line of a busy window would cost more than the message is worth.
 func firstLine(ctx context.Context, logs LogSource, f logstore.Filter) (logstore.LogLine, bool) {
 	ctx, cancel := context.WithTimeout(ctx, firstLineTimeout)
 	defer cancel()
-	f.Limit = logstore.MaxLimit
+	f.Limit = firstLinePageSize
 	var oldest logstore.LogLine
 	found := false
 	var cursor logstore.Cursor
