@@ -138,6 +138,7 @@ func (k *Kind) Info() datasource.KindInfo {
 		Name:         "journal",
 		Title:        "Journal",
 		Category:     datasource.CategoryLogs,
+		Push:         true,
 		SuccessLabel: "Last line received",
 		ReceivePath:  "/journal",
 		KeyInPath:    true,

@@ -72,13 +72,17 @@ type logLineJSON struct {
 	Fields       map[string]string `json:"fields,omitempty"`
 	TraceID      string            `json:"traceId,omitempty"`
 	SpanID       string            `json:"spanId,omitempty"`
+	// Device is the Device the line came from, and IPs the addresses it names; the Logs
+	// page sets both (loglinks.go).
+	Device *logDeviceJSON `json:"device,omitempty"`
+	IPs    []logIPJSON    `json:"ips,omitempty"`
 }
 
 func logLinesJSON(ls []logstore.LogLine) []logLineJSON {
 	out := make([]logLineJSON, len(ls))
 	for i, l := range ls {
 		out[i] = logLineJSON{l.Time, l.Received, l.Source, l.Sender, l.Host, l.App, l.Unit, l.Container,
-			l.Severity, l.Severity.String(), l.Message, l.Fields, l.TraceID, l.SpanID}
+			l.Severity, l.Severity.String(), l.Message, l.Fields, l.TraceID, l.SpanID, nil, nil}
 	}
 	return out
 }
@@ -123,7 +127,9 @@ type logSessionJSON struct {
 
 // logQuery is a log request after parsing.
 type logQuery struct {
-	f      logstore.Filter
+	f logstore.Filter
+	// cut says which limits the Device filters met: they ride along in cutShort.
+	cut    []string
 	cursor logstore.Cursor
 	// after resumes Tail; backlog is how many past lines Tail starts with.
 	after   logstore.Cursor
@@ -189,6 +195,7 @@ func parseLogQuery(v url.Values, p auth.Principal) (logQuery, error) {
 		f.Fields[k] = val
 	}
 	f.TraceID, f.SpanID = v.Get("trace"), v.Get("span")
+	f.Mention = strings.TrimSpace(v.Get("mention"))
 	if s := v.Get("limit"); s != "" {
 		n, err := strconv.Atoi(s)
 		if err != nil || n < 1 || n > logstore.MaxLimit {
@@ -272,14 +279,23 @@ func facetsJSON(fs []logstore.Facet) []facetJSON {
 	return out
 }
 
-func logQueryOf(w http.ResponseWriter, r *http.Request) (logQuery, bool) {
+func logQueryOf(w http.ResponseWriter, r *http.Request, links *logLinks) (logQuery, bool) {
 	p, _ := auth.PrincipalFrom(r.Context())
 	q, err := parseLogQuery(r.URL.Query(), p)
-	if err != nil {
-		errorJSON(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), errBadLogQuery.Error()+": "))
-		return q, false
+	if err == nil {
+		err = links.apply(r.Context(), &q, r.URL.Query())
 	}
-	return q, true
+	switch {
+	case err == nil:
+		return q, true
+	case errors.Is(err, errLogForbidden):
+		errorJSON(w, http.StatusForbidden, "forbidden")
+	case errors.Is(err, errLogLookup):
+		errorJSON(w, http.StatusInternalServerError, err.Error())
+	default:
+		errorJSON(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), errBadLogQuery.Error()+": "))
+	}
+	return q, false
 }
 
 // logEngineError answers an engine error: 400 for input the engine refused, 500 else.
@@ -329,18 +345,32 @@ type logRoutes struct {
 	prefix string
 	perm   auth.Permission
 	src    logSource
+	// links adds Devices and addresses to lines and takes the device and address filters;
+	// System logs, whose lines are Flowmon's own, has none.
+	links *logLinks
 }
 
 func registerLogSearch(rt *router, opts Options) {
-	registerLogRoutes(rt, opts, logRoutes{prefix: "/api/logs", perm: auth.LogsRead, src: storeSource{opts.LogStore.Engine}})
+	registerLogRoutes(rt, opts, logRoutes{prefix: "/api/logs", perm: auth.LogsRead, src: storeSource{opts.LogStore.Engine}, links: newLogLinks(opts)})
+}
+
+// lineJSON is lines as the routes send them, with Devices and addresses when the routes have links.
+func (lr logRoutes) lineJSON(ctx context.Context, ls []logstore.LogLine) []logLineJSON {
+	if lr.links == nil {
+		return logLinesJSON(ls)
+	}
+	return lr.links.lines(ctx, ls)
 }
 
 func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 	src, p := lr.src, lr.prefix
 	lim := opts.LogStore.Search.withDefaults()
+	if lr.links != nil {
+		registerLogCount(rt, lr, lim, opts)
+	}
 
 	rt.handle(lr.perm, "GET "+p, func(w http.ResponseWriter, r *http.Request) {
-		q, ok := logQueryOf(w, r)
+		q, ok := logQueryOf(w, r, lr.links)
 		if !ok {
 			return
 		}
@@ -351,12 +381,12 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 		if logEngineError(w, opts, "log search", err) {
 			return
 		}
-		writeJSON(w, http.StatusOK, logSearchJSON{Lines: logLinesJSON(page.Lines), Next: string(page.Next),
-			Scanned: page.Scanned, CutShort: append(cutShortList(page.Incomplete, searched), extra...), Searched: searched})
+		writeJSON(w, http.StatusOK, logSearchJSON{Lines: lr.lineJSON(r.Context(), page.Lines), Next: string(page.Next),
+			Scanned: page.Scanned, CutShort: append(append(cutShortList(page.Incomplete, searched), extra...), q.cut...), Searched: searched})
 	})
 
 	rt.handle(lr.perm, "GET "+p+"/facets", func(w http.ResponseWriter, r *http.Request) {
-		q, ok := logQueryOf(w, r)
+		q, ok := logQueryOf(w, r, lr.links)
 		if !ok {
 			return
 		}
@@ -368,7 +398,7 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 			return
 		}
 		writeJSON(w, http.StatusOK, logFacetsJSON{Sources: facetsJSON(fs.Sources), Hosts: facetsJSON(fs.Hosts), Apps: facetsJSON(fs.Apps),
-			Units: facetsJSON(fs.Units), Containers: facetsJSON(fs.Containers), CutShort: cutShortList(fs.Incomplete, searched), Searched: searched})
+			Units: facetsJSON(fs.Units), Containers: facetsJSON(fs.Containers), CutShort: append(cutShortList(fs.Incomplete, searched), q.cut...), Searched: searched})
 	})
 
 	rt.handle(lr.perm, "GET "+p+"/session/{spanId}", func(w http.ResponseWriter, r *http.Request) {
@@ -390,20 +420,20 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 			if !p.Can(auth.SystemLogs) {
 				ls = withoutSource(ls, logstore.FlowmonSource)
 			}
-			out.Lines = logLinesJSON(ls)
+			out.Lines = lr.lineJSON(r.Context(), ls)
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
 
 	rt.handle(lr.perm, "GET "+p+"/tail", func(w http.ResponseWriter, r *http.Request) {
-		q, ok := logQueryOf(w, r)
+		q, ok := logQueryOf(w, r, lr.links)
 		if !ok {
 			return
 		}
 		if q.after == "" {
 			q.after = logstore.Cursor(r.Header.Get("Last-Event-ID"))
 		}
-		tailLogs(w, r, opts, src, lim, q)
+		tailLogs(w, r, opts, lr, lim, q)
 	})
 }
 
@@ -420,7 +450,8 @@ func withoutSource(ls []logstore.LogLine, source string) []logstore.LogLine {
 // tailLogs streams new lines as Server-Sent Events until the client goes away. Each
 // "lines" event carries a JSON array and the cursor as its id, so a reconnecting
 // EventSource sends Last-Event-ID and resumes without a gap or a repeat.
-func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, src logSource, lim LogSearchLimits, q logQuery) {
+func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes, lim LogSearchLimits, q logQuery) {
+	src := lr.src
 	rc := http.NewResponseController(w)
 	// The stream outlives the server's write timeout.
 	_ = rc.SetWriteDeadline(time.Time{})
@@ -455,7 +486,7 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, src logSourc
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	send := func(lines []logstore.LogLine, id logstore.Cursor) bool {
-		data, _ := json.Marshal(logLinesJSON(lines))
+		data, _ := json.Marshal(lr.lineJSON(ctx, lines))
 		if _, err := fmt.Fprintf(w, "id: %s\nevent: lines\ndata: %s\n\n", id, data); err != nil {
 			return false
 		}

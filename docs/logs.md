@@ -101,6 +101,10 @@ curl -i -X POST https://flowmon.lan/otlp/v1/logs \
 
 `200` means the key and address are right. `401` is a wrong key.
 
+## When a sender goes quiet
+
+Every log Data Source has a **Quiet after** setting, 30 minutes unless changed: after that long without a line, the row turns **Failing** with "No lines for 42 minutes", and the built-in "Data Source unhealthy" Rule reports it once it has lasted its usual 2 minutes. The next line makes the row healthy again and the Rule sends "recovered". Set it to a time such as `2h` or `1d` (at least `1m`), or to `never` for a sender that is quiet by nature, such as a server that logs once a day. "Lines in the last minute" falls back to 0 on its own while the sender is silent. A failure of another cause, such as a Syslog port that can't be bound, shows instead of the quiet message until it is over.
+
 ## Journal (Podman servers and systemd hosts)
 
 A **Journal** Data Source receives a systemd journal from `systemd-journal-upload`, which ships with systemd. It takes the journal of a Podman server with its quadlets, containers and systemd units, with every field of every entry. The uploader remembers how far it got, and Flowmon drops lines it has stored already, so a restart of either side or an outage loses and doubles nothing.

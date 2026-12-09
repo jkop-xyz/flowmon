@@ -1,6 +1,7 @@
 import { ChevronRight, Filter, ListTree } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 
+import { DeviceLink, IPMenu } from "@/components/log-links"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -22,14 +23,17 @@ function useMinWidth(px: number): boolean {
   return matches
 }
 
-/** Which columns fit: the severity from 640px, the app or unit from 768px, the host from 1024px. */
-type Columns = { severity: boolean; app: boolean; host: boolean }
+/** Which columns fit: the severity from 640px, the app or unit from 768px, the host from 1024px, the Device from 1280px (and only when a line has one). */
+type Columns = { severity: boolean; app: boolean; host: boolean; device: boolean }
 
 /** What a user can do from a line: narrow the view to one of its values, or open its Session. */
 export type LineActions = {
   filterDimension: (dim: Dimension, value: string) => void
   filterField: (name: string, value: string) => void
   filterTrace: (traceId: string) => void
+  /** Narrow to the lines that name an address (a sender, a field known to hold an IP, or the message). */
+  filterMention: (address: string) => void
+  filterDevice: (mac: string) => void
   showSession: (spanId: string) => void
 }
 
@@ -60,8 +64,14 @@ export function SeverityBadge({ line }: { line: LogLine }) {
 /** hideHost leaves the host column out, for a log that has one host. */
 export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine[]; actions: LineActions; compact?: boolean; hideHost?: boolean }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const cols: Columns = { severity: useMinWidth(640), app: useMinWidth(768) && !compact, host: useMinWidth(1024) && !compact && !hideHost }
-  const span = 2 + Number(cols.severity) + Number(cols.app) + Number(cols.host)
+  const wide = useMinWidth(1280)
+  const cols: Columns = {
+    severity: useMinWidth(640),
+    app: useMinWidth(768) && !compact,
+    host: useMinWidth(1024) && !compact && !hideHost,
+    device: wide && !compact && lines.some((l) => l.device),
+  }
+  const span = 2 + Number(cols.severity) + Number(cols.app) + Number(cols.host) + Number(cols.device)
   const keys = lineKeys(lines)
   // Lines of more than a day show their date.
   const withDate = lines.length > 1 && new Date(lines[0].time).getTime() - new Date(lines[lines.length - 1].time).getTime() > 12 * 3_600_000
@@ -80,6 +90,7 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
           <TableHead className={withDate ? "w-[10.5rem]" : "w-[6.5rem]"}>Time</TableHead>
           {cols.severity && <TableHead className="w-[5.75rem]">Severity</TableHead>}
           {cols.host && <TableHead className="w-[9rem]">Host</TableHead>}
+          {cols.device && <TableHead className="w-[9rem]">Device</TableHead>}
           {cols.app && <TableHead className="w-[11rem]">App or unit</TableHead>}
           <TableHead>Message</TableHead>
         </TableRow>
@@ -150,6 +161,11 @@ function LogRow({ line, withDate, cols, span, expanded, onToggle, actions }: { l
             {line.host}
           </TableCell>
         )}
+        {cols.device && (
+          <TableCell className="truncate" onClick={(e) => e.stopPropagation()}>
+            {line.device && <DeviceLink device={line.device} />}
+          </TableCell>
+        )}
         {cols.app && (
           <TableCell className="truncate font-mono text-xs" title={[line.unit, line.app, line.container].filter(Boolean).join(" · ")}>
             {lineOrigin(line)}
@@ -171,12 +187,18 @@ function LogRow({ line, withDate, cols, span, expanded, onToggle, actions }: { l
 
 /** Every field of a line, each with a "filter on this" action. */
 function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) {
-  type Entry = { name: string; value: string; filter?: () => void; label?: string }
+  type Entry = { name: string; value: string; filter?: () => void; label?: string; node?: ReactNode }
+  // An address known to be one gets a menu of where to go from it.
+  const ipNode = (name: string): ReactNode => {
+    const ip = line.ips?.find((x) => x.field === name)
+    return ip && <IPMenu ip={ip} time={line.time} onMention={actions.filterMention} />
+  }
   const entries: Entry[] = [
     { name: "time", value: formatDateTime(line.time) },
     { name: "received", value: formatDateTime(line.received) },
     { name: "source", value: line.source, filter: () => actions.filterDimension("source", line.source) },
-    { name: "sender", value: line.sender },
+    { name: "sender", value: line.sender, node: ipNode("sender") },
+    ...(line.device ? [{ name: "device", value: line.device.mac, node: <DeviceLink key="device" device={line.device} />, filter: () => actions.filterDevice(line.device!.mac) }] : []),
     { name: "host", value: line.host, filter: () => actions.filterDimension("host", line.host) },
     { name: "app", value: line.app, filter: () => actions.filterDimension("app", line.app) },
     { name: "unit", value: line.unit ?? "", filter: () => actions.filterDimension("unit", line.unit!) },
@@ -185,7 +207,7 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
     { name: "spanId", value: line.spanId ?? "" },
     ...Object.entries(line.fields ?? {})
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, value]): Entry => ({ name, value, filter: () => actions.filterField(name, value) })),
+      .map(([name, value]): Entry => ({ name, value, node: ipNode(name), filter: () => actions.filterField(name, value) })),
   ].filter((e) => e.value !== "")
 
   return (
@@ -203,7 +225,7 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
           <div key={e.name} className="group/field col-span-2 grid grid-cols-subgrid items-start">
             <dt className="text-muted-foreground">{e.name}</dt>
             <dd className="flex min-w-0 items-start gap-1">
-              <span className="min-w-0 break-all font-mono">{e.value}</span>
+              {e.node || <span className="min-w-0 break-all font-mono">{e.value}</span>}
               {e.filter && (
                 <Button
                   size="icon-xs"
