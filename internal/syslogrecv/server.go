@@ -183,7 +183,7 @@ func (s *server) report(ctx context.Context) {
 		// success and flip it to OK. The count is kept and reported once all are up.
 		if !s.anyDown() {
 			if n := s.accepted.Swap(0); n > 0 {
-				s.recv.Received(int(n), now)
+				s.recv.Received(int(n))
 			}
 		}
 		if sweeps++; sweeps%30 == 0 {

@@ -160,7 +160,7 @@ func (u *upload) flush() bool {
 		n, size, err := u.store(batch)
 		if err == nil {
 			if n > 0 {
-				u.src.Received(n, u.k.opts.Now())
+				u.src.Received(n)
 			}
 			u.newBytes += size
 			if u.newBytes > u.k.opts.MaxNewBytes {

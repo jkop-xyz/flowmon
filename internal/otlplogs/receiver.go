@@ -107,7 +107,7 @@ func (k *Kind) serveLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(res.Lines) > 0 {
-		src.Received(len(res.Lines), k.opts.Now())
+		src.Received(len(res.Lines))
 	}
 	writeSuccess(w, enc, res.Rejected)
 }
