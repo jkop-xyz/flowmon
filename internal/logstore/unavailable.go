@@ -36,6 +36,12 @@ func (u unavailable) Session(context.Context, string) ([]LogLine, error) { retur
 func (u unavailable) Count(context.Context, Filter, time.Duration) ([]Bucket, error) {
 	return nil, u.err
 }
+func (u unavailable) CountBy(context.Context, Filter, Group, time.Duration) ([]GroupCount, error) {
+	return nil, u.err
+}
+func (u unavailable) TopBy(context.Context, Filter, Group, int64, int) (Top, error) {
+	return Top{}, u.err
+}
 func (u unavailable) Facets(context.Context, Filter, int) (Facets, error) { return Facets{}, u.err }
 func (u unavailable) Days(context.Context) ([]time.Time, error)           { return nil, u.err }
 func (u unavailable) CountDay(context.Context, time.Time) (int64, error)  { return 0, u.err }

@@ -149,9 +149,16 @@ func parseFlowQuery(r *http.Request, opts Options) (flowdata.FlowQuery, error) {
 		}
 		return n, true, nil
 	}
-	if s := strings.TrimSpace(v.Get("remote")); s != "" {
+	if s := strings.TrimSpace(v.Get("remote")); strings.Contains(s, "/") {
+		// The search box sends a network typed as 198.51.100.0/24.
+		p, err := netip.ParsePrefix(s)
+		if err != nil || !p.Addr().Is4() {
+			return q, errors.New("remote must be an IP address or an IPv4 network")
+		}
+		q.RemoteNet = p.Masked()
+	} else if s != "" {
 		if q.Remote, err = netip.ParseAddr(s); err != nil || q.Remote.Zone() != "" {
-			return q, errors.New("remote must be an IP address")
+			return q, errors.New("remote must be an IP address or an IPv4 network")
 		}
 	}
 	asn, hasASN, err := number("asn", 32)

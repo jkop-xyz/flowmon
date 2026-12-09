@@ -210,13 +210,31 @@ var migrations = []duckfile.Migration{
 		}
 		return nil
 	},
-	// 30: Flow Data moved how far Domain Rollups are built out of settings (its migration
-	// 30). Nothing changes here; the version is recorded so Flowmon 2.6.0, which would
-	// count Domain Rollups from the stale setting, refuses the file as newer than itself.
+	// 30: whether a user may read logs, so a message with log lines isn't sent to one who may not
+	// (see notificationusers.go). Its number is the one epic/logs shipped it with.
+	duckfile.Stmt(`ALTER TABLE notification_users ADD COLUMN IF NOT EXISTS reads_logs BOOLEAN DEFAULT false`),
+	// 31: Flow Data moved how far Domain Rollups are built out of settings (its migration
+	// 30). Nothing changes here; the version is recorded so a Flowmon from before the
+	// split, which would count Domain Rollups from the stale setting, refuses the file as
+	// newer than itself.
 	nothing,
-	// 31: connections to external storage engines (ClickHouse, ADR 0010). Settings is a
+	// 32: connections to external storage engines (ClickHouse, ADR 0010). Settings is a
 	// JSON object whose secret fields are sealed with secret.key. Kept in state, in the
 	// local file, so they are known at start before anything connects.
-	duckfile.Stmt(`CREATE TABLE IF NOT EXISTS storage_connections (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, engine VARCHAR NOT NULL,
-		settings VARCHAR NOT NULL, created TIMESTAMP NOT NULL)`),
+	//
+	// 31 and 32 were 30 and 31 before reads_logs took 30. A development file from then
+	// recorded 30 without adding reads_logs and runs only this one, so it adds the column
+	// too. Every statement here is idempotent.
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`CREATE TABLE IF NOT EXISTS storage_connections (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, engine VARCHAR NOT NULL,
+		settings VARCHAR NOT NULL, created TIMESTAMP NOT NULL)`,
+			`ALTER TABLE notification_users ADD COLUMN IF NOT EXISTS reads_logs BOOLEAN DEFAULT false`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }

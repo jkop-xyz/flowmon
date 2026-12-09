@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	// The image has no tzdata, and a Syslog Data Source names the zone of its senders.
+	_ "time/tzdata"
 
 	"github.com/jkop-xyz/flowmon/internal/adguard"
 	"github.com/jkop-xyz/flowmon/internal/appstore"
@@ -64,6 +66,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/sso"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
+	"github.com/jkop-xyz/flowmon/internal/syslogrecv"
 	"github.com/jkop-xyz/flowmon/web"
 )
 
@@ -418,7 +421,8 @@ func serve(stderr io.Writer) int {
 	logSink := logreceive.RedactingSink(logQueue)
 	otlpKind := otlplogs.New(otlplogs.Options{Sink: logSink, Logger: component("datasource.otlp")})
 	journalKind := journalupload.New(journalupload.Options{Sink: logSink, Store: logEngine, Logger: component("datasource.journal")})
-	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind}, Env: sourceEnv, Logger: baseLogger})
+	syslogKind := syslogrecv.New(syslogrecv.Options{Sink: logSink, DataDir: cfg.DataDir, Logger: component("datasource.syslog")})
+	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind, syslogKind}, Env: sourceEnv, Logger: baseLogger})
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
@@ -599,9 +603,18 @@ func serve(stderr io.Writer) int {
 	// Rules about the WAN read it as the Overview's WAN load chart does.
 	wanReader := httpserver.NewWANReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: counters,
 		SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: wanInterfaces}})
+	// Log Rules write a Data Source by its name, and by its ID once it is gone.
+	sourceName := func(id string) string {
+		for _, src := range sources.List() {
+			if src.ID == id {
+				return src.Name
+			}
+		}
+		return id
+	}
 	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL },
-		Traffic:   both, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
+		Traffic:   both, Logs: logEngine, SourceName: sourceName, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
 	if err := engine.Seed(ctx); err != nil {
 		logger.Error("creating the built-in notification rules", "err", err)
 	}
@@ -619,7 +632,7 @@ func serve(stderr io.Writer) int {
 			}
 			out := make([]notify.Account, len(users))
 			for i, u := range users {
-				out[i] = notify.Account{ID: u.ID, Username: u.Username, Email: u.Email, Disabled: u.Disabled}
+				out[i] = notify.Account{ID: u.ID, Username: u.Username, Email: u.Email, Disabled: u.Disabled, ReadsLogs: auth.Role(u.Role).Can(auth.LogsRead)}
 			}
 			return out, nil
 		}})
@@ -637,6 +650,7 @@ func serve(stderr io.Writer) int {
 			return kind
 		}},
 		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: both, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: component("notify")},
+		&notify.LogsDetector{State: store, Emit: engine, Rules: store, Logs: logEngine, SourceName: sourceName, Logger: component("notify")},
 		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: both.DNSUses, Name: nameDevice,
 			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
 			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},
@@ -704,6 +718,8 @@ func serve(stderr io.Writer) int {
 		Reports:           reports,
 		Devices:           store,
 		DeviceData:        data,
+		Search:            store,
+		SearchData:        data,
 		InterfaceCounters: counters,
 		Usage:             data,
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),

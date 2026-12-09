@@ -68,6 +68,16 @@ type Store interface {
 	RemoteNames(ctx context.Context, ip netip.Addr, from, to time.Time, limit int) ([]RemoteName, error)
 	// ASNName is the ASN Owner stored for asn, or "".
 	ASNName(asn uint32) string
+
+	// The search box (search.go).
+
+	// SeenRemote reports whether ip is in the Top Remote IPs, and what they keep of it.
+	SeenRemote(ctx context.Context, ip netip.Addr) (RemoteSighting, bool, error)
+	// SearchDomains returns up to limit Registrable Domains containing needle: an exact
+	// match, then those that start with it, then by bytes.
+	SearchDomains(ctx context.Context, needle string, limit int) ([]DomainHit, error)
+	// SearchASNs returns up to limit ASN Owners matching needle, ranked as MatchASNs does.
+	SearchASNs(needle string, limit int) []ASNHit
 	// BusyMACs are the MACs Flows had in [from, to), hours at a time.
 	BusyMACs(ctx context.Context, from, to time.Time) ([]string, error)
 	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]InterfacePoint, error)

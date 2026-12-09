@@ -48,20 +48,51 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 }
 
-// Flowmon 2.6.0 knows 29 state migrations and keeps how far Domain Rollups are built in
-// settings. Flow Data now keeps it in its own table, so a 2.6.0 that opened the file
-// afterwards would count Domain Rollups from a stale setting. The state track moves past
-// 29, which 2.6.0 refuses as newer than itself.
-func TestStateTrackIsAheadOfFlowmon260(t *testing.T) {
+// Flowmon 2.6.0 knows 29 state migrations and the release with log Rules (epic/logs) 30;
+// both keep how far Domain Rollups are built in settings. Flow Data now keeps it in its
+// own table, so either opening the file afterwards would count Domain Rollups from a stale
+// setting. The state track moves past 30, which both refuse as newer than themselves.
+func TestStateTrackIsAheadOfFlowmonBeforeTheSplit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flows.duckdb")
 	s := openAt(t, path)
-	if v, err := s.SchemaVersion(ctx); err != nil || v <= 29 {
-		t.Fatalf("state version %d, %v; Flowmon 2.6.0 opens a file at 29 or lower", v, err)
+	if v, err := s.SchemaVersion(ctx); err != nil || v <= 30 {
+		t.Fatalf("state version %d, %v; a Flowmon from before the split opens a file at 30 or lower", v, err)
 	}
-	// What 2.6.0 does on opening the file: apply its 29 migrations to the state track.
-	err := s.file.Migrate(ctx, "flow store", stateTable, 0, migrations[:29])
-	if err == nil || !strings.Contains(err.Error(), "newer than this Flowmon") {
-		t.Errorf("2.6.0 opening the file: %v, want it to be refused as newer", err)
+	// What each does on opening the file: apply its migrations to the state track.
+	for _, known := range []int{29, 30} {
+		err := s.file.Migrate(ctx, "flow store", stateTable, 0, migrations[:known])
+		if err == nil || !strings.Contains(err.Error(), "newer than this Flowmon") {
+			t.Errorf("a Flowmon that knows %d opening the file: %v, want it to be refused as newer", known, err)
+		}
+	}
+}
+
+// Before reads_logs took state migration 30, epic/clickhouse had the Domain Rollups
+// marker step at 30 and storage_connections at 31. A development file at that 31 runs
+// only 32 now, which must still add reads_logs.
+func TestFileWithTheOldNumberingGetsReadsLogs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flows.duckdb")
+	f, err := duckfile.Open(ctx, path, duckfile.Options{MemoryLimit: "256MB", Threads: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := append(append([]duckfile.Migration{}, migrations[:29]...), nothing,
+		duckfile.Stmt(`CREATE TABLE IF NOT EXISTS storage_connections (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, engine VARCHAR NOT NULL,
+		settings VARCHAR NOT NULL, created TIMESTAMP NOT NULL)`))
+	if err := f.Migrate(ctx, "flow store", stateTable, 0, old); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	s := openAt(t, path)
+	if v, err := s.SchemaVersion(ctx); err != nil || v != len(migrations) {
+		t.Fatalf("version %d, %v", v, err)
+	}
+	if _, err := s.SyncNotificationUsers(ctx, []NotificationUser{{ID: "u1", Username: "ann", ReadsLogs: true}}); err != nil {
+		t.Fatal(err)
+	}
+	users, err := s.NotificationUsers(ctx)
+	if err != nil || len(users) != 1 || !users[0].ReadsLogs {
+		t.Errorf("reads_logs after the renumbering: %+v %v", users, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
@@ -19,11 +20,12 @@ type TemplateView struct {
 	Params   []Field    `json:"params"`
 }
 
-// UserTemplates returns the Rule Templates a user can make Rules from.
-func UserTemplates() []TemplateView {
+// UserTemplates returns the Rule Templates a user can make Rules from. Without logs, the
+// ones that read logs are left out.
+func UserTemplates(logs bool) []TemplateView {
 	var out []TemplateView
 	for _, t := range templates {
-		if !t.Builtin {
+		if !t.Builtin && (logs || !IsLogTemplate(t.ID)) {
 			out = append(out, TemplateView{t.ID, t.Name, t.Sentence, t.Params})
 		}
 	}
@@ -37,6 +39,20 @@ type RuleCreate struct {
 	Recipients      []string          `json:"recipients"`
 	CooldownSeconds *int              `json:"cooldownSeconds"`
 	Enabled         *bool             `json:"enabled"`
+}
+
+// ruleParams checks the parameters of a Rule made from a Rule Template and returns what to
+// store: defaults filled in, fields that don't apply dropped.
+func ruleParams(id TemplateID, params map[string]string) (map[string]string, error) {
+	switch {
+	case isThresholdTemplate(id):
+		_, prepared, err := parseThreshold(id, params)
+		return prepared, err
+	case IsLogTemplate(id):
+		_, prepared, err := parseLog(id, params)
+		return prepared, err
+	}
+	return nil, invalid("template", "there is no Rule Template %q you can make Rules from", id)
 }
 
 func paramsOf(r flowstore.NotificationRule) map[string]string {
@@ -114,7 +130,7 @@ func (e *Engine) CreateRule(ctx context.Context, c RuleCreate) (RuleView, error)
 	if t, ok := templateByID(c.Template); ok && t.Builtin {
 		return RuleView{}, invalid("template", "%s is a built-in Rule; change it in the list", t.Name)
 	}
-	_, prepared, err := parseThreshold(c.Template, c.Params)
+	prepared, err := ruleParams(c.Template, c.Params)
 	if err != nil {
 		return RuleView{}, err
 	}
@@ -144,6 +160,18 @@ func (e *Engine) CreateRule(ctx context.Context, c RuleCreate) (RuleView, error)
 	}
 	e.logger.Info("notification rule created", "rule", r.ID, "template", r.Template)
 	return e.ruleView(ctx, r.ID)
+}
+
+// RuleTemplate returns the Rule Template of a Rule, or ErrNoRule.
+func (e *Engine) RuleTemplate(ctx context.Context, id string) (TemplateID, error) {
+	r, ok, err := e.rule(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", ErrNoRule
+	}
+	return TemplateID(r.Template), nil
 }
 
 // DeleteRule removes a Rule that isn't built in. Its Events stay in the log.
@@ -218,7 +246,7 @@ type Preview struct {
 	Fires []PreviewFire `json:"fires"`
 }
 
-const previewFires = 20
+const maxPreviewFires = 20
 
 // ErrNoPreview says previews are not available.
 var ErrNoPreview = errors.New("previews are not available")
@@ -226,6 +254,9 @@ var ErrNoPreview = errors.New("previews are not available")
 // PreviewRule runs a Rule over the last PreviewRange of minute Rollups, as the detector
 // would have, and counts how often it would have fired.
 func (e *Engine) PreviewRule(ctx context.Context, in PreviewInput) (Preview, error) {
+	if IsLogTemplate(in.Template) {
+		return e.previewLogs(ctx, in)
+	}
 	spec, _, err := parseThreshold(in.Template, in.Params)
 	if err != nil {
 		return Preview{}, err
@@ -283,6 +314,14 @@ func (e *Engine) PreviewRule(ctx context.Context, in PreviewInput) (Preview, err
 			series[subject] = spec.minuteValues(rs, begin, n)
 		}
 	}
+	fires := previewFires(spec, series, begin, n, cooldown, spec.formatValue)
+	out.fill(fires, func(subject string) string { l, _ := subjectLabel(ctx, e.name, spec, subject); return l })
+	return out, nil
+}
+
+// previewFires steps a Rule over each subject's per-minute values, which start at begin and
+// cover n minutes, the way the detector does, and returns every time it would have fired.
+func previewFires(spec thresholdSpec, series map[string][]float64, begin time.Time, n int, cooldown time.Duration, format func(float64) string) []PreviewFire {
 	var fires []PreviewFire
 	for subject, vals := range series {
 		ser := newSeries(spec, vals)
@@ -291,22 +330,32 @@ func (e *Engine) PreviewRule(ctx context.Context, in PreviewInput) (Preview, err
 			var act thresholdAction
 			at := begin.Add(time.Duration(i+1) * time.Minute)
 			if st, act = stepThreshold(st, at, ser.over(i), cooldown); act == actFire || act == actRepeat {
-				fires = append(fires, PreviewFire{Time: at, Subject: subject, Measured: spec.formatValue(ser.value(i)), Held: act == actRepeat})
+				fires = append(fires, PreviewFire{Time: at, Subject: subject, Measured: format(ser.value(i)), Held: act == actRepeat})
 			}
 		}
 	}
-	slices.SortFunc(fires, func(a, b PreviewFire) int { return b.Time.Compare(a.Time) })
+	return fires
+}
+
+// fill sets what the Preview reports of fires: how many were sent and held back, and the
+// latest ones, with their subjects named by label.
+func (p *Preview) fill(fires []PreviewFire, label func(subject string) string) {
+	slices.SortFunc(fires, func(a, b PreviewFire) int {
+		if c := b.Time.Compare(a.Time); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Subject, b.Subject)
+	})
 	for _, f := range fires {
 		if f.Held {
-			out.Held++
+			p.Held++
 		} else {
-			out.Sent++
+			p.Sent++
 		}
 	}
-	for i := range min(len(fires), previewFires) {
+	for i := range min(len(fires), maxPreviewFires) {
 		f := fires[i]
-		f.Subject, _ = subjectLabel(ctx, e.name, spec, f.Subject)
-		out.Fires = append(out.Fires, f)
+		f.Subject = label(f.Subject)
+		p.Fires = append(p.Fires, f)
 	}
-	return out, nil
 }
