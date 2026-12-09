@@ -3,13 +3,13 @@ import { useQuery } from "@tanstack/react-query"
 import { LogTable, type LineActions } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { fetchLogSession } from "@/lib/logs"
+import { fetchLogSession, type LogApi } from "@/lib/logs"
 
 /** Every line of one Session (one span ID), oldest first. */
-export function LogSessionSheet({ spanId, actions, onClose }: { spanId: string; actions: LineActions; onClose: () => void }) {
+export function LogSessionSheet({ api, spanId, actions, onClose }: { api: LogApi; spanId: string; actions: LineActions; onClose: () => void }) {
   const query = useQuery({
-    queryKey: ["logs", "session", spanId],
-    queryFn: ({ signal }) => fetchLogSession(spanId, signal),
+    queryKey: [api.base, "session", spanId],
+    queryFn: ({ signal }) => fetchLogSession(api, spanId, signal),
     enabled: !!spanId,
     retry: false,
   })

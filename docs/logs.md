@@ -13,6 +13,19 @@ Log lines are kept for the log retention (30 days unless changed under **Setting
 - **Live tail** follows new lines that match the filters, ignoring the time range. Scrolling down pauses it, and the "N new lines" pill resumes it.
 - A regex searches at most the newest 24 hours of the range, and the page says so when it cuts the range.
 
+## System logs
+
+**System logs** in the sidebar (Admins only, under Manage) shows what Flowmon itself logs, so you can troubleshoot without `docker logs` or a restart. It has the Logs page's table, filters, Live tail and Download, with a **Component** filter (`collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `notify`, `auth`, `http`, `logs` and others). **Download** saves the lines shown as JSON Lines, to attach to a bug report. "System logs around this time" on an Event in Notifications → Activity opens the page at the minutes around it.
+
+- **Log level.** Starts at `FLOWMON_LOG_LEVEL`. Switch it to Debug, Info, Warn or Error for 15 minutes, 1 hour or until restart. It goes back to the starting level by itself, so debug logging isn't left on by mistake. The page shows the level and when it goes back. The change applies to the container's own log too. The change goes in the audit log with its real end time, and so does the return: by itself after the time set, or at the next start when a restart ended it.
+- **Debug records** say what the collector received (one summary a minute, not one record per datagram), each Data Source poll, each Rule evaluation and delivery attempt, OIDC sign-in steps, migrations, and Rollup and retention runs.
+- **Memory first.** Flowmon keeps its last 20,000 records in memory (and at most about 16 MiB) and writes every record to the Log Store too. The page reads memory first and continues from the Log Store for older records, so it still works when the Log Store can't be read; it then says so. If the Log Store file can't be opened at start, such as when it isn't writable, Flowmon still starts: it logs why, answers 503 with `Retry-After` to log senders (OTLP, journal) so they keep their lines and retry, counts those lines as refused, and System logs shows the memory buffer. The Log Store card says why it can't be read. A restart empties memory, and the Log Store keeps the history.
+- **Retention.** The Log Store keeps Flowmon's logs for 7 days unless you change it on this page, up to the Logs retention. The Logs retention (Settings → Retention) and the disk budget (`FLOWMON_LOG_STORE_MAX_GB`) also cap it, and the budget can drop days sooner; the page shows the value in effect.
+- **No secrets.** An attribute, or a group, named like `password`, `secret`, `token`, `key`, `authorization`, `credential`, `cookie`, `pass`, `pwd`, `dsn` or `community` is replaced with `[redacted]` before any output sees it, on stdout too; so are secret-named keys of a map value. A secret inside a string (a URL with a password) is not found. Values over 2 KiB are shortened in System logs, not on stdout.
+- Only Admins can read these logs (`system:logs`). The Logs page, its filters, Live tail and Sessions, and the Log Store card leave Flowmon's own lines out for everyone else.
+
+![System logs, wide](images/system-logs-wide-light.png)
+
 ## OTLP logs (Stalwart and other OpenTelemetry apps)
 
 An **OTLP logs** Data Source receives OTLP over HTTP at `POST /otlp/v1/logs` on Flowmon's web port. It takes protobuf and JSON bodies, with or without gzip. Anything that has an OpenTelemetry log exporter can send to it.

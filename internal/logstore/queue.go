@@ -24,10 +24,25 @@ var ErrClosed = errors.New("logstore: write queue is closed")
 type FullError struct {
 	// RetryAfter is how long the sender should wait.
 	RetryAfter time.Duration
+	// Cause is set when the queue refuses because the Log Store itself is unavailable
+	// (ErrUnavailable), not because it is full. Receivers answer both with 503 and
+	// Retry-After, so senders keep their data and retry.
+	Cause error
 }
 
-func (e *FullError) Error() string   { return fmt.Sprintf("%v; retry in %s", ErrFull, e.RetryAfter) }
-func (e *FullError) Is(t error) bool { return t == ErrFull }
+func (e *FullError) Error() string {
+	if e.Cause != nil {
+		return fmt.Sprintf("%v; retry in %s", e.Cause, e.RetryAfter)
+	}
+	return fmt.Sprintf("%v; retry in %s", ErrFull, e.RetryAfter)
+}
+func (e *FullError) Is(t error) bool {
+	return (e.Cause == nil && t == ErrFull) || (e.Cause != nil && errors.Is(e.Cause, t))
+}
+
+// unavailableRetry is the Retry-After for a Log Store that could not be opened: it only
+// comes back with a restart, so there is no use asking again at once.
+const unavailableRetry = 30 * time.Second
 
 // QueueOptions configure a Queue.
 type QueueOptions struct {
@@ -142,6 +157,11 @@ func (q *Queue) Append(source string, lines []LogLine) error {
 	if c == nil {
 		c = &SourceCounts{}
 		q.counts[source] = c
+	}
+	if u, ok := q.engine.(interface{ Unavailable() error }); ok {
+		// Nothing can be stored, so nothing is accepted: the sender keeps the lines.
+		c.Refused += int64(len(batch))
+		return &FullError{RetryAfter: unavailableRetry, Cause: u.Unavailable()}
 	}
 	switch {
 	case len(batch) > q.opts.Capacity:

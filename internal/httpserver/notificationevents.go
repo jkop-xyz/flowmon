@@ -13,7 +13,7 @@ import (
 
 // NotificationLog answers about Events, Rules and mutes. *notify.Engine implements it.
 type NotificationLog interface {
-	Events(ctx context.Context, q notify.EventQuery) (notify.EventPage, error)
+	Events(ctx context.Context, q notify.EventQuery, who notify.LinkAccess) (notify.EventPage, error)
 	Rules(ctx context.Context) ([]notify.RuleView, error)
 	UpdateRule(ctx context.Context, id string, u notify.RuleUpdate) (notify.RuleView, error)
 	CreateRule(ctx context.Context, c notify.RuleCreate) (notify.RuleView, error)
@@ -85,7 +85,8 @@ func registerNotificationLog(rt *router, opts Options) {
 			}
 		}
 		q.Limit = min(max(q.Limit, 1), maxEventPage)
-		page, err := opts.NotificationLog.Events(r.Context(), q)
+		p, _ := auth.PrincipalFrom(r.Context())
+		page, err := opts.NotificationLog.Events(r.Context(), q, notify.LinkAccess{SystemLogs: p.Can(auth.SystemLogs)})
 		if fail(w, "reading notification events", err) {
 			return
 		}

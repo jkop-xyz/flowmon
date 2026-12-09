@@ -41,19 +41,44 @@ var eventLinks = map[string]linkSpec{
 	KindThreshold: {"At that time", thresholdPath},
 }
 
-// linksOf is every link of an Event, the first the one the message carries. Further ones
-// for every kind, such as System logs around this time, are appended here.
-func linksOf(ev Event) []EventLink {
-	spec, ok := eventLinks[ev.Kind]
-	if !ok {
-		return nil
-	}
-	return []EventLink{{spec.Label, spec.Path(ev)}}
+// LinkAccess says which optional links a reader may see. The API that builds Activity
+// views fills it in from the user's permissions; messages use the zero value.
+type LinkAccess struct {
+	// SystemLogs adds "System logs around this time" (system:logs, Admins).
+	SystemLogs bool
 }
 
-// linkPath is the page an Event's messages open, "" when its kind has none.
+// SystemLogsLabel is the text of the link to System logs.
+const SystemLogsLabel = "System logs around this time"
+
+// systemLogsWindow is how far before and after an Event System logs opens.
+const (
+	systemLogsBefore = 10 * time.Minute
+	systemLogsAfter  = 5 * time.Minute
+)
+
+// moreLinks are the links every kind gets after its own, for what the reader may see.
+func moreLinks(at time.Time, who LinkAccess) []EventLink {
+	if !who.SystemLogs || at.IsZero() {
+		return nil
+	}
+	return []EventLink{{SystemLogsLabel, "/system-logs" + windowQuery(at.Add(-systemLogsBefore), at.Add(systemLogsAfter))}}
+}
+
+// linksOf is every link of an Event, the first the one the message carries and the rest
+// for readers who may see them, such as System logs around this time.
+func linksOf(ev Event, who LinkAccess) []EventLink {
+	var links []EventLink
+	if spec, ok := eventLinks[ev.Kind]; ok {
+		links = append(links, EventLink{spec.Label, spec.Path(ev)})
+	}
+	return append(links, moreLinks(ev.Time, who)...)
+}
+
+// linkPath is the page an Event's messages open, "" when its kind has none. A message
+// carries the first link only.
 func linkPath(ev Event) string {
-	if l := linksOf(ev); len(l) > 0 {
+	if l := linksOf(ev, LinkAccess{}); len(l) > 0 {
 		return l[0].Path
 	}
 	return ""

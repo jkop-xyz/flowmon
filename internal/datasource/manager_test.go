@@ -12,6 +12,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/ownlog/ownlogtest"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 )
 
@@ -151,7 +152,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) manager(t *testing.T, k *fakeKind, srcEnv []datasource.Source) *datasource.Manager {
 	t.Helper()
-	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{k}, Env: srcEnv, RestartDelay: 10 * time.Millisecond})
+	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{k}, Env: srcEnv, RestartDelay: 10 * time.Millisecond, Logger: ownlogtest.Logger(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func waitState(t *testing.T, m *datasource.Manager, id string, want datasource.S
 }
 
 var fakeSource = datasource.Source{Kind: "fake", Name: "Home", Enabled: true,
-	Settings: datasource.Settings{"url": "https://dns.example/", "user": "admin", "password": " s3cret "}}
+	Settings: datasource.Settings{"url": "https://dns.example/", "user": "admin", "password": secretPW}}
 
 func TestSourceRunsFailsAndRecovers(t *testing.T) {
 	e := newEnv(t)
@@ -200,7 +201,7 @@ func TestSourceRunsFailsAndRecovers(t *testing.T) {
 	}
 
 	run := k.run(t, 0)
-	if got := run.src.Settings; got["url"] != "https://dns.example" || got["password"] != " s3cret " || got["skip_tls_verify"] != "false" {
+	if got := run.src.Settings; got["url"] != "https://dns.example" || got["password"] != secretPW || got["skip_tls_verify"] != "false" {
 		t.Errorf("run got settings %v; want the trailing slash trimmed, the password as typed and the default filled", got)
 	}
 
@@ -245,7 +246,7 @@ func TestSourcesSurviveARestartWithSecretsSealed(t *testing.T) {
 
 	k2 := &fakeKind{}
 	m2 := e.manager(t, k2, nil)
-	if got := k2.run(t, 0).src.Settings["password"]; got != " s3cret " {
+	if got := k2.run(t, 0).src.Settings["password"]; got != secretPW {
 		t.Errorf("after a restart the source runs with password %q", got)
 	}
 	if list := m2.List(); len(list) != 1 || list[0].ID != st.ID || list[0].Name != "Home" {
@@ -307,7 +308,7 @@ func TestUpdateRestartsKeepsSecretsAndIgnoresTheOldRun(t *testing.T) {
 		t.Error("the old run is still going after Update returned")
 	}
 	next := k.run(t, 1)
-	if next.src.Settings["user"] != "bob" || next.src.Settings["password"] != " s3cret " {
+	if next.src.Settings["user"] != "bob" || next.src.Settings["password"] != secretPW {
 		t.Errorf("new run settings %v; want the new user and the stored password", next.src.Settings)
 	}
 
@@ -517,7 +518,7 @@ func TestTestUsesStoredSecretsForAnEdit(t *testing.T) {
 	}
 	edit := datasource.Source{Settings: datasource.Settings{"url": "https://dns.example", "user": "bob"}}
 	got, err := m.Test(context.Background(), st.ID, edit)
-	if err != nil || got != "connected to https://dns.example as bob with  s3cret " {
+	if err != nil || got != "connected to https://dns.example as bob with "+secretPW {
 		t.Errorf("Test = %q, %v", got, err)
 	}
 	if _, err := m.Test(context.Background(), "", datasource.Source{Kind: "fake", Settings: datasource.Settings{}}); err == nil {
@@ -662,3 +663,6 @@ func TestRotateRefusesEnvironmentSources(t *testing.T) {
 		t.Error("an environment Source without its key should be a configuration error")
 	}
 }
+
+// secretPW is the known secret, with the spaces a password may start and end with.
+var secretPW = " " + ownlogtest.Secret + " "

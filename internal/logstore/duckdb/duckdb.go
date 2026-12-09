@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ type Options struct {
 	MemoryLimit string
 	// Threads is DuckDB's thread count. 0 uses DuckDB's default.
 	Threads int
+	// Logger gets the Debug records of migrations; nil logs nothing.
+	Logger *slog.Logger
 }
 
 // Engine is the DuckDB Log Store engine.
@@ -33,6 +36,7 @@ type Engine struct {
 	path      string
 	db        *sql.DB
 	connector *duck.Connector
+	logger    *slog.Logger
 
 	// writeMu serialises writes, imports and drops.
 	writeMu sync.Mutex
@@ -71,7 +75,7 @@ func Open(ctx context.Context, path string, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening log store: %w", err)
 	}
-	e := &Engine{path: path, db: sql.OpenDB(connector), connector: connector,
+	e := &Engine{path: path, db: sql.OpenDB(connector), connector: connector, logger: opts.Logger,
 		days: map[time.Time]string{}, maxID: map[string]uint64{}}
 	if err := e.migrate(ctx); err != nil {
 		e.Close()
@@ -120,7 +124,13 @@ func (e *Engine) migrate(ctx context.Context) error {
 	if current > len(migrations) {
 		return fmt.Errorf("log store is at schema version %d, newer than this Flowmon (%d); upgrade Flowmon", current, len(migrations))
 	}
+	if e.logger != nil {
+		e.logger.Debug("checking the Log Store schema", "path", e.path, "version", current, "latest", len(migrations))
+	}
 	for v := current + 1; v <= len(migrations); v++ {
+		if e.logger != nil {
+			e.logger.Debug("applying a Log Store migration", "version", v)
+		}
 		tx, err := e.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -383,6 +393,33 @@ func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	return e.dropDay(ctx, day)
+}
+
+var _ logstore.SourcePruner = (*Engine)(nil)
+
+// PruneSource deletes the lines of source from before cutoff.
+func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	cutoff = cutoff.UTC()
+	e.mu.Lock()
+	var names []string
+	for day, name := range e.days {
+		if !day.After(cutoff) {
+			names = append(names, name)
+		}
+	}
+	e.mu.Unlock()
+	var total int64
+	for _, name := range names {
+		res, err := e.db.ExecContext(ctx, `DELETE FROM `+name+` WHERE source = ? AND time < ?`, source, cutoff)
+		if err != nil {
+			return total, fmt.Errorf("pruning %s: %w", name, err)
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	return total, nil
 }
 
 // dropDay is DropDay with writeMu held.

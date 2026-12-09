@@ -176,7 +176,7 @@ func (m *Manager) Load(ctx context.Context) error {
 		default:
 			if src.Settings, err = m.open(k, d.Settings); err != nil {
 				src.Enabled, problem = false, "Its passwords can't be decrypted (secret.key changed). Enter them again."
-				m.logger.Error("data source secrets can't be decrypted; it is off until they are entered again", "source", d.ID, "err", err)
+				m.sourceLogger(d.Kind).Error("data source secrets can't be decrypted; it is off until they are entered again", "source", d.ID, "err", err)
 			}
 		}
 		e.src = src
@@ -503,7 +503,7 @@ func (m *Manager) startLocked(e *entry) {
 	e.run = r
 	src := e.src
 	src.Settings = maps.Clone(e.src.Settings)
-	rep := &reporter{m: m, id: src.ID, gen: r.gen}
+	rep := &reporter{m: m, id: src.ID, gen: r.gen, log: m.sourceLogger(src.Kind)}
 	go func() {
 		defer close(r.done)
 		for {
@@ -525,7 +525,7 @@ func (m *Manager) startLocked(e *entry) {
 func (m *Manager) runOnce(ctx context.Context, k Kind, src Source, rep *reporter) {
 	defer func() {
 		if p := recover(); p != nil {
-			m.logger.Error("data source panicked", "source", src.ID, "kind", src.Kind, "panic", p)
+			m.sourceLogger(src.Kind).Error("data source panicked", "source", src.ID, "kind", src.Kind, "panic", p)
 			rep.Failed(fmt.Errorf("internal error: %v", p))
 		}
 	}()
@@ -592,6 +592,13 @@ type reporter struct {
 	m   *Manager
 	id  string
 	gen uint64
+	log *slog.Logger
+}
+
+// sourceLogger is the logger of one kind of Data Source: its records carry the component
+// "datasource.<kind>", so System logs can filter by it.
+func (m *Manager) sourceLogger(kind string) *slog.Logger {
+	return m.logger.With("component", "datasource."+kind)
 }
 
 func (r *reporter) update(f func(h *Health, now time.Time)) {
@@ -605,6 +612,7 @@ func (r *reporter) update(f func(h *Health, now time.Time)) {
 }
 
 func (r *reporter) Succeeded(detail string) {
+	r.log.Debug("data source poll succeeded", "source", r.id, "detail", detail)
 	r.update(func(h *Health, now time.Time) {
 		if h.State != StateOK {
 			h.State, h.Since = StateOK, now
@@ -614,6 +622,7 @@ func (r *reporter) Succeeded(detail string) {
 }
 
 func (r *reporter) Failed(err error) {
+	r.log.Debug("data source poll failed", "source", r.id, "err", err)
 	r.update(func(h *Health, now time.Time) {
 		if h.State != StateFailing {
 			h.State, h.Since = StateFailing, now

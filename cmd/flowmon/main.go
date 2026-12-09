@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +49,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/notify"
 	"github.com/jkop-xyz/flowmon/internal/otlplogs"
 	"github.com/jkop-xyz/flowmon/internal/oui"
+	"github.com/jkop-xyz/flowmon/internal/ownlog"
 	"github.com/jkop-xyz/flowmon/internal/reprocess"
 	"github.com/jkop-xyz/flowmon/internal/routeros"
 	"github.com/jkop-xyz/flowmon/internal/secret"
@@ -103,12 +105,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func newLogger(cfg config.Config, w io.Writer) *slog.Logger {
-	opts := &slog.HandlerOptions{Level: cfg.LogLevel}
+// newLogger builds Flowmon's logger: stdout, the ring buffer and, once Attach is called,
+// the Log Store, all at the level the switch holds and with secrets masked (#219).
+func newLogger(cfg config.Config, w io.Writer, levels *ownlog.LevelSwitch, ring *ownlog.Ring) (*slog.Logger, *ownlog.Handler) {
+	opts := &slog.HandlerOptions{Level: levels.Var}
+	var out slog.Handler = slog.NewTextHandler(w, opts)
 	if cfg.LogFormat == "json" {
-		return slog.New(slog.NewJSONHandler(w, opts))
+		out = slog.NewJSONHandler(w, opts)
 	}
-	return slog.New(slog.NewTextHandler(w, opts))
+	h := ownlog.NewHandler(out, levels.Var, ring, "")
+	return slog.New(h), h
 }
 
 func serve(stderr io.Writer) int {
@@ -117,8 +123,15 @@ func serve(stderr io.Writer) int {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
 	}
-	logger := newLogger(cfg, stderr)
-	slog.SetDefault(logger)
+	levels := ownlog.NewLevelSwitch(cfg.LogLevel, nil, nil)
+	ring := ownlog.NewRing(ownlog.DefaultRingSize)
+	baseLogger, logHandler := newLogger(cfg, stderr, levels, ring)
+	slog.SetDefault(baseLogger)
+	// Each subsystem gets a logger of its own, so a record says where it came from and
+	// System logs can filter by it.
+	component := func(name string) *slog.Logger { return baseLogger.With("component", name) }
+	logger := component("flowmon")
+	logsLogger := component(ownlog.LogsComponent)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -154,6 +167,7 @@ func serve(stderr io.Writer) int {
 	store, err := flowstore.Open(ctx, flowStorePath, flowstore.Options{
 		MemoryLimit: cfg.FlowStoreMemoryLimit,
 		Threads:     cfg.FlowStoreThreads,
+		Logger:      component("migrations"),
 	})
 	if err != nil {
 		logger.Error("flow store", "err", err)
@@ -173,18 +187,23 @@ func serve(stderr io.Writer) int {
 	// The Log Store has its own file and its own writer, so a burst of logs never waits
 	// on, or slows, flow ingest (ADR 0008).
 	logStorePath := filepath.Join(cfg.DataDir, "logs.duckdb")
-	logEngine, err := logduckdb.Open(ctx, logStorePath, logduckdb.Options{
+	var logEngine logstore.Engine
+	logStoreOK := true
+	logEngine, err = logduckdb.Open(ctx, logStorePath, logduckdb.Options{
 		MemoryLimit: cfg.LogStoreMemoryLimit,
 		Threads:     cfg.LogStoreThreads,
+		Logger:      component("migrations"),
 	})
 	if err != nil {
-		logger.Error("log store", "err", err)
-		return 1
+		// Flowmon keeps running without the Log Store, so System logs can still say why
+		// from the ring buffer. Flows and everything else don't depend on it (ADR 0008).
+		logsLogger.Error("the Log Store can't be opened; Data Sources are told to retry later and System logs shows memory only", "path", logStorePath, "err", err)
+		logEngine, logStoreOK = logstore.Unavailable(err), false
 	}
 	defer logEngine.Close()
 	// Receivers write through the queue. It drains before the engine closes.
 	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
-	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logger, RetentionDays: logRetentionDays})
+	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: logRetentionDays})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -192,7 +211,15 @@ func serve(stderr io.Writer) int {
 			logger.Warn("writing the last logs", "err", err)
 		}
 	}()
-	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logger, RetentionDays: logRetentionDays}
+	// Flowmon's own records go to the Log Store too, from the ones logged on the way up.
+	if logStoreOK {
+		logHandler.Attach(logQueue)
+		defer logHandler.Detach() // before the queue drains and closes
+	}
+	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
+		SourceRetention: func() map[string]time.Duration {
+			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
+		}, RetentionDays: logRetentionDays}
 	go logKeeper.Run(ctx, 10*time.Minute)
 
 	ifaceRegistry, err := interfaces.Load(ctx, store)
@@ -210,7 +237,7 @@ func serve(stderr io.Writer) int {
 		Dir: cfg.GeoIPDir, DownloadDir: filepath.Join(cfg.DataDir, "geoip-downloads"), Download: cfg.GeoIPDownload,
 		MaxMindAccountID: cfg.MaxMindAccountID, MaxMindLicenseKey: cfg.MaxMindLicenseKey,
 		Locks:     geoip.Locks{Download: cfg.GeoIPDownloadFromEnv, MaxMind: cfg.MaxMindAccountID != ""},
-		UserAgent: "flowmon/" + version, Logger: logger,
+		UserAgent: "flowmon/" + version, Logger: component("geoip"),
 	}, resolver)
 	geoSettings, err := geoip.LoadSettings(ctx, store, box, geo)
 	if err != nil {
@@ -254,7 +281,7 @@ func serve(stderr io.Writer) int {
 				logger.Error("saving a router MAC", "mac", r.MAC.String(), "err", err)
 			}
 		},
-		Logger: logger,
+		Logger: component("devices"),
 	})
 	// Domain Attribution: the lookups of the last day, then each one AdGuard Home sources
 	// store as they come.
@@ -274,7 +301,7 @@ func serve(stderr io.Writer) int {
 		assigner.Assign(f)
 		attribute(f)
 	}
-	pipeline := ingest.New(ingest.Options{Writer: store, Classifier: classifier, Enrich: enrich, Logger: logger, WatermarkOverride: cfg.WatermarkOverride,
+	pipeline := ingest.New(ingest.Options{Writer: store, Classifier: classifier, Enrich: enrich, Logger: component("ingest"), WatermarkOverride: cfg.WatermarkOverride,
 		SamplingRate:   registry.SamplingRate,
 		MultiplePoints: registry.MultiplePoints,
 		OnInterfaceName: func(exp netip.Addr, idx uint32, name string, at time.Time) {
@@ -296,7 +323,7 @@ func serve(stderr io.Writer) int {
 		pipelineDone.Wait()
 	}()
 
-	go maintain(pipelineCtx, logger, store, pipeline, func() flowstore.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
+	go maintain(pipelineCtx, component("retention"), component("rollup"), store, pipeline, func() flowstore.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 	go geo.Run(pipelineCtx)
 
 	classifier.SetInterfaces(interfaceClassification{registry, ifaceRegistry})
@@ -331,7 +358,7 @@ func serve(stderr io.Writer) int {
 		// stored before Flowmon knew Devices.
 		assigner.Assign(f)
 		attribute(f)
-	}, logger)
+	}, component("reprocess"))
 
 	sourceEnv, err := datasource.FromEnviron(os.Environ())
 	if err != nil {
@@ -343,11 +370,11 @@ func serve(stderr io.Writer) int {
 		IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok },
 		Retention:  func() time.Duration { return collectionSettings.Current().Retention.DNS },
 		Stored:     func(qs []flowstore.DNSQuery) { attributor.Add(lookupsFrom(qs)) },
-		Logger:     logger,
+		Logger:     component("datasource.adguard"),
 	})
-	go fillDomains(pipelineCtx, logger, store, attributor)
+	go fillDomains(pipelineCtx, component("domains"), store, attributor)
 	// SNMP Data Sources feed an Exporter's interface names, as its own polling did.
-	snmpKind := snmp.NewSourceKind(snmp.SourceOptions{Writer: store, Health: store, Logger: logger,
+	snmpKind := snmp.NewSourceKind(snmp.SourceOptions{Writer: store, Health: store, Logger: component("datasource.snmp"),
 		Names: func(src datasource.Source, names map[uint32]string, at time.Time) {
 			a, ok := snmp.ExporterOf(src.Settings)
 			if !ok || registry.Status(a) != exporters.StatusApproved {
@@ -365,9 +392,9 @@ func serve(stderr io.Writer) int {
 	// Every log Data Source writes through one sink that redacts Data Source keys from the
 	// lines, so a key a sender logs never sits in the logs it unlocks.
 	logSink := logreceive.RedactingSink(logQueue)
-	otlpKind := otlplogs.New(otlplogs.Options{Sink: logSink, Logger: logger})
-	journalKind := journalupload.New(journalupload.Options{Sink: logSink, Store: logEngine, Logger: logger})
-	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind}, Env: sourceEnv, Logger: logger})
+	otlpKind := otlplogs.New(otlplogs.Options{Sink: logSink, Logger: component("datasource.otlp")})
+	journalKind := journalupload.New(journalupload.Options{Sink: logSink, Store: logEngine, Logger: component("datasource.journal")})
+	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind}, Env: sourceEnv, Logger: baseLogger})
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
@@ -379,7 +406,7 @@ func serve(stderr io.Writer) int {
 	moveExporterSNMP(ctx, logger, store, snmp.NewSettings(store, box), sources, registry)
 	sources.Start(pipelineCtx)
 
-	notifications := notify.New(notify.Options{Store: store, Box: box, Version: version, Logger: logger,
+	notifications := notify.New(notify.Options{Store: store, Box: box, Version: version, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL }})
 	if err := notifications.Load(ctx); err != nil {
 		// Notifications are optional; Flow collection starts regardless.
@@ -421,7 +448,7 @@ func serve(stderr io.Writer) int {
 		MaxExporters:  cfg.MaxExporters,
 		ReceiveBuffer: cfg.UDPReceiveBuffer,
 		Capture:       debugCapture,
-		Logger:        logger,
+		Logger:        component("collector"),
 		Sink:          pipeline,
 		Gate:          gate,
 	})
@@ -443,6 +470,7 @@ func serve(stderr io.Writer) int {
 			s.Close()
 		}
 	}()
+	levels.SetAudit(levelAuditor(holder, logger))
 	authManager := auth.NewManager(holder.Get, auth.Options{
 		Proxies:       auth.Proxies{Trusted: proxies},
 		SecureCookies: auth.SecureCookies(cfg.SecureCookies),
@@ -454,7 +482,7 @@ func serve(stderr io.Writer) int {
 		c := sso.FromEnv(cfg.OIDC)
 		ssoEnv = &c
 	}
-	ssoManager := sso.New(sso.Options{Env: ssoEnv, Store: holder.Usable, Box: box, Logger: logger,
+	ssoManager := sso.New(sso.Options{Env: ssoEnv, Store: holder.Usable, Box: box, Logger: component("auth"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL }, Secure: authManager.SecureCookie})
 	// Watch the App Store, so an outage is noticed once, shown in the UI, and skipped
 	// by everything that can do without it. Collection never touches it.
@@ -466,14 +494,18 @@ func serve(stderr io.Writer) int {
 		}
 	})
 	storeCfg, locked, storeErr := appStoreConfig(cfg)
+	storeCfg.Logger = component("migrations")
 	setupCtl := setup.New(setup.Options{
 		Holder: holder, Auth: authManager, BootstrapPath: bootstrapPath(cfg), DefaultSQLitePath: defaultSQLite(cfg),
-		Locked: locked, Logger: logger,
+		Locked: locked, Logger: component("setup"),
 		OnConfigured: func(s *appstore.Store) { go expireSessions(ctx, logger, s) },
 	})
 	announceSetup := func() {
 		if st, err := setupCtl.Status(ctx); err == nil && st.Step != setup.StepDone {
-			logger.Warn("first-run setup: open the web UI and enter this setup token", "token", setupCtl.Token(), "step", st.Step)
+			// The token goes to the container's output only. It is a secret, so it never goes
+			// through the logger, which would keep it in System logs and the Log Store.
+			printSetupToken(stderr, cfg.LogFormat, setupCtl.Token(), time.Now())
+			logger.Warn("first-run setup: open the web UI and enter the setup token printed in the container's output", "step", st.Step)
 		}
 	}
 	switch {
@@ -488,6 +520,7 @@ func serve(stderr io.Writer) int {
 					logger.Error("writing the audit log", "err", err)
 				}
 			}
+			auditLevelOnRestart(ctx, s, levels.State().Base, logger)
 			announceSetup()
 			go expireSessions(ctx, logger, s)
 		})
@@ -508,7 +541,7 @@ func serve(stderr io.Writer) int {
 		}
 		return nil
 	}
-	reverseDNS := enrichment.NewReverseDNS(enrichment.ReverseDNSOptions{Store: ipCache, Logger: logger})
+	reverseDNS := enrichment.NewReverseDNS(enrichment.ReverseDNSOptions{Store: ipCache, Logger: component("enrichment")})
 	go reverseDNS.Run(pipelineCtx)
 	rdap := enrichment.NewRDAP(enrichment.RDAPOptions{Store: ipCache, UserAgent: "flowmon/" + version})
 	// Local Hosts are named by the resolver that knows them (the router, a Pi-hole), so
@@ -518,7 +551,7 @@ func serve(stderr io.Writer) int {
 		Allow: func(a netip.Addr) bool {
 			return a.IsValid() && !a.IsUnspecified() && !a.IsLoopback() && !a.IsMulticast()
 		},
-		Logger: logger,
+		Logger: component("enrichment"),
 	})
 	go localDNS.Run(pipelineCtx)
 	hostDirectory := hosts.NewDirectory(func() hosts.LabelStore {
@@ -527,7 +560,7 @@ func serve(stderr io.Writer) int {
 		}
 		return nil
 	}, localDNS)
-	go autoMergeDevices(pipelineCtx, logger, store, hostDirectory)
+	go autoMergeDevices(pipelineCtx, component("devices"), store, hostDirectory)
 
 	// Events become messages: detectors report what changed, the engine records, holds
 	// back and sends them (ADR 0006). Both keep their state in the Flow Store.
@@ -535,7 +568,7 @@ func serve(stderr io.Writer) int {
 	// Rules about the WAN read it as the Overview's WAN load chart does.
 	wanReader := httpserver.NewWANReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: store,
 		SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: store, WAN: wanInterfaces}})
-	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: logger,
+	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL },
 		Traffic:   store, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
 	if err := engine.Seed(ctx); err != nil {
@@ -543,7 +576,7 @@ func serve(stderr io.Writer) int {
 	}
 	notifications.OnCreate(engine.ChannelAdded)
 	go engine.Run(pipelineCtx)
-	notifyUsers := notify.NewUsers(notify.UsersOptions{Store: store, Channels: notifications, Logger: logger,
+	notifyUsers := notify.NewUsers(notify.UsersOptions{Store: store, Channels: notifications, Logger: component("notify"),
 		Accounts: func(ctx context.Context) ([]notify.Account, error) {
 			st := holder.Usable()
 			if st == nil {
@@ -559,8 +592,8 @@ func serve(stderr io.Writer) int {
 			}
 			return out, nil
 		}})
-	go notify.RunDetectors(pipelineCtx, logger, time.Minute, time.Now, notifyUsers)
-	go notify.RunDetectors(pipelineCtx, logger, notify.DetectInterval, time.Now,
+	go notify.RunDetectors(pipelineCtx, component("notify"), time.Minute, time.Now, notifyUsers)
+	go notify.RunDetectors(pipelineCtx, component("notify"), notify.DetectInterval, time.Now,
 		&notify.FlowsDetector{State: store, Emit: engine, WarnAfter: cfg.NoFlowsWarning,
 			Status: func() collector.Status { return httpserver.CollectionStatus(coll, registry) }},
 		&notify.DevicesDetector{State: store, Emit: engine, Devices: store, Name: nameDevice},
@@ -572,7 +605,7 @@ func serve(stderr io.Writer) int {
 			}
 			return kind
 		}},
-		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: store, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: logger},
+		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: store, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: component("notify")},
 		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: store.DNSUses, Name: nameDevice,
 			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
 			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},
@@ -580,7 +613,7 @@ func serve(stderr io.Writer) int {
 			Watermark:    pipeline.MaxWatermark,
 			LearningDays: func() int { return collectionSettings.Current().LearningDays }})
 
-	reports := notify.NewReports(notify.ReportOptions{Store: store, Channels: notifications, Name: nameDevice, Logger: logger,
+	reports := notify.NewReports(notify.ReportOptions{Store: store, Channels: notifications, Name: nameDevice, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL }, Watermark: pipeline.MaxWatermark,
 		Sources: notify.ReportSources{
 			WAN: httpserver.NewWANUsageReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: store,
@@ -599,12 +632,12 @@ func serve(stderr io.Writer) int {
 				return false
 			},
 		}})
-	go notify.RunDetectors(pipelineCtx, logger, notify.DetectInterval, time.Now, reports)
+	go notify.RunDetectors(pipelineCtx, component("notify"), notify.DetectInterval, time.Now, reports)
 
 	srv := httpserver.NewServer(cfg.HTTPAddr, httpserver.New(httpserver.Options{
 		Version:   version,
 		UI:        web.Dist(),
-		Logger:    logger,
+		Logger:    component("http"),
 		Collector: coll,
 		Timing:    pipeline,
 		Flows:     store,
@@ -651,7 +684,8 @@ func serve(stderr io.Writer) int {
 		Journal: journalKind.Handler(),
 		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
 			RetentionDays: logRetentionDays},
-		AppStore: holder,
+		SystemLogs: &httpserver.SystemLogsOptions{Ring: ring, Levels: levels, Settings: collectionSettings, Dropped: logHandler.Dropped},
+		AppStore:   holder,
 		Services: services.NewDirectory(func() services.Store {
 			if s := holder.Usable(); s != nil {
 				return s
@@ -733,22 +767,27 @@ func expireSessions(ctx context.Context, logger *slog.Logger, s *appstore.Store)
 
 // maintain compacts Rollups, builds Top Remote IPs, applies retention and keeps the Flow
 // Store under maxBytes (0: no cap) every ten minutes.
-func maintain(ctx context.Context, logger *slog.Logger, store *flowstore.Store, pipeline *ingest.Pipeline, retention func() flowstore.Retention, maxBytes int64) {
+func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowstore.Store, pipeline *ingest.Pipeline, retention func() flowstore.Retention, maxBytes int64) {
 	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
 	for {
+		start := time.Now()
 		if err := store.Compact(ctx); err != nil && ctx.Err() == nil {
-			logger.Error("compacting rollups", "err", err)
+			rollupLog.Error("compacting rollups", "err", err)
+		} else {
+			rollupLog.Debug("rollups compacted", "took", time.Since(start).String())
 		}
 		if n, err := store.BuildTopRemote(ctx, time.Now(), pipeline.MaxWatermark()); err != nil && ctx.Err() == nil {
-			logger.Error("building Top Remote IPs", "err", err)
-		} else if n > 0 {
-			logger.Debug("Top Remote IPs built", "periods", n)
+			rollupLog.Error("building Top Remote IPs", "err", err)
+		} else {
+			rollupLog.Debug("Top Remote IPs built", "periods", n)
 		}
+		start = time.Now()
 		dropped, err := store.ApplyRetention(ctx, retention(), time.Now(), pipeline.MaxWatermark())
 		if err != nil && ctx.Err() == nil {
 			logger.Error("applying retention", "err", err)
 		}
+		logger.Debug("retention applied", "dropped_tables", len(dropped), "took", time.Since(start).String())
 		if len(dropped) > 0 {
 			logger.Info("retention dropped old data", "tables", dropped)
 		}
@@ -981,4 +1020,16 @@ func deviceNamer(holder *appstore.Holder) notify.DeviceNamer {
 		}
 		return ref
 	}
+}
+
+// printSetupToken writes the first-run setup token to the container's output, as a JSON
+// line when the logs are JSON so a log shipper still parses every line.
+func printSetupToken(w io.Writer, format, token string, now time.Time) {
+	if format == "json" {
+		line, _ := json.Marshal(map[string]string{"time": now.Format(time.RFC3339Nano), "level": "WARN",
+			"msg": "first-run setup: open the web UI and enter the setup token", "setup_token": token})
+		fmt.Fprintf(w, "%s\n", line)
+		return
+	}
+	fmt.Fprintf(w, "first-run setup: open the web UI and enter this setup token: %s\n", token)
 }
