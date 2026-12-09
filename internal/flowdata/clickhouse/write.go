@@ -62,7 +62,11 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	for _, r := range rolled {
 		keys = append(keys, ids(r.sp.name, r.days)...)
 	}
-	defer s.lockShared(keys)()
+	unlock, err := s.lockShared(ctx, keys)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	batch := newBatchID()
 	if err := s.insertToken(ctx, s.table(raw), raw, rows, batch+"/"+raw.name); err != nil {
 		return err
@@ -228,7 +232,11 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 	for i := range qs {
 		dnsDays[partitionID(qs[i].Time)] = true
 	}
-	defer s.lockShared(ids(sp.name, dnsDays))()
+	unlock, err := s.lockShared(ctx, ids(sp.name, dnsDays))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	for i := range qs {
 		q := &qs[i]
 		answers := make([]string, len(q.Answers))
@@ -271,8 +279,11 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 				smp.InErrors, smp.OutErrors, smp.InDiscards, smp.OutDiscards, smp.Seconds}
 			days[partitionID(b)] = true
 		}
-		unlock := s.lockShared(ids(sp.name, days))
-		err := s.insert(ctx, s.table(sp), sp, rows)
+		unlock, err := s.lockShared(ctx, ids(sp.name, days))
+		if err != nil {
+			return err
+		}
+		err = s.insert(ctx, s.table(sp), sp, rows)
 		unlock()
 		if err != nil {
 			return err
@@ -295,7 +306,11 @@ func (s *Store) WriteHealth(ctx context.Context, h series.Health) error {
 	}
 	minute, hour := h.At.UTC().Truncate(time.Minute), h.At.UTC().Truncate(time.Hour)
 	minSp, hourSp := specByTable[flowdata.TableHealthMinute], specByTable[flowdata.TableHealthHour]
-	defer s.lockShared([]dayKey{{minSp.name, partitionID(minute)}, {hourSp.name, partitionID(hour)}})()
+	unlock, err := s.lockShared(ctx, []dayKey{{minSp.name, partitionID(minute)}, {hourSp.name, partitionID(hour)}})
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var already uint64
 	if err := s.write.QueryRow(ctx, `SELECT count() FROM `+s.table(minSp)+` WHERE _partition_id = ? AND bucket = fromUnixTimestamp64Micro(toInt64(?), 'UTC') AND source = ?`,
 		partitionID(minute), minute.UnixMicro(), h.Source).Scan(&already); err != nil {
@@ -333,7 +348,11 @@ func (s *Store) AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName st
 	}
 	sp := specByTable[flowdata.TableSNMPHour]
 	hour := d.Hour.UTC().Truncate(time.Hour)
-	defer s.lockShared([]dayKey{{sp.name, partitionID(hour)}})()
+	unlock, err := s.lockShared(ctx, []dayKey{{sp.name, partitionID(hour)}})
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := s.insert(ctx, s.table(sp), sp, []flowdata.Row{{exporter.String(), ifName, hour, d.InOctets, d.OutOctets, d.InPackets, d.OutPackets, d.Complete}}); err != nil {
 		return err
 	}
@@ -372,14 +391,22 @@ func (s *Store) importSNMPChunk(ctx context.Context, sp *spec, batch []flowdata.
 		}
 		days[partitionID(hour)] = true
 	}
-	defer s.lockShared(ids(sp.name, days))()
+	unlock, err := s.lockShared(ctx, ids(sp.name, days))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// The hours the engine already has are replaced: one DELETE for the batch, and none at
-	// all when the table has no rows yet.
+	// all when none of the batch's days has rows yet.
 	have, err := s.partitions(ctx, sp.name)
 	if err != nil {
 		return err
 	}
-	if len(have) > 0 {
+	anyHave := false
+	for _, id := range have {
+		anyHave = anyHave || days[id]
+	}
+	if anyHave {
 		var where []string
 		var args []any
 		for _, r := range batch {

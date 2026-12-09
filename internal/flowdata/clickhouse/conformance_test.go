@@ -45,7 +45,6 @@ func TestConformance(t *testing.T) {
 		"days/DaysMoveBetweenEngines":                       "compares what every screen answers (#229-#234)",
 		"days/MoveCarriesOwnersFirstSeenSNMPHoursAndMarker": "reads first-seen records and SNMP hours (#233, #234)",
 		"days/ImportSetMergesAndIsRepeatable":               "reads first-seen records and SNMP hours (#233, #234)",
-		"days/ImportDayAdds":                                "reads DNS Queries (#231)",
 		"days/DropDay":                                      "reads Flows and Top (#229, #230)",
 		"days/DropDayOfRawFlowsKeepsTheTopRemoteIPs":        "reads Top Remote IPs (#232)",
 		"edge/AnEmptyEngineAnswersEmpty":                    "every read (#229-#234)",

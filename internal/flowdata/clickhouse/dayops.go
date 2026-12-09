@@ -198,6 +198,11 @@ func (s *Store) insertToken(ctx context.Context, name string, sp *spec, batch []
 	ictx := insertCtx(ctx)
 	if token != "" {
 		ictx = ch.Context(ctx, ch.WithSettings(ch.Settings{"max_partitions_per_insert_block": 0, "insert_deduplication_token": token}))
+	} else {
+		// Without a token the server would compare the block's content with its last inserts
+		// and drop one that matches, which is wrong for an insert that is meant to add: an
+		// import of rows the table had, or a rebuild after a delete.
+		ictx = ch.Context(ctx, ch.WithSettings(ch.Settings{"max_partitions_per_insert_block": 0, "insert_deduplicate": 0}))
 	}
 	var err error
 	wait := retryWait
@@ -254,7 +259,11 @@ func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 	if t == flowdata.TableSNMPHour {
 		return s.importSNMPHours(ctx, sp, rows)
 	}
-	defer s.lockShared([]dayKey{{sp.name, partitionID(day)}})()
+	unlock, err := s.lockShared(ctx, []dayKey{{sp.name, partitionID(day)}})
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	err = s.load(ctx, s.table(sp), sp, rows)
 	s.afterImport(t, day)
 	if err == nil {
@@ -287,7 +296,11 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 	}
 	id := partitionID(day)
 	// Nothing may be written into the day between the stream's first read and the swap.
-	defer s.lockDay(dayKey{sp.name, id})()
+	unlock, err := s.lockDays(ctx, dayKey{sp.name, id})
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	stg, err := s.stage(ctx, sp)
@@ -378,6 +391,20 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 		}
 		return false
 	}
+	// Nothing may be written into, or swapped for, the partitions that go.
+	lockKeys := []dayKey{{sp.name, partitionID(day)}}
+	if sp.months && day.AddDate(0, 0, 1).Day() == 1 {
+		for _, id := range ids {
+			if strings.HasPrefix(id, day.Format("200601")) {
+				lockKeys = append(lockKeys, dayKey{sp.name, id})
+			}
+		}
+	}
+	unlock, err := s.lockDays(ctx, lockKeys...)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	switch {
 	case sp.months:
 		if day.AddDate(0, 0, 1).Day() != 1 {

@@ -1,33 +1,40 @@
 package clickhouse
 
 import (
+	"context"
 	"sort"
-	"sync"
+
+	"golang.org/x/sync/semaphore"
 )
 
 // A day of a table is replaced as a whole: REPLACE PARTITION swaps in what the staging
 // table holds, so anything inserted into the day after the stream began reading it would
-// be thrown away. Ingest and the replacing operations therefore share a lock per (table,
-// day). Writes hold the days they touch shared, so they never wait for each other; a
-// ReplaceDay, or a build that swaps a partition, holds its day exclusively across the
-// stream and the swap. Ingest into other days goes on meanwhile. The lock order is the
-// sorted order of the keys, then stageMu.
+// be thrown away. Ingest and the operations that replace or drop a day therefore share a
+// lock per (table, day). Writes hold the days they touch shared, so they never wait for
+// each other; a ReplaceDay, a DropDay, or a build that swaps a partition holds its day
+// exclusively across the stream and the swap. Ingest into other days goes on meanwhile.
+// The lock order is the sorted order of the keys, then stageMu.
+//
+// The lock is a weighted semaphore, which a context can cancel: ingest writes under a
+// deadline, and a wait for a long ReplaceDay must end with it instead of outliving it.
 
 type dayKey struct{ table, id string }
 
-func (s *Store) dayLock(k dayKey) *sync.RWMutex {
+// exclusive is the weight of an exclusive hold: more than any number of shared ones.
+const exclusive = 1 << 30
+
+func (s *Store) dayLock(k dayKey) *semaphore.Weighted {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.dayLocks[k]
 	if l == nil {
-		l = &sync.RWMutex{}
+		l = semaphore.NewWeighted(exclusive)
 		s.dayLocks[k] = l
 	}
 	return l
 }
 
-// lockShared holds every key shared until the returned function is called.
-func (s *Store) lockShared(keys []dayKey) (unlock func()) {
+func sortedKeys(keys []dayKey) []dayKey {
 	seen := map[dayKey]bool{}
 	var uniq []dayKey
 	for _, k := range keys {
@@ -42,23 +49,38 @@ func (s *Store) lockShared(keys []dayKey) (unlock func()) {
 		}
 		return uniq[i].id < uniq[j].id
 	})
-	locks := make([]*sync.RWMutex, len(uniq))
-	for i, k := range uniq {
-		locks[i] = s.dayLock(k)
-		locks[i].RLock()
-	}
-	return func() {
-		for _, l := range locks {
-			l.RUnlock()
-		}
-	}
+	return uniq
 }
 
-// lockDay holds one day of a table exclusively until the returned function is called.
-func (s *Store) lockDay(k dayKey) (unlock func()) {
-	l := s.dayLock(k)
-	l.Lock()
-	return l.Unlock
+// acquire holds every key with weight n until the returned function is called. It gives
+// up, holding nothing, when ctx ends first.
+func (s *Store) acquire(ctx context.Context, keys []dayKey, n int64) (unlock func(), err error) {
+	uniq := sortedKeys(keys)
+	var held []*semaphore.Weighted
+	release := func() {
+		for _, l := range held {
+			l.Release(n)
+		}
+	}
+	for _, k := range uniq {
+		l := s.dayLock(k)
+		if err := l.Acquire(ctx, n); err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, l)
+	}
+	return release, nil
+}
+
+// lockShared holds the days shared.
+func (s *Store) lockShared(ctx context.Context, keys []dayKey) (func(), error) {
+	return s.acquire(ctx, keys, 1)
+}
+
+// lockDays holds the days exclusively.
+func (s *Store) lockDays(ctx context.Context, keys ...dayKey) (func(), error) {
+	return s.acquire(ctx, keys, exclusive)
 }
 
 func ids(table string, days map[string]bool) []dayKey {

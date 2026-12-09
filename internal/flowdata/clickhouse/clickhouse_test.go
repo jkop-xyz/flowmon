@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"reflect"
@@ -328,4 +329,70 @@ func rflow(e netip.Addr, at time.Time, bytes uint64) flow.Flow {
 	return flow.Flow{Exporter: e, Received: at, ExportTime: at, Start: at, End: at, Src: netip.MustParseAddr("192.168.88.44"),
 		Dst: netip.MustParseAddr("198.51.100.1"), Protocol: 6, Bytes: bytes, Packets: 1, Direction: flow.DirectionOutbound,
 		Local: netip.MustParseAddr("192.168.88.44"), Peer: netip.MustParseAddr("198.51.100.1"), Fields: []byte{0}, Domain: "a.example.com"}
+}
+
+// Rebuilding an Exporter's Domain Rollups twice in a row, from Flows that did not change,
+// leaves the same totals: the second insert is not taken for a repeat of the first just
+// because the server has seen those rows before.
+func TestRebuildDomainRollupsTwiceKeepsTheTotals(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	if _, err := s.BuildDomainRollups(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, []flow.Flow{rflow(exp, t0, 10)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BuildDomainRollups(ctx, t0.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	total := func() (n float64) {
+		for _, tb := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableDomainHour} {
+			for _, r := range export(t, s, tb) {
+				n += r[6].(float64)
+			}
+		}
+		return n
+	}
+	if got := total(); got != 20 {
+		t.Fatalf("before: %v, want 20 (10 bytes in the minute and the hour table)", got)
+	}
+	for i := range 3 {
+		if err := s.RebuildDomainRollups(ctx, exp, day); err != nil {
+			t.Fatal(err)
+		}
+		if got := total(); got != 20 {
+			t.Fatalf("after rebuild %d: %v, want 20", i+1, got)
+		}
+	}
+}
+
+// ImportDay adds, also rows a deduplicating table has just had.
+func TestImportDayAddsTheSameRowsTwice(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	row := flowdata.FlowRow(func() *flow.Flow { f := rflow(exp, t0, 10); return &f }())
+	for range 2 {
+		if err := s.ImportDay(ctx, flowdata.TableFlows, day, stream(row)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := s.CountDay(ctx, flowdata.TableFlows, day); n != 2 {
+		t.Errorf("%d Flows after importing one twice, want 2", n)
+	}
+}
+
+// A write waiting for a day that is being replaced stops waiting when its context ends.
+func TestWriteWaitEndsWithTheContext(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	unlock, err := s.lockDays(ctx, dayKey{"flows", partitionID(t0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	cctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = s.Write(cctx, []flow.Flow{rflow(exp, t0, 10)})
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
+		t.Errorf("Write returned %v after %v", err, time.Since(start))
+	}
 }

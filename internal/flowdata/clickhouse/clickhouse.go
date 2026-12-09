@@ -22,6 +22,8 @@ import (
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
@@ -60,7 +62,7 @@ type Store struct {
 	domainMu sync.Mutex
 
 	mu       sync.Mutex
-	dayLocks map[dayKey]*sync.RWMutex
+	dayLocks map[dayKey]*semaphore.Weighted
 	asns     map[uint32]string
 	dirty    map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
 
@@ -94,7 +96,7 @@ func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
 		read.Close()
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*sync.RWMutex{},
+	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
 		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
 	s.own = chconn.NewOwner(write, s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
 	if err := s.init(ctx); err != nil {

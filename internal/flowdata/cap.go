@@ -42,7 +42,7 @@ const capKeepMinute = 24 * time.Hour
 
 // Enforce drops the oldest data until the Flow Data takes at most max bytes, using only
 // the day operations: whole days of DNS Queries first, oldest first, then raw days, then
-// minute Rollup days. Every Flow is rolled up as it is written (but for a crash between the inserts of one batch on an engine with no transaction), and a raw day's daily Top
+// minute Rollup days. Every Flow is rolled up as it is written (but for a crash between the inserts of one batch), and a raw day's daily Top
 // Remote IPs are built before it goes, so only detail is lost. It never drops a raw day
 // that may still receive late Flows (it ended less than safeAfter, the largest Watermark,
 // ago), nor a DNS day that recent, the last day of minute Rollups, or hour Rollups, which

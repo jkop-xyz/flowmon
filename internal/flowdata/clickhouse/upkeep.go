@@ -2,6 +2,8 @@ package clickhouse
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -192,7 +194,11 @@ func (s *Store) buildTopRemote(ctx context.Context, p period) error {
 	sp := specByTable[topTable(p.gran)]
 	start := p.start()
 	id := partitionID(start)
-	defer s.lockDay(dayKey{sp.name, id})()
+	unlock, err := s.lockDays(ctx, dayKey{sp.name, id})
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	stg, err := s.stage(ctx, sp)
@@ -470,8 +476,11 @@ func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow, minB
 		if token != "" {
 			tok = token + "/" + sp.name
 		}
-		unlock := s.lockShared(ids(sp.name, days))
-		err := s.insertToken(ctx, s.table(sp), sp, rows, tok)
+		unlock, err := s.lockShared(ctx, ids(sp.name, days))
+		if err != nil {
+			return err
+		}
+		err = s.insertToken(ctx, s.table(sp), sp, rows, tok)
 		unlock()
 		if err != nil {
 			return err
@@ -510,12 +519,17 @@ func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 		exporter.String(), window.UTC().UnixMicro()).Scan(&newest); err != nil {
 		return err
 	}
+	// Every call has its own tokens, so that a retry of an insert is harmless and a second
+	// rebuild of the same rows, after the delete above, is not mistaken for one.
+	var r [8]byte
+	_, _ = rand.Read(r[:])
+	call := hex.EncodeToString(r[:])
 	for from := window.UTC(); !from.After(newest); from = from.Add(domainBuildChunk) {
 		flows, err := s.flowsForDomains(ctx, `received < ? AND exporter = ?`, []any{built.UTC(), exporter.String()}, from, from.Add(domainBuildChunk))
 		if err != nil {
 			return err
 		}
-		if err := s.appendDomainRollups(ctx, flows, window, ""); err != nil {
+		if err := s.appendDomainRollups(ctx, flows, window, fmt.Sprintf("rebuild/%s/%d", call, from.UnixMicro())); err != nil {
 			return err
 		}
 	}
