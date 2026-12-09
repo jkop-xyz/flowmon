@@ -82,6 +82,8 @@ type Options struct {
 	Reports NotificationReports
 	// Devices answers about Devices.
 	Devices DeviceStore
+	// Search answers the search box; nil leaves out what the Flow Store knows.
+	Search SearchStore
 	// InterfaceCounters reads SNMP devices' Interface Counters.
 	InterfaceCounters InterfaceStore
 	// Usage says who is using the internet now, for the Overview.
@@ -155,6 +157,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerHosts(rt, opts)
 	registerDomains(rt, opts)
 	registerDevices(rt, opts)
+	registerSearch(rt, opts)
 	registerSNMPDevices(rt, opts)
 	registerOverview(rt, opts)
 	registerRouterOS(rt, opts)

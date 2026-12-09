@@ -126,6 +126,26 @@ func (r *ReverseDNS) Names(ips []netip.Addr) map[netip.Addr]Name {
 	return out
 }
 
+// Find returns the addresses whose cached name contains needle (any case), from memory
+// only: it asks no one and queues nothing. The result is in no particular order.
+func (r *ReverseDNS) Find(needle string) map[netip.Addr]string {
+	needle = strings.ToLower(needle)
+	now := r.opts.Now()
+	r.cache.mu.Lock()
+	defer r.cache.mu.Unlock()
+	out := map[netip.Addr]string{}
+	for ip, e := range r.cache.mem {
+		if !now.Before(e.expires) {
+			continue
+		}
+		var n Name
+		if json.Unmarshal([]byte(e.value), &n) == nil && n.Name != "" && strings.Contains(strings.ToLower(n.Name), needle) {
+			out[ip] = n.Name
+		}
+	}
+	return out
+}
+
 func (r *ReverseDNS) enqueue(ip netip.Addr) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
