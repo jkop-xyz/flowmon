@@ -1,6 +1,6 @@
 # Logs
 
-Flowmon keeps the logs of your servers and apps in its Log Store, apart from Flows (ADR 0008). Each sender is a Data Source on the Sources page, under **Logs**. Sending uses the Data Source's own key, not a user's API token, so disabling a user never stops log shipping. Only Admins and Operators can read logs, because logs often hold secrets and personal data.
+Flowmon keeps the logs of your servers and apps in its Log Store, apart from Flows (ADR 0008). Each sender is a Data Source on the Sources page, under **Logs**. Sending uses the Data Source's own key, not a user's API token, so disabling a user never stops log shipping. Syslog has no key to send, so a Syslog Data Source takes an allowlist of sender addresses instead (see below). Only Admins and Operators can read logs, because logs often hold secrets and personal data.
 
 Log lines are kept for the log retention (30 days unless changed under **Settings → Retention**, or `FLOWMON_RETENTION_LOGS`).
 
@@ -15,7 +15,7 @@ Log lines are kept for the log retention (30 days unless changed under **Setting
 
 ## System logs
 
-**System logs** in the sidebar (Admins only, under Manage) shows what Flowmon itself logs, so you can troubleshoot without `docker logs` or a restart. It has the Logs page's table, filters, Live tail and Download, with a **Component** filter (`collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `notify`, `auth`, `http`, `logs` and others). **Download** saves the lines shown as JSON Lines, to attach to a bug report. "System logs around this time" on an Event in Notifications → Activity opens the page at the minutes around it.
+**System logs** in the sidebar (Admins only, under Manage) shows what Flowmon itself logs, so you can troubleshoot without `docker logs` or a restart. It has the Logs page's table, filters, Live tail and Download, with a **Component** filter (`collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `datasource.syslog`, `notify`, `auth`, `http`, `logs` and others). **Download** saves the lines shown as JSON Lines, to attach to a bug report. "System logs around this time" on an Event in Notifications → Activity opens the page at the minutes around it.
 
 - **Log level.** Starts at `FLOWMON_LOG_LEVEL`. Switch it to Debug, Info, Warn or Error for 15 minutes, 1 hour or until restart. It goes back to the starting level by itself, so debug logging isn't left on by mistake. The page shows the level and when it goes back. The change applies to the container's own log too. The change goes in the audit log with its real end time, and so does the return: by itself after the time set, or at the next start when a restart ended it.
 - **Debug records** say what the collector received (one summary a minute, not one record per datagram), each Data Source poll, each Rule evaluation and delivery attempt, OIDC sign-in steps, migrations, and Rollup and retention runs.
@@ -220,3 +220,136 @@ curl -i -X POST https://flowmon.lan/journal/<the key>/upload \
 ```
 
 `202` means the key and address are right. `401` is a wrong key. The line shows under **Sources** as "Last line received" and in the log search.
+
+## Syslog (routers, NAS boxes and other devices)
+
+A **Syslog** Data Source receives syslog from anything that only speaks syslog: routers, switches, access points, NAS boxes, and Docker's `syslog` log driver. Flowmon listens on ports of its own, apart from the web port, over UDP, TCP and TLS. Each can be switched on or off.
+
+Send over TCP or TLS where the device can. UDP has no acknowledgement, so a burst, a busy network or a restart of Flowmon loses lines without anyone noticing. TCP and TLS slow the sender down instead of dropping.
+
+### Add the Data Source
+
+1. On **Sources → Logs**, choose **Add Syslog** and name it after the sender or the group of senders, for example "Routers".
+2. **Allowed senders** is required: the addresses and networks Flowmon accepts lines from, such as `192.168.88.1, 192.0.2.0/24`. Anything else is counted and dropped, never stored. The row shows the count as a warning, with the latest address that was turned away.
+3. Choose the listeners. UDP and TCP are on by default at port 514, and TLS is off, at 6514. Two Syslog Data Sources can't use the same port and protocol.
+4. Set the **time zone of senders** if your devices don't use Flowmon's own zone (see below).
+
+The row's health is **Last line received** and how many lines arrived in the last minute. A Data Source whose port can't be bound (taken, or needing privileges) shows the error and tries again every 15 seconds, and the other listeners keep working.
+
+Flowmon takes no key for syslog, because the protocol has none. The allowlist is the only gate, and **a UDP sender's address can be forged by anyone who can reach the port**. List only networks you trust, keep the port closed to the internet, and use TLS for devices across a network you don't trust. Each Log Line records the address it came from (the **sender**), so you can see what a line claimed to be against where it came from.
+
+### Ports and Docker
+
+Port 514 is below 1024, so the program that binds it needs privileges. Flowmon's image runs as an unprivileged user (UID 10001), and nothing here uses `sudo` or changes capabilities on the host. Pick one:
+
+- **A high port.** Set the Data Source's ports to `5514` (UDP and TCP) and `6514` (TLS) and point the devices at those. Nothing else is needed, and it works with the host networking of the example `compose.yaml`. Devices that can't change the port need one of the next two.
+- **A port mapping** (Docker's bridge network, not host networking). Flowmon listens on `5514` inside the container and Docker publishes it as `514`:
+
+  ```yaml
+  services:
+    flowmon:
+      image: ghcr.io/jkop-xyz/flowmon:latest
+      ports:
+        - "8080:8080"
+        - "514:5514/udp"
+        - "514:5514/tcp"
+        - "6514:6514/tcp"
+      volumes:
+        - flowmon-data:/data
+  ```
+
+  Publishing a UDP port can show the Docker gateway as the sender on some setups (rootless Docker or Podman). Send a test line and check the **Sender** column on the Logs page. If it isn't the device's address, the allowlist can't tell senders apart: use host networking with a high port instead.
+- **CAP_NET_BIND_SERVICE** on a container that listens on 514 itself, as with host networking. Add the capability with `cap_add: [NET_BIND_SERVICE]`. Docker grants a capability to the container's bounding set, and an unprivileged process doesn't get it as an effective capability from that alone, so Flowmon's default user still can't bind. The container has to run as root (`user: "0:0"`, ideally with `cap_drop: [ALL]` before the `cap_add`) or have the host lower `net.ipv4.ip_unprivileged_port_start` to 514 (a host setting you change yourself). The port mapping or a high port avoids both.
+
+  These container notes follow Docker's documentation. They were not tried here: no container runtime was used for this feature, and the tests listen on high ports.
+
+### TLS
+
+With **Listen on TLS** on and no certificate file, Flowmon makes a self-signed certificate (ECDSA P-256, valid for 5 years, for `localhost`, the host name and the host's addresses) the first time it starts, in `/data/syslog/<data source ID>/cert.pem` with its key `key.pem` beside it (mode 0600). It makes a new one when less than 30 days are left, so the senders then need the new certificate. Copy `cert.pem` to a sender that checks the server's certificate, for example Docker's `syslog-tls-ca-cert`.
+
+To use your own certificate, set **TLS certificate file** and **TLS key file** to PEM paths that Flowmon can read inside its container. They are read at start, so restart or re-save the Data Source after renewing. Flowmon doesn't ask senders for a certificate.
+
+### Setting up the senders
+
+In every example the Flowmon host is `192.168.88.2`. Check the options against your device's version: vendors rename them.
+
+**MikroTik RouterOS.** Add a remote action and send some topics to it:
+
+```
+/system logging action add name=flowmon target=remote remote=192.168.88.2 remote-port=514 bsd-syslog=yes
+/system logging add action=flowmon topics=info,warning,error,critical,firewall
+```
+
+With `bsd-syslog=yes` a line carries a time and the router's identity. Without it, RouterOS sends no time and no host: Flowmon then stores the line at the time it arrived, with the sender's address as the host. RouterOS 7 can also send over TCP with `remote-protocol=tcp` on versions that have the option. The topics become the app (the first topic) and the field `topics`.
+
+**UniFi.** In the Network application, under **Settings → System → Control Plane → Remote Logging**, enable remote syslog and enter Flowmon's address and port. UniFi sends over UDP. Access points and switches write their host as `model,mac,firmware`; Flowmon keeps the model as the host and the other parts as the fields `unifi_mac` and `unifi_firmware`.
+
+**OpenWrt.** In LuCI under **System → System → Logging**, set the external log server and port, or on the command line:
+
+```sh
+uci set system.@system[0].log_ip='192.168.88.2'
+uci set system.@system[0].log_port='514'
+uci set system.@system[0].log_proto='tcp'
+uci commit system
+/etc/init.d/log restart
+```
+
+**pfSense.** Under **Status → System Logs → Settings**, tick **Enable Remote Logging**, enter `192.168.88.2:514` as a remote log server and choose the contents to send. The default BSD format has no host after the time on some versions: the host is then the sender's address. pfSense sends over UDP on versions without a protocol choice.
+
+**OPNsense.** Under **System → Settings → Logging → Targets**, add a target with transport `UDP`, `TCP` or `TLS`, the host and port. Tick **RFC 5424** to send the newer format with structured data, which Flowmon turns into fields (`meta.sequenceId`). For TLS, add a certificate if the target needs one.
+
+**Synology DSM.** In **Log Center → Log Sending**, tick **Send logs to a syslog server**, enter the server, port and protocol (UDP, TCP or TLS) and choose the format, **BSD (RFC 3164)** or **IETF (RFC 5424)**. Flowmon reads both: the log category (`Connection`, `System`) is the app.
+
+**Docker's `syslog` log driver.** For one container:
+
+```sh
+docker run --log-driver syslog \
+  --log-opt syslog-address=tcp://192.168.88.2:514 \
+  --log-opt tag="{{.Name}}" \
+  myimage
+```
+
+or for all containers in `/etc/docker/daemon.json`, then restart Docker:
+
+```json
+{
+  "log-driver": "syslog",
+  "log-opts": { "syslog-address": "tcp://192.168.88.2:514", "tag": "{{.Name}}" }
+}
+```
+
+`syslog-address` can be `udp://`, `tcp://` or `tcp+tls://` (with `syslog-tls-ca-cert`). Docker's default tag is the container's short ID: Flowmon puts a tag that is a 12 or 64 character ID, or starts with `docker/`, in the **container** column with the app `docker`. With a `tag` of your own, as above, the tag is the app. `syslog-format` can be `rfc3164` (the default), `rfc5424` or `rfc5424micro`.
+
+### What Flowmon does with a line
+
+- **RFC 5424** (`<PRI>1 time host app procid msgid [structured data] message`): the host, app and time are as sent, the process ID is the field `pid` and the message ID the field `msgid`. Each structured data parameter is a field named `<SD-ID>.<name>`, such as `exampleSDID@32473.iut`. A byte order mark before the message is removed.
+- **RFC 3164** (`<PRI>Mmm dd hh:mm:ss host tag[pid]: message`) and what devices make of it: a time with a year or fractions, an RFC 3339 time, no host, no time, and no space after the colon all work. A line that has a time but no host (pfSense, OpenWrt in some setups) gets the sender's address as its host.
+- **`facility`** (`user`, `daemon`, `local0` and so on) is a field of every line that has a PRI. The severity comes from the PRI, and a line without one is `notice`.
+- **A line that isn't syslog**, or that can't be read, is stored whole as its message, with the sender's address as its host and the time it arrived. It is never dropped.
+- **Times.** RFC 3164 times have no year and no zone. Flowmon takes the latest year that doesn't put the time more than a day ahead, and reads the time in the Data Source's **time zone of senders**, or Flowmon's own zone when that is empty. A container usually runs in UTC, so name the zone of your devices if they run on local time; otherwise their lines are filed hours early or late. A line without a time is filed at the time it arrived. Like every log Data Source, a time older than the log retention, or more than a day ahead, files the line at its arrival and keeps the sender's time in the field `sender_time`.
+- **Size.** A message is cut at 64 KiB and gets the field `flowmon_cut`. Invalid UTF-8 becomes `�`, and NUL bytes are removed.
+- **TCP and TLS framing** is chosen per message: `<length> <message>` (octet counting) or a message ending in a line feed (RFC 6587). A sender can mix them.
+- Any Data Source key shaped like `flm_...` in a line is replaced before storing, as for every log Data Source.
+
+### Rate limit and what is dropped
+
+**Lines per second per sender** (10,000 by default) stops one noisy device from filling the Log Store. A sender is an address, shared by all its connections and protocols.
+
+- **UDP** lines over the limit are dropped and counted. UDP has nothing to slow down.
+- **TCP and TLS** are read more slowly, so the sender's own buffer holds the rest. The same happens while the Log Store's write queue is full: Flowmon stops reading until it has room, and the row says that senders are being slowed down. A sender that keeps a buffer loses nothing.
+- If the queue is full (or the Log Store is unavailable) a UDP line is refused and counted, since it can't wait.
+- Flowmon holds at most 256 connections open per Data Source.
+
+The Sources page shows each count as a warning on the row, from the start of Flowmon: lines outside the allowlist (datagrams and connections), UDP lines over the limit, UDP lines refused, and connections turned away.
+
+### Check it works
+
+From a machine on the allowlist, with `logger` from util-linux or `ncat`:
+
+```sh
+logger --server 192.168.88.2 --port 514 --udp --rfc5424 --tag test "hello from UDP"
+logger --server 192.168.88.2 --port 514 --tcp --rfc5424 --tag test "hello from TCP"
+printf '<14>Dec  9 10:15:01 myrouter test: hello from ncat\n' | ncat 192.168.88.2 514
+```
+
+The row on **Sources** then shows "Last line received". If it says "Nothing yet", check that the Data Source is on, that the sender's address is in **Allowed senders** (a warning on the row counts what was turned away), and that no firewall blocks the port.

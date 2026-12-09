@@ -1,0 +1,439 @@
+package syslogrecv
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
+	"github.com/jkop-xyz/flowmon/internal/logstore"
+)
+
+const (
+	// batchLines is the most lines of one TCP connection queued together.
+	batchLines = 500
+	// maxConns is the most connections one Source holds open at once.
+	maxConns = 256
+	// rebindEvery is how long a listener that couldn't bind waits before it tries again.
+	rebindEvery = 15 * time.Second
+	// fullStep is the longest pause between tries on a full queue.
+	fullStep = 250 * time.Millisecond
+	// minSleep is the shortest wait worth sleeping for; shorter debts add up to one.
+	minSleep = 2 * time.Millisecond
+	// handshakeTimeout bounds a TLS handshake.
+	handshakeTimeout = 10 * time.Second
+	// udpBuffer is the receive buffer asked for, so a burst isn't lost in the kernel.
+	udpBuffer = 4 << 20
+	// stalledFor is how long after the last full-queue wait the Source still says TCP
+	// senders are being slowed.
+	stalledFor = 15 * time.Second
+)
+
+// server is one running Source: its listeners and what it counts.
+type server struct {
+	sink logreceive.Sink
+	id   string
+	cfg  config
+	log  *slog.Logger
+	rep  datasource.Reporter
+	now  func() time.Time
+	dir  string
+	lim  *limiter
+	recv *logreceive.Receiver
+
+	// accepted counts lines queued since the last health report.
+	accepted atomic.Int64
+	// The totals below count since the Source started.
+	notAllowed   atomic.Int64 // datagrams and connections from addresses off the allowlist
+	rateDropped  atomic.Int64 // UDP lines over the sender's limit
+	refused      atomic.Int64 // UDP lines the Log Store's queue turned away
+	failed       atomic.Int64 // lines the queue couldn't take for another reason
+	tooManyConns atomic.Int64 // connections turned away at the connection limit
+	lastBlocked  atomic.Pointer[string]
+	stalledAt    atomic.Int64 // unix nanos of the last wait on a full queue
+
+	mu      sync.Mutex
+	down    map[string]string // listeners that aren't bound, by name, with why
+	failing bool              // Failed was reported and not yet followed by a Succeeded
+	conns   int
+}
+
+func newServer(o Options, c config, id string, rep datasource.Reporter) *server {
+	return &server{sink: o.Sink, id: id, cfg: c, log: o.Logger.With("source", id), rep: rep, now: o.Now,
+		dir: SelfSignedDir(o.DataDir, id), lim: newLimiter(c.rate), recv: logreceive.NewReceiver(id, rep),
+		down: map[string]string{}}
+}
+
+func (s *server) run(ctx context.Context) {
+	var wg sync.WaitGroup
+	listen := func(name string, serve func(ctx context.Context, ready func()) error) {
+		wg.Go(func() { s.supervise(ctx, name, serve) })
+	}
+	if s.cfg.udp {
+		listen(fmt.Sprintf("UDP :%d", s.cfg.udpPort), s.serveUDP)
+	}
+	if s.cfg.tcp {
+		listen(fmt.Sprintf("TCP :%d", s.cfg.tcpPort), func(ctx context.Context, ready func()) error {
+			return s.serveTCP(ctx, s.cfg.tcpPort, nil, ready)
+		})
+	}
+	if s.cfg.tls {
+		listen(fmt.Sprintf("TLS :%d", s.cfg.tlsPort), func(ctx context.Context, ready func()) error {
+			cert, path, err := loadCertificate(s.cfg.tlsCert, s.cfg.tlsKey, s.dir, s.now())
+			if err != nil {
+				return fmt.Errorf("certificate: %w", err)
+			}
+			s.log.Info("syslog TLS certificate", "file", path)
+			return s.serveTCP(ctx, s.cfg.tlsPort, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, ready)
+		})
+	}
+	wg.Go(func() { s.report(ctx) })
+	wg.Wait()
+}
+
+// supervise runs serve, and runs it again after rebindEvery when it ends before ctx does:
+// a port taken by another program, or one that needs privileges, can be freed later.
+func (s *server) supervise(ctx context.Context, name string, serve func(context.Context, func()) error) {
+	for ctx.Err() == nil {
+		err := serve(ctx, func() { s.markUp(name) })
+		if ctx.Err() != nil {
+			return
+		}
+		s.markDown(name, err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(rebindEvery):
+		}
+	}
+}
+
+func (s *server) markDown(name string, err error) {
+	if err == nil {
+		err = errors.New("stopped")
+	}
+	s.log.Warn("syslog listener is down", "listener", name, "err", err)
+	s.mu.Lock()
+	s.down[name] = err.Error()
+	s.failing = true
+	s.mu.Unlock()
+	s.rep.Failed(fmt.Errorf("%s: %w", name, err))
+}
+
+func (s *server) markUp(name string) {
+	s.log.Info("syslog listening", "listener", name)
+	s.mu.Lock()
+	_, wasDown := s.down[name]
+	delete(s.down, name)
+	recovered := wasDown && len(s.down) == 0 && s.failing
+	if recovered {
+		s.failing = false
+	}
+	s.mu.Unlock()
+	if recovered {
+		s.rep.Succeeded("listening on " + strings.Join(s.cfg.listeners(), ", "))
+	}
+}
+
+// report tells the Source's health once a second: lines that arrived, and the counts of
+// what was dropped, as warnings.
+func (s *server) report(ctx context.Context) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	var last []string
+	sweeps := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		now := s.now()
+		if n := s.accepted.Swap(0); n > 0 {
+			s.recv.Received(int(n), now)
+		}
+		if sweeps++; sweeps%30 == 0 {
+			s.lim.sweep(now)
+		}
+		if w := s.warnings(now); !slices.Equal(w, last) {
+			s.rep.Warn(w)
+			last = w
+		}
+	}
+}
+
+func (s *server) warnings(now time.Time) []string {
+	var w []string
+	s.mu.Lock()
+	for name, why := range s.down {
+		w = append(w, fmt.Sprintf("%s is not listening: %s. Flowmon tries again every %d seconds.", name, why, int(rebindEvery.Seconds())))
+	}
+	s.mu.Unlock()
+	slices.Sort(w)
+	if n := s.notAllowed.Load(); n > 0 {
+		last := ""
+		if p := s.lastBlocked.Load(); p != nil {
+			last = " The latest was from " + *p + "."
+		}
+		w = append(w, fmt.Sprintf("%d datagrams or connections from senders outside the allowlist were dropped since this Source started.%s", n, last))
+	}
+	if n := s.rateDropped.Load(); n > 0 {
+		w = append(w, fmt.Sprintf("%d UDP lines over the limit of %d lines a second per sender were dropped. Send over TCP or TLS to be slowed down instead, or raise the limit.", n, int(s.cfg.rate)))
+	}
+	if n := s.refused.Load(); n > 0 {
+		w = append(w, fmt.Sprintf("%d UDP lines were refused because Flowmon's log queue was full or the Log Store is unavailable.", n))
+	}
+	if n := s.failed.Load(); n > 0 {
+		w = append(w, fmt.Sprintf("%d lines could not be queued.", n))
+	}
+	if n := s.tooManyConns.Load(); n > 0 {
+		w = append(w, fmt.Sprintf("%d connections were turned away because %d are open already.", n, maxConns))
+	}
+	if at := s.stalledAt.Load(); at > 0 && now.Sub(time.Unix(0, at)) < stalledFor {
+		w = append(w, "TCP and TLS senders are being slowed down: Flowmon's log queue is full or the Log Store is unavailable.")
+	}
+	return w
+}
+
+func (s *server) context(sender netip.Addr, now time.Time) ParseContext {
+	return ParseContext{Sender: sender, Now: now, Zone: s.cfg.zone}
+}
+
+// block counts a datagram or connection from an address the allowlist doesn't list.
+func (s *server) block(a netip.Addr) {
+	s.notAllowed.Add(1)
+	str := a.String()
+	s.lastBlocked.Store(&str)
+}
+
+// ---- UDP ----
+
+func (s *server) serveUDP(ctx context.Context, ready func()) error {
+	pc, err := net.ListenPacket("udp", fmt.Sprintf(":%d", s.cfg.udpPort))
+	if err != nil {
+		return err
+	}
+	conn := pc.(*net.UDPConn)
+	defer conn.Close()
+	_ = conn.SetReadBuffer(udpBuffer)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	ready()
+	buf := make([]byte, 64<<10)
+	for {
+		n, ap, err := conn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		s.datagram(buf[:n], ap.Addr().Unmap())
+	}
+}
+
+// datagram handles one UDP message from a. Whatever can't be queued is counted.
+func (s *server) datagram(b []byte, a netip.Addr) {
+	if !allowed(s.cfg.allow, a) {
+		s.block(a)
+		return
+	}
+	now := s.now()
+	if !s.lim.allow(a, now) {
+		s.rateDropped.Add(1)
+		return
+	}
+	line, ok := Parse(b, s.context(a, now))
+	if !ok {
+		return
+	}
+	switch err := s.sink.Append(s.id, []logstore.LogLine{line}); {
+	case err == nil:
+		s.accepted.Add(1)
+	case errors.Is(err, logstore.ErrFull), errors.Is(err, logstore.ErrUnavailable), errors.Is(err, logstore.ErrTooLarge), errors.Is(err, logstore.ErrClosed):
+		s.refused.Add(1)
+	default:
+		s.failed.Add(1)
+		s.log.Error("queuing a syslog line", "err", err)
+	}
+}
+
+// ---- TCP and TLS ----
+
+// serveTCP accepts connections on port; with a TLS config, they are TLS connections.
+func (s *server) serveTCP(ctx context.Context, port int, tlsCfg *tls.Config, ready func()) error {
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stop()
+	ready()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				continue
+			}
+			return err
+		}
+		ap, ok := netip.AddrPort{}, false
+		if ta, isTCP := c.RemoteAddr().(*net.TCPAddr); isTCP {
+			ap, ok = ta.AddrPort(), true
+		}
+		if !ok || !allowed(s.cfg.allow, ap.Addr()) {
+			s.block(ap.Addr().Unmap())
+			_ = c.Close()
+			continue
+		}
+		if !s.takeConn() {
+			s.tooManyConns.Add(1)
+			_ = c.Close()
+			continue
+		}
+		wg.Go(func() {
+			defer s.dropConn()
+			s.serveConn(ctx, c, ap.Addr().Unmap(), tlsCfg)
+		})
+	}
+}
+
+func (s *server) takeConn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conns >= maxConns {
+		return false
+	}
+	s.conns++
+	return true
+}
+
+func (s *server) dropConn() {
+	s.mu.Lock()
+	s.conns--
+	s.mu.Unlock()
+}
+
+// serveConn reads messages from one connection until it ends. It reads no faster than the
+// sender's rate limit lets lines through, and not at all while the Log Store's queue is
+// full: the sender's own buffer holds the rest.
+func (s *server) serveConn(ctx context.Context, c net.Conn, sender netip.Addr, tlsCfg *tls.Config) {
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	if tlsCfg != nil {
+		tc := tls.Server(c, tlsCfg)
+		_ = tc.SetDeadline(time.Now().Add(handshakeTimeout))
+		if err := tc.Handshake(); err != nil {
+			s.log.Debug("syslog TLS handshake failed", "sender", sender, "err", err)
+			return
+		}
+		_ = tc.SetDeadline(time.Time{})
+		c = tc
+	}
+	var batch []logstore.LogLine
+	dead := false
+	flush := func() {
+		if len(batch) == 0 || dead {
+			return
+		}
+		if !s.appendWaiting(ctx, batch) {
+			dead = true
+		}
+		batch = batch[:0]
+	}
+	br := bufio.NewReaderSize(onBlock{c, flush}, 64<<10)
+	fr := newFrameReader(br)
+	for !dead {
+		msg, cut, err := fr.Next()
+		if len(msg) > 0 {
+			now := s.now()
+			if line, ok := Parse(msg, s.context(sender, now)); ok {
+				if cut {
+					setField(&line, FieldCut, "message")
+				}
+				if w := s.lim.reserve(sender, now); w >= minSleep {
+					flush()
+					if !sleep(ctx, w) {
+						return
+					}
+				}
+				batch = append(batch, line)
+				if len(batch) >= batchLines {
+					flush()
+				}
+			}
+		}
+		if err != nil {
+			flush()
+			return
+		}
+	}
+}
+
+// onBlock runs flush before each read from the connection, which is when the reader would
+// otherwise sit on lines it has parsed while it waits for more.
+type onBlock struct {
+	net.Conn
+	flush func()
+}
+
+func (r onBlock) Read(p []byte) (int, error) {
+	r.flush()
+	return r.Conn.Read(p)
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// appendWaiting queues lines, waiting while the queue is full. It returns false once the
+// Source is stopping or the queue is closed.
+func (s *server) appendWaiting(ctx context.Context, lines []logstore.LogLine) bool {
+	for {
+		err := s.sink.Append(s.id, lines)
+		var full *logstore.FullError
+		switch {
+		case err == nil:
+			s.accepted.Add(int64(len(lines)))
+			return true
+		case errors.As(err, &full):
+			s.stalledAt.Store(s.now().UnixNano())
+			if !sleep(ctx, min(full.RetryAfter, fullStep)) {
+				return false
+			}
+		case errors.Is(err, logstore.ErrClosed):
+			return false
+		default:
+			s.failed.Add(int64(len(lines)))
+			s.log.Error("queuing syslog lines", "err", err)
+			return true
+		}
+	}
+}

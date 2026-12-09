@@ -58,6 +58,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/snmp"
 	"github.com/jkop-xyz/flowmon/internal/sso"
+	"github.com/jkop-xyz/flowmon/internal/syslogrecv"
 	"github.com/jkop-xyz/flowmon/web"
 )
 
@@ -394,7 +395,8 @@ func serve(stderr io.Writer) int {
 	logSink := logreceive.RedactingSink(logQueue)
 	otlpKind := otlplogs.New(otlplogs.Options{Sink: logSink, Logger: component("datasource.otlp")})
 	journalKind := journalupload.New(journalupload.Options{Sink: logSink, Store: logEngine, Logger: component("datasource.journal")})
-	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind}, Env: sourceEnv, Logger: baseLogger})
+	syslogKind := syslogrecv.New(syslogrecv.Options{Sink: logSink, DataDir: cfg.DataDir, Logger: component("datasource.syslog")})
+	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind, syslogKind}, Env: sourceEnv, Logger: baseLogger})
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2

@@ -1,0 +1,19 @@
+# Reconstructed from each vendor's documented and commonly seen line format, not captured
+# from a device. Addresses and MACs are example ones (RFC 5737, locally administered MACs).
+# A sample is "> raw line" then "= expected Log Line as JSON". The test reads them with
+# sender 192.0.2.1 and now = 2025-12-09T10:20:00Z, in UTC. "time" is "" when the line has none.
+# Synology DiskStation Log Center: BSD format, and the IETF one (RFC 5424 with the log
+# category as the app and no structured data).
+
+> <14>Dec  9 10:15:01 DiskStation Connection: User [admin] from [192.168.88.10] logged in successfully via [SSH].
+= {"time": "2025-12-09T10:15:01Z", "host": "DiskStation", "app": "Connection", "severity": "info", "message": "User [admin] from [192.168.88.10] logged in successfully via [SSH].", "fields": {"facility": "user"}}
+
+> <38>Dec  9 10:15:30 DiskStation sshd[5421]: Accepted password for admin from 192.168.88.10 port 51022 ssh2
+= {"time": "2025-12-09T10:15:30Z", "host": "DiskStation", "app": "sshd", "severity": "info", "message": "Accepted password for admin from 192.168.88.10 port 51022 ssh2", "fields": {"facility": "auth", "pid": "5421"}}
+
+> <14>Dec  9 10:16:00 DiskStation System: System successfully registered [192.168.88.5] to [example.invalid].
+= {"time": "2025-12-09T10:16:00Z", "host": "DiskStation", "app": "System", "severity": "info", "message": "System successfully registered [192.168.88.5] to [example.invalid].", "fields": {"facility": "user"}}
+
+> <14>1 2025-12-09T10:15:01+00:00 DiskStation Connection - - - User [admin] from [192.168.88.10] logged in successfully via [SSH].
+= {"time": "2025-12-09T10:15:01Z", "host": "DiskStation", "app": "Connection", "severity": "info", "message": "User [admin] from [192.168.88.10] logged in successfully via [SSH].", "fields": {"facility": "user"}}
+
