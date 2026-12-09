@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -60,6 +61,7 @@ type reporter struct {
 func (r *reporter) Succeeded(d string) { r.mu.Lock(); r.details = append(r.details, d); r.mu.Unlock() }
 func (r *reporter) Failed(err error)   { r.mu.Lock(); r.failed = err; r.mu.Unlock() }
 func (r *reporter) Warn([]string)      {}
+func (r *reporter) Received(n int)     { r.Succeeded(fmt.Sprintf("%d lines in the last minute", n)) }
 
 // start runs one Source with the key and returns the receiver's server and a stop func.
 func start(t *testing.T, s otlplogs.Sink, opts otlplogs.Options) (*httptest.Server, *reporter, context.CancelFunc) {

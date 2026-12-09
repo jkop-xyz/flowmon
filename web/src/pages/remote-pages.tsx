@@ -8,6 +8,7 @@ import { SortableHead } from "@/components/sortable-head"
 import { DBIPAttribution } from "@/components/geoip"
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
 import { HostLink } from "@/components/host"
+import { RemoteIPLogsCard } from "@/components/log-link-cards"
 import { Page, QueryError, SectionSkeleton, Stat, TimeAgo } from "@/components/page"
 import { CoverageNote, RemoteIPLink } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
@@ -230,6 +231,7 @@ export function RemoteIPPage() {
       ) : (
         <>
           <IdentityCard d={detail.data.result} />
+          <RemoteIPLogsCard ip={ip} />
           <LookedUpAsCard ip={ip} />
           <RegistrationCard ip={ip} />
           <LocalHostsCard d={detail.data.result} rangeFrom={rangeFrom} label={range.phrase} />

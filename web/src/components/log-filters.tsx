@@ -157,6 +157,9 @@ export function ActiveFilters({ view, onChange }: { view: LogView; onChange: (v:
   const chips = [
     ...view.fields.map((f) => ({ label: f, remove: () => onChange({ ...view, fields: view.fields.filter((x) => x !== f) }) })),
     ...(view.trace ? [{ label: `trace=${view.trace}`, remove: () => onChange({ ...view, trace: "" }) }] : []),
+    ...(view.device ? [{ label: `device=${view.device}`, remove: () => onChange({ ...view, device: "" }) }] : []),
+    ...(view.address ? [{ label: `from ${view.address}`, remove: () => onChange({ ...view, address: "" }) }] : []),
+    ...(view.mention ? [{ label: `mentions ${view.mention}`, remove: () => onChange({ ...view, mention: "" }) }] : []),
   ]
   if (chips.length === 0) return null
   return (
