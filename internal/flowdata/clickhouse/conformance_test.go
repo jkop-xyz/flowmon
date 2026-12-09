@@ -26,7 +26,6 @@ func open(t testing.TB, v storeengine.Values) *Store {
 // reads, which later tickets add. Each of their lines goes when its ticket lands.
 func TestConformance(t *testing.T) {
 	flowdatatest.RunWith(t, func(t *testing.T) flowdata.Store { return open(t, clickhousetest.NewDatabase(t)) }, flowdatatest.Skips{
-		"flows":                               "needs the Flow reads (#229)",
 		"bandwidth":                           "needs Bandwidth (#230)",
 		"top":                                 "needs Top (#230)",
 		"hosts":                               "needs the Host reads (#232)",

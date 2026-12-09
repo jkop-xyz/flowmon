@@ -337,6 +337,13 @@ func testFlowIDs(t *testing.T, newEngine NewEngine) {
 	again, err := s.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0, Limit: 1})
 	must(t, err)
 	eq(t, "same ID when listed again", again.Items[0].ID, id)
+	// The ID is made from the Flow's key, whichever engine lists it, so a shared link opens
+	// the same Flow on every engine.
+	it := p.Items[0]
+	f := explorer()[5] // the newest, F6
+	eq(t, "ID is the Flow's key", id, flowdata.FlowKey{Exporter: it.Exporter, Domain: f.ObservationDomain, Received: f.Received.UTC(),
+		Start: f.Start.UTC(), End: f.End.UTC(), Src: f.Src.String(), Dst: f.Dst.String(), SrcPort: f.SrcPort, DstPort: f.DstPort,
+		Protocol: f.Protocol, Bytes: f.Bytes}.String())
 	// IDs of different Flows differ.
 	seen := map[string]bool{}
 	for _, it := range p.Items {
