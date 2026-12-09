@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
@@ -25,15 +26,34 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 		return err
 	}
 	raw := specByTable[flowdata.TableFlows]
+	// The Rollup rows are worked out while the raw Flows are on their way: the client side
+	// of a batch is a third of its time. They are inserted only after the raw Flows are in.
+	type rollupRows struct {
+		sp   *spec
+		rows []flowdata.Row
+		days map[string]bool
+	}
+	var wg sync.WaitGroup
+	var rolled [2]rollupRows
+	for i, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rolled[i].sp = specByTable[rollupTable(g)]
+			rolled[i].rows, rolled[i].days = rollupRowsOf(g, flows, time.Time{})
+		}()
+	}
 	rows := make([]flowdata.Row, len(flows))
 	for i := range flows {
 		rows[i] = flowdata.FlowRow(&flows[i])
 	}
-	if err := s.insert(ctx, s.table(raw), raw, rows); err != nil {
+	err := s.insert(ctx, s.table(raw), raw, rows)
+	wg.Wait()
+	if err != nil {
 		return err
 	}
-	for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
-		if err := s.writeRollups(ctx, g, flows, time.Time{}); err != nil {
+	for _, r := range rolled {
+		if err := s.insertRollups(ctx, r.sp, r.rows, r.days); err != nil {
 			return err
 		}
 	}
@@ -48,10 +68,10 @@ func rollupTable(g flowdata.Granularity) flowdata.Table {
 	return flowdata.TableRollupMinute
 }
 
-// writeRollups appends the Rollup contributions of flows at g, pre-aggregated per batch.
-// The same key appears in many batches; the table sums partial rows. Contributions to
-// buckets before minBucket are skipped.
-func (s *Store) writeRollups(ctx context.Context, g flowdata.Granularity, flows []flow.Flow, minBucket time.Time) error {
+// rollupRowsOf is the Rollup rows flows contribute at g, pre-aggregated per batch: the same
+// key appears in many batches, and the table sums partial rows. Contributions to buckets
+// before minBucket are skipped. days are the partitions the rows fall in.
+func rollupRowsOf(g flowdata.Granularity, flows []flow.Flow, minBucket time.Time) ([]flowdata.Row, map[string]bool) {
 	var rs []rollup.Row
 	for i := range flows {
 		for _, r := range rollup.Contributions(&flows[i], g.Bucket()) {
@@ -61,9 +81,6 @@ func (s *Store) writeRollups(ctx context.Context, g flowdata.Granularity, flows 
 		}
 	}
 	agg := rollup.Aggregate(rs)
-	if len(agg) == 0 {
-		return nil
-	}
 	rows := make([]flowdata.Row, 0, len(agg))
 	days := map[string]bool{}
 	for k, m := range agg {
@@ -72,7 +89,13 @@ func (s *Store) writeRollups(ctx context.Context, g flowdata.Granularity, flows 
 			m.EstimatedRx, m.EstimatedTx, k.LocalMAC})
 		days[partitionID(k.Bucket)] = true
 	}
-	sp := specByTable[rollupTable(g)]
+	return rows, days
+}
+
+func (s *Store) insertRollups(ctx context.Context, sp *spec, rows []flowdata.Row, days map[string]bool) error {
+	if len(rows) == 0 {
+		return nil
+	}
 	if err := s.insert(ctx, s.table(sp), sp, rows); err != nil {
 		return err
 	}

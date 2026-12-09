@@ -74,14 +74,21 @@ func f64(name string) column  { return column{name, `Float64`, kF64} }
 func boolean(name string) column {
 	return column{name, `Bool`, kBool}
 }
-func tm(name string) column { return column{name, dt, kTime} }
+func tm(name string) column   { return column{name, dt, kTime} }
+func tmDD(name string) column { return column{name, dtDD, kTime} }
 
+// zs is a String that holds addresses, which compress better with ZSTD than LZ4.
+func zs(name string) column  { return column{name, `String CODEC(ZSTD(1))`, kStr} }
+func zns(name string) column { return column{name, `Nullable(String) CODEC(ZSTD(1))`, kNStr} }
+
+// The raw Flow columns, with the choices measured in ADR 0010: times delta-coded, addresses
+// in ZSTD, low-cardinality text as LowCardinality, the IPFIX fields in ZSTD(3).
 var flowCols = []column{
-	lc("exporter"), u32("observation_domain"), tm("received"), tm("export_time"), column{"start_ts", dt, kTime}, column{"end_ts", dtDD, kTime},
-	boolean("time_estimated"), str("src"), str("dst"), u16("src_port"), u16("dst_port"), u8("protocol"),
-	nstr("post_nat_src"), nstr("post_nat_dst"), u16("post_nat_src_port"), u16("post_nat_dst_port"), u64("bytes"), u64("packets"),
+	lc("exporter"), u32("observation_domain"), tmDD("received"), tmDD("export_time"), tmDD("start_ts"), tmDD("end_ts"),
+	boolean("time_estimated"), zs("src"), zs("dst"), u16("src_port"), u16("dst_port"), u8("protocol"),
+	zns("post_nat_src"), zns("post_nat_dst"), u16("post_nat_src_port"), u16("post_nat_dst_port"), u64("bytes"), u64("packets"),
 	u32("ingress_interface"), u32("egress_interface"), u8("direction"), column{"local_host", `LowCardinality(Nullable(String))`, kNStr},
-	boolean("local_is_exporter_host"), nstr("peer"), u16("local_port"), u16("peer_port"), column{"fields", `String CODEC(ZSTD(3))`, kBytes},
+	boolean("local_is_exporter_host"), zns("peer"), u16("local_port"), u16("peer_port"), column{"fields", `String CODEC(ZSTD(3))`, kBytes},
 	lc("peer_country"), u32("peer_asn"), u32("sampling_rate"), lc("local_mac"), lc("peer_mac"), lc("domain"),
 }
 
@@ -133,7 +140,7 @@ var rollupKey = []string{"bucket", "exporter", "local_host", "local_is_exporter_
 
 // specs lists the tables of every flowdata.Table.
 var specs = []*spec{
-	{table: flowdata.TableFlows, name: "flows", cols: flowCols, part: "end_ts", order: "exporter, end_ts", engine: "MergeTree",
+	{table: flowdata.TableFlows, name: "flows", cols: flowCols, part: "end_ts", order: "end_ts", engine: "MergeTree",
 		extra: `INDEX idx_received received TYPE minmax GRANULARITY 1`},
 	{table: flowdata.TableDNS, name: "dns", cols: dnsCols, part: "time", order: "source, time", engine: "MergeTree"},
 	{table: flowdata.TableRollupMinute, name: "rollup_minute", cols: rollupCols, part: "bucket", order: strings.Join(rollupKey, ", "),
