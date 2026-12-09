@@ -49,6 +49,8 @@ type logStoreJSON struct {
 	OldestDay     *time.Time      `json:"oldestDay,omitempty"`
 	Queue         queueJSON       `json:"queue"`
 	Sources       []logSourceJSON `json:"sources"`
+	// Unavailable is why the Log Store can't be read, when it can't; the sizes are then 0.
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 type budgetJSON struct {
@@ -89,17 +91,19 @@ func registerLogStore(rt *router, opts Options) {
 	// The card shows sizes and counters, not log content, so it needs only Read; reading
 	// Log Lines needs logs:read.
 	rt.handle(auth.Read, "GET /api/log-store", func(w http.ResponseWriter, r *http.Request) {
+		// A Log Store that can't be read still has a card: it says why, with the queue's counters.
+		unavailable := ""
 		d, err := lo.Engine.Disk(r.Context())
-		if queryError(w, opts.Logger, "log store disk", err) {
-			return
+		if err != nil {
+			unavailable = err.Error()
 		}
 		days, err := lo.Engine.Days(r.Context())
-		if queryError(w, opts.Logger, "log store days", err) {
-			return
+		if err != nil && unavailable == "" {
+			unavailable = err.Error()
 		}
 		st := lo.Keeper.Status()
 		out := logStoreJSON{Engine: lo.Engine.Name(), Path: lo.Path, UsedBytes: d.Used, FileBytes: d.File, MaxBytes: st.MaxBytes,
-			RetentionDays: lo.RetentionDays(), Days: len(days), Queue: queueJSON(lo.Queue.Stats()), Sources: []logSourceJSON{}}
+			RetentionDays: lo.RetentionDays(), Days: len(days), Queue: queueJSON(lo.Queue.Stats()), Sources: []logSourceJSON{}, Unavailable: unavailable}
 		if len(days) > 0 {
 			out.OldestDay = &days[0]
 		}
@@ -109,7 +113,11 @@ func registerLogStore(rt *router, opts Options) {
 				out.Budget.Dropped = []time.Time{}
 			}
 		}
+		p, _ := auth.PrincipalFrom(r.Context())
 		for source, c := range lo.Queue.Counts() {
+			if source == logstore.FlowmonSource && !p.Can(auth.SystemLogs) {
+				continue // Flowmon's own logs are for system:logs only
+			}
 			out.Sources = append(out.Sources, logSourceJSON{source, c.Accepted, c.Refused, c.Failed})
 		}
 		sort.Slice(out.Sources, func(i, j int) bool { return out.Sources[i].Source < out.Sources[j].Source })
@@ -135,7 +143,10 @@ func writeLogStoreMetrics(ctx context.Context, m *metrics.Writer, opts Options) 
 	qs := lo.Queue.Stats()
 	m.Gauge("flowmon_logstore_queue_length", "Log Lines waiting to be written.", float64(qs.Queued))
 	m.Gauge("flowmon_logstore_queue_capacity", "Log Lines the write queue holds before refusing.", float64(qs.Capacity))
+	// /metrics has no user, so it never shows Flowmon's own source (system:logs, like the
+	// API's per-source counters).
 	counts := lo.Queue.Counts()
+	delete(counts, logstore.FlowmonSource)
 	// A metric's samples stay together, so each one gets its own pass.
 	for _, mt := range []struct {
 		name, help string

@@ -334,6 +334,15 @@ type Engine interface {
 	Close() error
 }
 
+// SourcePruner is an optional Engine ability: deleting one Data Source's lines older than
+// a time, so a source can be kept for less time than the day tables hold. The Keeper
+// uses it for the Flowmon source (#219) when the engine has it.
+type SourcePruner interface {
+	// PruneSource deletes the lines of source whose Time is before cutoff and returns
+	// how many it deleted.
+	PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error)
+}
+
 // Day is the UTC midnight that starts t's day.
 func Day(t time.Time) time.Time {
 	y, m, d := t.UTC().Date()

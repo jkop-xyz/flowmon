@@ -9,6 +9,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"sort"
 	"strings"
@@ -27,6 +28,8 @@ type Options struct {
 	MemoryLimit string
 	// Threads is DuckDB's thread count. 0 uses DuckDB's default.
 	Threads int
+	// Logger gets the Debug records of migrations; nil logs nothing.
+	Logger *slog.Logger
 }
 
 // Store is safe for concurrent use.
@@ -34,6 +37,7 @@ type Store struct {
 	path      string
 	db        *sql.DB
 	connector *duckdb.Connector
+	logger    *slog.Logger
 
 	// writeMu serialises writes with compaction and retention, which rewrite or drop tables.
 	writeMu sync.Mutex
@@ -80,7 +84,7 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening flow store: %w", err)
 	}
-	s := &Store{path: path, db: sql.OpenDB(connector), connector: connector,
+	s := &Store{path: path, db: sql.OpenDB(connector), connector: connector, logger: opts.Logger,
 		days: map[string]bool{}, dnsDays: map[string]bool{}, domainRollups: map[string]bool{}, ifaceTables: map[string]bool{}, rollups: map[string]bool{}, dirty: map[string]bool{}, asns: map[uint32]string{},
 		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
 	if err := s.migrate(ctx); err != nil {
@@ -434,7 +438,13 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current > len(migrations) {
 		return fmt.Errorf("flow store is at schema version %d, newer than this Flowmon (%d); upgrade Flowmon", current, len(migrations))
 	}
+	if s.logger != nil {
+		s.logger.Debug("checking the Flow Store schema", "path", s.path, "version", current, "latest", len(migrations))
+	}
 	for v := current + 1; v <= len(migrations); v++ {
+		if s.logger != nil {
+			s.logger.Debug("applying a Flow Store migration", "version", v)
+		}
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err

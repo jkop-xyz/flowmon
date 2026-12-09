@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { emptyView, isFiltered, logQuery, parseLogView, withLogView, type LogView } from "@/lib/logs"
+import { emptyView, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
 
 describe("log view in the URL", () => {
   const view: LogView = {
@@ -71,5 +71,29 @@ describe("log search query", () => {
     const p = logQuery(emptyView)
     expect(p.has("from")).toBe(false)
     expect(p.toString()).toBe("")
+  })
+})
+
+describe("log API", () => {
+  it("reads the Logs page and System logs from their own routes, with the same query", () => {
+    const q = new URLSearchParams("severity=warning")
+    expect(logTailURL(logsApi, q)).toBe("/api/logs/tail?severity=warning")
+    expect(logTailURL(systemLogsApi, q)).toBe("/api/system-logs/tail?severity=warning")
+  })
+})
+
+describe("download", () => {
+  const line = (message: string): LogLine => ({ time: "2026-12-08T10:00:00Z", received: "2026-12-08T10:00:00Z", source: "flowmon", sender: "", host: "box", app: "collector", severity: 6, severityName: "info", message })
+
+  it("writes one JSON object per line, so a bug report can attach it", () => {
+    const out = toJSONL([line("a"), line('b "quoted"\nnext')])
+    expect(out.endsWith("\n")).toBe(true)
+    const rows = out.trimEnd().split("\n")
+    expect(rows).toHaveLength(2)
+    expect(JSON.parse(rows[1]).message).toBe('b "quoted"\nnext')
+  })
+
+  it("writes nothing for no lines", () => {
+    expect(toJSONL([])).toBe("")
   })
 })

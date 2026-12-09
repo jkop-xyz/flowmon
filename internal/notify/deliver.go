@@ -89,6 +89,7 @@ func (e *Engine) Deliver(ctx context.Context) {
 func (e *Engine) send(ctx context.Context, g *group, now time.Time) {
 	msg, err := e.compose(ctx, g)
 	attempts := g.items[0].Attempts + 1
+	e.logger.Debug("delivery attempt", "channel", g.channel, "user", g.user, "events", len(g.items), "attempt", attempts)
 	reason := ""
 	if err == nil && g.user != "" {
 		// A message for a user is checked again as it goes: they may have been disabled,

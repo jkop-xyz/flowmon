@@ -8,7 +8,7 @@ Flowmon is set with environment variables. All of them are optional: with none s
 |---|---|---|
 | `FLOWMON_HTTP_ADDR` | `:8080` | Address for the web UI and API |
 | `FLOWMON_DATA_DIR` | `/data` | Where Flowmon keeps its data |
-| `FLOWMON_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `FLOWMON_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. An Admin can change it while Flowmon runs, for 15 minutes, 1 hour or until restart, on **System logs**; it then goes back to this level |
 | `FLOWMON_LOG_FORMAT` | `text` | `text` or `json` |
 | `FLOWMON_FLOW_UDP_ADDRS` | `:2055,:4739` | Comma-separated UDP addresses to receive flow export on. Both ports accept any version; the datagram says which it is |
 | `FLOWMON_LOCAL_NETWORKS` | none | Extra Local Networks (comma-separated CIDRs) on top of the defaults: RFC 1918, ULA and link-local. 100.64.0.0/10 isn't a default; add it if you run Tailscale or similar |

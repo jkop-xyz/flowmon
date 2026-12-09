@@ -1,5 +1,5 @@
 import type { Permission } from "@/lib/auth"
-import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, ScrollText, Settings, Signpost, UserRound, type LucideIcon } from "lucide-react"
+import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, ScrollText, Settings, Signpost, Terminal, UserRound, type LucideIcon } from "lucide-react"
 
 /** Each area of the app has its own colour (index.css, [data-area]). */
 export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "logs" | "exporters" | "notifications" | "settings"
@@ -116,6 +116,17 @@ export const navItems: NavItem[] = [
     filters: none,
     icon: Bell,
     summary: "What Flowmon recorded, the Rules that watch for it, scheduled Reports and where messages go.",
+  },
+  {
+    title: "System logs",
+    group: "Manage",
+    permission: "system:logs",
+    path: "/system-logs",
+    area: "settings",
+    ready: true,
+    filters: { exporter: false, timeRange: true },
+    icon: Terminal,
+    summary: "What Flowmon itself logs, and a switch to turn on debug logging for a while.",
   },
   {
     title: "Settings",

@@ -345,6 +345,8 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 		deliveries = append(deliveries, d)
 	}
 	rec.Counted = !muted && !cooling && !joined && ev.Hold == ""
+	e.logger.Debug("rule evaluated an event", "rule", rule.ID, "kind", ev.Kind, "subject", ev.Subject, "deliveries", len(deliveries),
+		"muted", muted, "cooling", cooling, "batched", joined, "held", ev.Hold != "")
 	if err := e.store.AddNotificationEvent(ctx, rec, deliveries); err != nil {
 		return err
 	}

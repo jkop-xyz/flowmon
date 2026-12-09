@@ -57,9 +57,10 @@ export function SeverityBadge({ line }: { line: LogLine }) {
  * expands to its whole message and every field. Compact leaves out the host and app columns,
  * for a narrow box such as the Session view.
  */
-export function LogTable({ lines, actions, compact }: { lines: LogLine[]; actions: LineActions; compact?: boolean }) {
+/** hideHost leaves the host column out, for a log that has one host. */
+export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine[]; actions: LineActions; compact?: boolean; hideHost?: boolean }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const cols: Columns = { severity: useMinWidth(640), app: useMinWidth(768) && !compact, host: useMinWidth(1024) && !compact }
+  const cols: Columns = { severity: useMinWidth(640), app: useMinWidth(768) && !compact, host: useMinWidth(1024) && !compact && !hideHost }
   const span = 2 + Number(cols.severity) + Number(cols.app) + Number(cols.host)
   const keys = lineKeys(lines)
   // Lines of more than a day show their date.

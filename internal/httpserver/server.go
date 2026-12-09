@@ -101,6 +101,8 @@ type Options struct {
 	FlowStore *FlowStoreOptions
 	// LogStore wires the Log Store card and the footer.
 	LogStore *LogStoreOptions
+	// SystemLogs wires System logs: Flowmon's own log and its level switch. It needs LogStore.
+	SystemLogs *SystemLogsOptions
 	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.
 	OTLP http.Handler
 	// Journal receives systemd-journal-upload at /journal/<key>/upload; nil leaves it off.
@@ -177,6 +179,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerReports(rt, opts)
 	registerFlowStore(public, rt, opts)
 	registerLogStore(rt, opts)
+	registerSystemLogs(rt, opts)
 	rt.handle(auth.Read, "GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "flow store not available"})
