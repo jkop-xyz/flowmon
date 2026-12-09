@@ -50,9 +50,12 @@ func PartitionName(t Table, day time.Time) string {
 }
 
 // ApplyRetention drops every day older than its Table's retention, using only the day
-// operations. Rollups are written in the same batch as raw Flows, so a raw day never
-// holds Flows that haven't been rolled up; it is still kept until its day is more than
-// safeAfter in the past (the largest Watermark), so late Flows aren't dropped with it. It
+// operations. Rollups are written by the same Write call as raw Flows, so a raw day holds
+// Flows that haven't been rolled up only if the process died between the inserts of one
+// batch. Neither engine wraps a batch in one transaction (DuckDB's Write appends the raw
+// Flows and then each Rollup table with separate appenders; ClickHouse has none), so the
+// gap exists on both. Reprocess repairs it, and retention does not wait for it. A raw day
+// is kept until its day is more than safeAfter in the past (the largest Watermark), so late Flows aren't dropped with it. It
 // returns the names of the partitions it dropped.
 func ApplyRetention(ctx context.Context, st Store, r Retention, now time.Time, safeAfter time.Duration) ([]string, error) {
 	var dropped []string

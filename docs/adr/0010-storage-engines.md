@@ -101,6 +101,85 @@ Count is 4 to 14 times faster on ClickHouse for anything that scans the message.
 - A dropped day leaves `Disk` at once but the server deletes its files after a few minutes.
 - Lightweight `DELETE` (source retention) masks rows and frees their space at the next merge.
 
+## Flow Data on ClickHouse: the write path (#228)
+
+`internal/flowdata/clickhouse` is the Flow Data engine on ClickHouse. It passes the write-path cases of `flowdatatest`: the day operations, the Sets, `Write`, Rollups and their `Compact`, the Domain Rollup and Top Remote IPs builders, `Reprocess`, retention and the disk cap. The reads are #229 to #234. Until they land every read returns `ErrNotImplemented` naming its ticket, and the suite cases that need one are skipped for ClickHouse in `conformance_test.go`, each with the ticket that turns it on. `FillDomains` (Domain Attribution of stored Flows) is an in-place update of raw Flows and is left to #231. Nothing selects the engine yet; #235 does.
+
+### Table design
+
+Every `flowdata.Table` is one ClickHouse table, `PARTITION BY toYYYYMMDD(<time column>)`, so a day is a partition and the day operations are partition operations: `ExportDay` reads one (`_partition_id = ?`), `DropDay` is `DROP PARTITION`, `Days` and `Size` read `system.parts`, and `ReplaceDay` is `REPLACE PARTITION` from a per-instance staging table (`stg_<instance>_<table>`), which is atomic: readers see the old day or the new one, a stream that fails leaves the old day, and a crash leaves a staging table that the owner drops at the next start.
+
+| table | engine | `ORDER BY` | notes |
+|---|---|---|---|
+| `flows` | `MergeTree` | `end_ts` | the day of a Flow is the day it ends in, as in DuckDB |
+| `dns` | `MergeTree` | `source, time` | `LatestDNS` asks for a source's newest query |
+| `rollup_minute`, `rollup_hour` | `SummingMergeTree` | the whole Rollup key (bucket first) | bytes, packets, Flows and estimates are summed on merge |
+| `domain_minute`, `domain_hour`, `iface_minute`, `iface_hour` | `SummingMergeTree` | their keys | as above |
+| `top_remote_hour`, `top_remote_day` | `MergeTree` | `period, exporter, local_host, remote_ip` | a period is rebuilt by swapping its day's partition |
+| `health_minute` | `MergeTree` | `bucket, source, metric` | a second poll in a minute is dropped, as in DuckDB |
+| `health_hour`, `snmp_hours` | `AggregatingMergeTree` | their keys | `SimpleAggregateFunction` sum, min and max: total, count, lowest and highest; octets add and `complete` is the minimum |
+| `asn_owners`, `first_seen`, `markers` | `ReplacingMergeTree`, `AggregatingMergeTree`, `ReplacingMergeTree` | their keys | the Sets: latest name wins, earliest first and latest last time, latest value |
+
+- **Hour tables are day partitions too**, not month ones, so `ReplaceDay` is one `REPLACE PARTITION` for every table. `Days` and `DropDay` keep the DuckDB meaning: a month of hour tables is one unit, so `Days` lists every day of a month that has rows and a day drops nothing until the month's last day, which drops the month.
+- **Partial rows.** `Write` adds one row per key per batch to a summing table, as the DuckDB engine adds partial rows. `ExportDay` and `CountDay` group by the key and combine (`sum`, `min`, `max`), so they are exact at any time, before the server has merged anything. Future reads must do the same.
+- **`Compact`** asks the server to merge, with a plain `OPTIMIZE`, the partitions of summing tables that have been quiet for 10 minutes. It never uses `FINAL` and never touches a partition still being written. Both merge the whole partition: on the benchmark's busiest day, `OPTIMIZE ... FINAL` took 11 s for 16M Rollup rows every time it ran, and a plain `OPTIMIZE` 3 to 6 s, which cut ingest from 117,000 to 20,000 Flows per second when run every 10 minutes of Flow time. Left to the server's background merges, the cost is 0.
+- **Top Remote IPs** are built with one `INSERT ... SELECT` from raw Flows (window functions for the top 50 by bytes and by Flow count, the rest summed into the `''` row) into the staging table, together with the day's other periods, then swapped in. What has been built, and what late Flows have made stale, is kept in `top_remote_built` and in memory, and a restart reloads it and marks periods that Flows received after their build overlap.
+- **Domain Rollups** are counted in Go from the Flows received since the last build (`markers`: `domain_rollups_built`), as in DuckDB, using the same `rollup.Contributions`. `RebuildDomainRollups` after a reprocess is a lightweight `DELETE` of the Exporter's rows from the window, then a recount, under the lock the builder takes.
+- **Reprocessing** is the engine-independent `flowdata.Reprocess` over the day operations: each raw day and each Rollup day is a `ReplaceDay`.
+- **Retention and the disk cap** are `flowdata.ApplyRetention` and `flowdata.Cap` over `Days`, `DropDay` and `Size` (the bytes of active parts, which a dropped partition leaves at once). A raw day's daily Top Remote IPs list is built before the day is dropped, as in DuckDB, so nothing that can't be rebuilt is lost.
+- **Ingest** is `Write`: one insert of the batch's raw Flows, then one of minute and one of hour Rollup rows, however many days the batch spans (`max_partitions_per_insert_block` is lifted). ClickHouse has no transaction across the three, so each carries `insert_deduplication_token = <batch id>/<table>` and the `flows` and `rollup_*` tables (and the Domain Rollup tables) keep `non_replicated_deduplication_window = 1000`. A failed insert is retried four times with doubling backoff (250 ms first) inside the caller's deadline, and the server drops a block it already stored, so a lost answer or a server restart between the inserts neither counts a batch twice nor leaves it half written. What remains is a crash of the Flowmon process between two of the inserts, which leaves raw Flows without all their Rollups (`ApplyRetention` and the disk cap don't wait for them). Reprocessing rebuilds Rollups from raw Flows. A token must name one batch and one table: reusing it for other rows drops them. An insert with no token (`ImportDay`, which must add) is sent with `insert_deduplicate=0`, because without one the server compares the block's content with its last 1000 inserts and drops a match, and a lightweight `DELETE` doesn't clear that log. A rebuild of Domain Rollups after a reprocess sends a random token per call (`rebuild/<random>/<hour>/<table>`), so its own retries are safe and a second rebuild of the same rows is not mistaken for the first. The same gap exists in the DuckDB engine, whose `Write` uses separate appenders with no transaction.
+- **Ingest and replacing a day don't race.** `REPLACE PARTITION` discards what was inserted into a day after the staging table began reading it, and a Reprocess of today runs for minutes. Every writer (`Write`, `WriteDNS`, `WriteInterfaceSamples`, `WriteHealth`, `AddSNMPDelta`, `ImportDay`, the Domain Rollup builder) holds the (table, day) pairs it touches shared, and `ReplaceDay` and the Top Remote IPs builds hold their pair exclusively across the stream and the swap. `DropDay` takes the same exclusive hold, so a retention drop and a replace of one day are serialised. A write to another day goes on; a write to the day waits, as it waits for DuckDB's file lock, and the wait ends with the caller's context (the lock is a weighted semaphore), so ingest's 30 s deadline can't pass unnoticed behind a long replace. `flowdatatest` has a case that writes from another goroutine during a Reprocess.
+- **The Domain Rollup builder is idempotent per chunk.** Its minute insert, hour insert and marker write are three requests, so the inserts carry tokens made of the chunk's bounds (`domains/<from>/<to>/<table>`) and a chunk run again after a failure adds nothing twice. `RebuildDomainRollups` walks the window an hour of Flows at a time, as the builder does, so a week is never in memory at once, and binds the Exporter as a parameter.
+- **FillDomains (#231) will use a mutation with a `Join` table.** `flows` has no row id, so an in-place update must find rows by what they hold. Options considered: a lightweight `UPDATE` (needs ClickHouse 25.7, an experimental setting and table settings at creation; the minimum is 24.8), a side table of names (every Flow read then joins it), and `ALTER TABLE flows UPDATE domain = joinGet(...) WHERE domain = '' AND end_ts >= since`, with a scratch `Join` table of (`local_host`, `peer`, `start_ts`) to name, inserted by FillDomains and dropped after. `domain` is not in the sorting key, so a mutation only rewrites that column of the parts it touches. The third works on 24.8 and needs nothing in migration 1; #231 measures it and may change the choice.
+- **Async inserts are not used.** Batches are 5,000 Flows. Measured on 200,000 Flows into the Flow table: synchronous inserts of 5,000 rows 388,000 rows/s, synchronous inserts of 100 rows 49,000 rows/s, `async_insert=1` with waiting 1,700 rows/s for 100-row inserts (each waits for the 200 ms flush) and 71,000 rows/s for 5,000-row ones. They only hurt.
+- **One Flowmon per database, enforced**, as for the Log Store, with the same code (`chconn.Owner`, in `internal/storeengine/clickhouse`, now shared by both engines; the table is `flowdata_owner`). The engine keeps the Top Remote IPs build state and the ASN Owner names in memory. Migrations (`flowdata_migrations`) also share `chconn.Migrate`. Migration 1 is frozen as `migration1.sql`, and a test fails when `specs` no longer match it, so a change to a table has to be a new migration. Reads and writes use separate connection pools, and every read carries `max_execution_time`.
+- **Nullable columns** (`local_host`, `peer`, post-NAT addresses, which are `NULL` on transit Flows) are `Nullable(String)`; they are not in the sorting key, because ClickHouse refuses nullable keys unless `allow_nullable_key` is set.
+
+### Layout measurements
+
+One day of 6,000,000 generated Flows, loaded in 5,000-Flow inserts, then `OPTIMIZE FINAL`, best of 4 runs, ClickHouse 25.8 in a local container. Queries are over the one day.
+
+| layout | size | bytes per Flow | one host, one hour | newest 100 of a host | newest 100, no filter | newest 100 of a Peer |
+|---|---|---|---|---|---|---|
+| `String`, default codecs, `(exporter, end_ts)` | 430 MB | 71.7 | 4 ms | 111 ms | not run | not run |
+| `LowCardinality`, `end_ts` delta, `(exporter, end_ts)` | 361 MB | 60.1 | 4 ms | 100 ms | not run | not run |
+| the same, `(exporter, local_host, end_ts)` | 358 MB | 59.7 | 2 ms | 12 ms | not run | not run |
+| **all four times delta-coded, addresses ZSTD(1), `(end_ts)`** | **311 MB** | **51.9** | **4 ms** | **12 ms** | **3 ms** | **42 ms** |
+| the same, `(exporter, local_host, end_ts)` | 297 MB | 49.5 | 2 ms | 14 ms | 112 ms | 111 ms |
+| the same, `(exporter, end_ts)` | 311 MB | 51.9 | 3 ms | 125 ms | 115 ms | 113 ms |
+
+`ORDER BY (end_ts)` is chosen. The Flow Explorer's first view is the newest Flows with no filter, which a time-ordered table reads in 3 ms and the host-first key sorts for 112 ms, and a host filter is still 12 ms because the day's rows are in time order and the host is a low-cardinality column. The host-first key saves 4 % of the size and 2 ms on a host-hour query, and costs 100 ms on every unfiltered page. Delta-coding the four time columns and ZSTD on the address columns saves 28 % against plain columns. The top-10 queries (8 ms by ASN, about 50 ms by Peer) were the same in every layout, and the day's Peer column is the biggest (35 MB). The read tickets may add skip indexes; the table is theirs to tune.
+
+### Benchmark
+
+60,000,000 generated Flows, a week of a home network: 7 days of 8.57 million, a diurnal curve (the busiest hour is 2.1 times the average), 58 Local Hosts with a few busy ones, 2,000 ASNs, 100,000 distinct Remote IPs (IPv6 documentation addresses) plus 768 IPv4 documentation ones, mostly TCP to port 443, 45 % Outbound, 47 % Inbound, 7 % Internal, 1 % Transit. The generator is a throwaway program, not in the repository. One Flowmon process wrote through `Store.Write` in batches of 5,000, as the ingest pipeline does, with the maintenance job's work (`Compact`, `BuildTopRemote`, `BuildDomainRollups`) run every simulated hour, on one machine with ClickHouse in a local container.
+
+| measurement | result |
+|---|---|
+| Flows ingested | 60,000,000 in 11 min 18 s |
+| rate, wall clock, with the maintenance | **88,500 Flows per second** |
+| rate, in `Write` | 117,000 Flows per second |
+| maintenance | Top Remote IPs 28 s, Domain Rollups 2 min 18 s over 168 runs, `Compact` 0 s |
+| disk | 6.0 GiB: raw Flows 2.89 GiB (8.4 GiB uncompressed), minute Rollups 2.32 GiB (111M rows), hour Rollups 0.64 GiB (44M rows), the rest under 70 MiB |
+| reprocess one day (8.57M Flows) in that store | 3 min 24 s |
+| the same day of Flows into DuckDB, for comparison | 8.57M Flows in 2 min 27 s (58,000 per second, half of ClickHouse's 104,000 for the same day) |
+| reprocess that day in DuckDB | 39 min 33 s, against 3 min 24 s on ClickHouse |
+
+These numbers were measured before the deduplication tokens and the day locks went in; they add a setting to each insert and a few lock operations per batch, and were not measured again at this scale. A week of such a network arrives at 99 Flows per second on average and about 210 in the busiest hour, so `Write` has more than 500 times the headroom of the peak, and a week replays in 11 minutes. Two things bound the rate. The raw insert alone ran 388,000 Flows per second, so the server is not what limits `Write`: each Flow also becomes about three Rollup rows (1.85 minute and 0.73 hour rows per Flow in this data) that the process works out and encodes, and one goroutine does that, with the encoding and the garbage collector taking most of the profile. And the maintenance costs 24 % of the wall clock because it ran every simulated hour while the replay ran 900 times faster than real time. The Rollup tables hold 1.9 rows per Flow here because the generator's 2,000 ASNs and 14 ports spread each minute's Flows over many keys; a real home network has fewer, so this is the pessimistic case.
+
+### Reprocessing gives the same Rollups on both engines
+
+One day of the generated Flows (500,000, from the same generator) was written to both engines, compacted, and reprocessed from that day with a classifier that rewrites each Peer's country and ASN. The raw Flows and the minute and hour Rollups of that day and of the days around it were then exported with `ExportDay` and compared: same row counts (878,702 minute and 398,309 hour Rollup rows, 500,000 raw Flows), the same keys, and every sum equal to within a relative difference of 4.3e-16, which is the order two sums in different order differ by. Reprocessing took 2 min 47 s on DuckDB and 10 s on ClickHouse. The run that reprocessed 8.57M Flows ran out of memory in the benchmark program, not in an engine: `flowdata.Reprocess` keeps a day's Rollup rows in a map until the day is complete, which for this data is 16 million entries. It is the same code for both engines and sets how many distinct Rollup keys a day may have, not how many Flows. Larger runs above were measured once, before the memory limits of this work; the parity run is the repeatable one (`flowdatatest`'s `ReprocessRewritesOneExportersDays` asserts the same on a small day in CI).
+
+Reprocessing also exposed a limit of the engine: a stream that yields a whole day in one batch made a 3 GB server refuse one insert of 1.9M Rollup rows (code 241). `ImportDay` and `ReplaceDay` now insert in chunks of 50,000 rows.
+
+### Consequences
+
+- The ticket's own table layout (ordered by the common filters) became `ORDER BY (end_ts)` for raw Flows. The host and Peer filters are served by low-cardinality columns scanned in time order; if #229 to #232 find a query this makes slow they may add a projection or a skip index without a data move, because indexes and projections can be added to a table that has data.
+- A day of raw Flows is about 311 MB per 6 million, 52 bytes per Flow. `DROP PARTITION` refuses above `max_partition_size_to_drop` (50 GB), which a day of this size never reaches.
+- Rollup partitions are written by many small inserts and merged by the server. A read right after a write sums the parts that exist; a busy install may see a few dozen parts per day partition between merges (the benchmark ended with 57 parts in 7 raw Flow partitions and 68 in 8 minute Rollup partitions), and the read tickets should expect that.
+- `Size` counts the Flow Data tables only, so the Log Store may share the database.
+
 ## Moving a store between engines (#225)
 
 `internal/storemove` moves any store that has day operations; the Log Store uses it first and Flow Data follows in #235 with no change to the mover. A store is described to it as a `Subject` (open an engine, copy a day, start writing to a second engine, switch) over `Side`s that have `Days`, `CountDay` and `DropDay`.

@@ -1,0 +1,243 @@
+// Package clickhouse is the Flow Data engine on an external ClickHouse server (ADR 0010).
+// This ticket's part is the write path: batched inserts of raw Flows and their Rollups,
+// Domain Rollups, Top Remote IPs, DNS Queries, Interface Counters, Device Health, SNMP
+// hours and first-seen records, the day operations that retention, the disk cap and
+// reprocessing use, and the Sets. The read operations are not here yet and return
+// ErrNotImplemented, each naming the ticket that adds it.
+//
+// Every table is partitioned by UTC day. One Flowmon writes to a database: it keeps the
+// Top Remote IPs build state and the ASN Owner names in memory, so a second one would
+// disagree with it. The owner row (see chconn.Owner) enforces that.
+package clickhouse
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"golang.org/x/sync/semaphore"
+
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
+)
+
+//go:embed migration1.sql
+var migration1 string
+
+// ErrInUse means another Flowmon holds the database.
+var ErrInUse = errors.New("flowdata: another Flowmon is using this ClickHouse database")
+
+// ErrLostOwnership means another Flowmon took the database over while this one was too
+// slow to keep its claim, so this engine stopped writing.
+var ErrLostOwnership = errors.New("flowdata: another Flowmon took over this ClickHouse database")
+
+// ErrNotImplemented is returned by the reads that later tickets add.
+var ErrNotImplemented = errors.New("flowdata: not implemented on ClickHouse yet")
+
+func notYet(ticket int, what string) error {
+	return fmt.Errorf("%w (#%d): %s", ErrNotImplemented, ticket, what)
+}
+
+// Store is the ClickHouse Flow Data engine. It is safe for concurrent use.
+type Store struct {
+	// read serves queries; write serves inserts, drops and replaces. Separate pools, so a
+	// few slow reads can never starve the ingest path of a connection.
+	read, write driver.Conn
+	db          string
+	own         *chconn.Owner
+	closeOnce   sync.Once
+
+	// stageMu serialises the use of the per-instance staging tables, and the builds that
+	// read-modify-write a partition.
+	stageMu sync.Mutex
+	// domainMu keeps the Domain Rollup builder and a rebuild after reprocessing apart.
+	domainMu sync.Mutex
+
+	mu       sync.Mutex
+	dayLocks map[dayKey]*semaphore.Weighted
+	asns     map[uint32]string
+	dirty    map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
+
+	topBuilt map[period]bool
+	topDirty map[period]bool
+}
+
+type dirtyKey struct {
+	table string
+	id    string
+}
+
+var _ flowdata.ReprocessStore = (*Store)(nil)
+
+// readLimit is the server-side time limit of a read, in seconds.
+const readLimit = 300
+
+// bulkLimit is the limit of a day export or build, which may read a day of raw Flows.
+const bulkLimit = 3600
+
+// Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
+// creates the database if it is missing, claims it, and applies pending migrations. It
+// closes its connections when it fails.
+func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
+	read, err := chconn.Open(v)
+	if err != nil {
+		return nil, fmt.Errorf("opening Flow Data: %w", err)
+	}
+	write, err := chconn.Open(v)
+	if err != nil {
+		read.Close()
+		return nil, fmt.Errorf("opening Flow Data: %w", err)
+	}
+	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
+		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
+	s.own = chconn.NewOwner(write, s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
+	if err := s.init(ctx); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) init(ctx context.Context) error {
+	var exists uint64
+	if err := s.write.QueryRow(ctx, `SELECT count() FROM system.databases WHERE name = ?`, s.db).Scan(&exists); err != nil {
+		return fmt.Errorf("Flow Data: %w", err)
+	}
+	if exists == 0 {
+		if err := s.write.Exec(ctx, "CREATE DATABASE IF NOT EXISTS `"+s.db+"`"); err != nil {
+			return fmt.Errorf("Flow Data: creating database %s: %w", s.db, err)
+		}
+	}
+	if err := s.own.Claim(ctx); err != nil {
+		return err
+	}
+	if err := s.migrate(ctx); err != nil {
+		return err
+	}
+	if err := s.dropStaging(ctx); err != nil {
+		return err
+	}
+	if err := s.loadASNNames(ctx); err != nil {
+		return err
+	}
+	return s.loadTopRemoteBuilt(ctx)
+}
+
+// Close releases the claim and closes the connections.
+func (s *Store) Close() error {
+	s.own.Release()
+	s.closeOnce.Do(func() {
+		s.read.Close()
+		s.write.Close()
+	})
+	return nil
+}
+
+// Name is "clickhouse".
+func (s *Store) Name() string { return "clickhouse" }
+
+func (s *Store) qual(name string) string { return "`" + s.db + "`." + name }
+
+// table is the qualified name of a Table's ClickHouse table.
+func (s *Store) table(sp *spec) string { return s.qual(sp.name) }
+
+func (s *Store) stagingName(sp *spec) string {
+	return s.qual("stg_" + s.own.Instance() + "_" + sp.name)
+}
+
+// Extra tables, besides the one of each Table.
+const (
+	tblASN    = "asn_owners"
+	tblSeen   = "first_seen"
+	tblMarker = "markers"
+	tblBuilt  = "top_remote_built"
+)
+
+// migrations are Flow Data's schema track, recorded in flowdata_migrations. Never edit an
+// applied one; add a new one. Every statement must be safe to run again.
+func (s *Store) migrations() [][]string {
+	// Migration 1 is frozen as the text it was when it shipped: a later change to a table
+	// has to be a new migration, or fresh and upgraded databases would differ.
+	// TestMigrationOneIsFrozen fails when specs and this file part.
+	var one []string
+	for _, stmt := range strings.Split(migration1, "\n;;\n") {
+		if stmt = strings.TrimSpace(stmt); stmt != "" {
+			one = append(one, strings.ReplaceAll(stmt, "{db}", s.db))
+		}
+	}
+	one = append(one,
+		`CREATE TABLE IF NOT EXISTS `+s.qual(tblASN)+` (asn UInt32, name String, updated DateTime64(6, 'UTC')) ENGINE = ReplacingMergeTree(updated) ORDER BY asn`,
+		`CREATE TABLE IF NOT EXISTS `+s.qual(tblSeen)+` (mac String, dimension LowCardinality(String), value String,
+			first_seen SimpleAggregateFunction(min, DateTime64(6, 'UTC')), last_seen SimpleAggregateFunction(max, DateTime64(6, 'UTC')))
+			ENGINE = AggregatingMergeTree ORDER BY (mac, dimension, value)`,
+		`CREATE TABLE IF NOT EXISTS `+s.qual(tblMarker)+` (key String, value String, version UInt64) ENGINE = ReplacingMergeTree(version) ORDER BY key`,
+		`CREATE TABLE IF NOT EXISTS `+s.qual(tblBuilt)+` (granularity LowCardinality(String), period DateTime64(6, 'UTC'), built_at DateTime64(6, 'UTC'))
+			ENGINE = ReplacingMergeTree(built_at) ORDER BY (granularity, period)`,
+	)
+	return [][]string{one}
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	return chconn.Migrate(ctx, s.write, s.qual("flowdata_migrations"), "Flow Data", s.migrations())
+}
+
+// SchemaVersion returns the applied schema version.
+func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+	var v uint32
+	err := s.read.QueryRow(s.rctx(ctx), `SELECT max(version) FROM `+s.qual("flowdata_migrations")).Scan(&v)
+	return int(v), err
+}
+
+// rctx adds the server-side time limit every read gets.
+func (s *Store) rctx(ctx context.Context) context.Context {
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit}))
+}
+
+func bulk(ctx context.Context) context.Context {
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": bulkLimit, "max_partitions_per_insert_block": 0}))
+}
+
+// insertCtx lets one insert block span any number of days.
+func insertCtx(ctx context.Context) context.Context {
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_partitions_per_insert_block": 0}))
+}
+
+// owned fails when another Flowmon has taken the database over.
+func (s *Store) owned() error { return s.own.Err() }
+
+// dropStaging removes the staging tables of runs a crash left behind. Only the owner of
+// the database runs it.
+func (s *Store) dropStaging(ctx context.Context) error {
+	rows, err := s.write.Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND startsWith(name, 'stg_')`, s.db)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		names = append(names, n)
+	}
+	rows.Close()
+	for _, n := range names {
+		if err := s.write.Exec(ctx, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`")+" SYNC"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func dayStart(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
+
+func partitionID(day time.Time) string { return dayStart(day).Format("20060102") }

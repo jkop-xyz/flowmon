@@ -198,6 +198,15 @@ One of `ExportDay`, `ImportDay`, `CountDay`, `DropDay` and `ReplaceDay`: what Fl
 **Set** _(code term)_:
 Flow Data that has no day: ASN Owner names, first-seen records and markers (how far Domain Rollups are built). A move between engines copies every Table's days and then every Set with `ExportSet` and `ImportSet`. Retention and the disk cap never drop a Set.
 
+**Partial row** _(code term)_:
+A Rollup, Domain Rollup, Interface Counter, Device Health hour or SNMP hour row that one write batch adds for a key that other batches also add to. Reads sum them, so a total is exact at any time. `Compact` merges them into one row per key, and on ClickHouse the server merges them in the background as well.
+
+**Staging table** _(code term)_:
+A scratch table, one per table per running Flowmon (`stg_<instance>_<table>` on ClickHouse), that a day or a Top Remote IPs period is built in before it is swapped in for the live day's partition in one step, so readers see the old day or the new one and a failed build leaves the old one. A crash can leave one behind; the owner drops them at start.
+
+**Owner row** _(code term)_:
+A ClickHouse engine's claim on its database: a row its Flowmon refreshes every few seconds (the heartbeat). The earliest live claim owns the database, and a second Flowmon is refused, because an engine keeps counters and caches in its process that a second writer would corrupt (ADR 0010).
+
 **Storage engine** _(clickhouse)_:
 What holds a store's data. DuckDB is built in and is the default; ClickHouse is the only external one. Each external engine is a package that registers its name, its connection fields (which are secret) and a `Ping`; the settings card builds its form from that.
 _Avoid_: Database (that is the App Store's word), backend

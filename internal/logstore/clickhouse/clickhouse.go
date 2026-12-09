@@ -8,8 +8,6 @@ package clickhouse
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -34,18 +32,9 @@ type Engine struct {
 	// db is the database name, which chconn.Open has checked is a plain identifier.
 	db string
 
-	// instance names this process in the owner table.
-	instance string
-	claimed  int64 // microseconds, the server's clock when the claim was made
-	// lost is set when another Flowmon has taken the database over.
-	lost atomic.Bool
-	// holding is set once the claim has succeeded; before that the heartbeat only keeps the
-	// claim fresh while it waits its turn.
-	holding   atomic.Bool
-	stopBeat  chan struct{}
-	beatDone  chan struct{}
+	// own is this process's claim on the database: one Flowmon writes to it.
+	own       *chconn.Owner
 	closeOnce sync.Once
-	stopOnce  sync.Once
 
 	// writeMu serialises appends, imports and drops, so arrival ids reach the table in order.
 	writeMu sync.Mutex
@@ -71,14 +60,6 @@ var ErrLostOwnership = errors.New("logstore: another Flowmon took over this Clic
 // have no deadline of their own, such as the Keeper's and the journal rebuild's.
 const readLimit = 300
 
-// How the ownership claim works. A claim is a row in logstore_owner that its holder
-// refreshes every ownerBeat; a row older than ownerStale is dead. Variables so tests can
-// shorten them.
-var (
-	ownerBeat  = 5 * time.Second
-	ownerStale = 15 * time.Second
-)
-
 // Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
 // creates the database if it is missing, claims it, and applies pending migrations. It
 // waits up to twice ownerStale for another Flowmon's claim to die, so a restart after a
@@ -94,9 +75,8 @@ func Open(ctx context.Context, v storeengine.Values) (*Engine, error) {
 		read.Close()
 		return nil, fmt.Errorf("opening log store: %w", err)
 	}
-	var id [6]byte
-	_, _ = rand.Read(id[:])
-	e := &Engine{read: read, write: write, db: v[chconn.Database], instance: hex.EncodeToString(id[:])}
+	e := &Engine{read: read, write: write, db: v[chconn.Database]}
+	e.own = chconn.NewOwner(write, e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
 	if err := e.init(ctx); err != nil {
 		e.Close()
 		return nil, err
@@ -115,7 +95,7 @@ func (e *Engine) init(ctx context.Context) error {
 			return fmt.Errorf("log store: creating database %s: %w", e.db, err)
 		}
 	}
-	if err := e.claim(ctx); err != nil {
+	if err := e.own.Claim(ctx); err != nil {
 		return err
 	}
 	if err := e.migrate(ctx); err != nil {
@@ -155,110 +135,16 @@ func (e *Engine) dropStaging(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) owner() string { return "`" + e.db + "`.logstore_owner" }
-
-// claim makes this process the owner of the database. It writes its row, then looks at
-// the live rows: the one with the earliest claim, ties by instance, owns the database. A
-// process that isn't first keeps its row fresh and waits for the first to go stale, up to
-// twice ownerStale.
-func (e *Engine) claim(ctx context.Context) error {
-	if err := e.write.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+e.owner()+` (
-		instance String, claimed DateTime64(6, 'UTC'), beat DateTime64(6, 'UTC'), released UInt8
-	) ENGINE = ReplacingMergeTree(beat) ORDER BY instance TTL toDateTime(beat) + INTERVAL 1 DAY`); err != nil {
-		return fmt.Errorf("log store owner: %w", err)
-	}
-	if err := e.write.Exec(ctx, `INSERT INTO `+e.owner()+` (instance, claimed, beat, released) SELECT ?, now64(6, 'UTC'), now64(6, 'UTC'), 0`, e.instance); err != nil {
-		return fmt.Errorf("log store owner: %w", err)
-	}
-	if err := e.write.QueryRow(ctx, `SELECT toUnixTimestamp64Micro(min(claimed)) FROM `+e.owner()+` WHERE instance = ?`, e.instance).Scan(&e.claimed); err != nil {
-		return fmt.Errorf("log store owner: %w", err)
-	}
-	e.stopBeat, e.beatDone = make(chan struct{}), make(chan struct{})
-	go e.heartbeat()
-	deadline := time.Now().Add(2 * ownerStale)
-	for {
-		first, err := e.firstOwner(ctx)
-		if err != nil {
-			return fmt.Errorf("log store owner: %w", err)
-		}
-		if first == e.instance {
-			e.holding.Store(true)
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%w (instance %s)", ErrInUse, first)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(min(ownerBeat, time.Second)):
-		}
-	}
-}
-
-// firstOwner is the live instance with the earliest claim.
-func (e *Engine) firstOwner(ctx context.Context) (string, error) {
-	var first string
-	err := e.write.QueryRow(ctx, `SELECT instance FROM `+e.owner()+` GROUP BY instance
-		HAVING argMax(released, beat) = 0 AND max(beat) > now64(6, 'UTC') - toIntervalMicrosecond(toInt64(?))
-		ORDER BY min(claimed), instance LIMIT 1`, ownerStale.Microseconds()).Scan(&first)
-	return first, err
-}
-
-func (e *Engine) beat(ctx context.Context, released uint8) error {
-	return e.write.Exec(ctx, `INSERT INTO `+e.owner()+` (instance, claimed, beat, released) SELECT ?, fromUnixTimestamp64Micro(toInt64(?), 'UTC'), now64(6, 'UTC'), ?`,
-		e.instance, e.claimed, released)
-}
-
-// heartbeat refreshes the claim, and notices when another Flowmon has taken over.
-func (e *Engine) heartbeat() {
-	defer close(e.beatDone)
-	t := time.NewTicker(ownerBeat)
-	defer t.Stop()
-	for {
-		select {
-		case <-e.stopBeat:
-			return
-		case <-t.C:
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), ownerStale)
-		if err := e.beat(ctx, 0); err == nil {
-			if first, err := e.firstOwner(ctx); err == nil && first != e.instance && e.holding.Load() {
-				e.lost.Store(true)
-			}
-		}
-		cancel()
-	}
-}
-
-// stopHeartbeat stops refreshing the claim.
-func (e *Engine) stopHeartbeat() {
-	e.stopOnce.Do(func() {
-		close(e.stopBeat)
-		<-e.beatDone
-	})
-}
-
 // owned fails when another Flowmon has taken the database over.
-func (e *Engine) owned() error {
-	if e.lost.Load() {
-		return ErrLostOwnership
-	}
-	return nil
-}
+func (e *Engine) owned() error { return e.own.Err() }
 
 // Name is "clickhouse".
 func (e *Engine) Name() string { return "clickhouse" }
 
 // Close releases the claim and closes the connections.
 func (e *Engine) Close() error {
+	e.own.Release()
 	e.closeOnce.Do(func() {
-		if e.stopBeat != nil {
-			e.stopHeartbeat()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = e.beat(ctx, 1)
-			cancel()
-		}
 		e.read.Close()
 		e.write.Close()
 	})
@@ -266,7 +152,7 @@ func (e *Engine) Close() error {
 }
 
 func (e *Engine) table() string        { return "`" + e.db + "`.log_lines" }
-func (e *Engine) importTable() string  { return "`" + e.db + "`.log_lines_import_" + e.instance }
+func (e *Engine) importTable() string  { return "`" + e.db + "`.log_lines_import_" + e.own.Instance() }
 func (e *Engine) migrations() string   { return "`" + e.db + "`.logstore_migrations" }
 func partitionID(day time.Time) string { return logstore.Day(day).Format("20060102") }
 
@@ -313,28 +199,11 @@ var migrations = []func(e *Engine) []string{
 }
 
 func (e *Engine) migrate(ctx context.Context) error {
-	if err := e.write.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+e.migrations()+
-		` (version UInt32, applied_at DateTime64(6, 'UTC')) ENGINE = MergeTree ORDER BY version`); err != nil {
-		return fmt.Errorf("log store migrations: %w", err)
+	all := make([][]string, len(migrations))
+	for i, m := range migrations {
+		all[i] = m(e)
 	}
-	var current uint32
-	if err := e.write.QueryRow(ctx, `SELECT max(version) FROM `+e.migrations()).Scan(&current); err != nil {
-		return fmt.Errorf("log store migrations: %w", err)
-	}
-	if int(current) > len(migrations) {
-		return fmt.Errorf("log store is at schema version %d, newer than this Flowmon (%d); upgrade Flowmon", current, len(migrations))
-	}
-	for v := int(current) + 1; v <= len(migrations); v++ {
-		for _, stmt := range migrations[v-1](e) {
-			if err := e.write.Exec(ctx, stmt); err != nil {
-				return fmt.Errorf("log store migration %d: %w", v, err)
-			}
-		}
-		if err := e.write.Exec(ctx, `INSERT INTO `+e.migrations()+` (version, applied_at) VALUES (?, now64(6, 'UTC'))`, uint32(v)); err != nil {
-			return fmt.Errorf("log store migration %d: %w", v, err)
-		}
-	}
-	return nil
+	return chconn.Migrate(ctx, e.write, e.migrations(), "log store", all)
 }
 
 // SchemaVersion returns the applied schema version.
