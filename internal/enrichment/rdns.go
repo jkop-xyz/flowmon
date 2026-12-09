@@ -131,16 +131,24 @@ func (r *ReverseDNS) Names(ips []netip.Addr) map[netip.Addr]Name {
 func (r *ReverseDNS) Find(needle string) map[netip.Addr]string {
 	needle = strings.ToLower(needle)
 	now := r.opts.Now()
+	type cached struct {
+		ip    netip.Addr
+		value string
+	}
+	// Copy under the lock; decoding and matching 20,000 entries doesn't need it.
 	r.cache.mu.Lock()
-	defer r.cache.mu.Unlock()
-	out := map[netip.Addr]string{}
+	live := make([]cached, 0, len(r.cache.mem))
 	for ip, e := range r.cache.mem {
-		if !now.Before(e.expires) {
-			continue
+		if now.Before(e.expires) {
+			live = append(live, cached{ip, e.value})
 		}
+	}
+	r.cache.mu.Unlock()
+	out := map[netip.Addr]string{}
+	for _, c := range live {
 		var n Name
-		if json.Unmarshal([]byte(e.value), &n) == nil && n.Name != "" && strings.Contains(strings.ToLower(n.Name), needle) {
-			out[ip] = n.Name
+		if json.Unmarshal([]byte(c.value), &n) == nil && n.Name != "" && strings.Contains(strings.ToLower(n.Name), needle) {
+			out[c.ip] = n.Name
 		}
 	}
 	return out

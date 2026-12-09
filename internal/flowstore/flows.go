@@ -200,6 +200,12 @@ func (s *Store) scanFlowItem(rows interface{ Scan(...any) error }) (FlowItem, er
 // inIPv4Net is a condition that holds when col, an address as text, is an IPv4 address in
 // p. An IPv6 address, or anything else that isn't four numbers, doesn't hold it.
 func inIPv4Net(a *sqlArgs, col string, p netip.Prefix) string {
+	// A network on a whole-octet boundary is a text prefix: "198.51.100." for a /24. No IPv6
+	// address starts with digits and a dot, so it doesn't match.
+	if b := p.Bits(); b == 8 || b == 16 || b == 24 {
+		octets := strings.Split(p.Masked().Addr().String(), ".")
+		return fmt.Sprintf(`starts_with(%s, %s)`, col, a.add(strings.Join(octets[:b/8], ".")+"."))
+	}
 	lo := uint64(0)
 	for _, b := range p.Masked().Addr().As4() {
 		lo = lo<<8 | uint64(b)

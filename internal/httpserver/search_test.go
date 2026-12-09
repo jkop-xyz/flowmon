@@ -288,3 +288,65 @@ func TestSearchNeedsRead(t *testing.T) {
 		}
 	}
 }
+
+// hopsStore is a DeviceStore whose address was used by a router hop, an old MAC that was
+// merged into a phone, and the phone itself.
+type hopsStore struct {
+	fakeDeviceStore
+	used []flow.MAC
+}
+
+var (
+	hopRouter = mustMAC("02:00:5e:00:00:01")
+	hopOld    = mustMAC("02:00:5e:00:00:02")
+)
+
+func (h hopsStore) DevicesAt(_ context.Context, a netip.Addr) ([]flowstore.DeviceAddress, error) {
+	var out []flowstore.DeviceAddress
+	for _, m := range h.used {
+		out = append(out, flowstore.DeviceAddress{MAC: m, Address: a})
+	}
+	return out, nil
+}
+
+func (hopsStore) IsRouterMAC(_ context.Context, m flow.MAC) (bool, error) { return m == hopRouter, nil }
+
+func (hopsStore) DeviceMerges(context.Context) ([]flowstore.DeviceMerge, error) {
+	return []flowstore.DeviceMerge{{MAC: hopOld, Into: testPhone, Reason: "auto"}}, nil
+}
+
+func TestSearchLocalIPSkipsRouterHopsAndOpensMergeTargets(t *testing.T) {
+	const phone = "/devices/3c:5a:b4:00:00:44"
+	for name, used := range map[string][]flow.MAC{
+		"router, old MAC and phone": {hopRouter, hopOld, testPhone},
+		"router and old MAC":        {hopRouter, hopOld},
+		"only the router":           {hopRouter},
+	} {
+		h := New(Options{UI: builtUI, Devices: hopsStore{used: used}})
+		got := searchFor(t, h, "192.168.88.20").paths()
+		want := []string{phone}
+		if name == "only the router" {
+			// No Device: the Local Host is offered instead of the router hop.
+			want = []string{"/hosts/192.168.88.20"}
+		}
+		if !equal(got, want) {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+	// Typing the old MAC opens the Device it counts as.
+	h := New(Options{UI: builtUI, Devices: hopsStore{}})
+	if got := searchFor(t, h, hopOld.String()).paths(); !equal(got, []string{phone}) {
+		t.Errorf("a merged MAC: %v", got)
+	}
+}
+
+func TestSearchCapsDevicesOfOneAddress(t *testing.T) {
+	var used []flow.MAC
+	for i := 0; i < 9; i++ {
+		used = append(used, mustMAC("02:00:5e:00:02:0"+string(rune('0'+i))))
+	}
+	h := New(Options{UI: builtUI, Devices: hopsStore{used: used}})
+	if got := searchFor(t, h, "192.168.88.20").paths(); len(got) != searchGroupLimit {
+		t.Errorf("%d results, want %d", len(got), searchGroupLimit)
+	}
+}

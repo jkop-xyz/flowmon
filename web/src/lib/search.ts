@@ -92,8 +92,38 @@ export function extraGroups(
   return groups
 }
 
-/** Every result in the order the list shows them: what the arrow keys walk. */
-export const flatResults = (groups: readonly SearchGroup[]): SearchResult[] => groups.flatMap((g) => g.results)
+/** A row the arrow keys land on: a result, or the "show all" row that closes its group. */
+export type SearchRow = SearchResult & { kind: string; more?: boolean }
+
+/** Every row in the order the list shows them: what the arrow keys walk and Enter opens. */
+export function flatRows(groups: readonly SearchGroup[]): SearchRow[] {
+  return groups.flatMap((g) => [
+    ...g.results.map((r) => ({ ...r, kind: g.kind })),
+    ...(g.more ? [{ title: g.more.label, path: g.more.path, kind: g.kind, more: true }] : []),
+  ])
+}
+
+/**
+ * What the dialog shows for the text in the field. The server's groups count only when its
+ * answer is for this very text: an older answer kept while a newer one loads must not be
+ * shown, and above all must not be opened. The browser's own groups follow the field at once.
+ */
+export function searchView(query: string, response: SearchResponse | undefined, extras: readonly SearchGroup[]) {
+  const ready = response !== undefined && response.query === query
+  return { ready, groups: [...(ready ? response.groups : []), ...extras] }
+}
+
+/** What Enter does: open the highlighted row, or wait for the server's answer to this text. */
+export function enterAction(ready: boolean, rows: readonly SearchRow[], active: number): { do: "open"; row: SearchRow } | { do: "wait" } | { do: "nothing" } {
+  if (!ready) return { do: "wait" }
+  const row = rows[active] ?? rows[0]
+  return row ? { do: "open", row } : { do: "nothing" }
+}
+
+/** Gives focus back to what had it before the dialog opened, if it is still on the page. */
+export function restoreFocus(opener: { isConnected: boolean; focus: () => void } | null): void {
+  if (opener?.isConnected) opener.focus()
+}
 
 /** The index an arrow key moves to, wrapping at both ends. -1 is no row yet. */
 export function moveIndex(current: number, delta: 1 | -1, length: number): number {
@@ -153,7 +183,7 @@ export function opensSearch(e: KeyLike): boolean {
 const MAX_RECENTS = 6
 
 /** The part of Storage that recent searches use. */
-export type KeyValueStore = Pick<Storage, "getItem" | "setItem">
+export type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">
 
 /** Recent searches live in this browser, one list per user. */
 const recentKey = (username: string) => `flowmon.search.recent.${username}`
@@ -193,4 +223,13 @@ export function rememberRecent(store: KeyValueStore | null, username: string, qu
     // Storage is full or blocked: the search works, it just isn't remembered.
   }
   return next
+}
+
+/** Forgets a user's recent searches, at sign-out: the next person on this browser must not see them. */
+export function forgetRecents(store: KeyValueStore | null, username: string): void {
+  try {
+    store?.removeItem(recentKey(username))
+  } catch {
+    // Blocked storage has nothing to forget.
+  }
 }

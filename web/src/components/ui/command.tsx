@@ -13,13 +13,20 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 function CommandDialog({
   title,
   description,
+  onCloseAutoFocus,
   children,
   ...props
-}: React.ComponentProps<typeof Dialog> & { title: string; description: string }) {
+}: React.ComponentProps<typeof Dialog> & {
+  title: string
+  description: string
+  /** Where focus goes when the dialog closes; Radix returns it to a trigger, and this dialog has none. */
+  onCloseAutoFocus?: (event: Event) => void
+}) {
   return (
     <Dialog {...props}>
       <DialogContent
         aria-describedby="command-description"
+        onCloseAutoFocus={onCloseAutoFocus}
         // Full screen on phones, a panel near the top from sm up.
         className="inset-0 h-dvh w-full sm:inset-auto sm:top-[12vh] sm:left-1/2 sm:h-auto sm:max-h-[70vh] sm:w-[36rem] sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:rounded-xl sm:border"
       >
@@ -91,8 +98,9 @@ function CommandItem({
   )
 }
 
+/** A message in place of the list. It sits beside the listbox, never inside it. */
 function CommandEmpty({ children }: { children: React.ReactNode }) {
-  return <p className="px-3 py-6 text-center text-sm text-muted-foreground">{children}</p>
+  return <p role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">{children}</p>
 }
 
 function CommandFooter({ children }: { children: React.ReactNode }) {

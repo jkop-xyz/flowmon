@@ -37,6 +37,16 @@ func TestParse(t *testing.T) {
 		{"::ffff:192.0.2.0/120", KindCIDR, "192.0.2.0/24"},
 		{"192.168.88.1/32", KindCIDR, "192.168.88.1/32"},
 
+		{"fe80::1%eth0/64", KindCIDR, "fe80::/64"},
+		{"fe80::1%eth0", KindIP, "fe80::1"},
+
+		// Not MACs: all zero, multicast or broadcast, and a bare number.
+		{"00:00:00:00:00:00", KindText, "00:00:00:00:00:00"},
+		{"ff:ff:ff:ff:ff:ff", KindText, "ff:ff:ff:ff:ff:ff"},
+		{"01:00:5e:00:00:01", KindText, "01:00:5e:00:00:01"},
+		{"123456789012", KindText, "123456789012"},
+		{"1700000000000", KindText, "1700000000000"},
+
 		{"", KindText, ""},
 		{"kitchen", KindText, "kitchen"},
 		{"192.168.88", KindText, "192.168.88"},

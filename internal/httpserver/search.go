@@ -172,7 +172,7 @@ func (s searcher) address(ctx context.Context, a netip.Addr) ([]searchGroup, err
 		return nil, err
 	}
 	if len(devices) > 0 {
-		groups = append(groups, group(resultDevice, devices))
+		groups = append(groups, group(resultDevice, devices).cap(nil))
 	} else {
 		groups = append(groups, group(resultLocalHost, []searchResult{{Title: a.String(), Detail: "Local Host", Path: "/hosts/" + a.String()}}))
 	}
@@ -220,7 +220,8 @@ func (s searcher) remoteDetail(a netip.Addr, seen flowstore.RemoteSighting, hasS
 	return strings.Join(parts, " · ")
 }
 
-// devicesAt are the Devices that used the address, the one that used it last first.
+// devicesAt are the Devices that used the address, the one that used it last first. A
+// router hop is no Device, and a MAC counted as another Device opens that one, once.
 func (s searcher) devicesAt(ctx context.Context, a netip.Addr) ([]searchResult, error) {
 	if s.opts.Devices == nil {
 		return nil, nil
@@ -229,14 +230,51 @@ func (s searcher) devicesAt(ctx context.Context, a netip.Addr) ([]searchResult, 
 	if err != nil {
 		return nil, err
 	}
+	merged, err := s.mergeTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
 	labels := s.deviceLabels(ctx)
 	var out []searchResult
+	seen := map[flow.MAC]bool{}
 	for _, u := range used {
-		mac := u.MAC.String()
-		// A MAC counted as another Device opens that Device.
-		out = append(out, deviceResult(mac, labels[mac], a, "used "+a.String()))
+		router, err := s.opts.Devices.IsRouterMAC(ctx, u.MAC)
+		if err != nil {
+			return nil, err
+		}
+		mac := target(merged, u.MAC)
+		if router || seen[mac] {
+			continue
+		}
+		seen[mac] = true
+		out = append(out, deviceResult(mac.String(), labels[mac.String()], a, "used "+a.String()))
 	}
 	return out, nil
+}
+
+// mergeTargets maps each MAC that counts as another Device to that Device.
+func (s searcher) mergeTargets(ctx context.Context) (map[flow.MAC]flow.MAC, error) {
+	merges, err := s.opts.Devices.DeviceMerges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	into := make(map[flow.MAC]flow.MAC, len(merges))
+	for _, m := range merges {
+		into[m.MAC] = m.Into
+	}
+	return into, nil
+}
+
+// target is the Device a MAC counts as: itself, or where it was merged.
+func target(into map[flow.MAC]flow.MAC, m flow.MAC) flow.MAC {
+	for range len(into) + 1 {
+		next, ok := into[m]
+		if !ok {
+			return m
+		}
+		m = next
+	}
+	return m
 }
 
 func (s searcher) deviceLabels(ctx context.Context) map[string]string {
@@ -283,6 +321,13 @@ func deviceResult(mac, label string, last netip.Addr, note string) searchResult 
 
 // mac answers a MAC address: its Device.
 func (s searcher) mac(ctx context.Context, m flow.MAC) ([]searchGroup, error) {
+	if s.opts.Devices != nil {
+		merged, err := s.mergeTargets(ctx)
+		if err != nil {
+			return nil, err
+		}
+		m = target(merged, m)
+	}
 	mac := m.String()
 	note := "not seen in any Flow yet"
 	var last netip.Addr
@@ -298,12 +343,13 @@ func (s searcher) mac(ctx context.Context, m flow.MAC) ([]searchGroup, error) {
 	return []searchGroup{group(resultDevice, []searchResult{deviceResult(mac, s.deviceLabels(ctx)[mac], last, note)})}, nil
 }
 
-// network answers a CIDR: the Flow Explorer on that network. The Explorer's Local Host
-// filter takes any prefix; its Remote IP filter takes an IPv4 one.
+// network answers a CIDR: the Flow Explorer on that network. A network inside a Local
+// Network is the Explorer's Local Host filter; any other IPv4 one its Remote IP filter.
 func (s searcher) network(p netip.Prefix) []searchGroup {
 	filter := "host"
 	detail := "Flows of the Local Hosts in it"
-	if !slices.ContainsFunc(s.localNetworks(), func(n netip.Prefix) bool { return n.Overlaps(p) }) {
+	// A network that only overlaps a Local Network, or holds one, has Remote IPs in it too.
+	if !slices.ContainsFunc(s.localNetworks(), func(n netip.Prefix) bool { return n.Bits() <= p.Bits() && n.Contains(p.Addr()) }) {
 		if !p.Addr().Is4() {
 			return nil
 		}
@@ -333,7 +379,7 @@ func (s searcher) text(ctx context.Context, text string) ([]searchGroup, error) 
 	if err != nil {
 		return nil, err
 	}
-	add(group(resultDevice, devices).cap(&searchMore{"Show all in Devices", "/hosts?" + url.Values{"q": {text}}.Encode()}))
+	add(group(resultDevice, devices).cap(&searchMore{"Filter the Devices page by “" + text + "”", "/hosts?" + url.Values{"q": {text}}.Encode()}))
 
 	add(s.hostMatches(ctx, needle))
 	add(s.exporterMatches(needle))
@@ -471,7 +517,7 @@ func (s searcher) hostMatches(ctx context.Context, needle string) searchGroup {
 			break
 		}
 	}
-	return group(resultLocalHost, rs).cap(&searchMore{"Show all in Local Hosts", "/hosts?" + url.Values{"by": {"address"}, "q": {needle}}.Encode()})
+	return group(resultLocalHost, rs).cap(&searchMore{"Filter the Local Hosts page by “" + needle + "”", "/hosts?" + url.Values{"by": {"address"}, "q": {needle}}.Encode()})
 }
 
 func (s searcher) exporterMatches(needle string) searchGroup {

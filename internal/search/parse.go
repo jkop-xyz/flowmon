@@ -42,25 +42,35 @@ func Parse(q string) Query {
 	if q == "" {
 		return out
 	}
-	if m, ok := parseMAC(q); ok {
+	if m, ok := parseMAC(q); ok && !m.IsZero() && !m.Group() {
 		out.Kind, out.MAC = KindMAC, m
 		return out
 	}
-	if a, ok := parseAddr(q); ok {
-		out.Kind, out.Addr = KindIP, a
-		return out
-	}
 	if strings.Contains(q, "/") {
-		if p, err := netip.ParsePrefix(q); err == nil {
+		if p, err := netip.ParsePrefix(withoutZone(q)); err == nil {
 			a := p.Addr().WithZone("")
 			bits := p.Bits()
 			if a.Is4In6() && bits >= 96 {
 				a, bits = a.Unmap(), bits-96
 			}
 			out.Kind, out.Prefix = KindCIDR, netip.PrefixFrom(a, bits).Masked()
+			return out
 		}
 	}
+	if a, ok := parseAddr(q); ok {
+		out.Kind, out.Addr = KindIP, a
+		return out
+	}
 	return out
+}
+
+// withoutZone drops the zone of an IPv6 network typed as fe80::1%eth0/64.
+func withoutZone(q string) string {
+	i, j := strings.Index(q, "%"), strings.Index(q, "/")
+	if i < 0 || j < i {
+		return q
+	}
+	return q[:i] + q[j:]
 }
 
 // parseAddr reads an address, also with a port ("192.0.2.1:443", "[2001:db8::1]:443") or in
@@ -112,6 +122,11 @@ func parseMAC(s string) (flow.MAC, bool) {
 			digits += g
 		}
 	default:
+		// Twelve digits with no letter and no separator are far more likely a number (an ID,
+		// a timestamp) than a MAC address, so only a letter makes a bare string one.
+		if strings.Trim(s, "0123456789") == "" {
+			return flow.MAC{}, false
+		}
 		digits = s
 	}
 	if len(digits) != 12 || !isHex(digits) {

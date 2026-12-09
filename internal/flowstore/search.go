@@ -145,14 +145,19 @@ type ASNHit struct {
 func (s *Store) SearchASNs(needle string, limit int) []ASNHit {
 	needle = strings.ToLower(strings.TrimSpace(needle))
 	number := strings.TrimPrefix(needle, "as")
+	// Copy under the lock; matching thousands of names doesn't need it.
 	s.mu.Lock()
-	var out []ASNHit
+	all := make([]ASNHit, 0, len(s.asns))
 	for asn, name := range s.asns {
-		if strings.Contains(strings.ToLower(name), needle) || (number != "" && fmt.Sprint(asn) == number) {
-			out = append(out, ASNHit{asn, name})
-		}
+		all = append(all, ASNHit{asn, name})
 	}
 	s.mu.Unlock()
+	var out []ASNHit
+	for _, h := range all {
+		if strings.Contains(strings.ToLower(h.Name), needle) || (number != "" && fmt.Sprint(h.ASN) == number) {
+			out = append(out, h)
+		}
+	}
 	rank := func(h ASNHit) int {
 		n := strings.ToLower(h.Name)
 		switch {
