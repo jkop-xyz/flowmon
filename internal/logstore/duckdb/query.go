@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"iter"
@@ -610,7 +609,7 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 	}
 	defer conn.Close()
 	err = conn.Raw(func(dc any) error {
-		app, err := duck.NewAppenderFromConn(dc.(driver.Conn), "", table)
+		app, err := duck.NewAppenderFromConn(native(dc), "", table)
 		if err != nil {
 			return err
 		}

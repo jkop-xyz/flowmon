@@ -93,6 +93,7 @@ var (
 	ErrBusy         = errors.New("this store is already moving")
 	ErrSameEngine   = errors.New("this store already uses that engine")
 	ErrOldCopy      = errors.New("delete the old copy first: it is on another engine than the one you picked")
+	ErrOpen         = errors.New("the new engine can't be opened")
 	ErrNotMoving    = errors.New("this store isn't moving")
 	ErrNoOldCopy    = errors.New("there is no old copy to delete")
 	ErrNotPaused    = errors.New("this move isn't paused")
@@ -159,6 +160,7 @@ type Mover struct {
 	running  bool // a move goroutine is going
 	deleting bool
 	cancel   context.CancelFunc
+	done     chan struct{} // closed when the move goroutine has ended
 	wake     chan struct{}
 	gate     *Gate
 
@@ -229,13 +231,15 @@ func (m *Mover) Resume(ctx context.Context) error {
 	return nil
 }
 
-// Close stops a move that is going on. Its progress is kept.
+// Close stops a move that is going on and waits for it to let go of the new engine. Its
+// progress is kept.
 func (m *Mover) Close() {
 	m.mu.Lock()
-	cancel := m.cancel
+	cancel, done := m.cancel, m.done
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
+		<-done
 	}
 }
 
@@ -261,7 +265,7 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 	defer m.mu.Unlock()
 	m.deleting = false
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrOpen, err)
 	}
 	next := m.st
 	next.Target, next.Paused, next.Old = target, false, ""
@@ -286,9 +290,11 @@ func (m *Mover) resetProgress() {
 // engine if it is already open.
 func (m *Mover) launch(side Side) {
 	ctx, cancel := context.WithCancel(context.Background())
-	m.cancel, m.running = cancel, true
+	done := make(chan struct{})
+	m.cancel, m.done, m.running = cancel, done, true
 	m.gate = NewGate()
 	go func() {
+		defer close(done)
 		m.run(ctx, side)
 		cancel()
 		m.mu.Lock()
@@ -435,13 +441,15 @@ func (m *Mover) run(ctx context.Context, to Side) {
 	target := m.st.Target
 	m.mu.Unlock()
 	for to == nil {
-		var err error
-		if to, err = m.o.Subject.Open(ctx, target); err != nil {
-			m.o.Logger.Warn("the move waits: the new engine can't be opened; writes go on to the old one", "store", m.name, "err", err)
-			m.setWaiting("The new engine can't be reached: " + err.Error())
-			if !sleep(ctx, m.o.Retry) {
-				return
-			}
+		side, err := m.o.Subject.Open(ctx, target)
+		if err == nil {
+			to = side
+			break
+		}
+		m.o.Logger.Warn("the move waits: the new engine can't be opened; writes go on to the old one", "store", m.name, "err", err)
+		m.setWaiting("The new engine can't be reached: " + err.Error())
+		if !sleep(ctx, m.o.Retry) {
+			return
 		}
 	}
 	m.o.Subject.BeginDual(to, m.gate)

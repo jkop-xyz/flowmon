@@ -229,11 +229,15 @@ func serve(stderr io.Writer) int {
 	logStorePath := filepath.Join(cfg.DataDir, "logs.duckdb")
 	openLogEngine := func(ctx context.Context, id string) (logstore.Engine, error) {
 		if id == storemove.Builtin {
-			return logduckdb.Open(ctx, logStorePath, logduckdb.Options{
+			e, err := logduckdb.Open(ctx, logStorePath, logduckdb.Options{
 				MemoryLimit: cfg.LogStoreMemoryLimit,
 				Threads:     cfg.LogStoreThreads,
 				Logger:      component("migrations"),
 			})
+			if err != nil {
+				return nil, err
+			}
+			return e, nil
 		}
 		name, v, err := storage.Values(ctx, id)
 		if err != nil {
@@ -242,7 +246,11 @@ func serve(stderr io.Writer) int {
 		if name != "clickhouse" {
 			return nil, fmt.Errorf("connection %q: engine %q can't hold the Log Store", id, name)
 		}
-		return logclickhouse.Open(ctx, v)
+		e, err := logclickhouse.Open(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
 	}
 	logActiveID, err := storemove.ActiveID(ctx, store, "logs")
 	if err != nil {
@@ -526,6 +534,13 @@ func serve(stderr io.Writer) int {
 		return 2
 	}
 	holder := &appstore.Holder{}
+	logMover := newLogMover(store, logRouter, openLogEngine, storage, holder, component("storemove"))
+	if err := logMover.Resume(ctx); err != nil {
+		logger.Error("resuming the Log Store move", "err", err)
+		return 1
+	}
+	defer logMover.Close()
+	storage.Guard(func(id string) bool { s := logMover.Status(); return s.Active == id || s.Target == id || s.Old == id })
 	defer func() {
 		if s := holder.Get(); s != nil {
 			s.Close()
@@ -756,10 +771,11 @@ func serve(stderr io.Writer) int {
 		OTLP:    otlpKind.Handler(),
 		Journal: journalKind.Handler(),
 		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
-			RetentionDays: logRetentionDays},
+			RetentionDays: logRetentionDays, Mover: logMover},
 		SystemLogs: &httpserver.SystemLogsOptions{Ring: ring, Levels: levels, Settings: collectionSettings, Dropped: logHandler.Dropped},
 		AppStore:   holder,
 		Storage:    storage,
+		Moves:      []*storemove.Mover{logMover},
 		Services: services.NewDirectory(func() services.Store {
 			if s := holder.Usable(); s != nil {
 				return s

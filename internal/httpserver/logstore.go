@@ -11,6 +11,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	"github.com/jkop-xyz/flowmon/internal/metrics"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 // LogStoreOptions wires the Log Store card and the footer.
@@ -26,6 +27,8 @@ type LogStoreOptions struct {
 	Path string
 	// RetentionDays is how many days of logs are kept now.
 	RetentionDays func() int
+	// Mover moves the Log Store between engines; the footer says when it does.
+	Mover interface{ Status() storemove.Status }
 	// Search sets the limits of the log search routes; the zero value uses the defaults.
 	Search LogSearchLimits
 }
@@ -71,6 +74,8 @@ type logStoreStatusJSON struct {
 	UsedBytes  int64  `json:"usedBytes"`
 	MaxBytes   int64  `json:"maxBytes"`
 	OverBudget bool   `json:"overBudget"`
+	// MovingTo is the short name of the engine the Log Store is being moved to, while it is.
+	MovingTo string `json:"movingTo,omitempty"`
 }
 
 func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
@@ -80,7 +85,13 @@ func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
 	}
 	d, _ := lo.Engine.Disk(ctx)
 	st := lo.Keeper.Status()
-	return &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over}
+	out := &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over}
+	if lo.Mover != nil {
+		if m := lo.Mover.Status(); m.Target != "" {
+			out.MovingTo = engineNameOf(ctx, opts, m.Target)
+		}
+	}
+	return out
 }
 
 func registerLogStore(rt *router, opts Options) {

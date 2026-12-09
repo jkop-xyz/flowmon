@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
@@ -36,7 +35,7 @@ func retryLogEngine(ctx context.Context, logger *slog.Logger, r *logstore.Router
 
 // newLogMover moves the Log Store between engines (ADR 0010, #225).
 func newLogMover(ledger storemove.Ledger, r *logstore.Router, open func(context.Context, string) (logstore.Engine, error),
-	logStorePath string, conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger) *storemove.Mover {
+	conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger) *storemove.Mover {
 	describe := func(id string) string {
 		if id == storemove.Builtin {
 			return "DuckDB"
@@ -54,19 +53,10 @@ func newLogMover(ledger storemove.Ledger, r *logstore.Router, open func(context.
 		return id
 	}
 	return storemove.New("logs", storemove.Options{
-		Subject: logstore.MoveSubject{Router: r, Opener: open, Remover: func(_ context.Context, id string) error {
-			// A DuckDB file doesn't shrink when days are dropped, so the file goes.
-			if id != storemove.Builtin {
-				return nil
-			}
-			for _, p := range []string{logStorePath, logStorePath + ".wal"} {
-				if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-					return err
-				}
-			}
-			return nil
-		}},
-		Ledger: ledger, Label: "Log Store", Describe: describe, Logger: logger,
+		// Dropping every day of the DuckDB file frees its space (each DropDay checkpoints),
+		// and ClickHouse frees a dropped partition itself, so nothing is left to discard.
+		Subject: logstore.MoveSubject{Router: r, Opener: open},
+		Ledger:  ledger, Label: "Log Store", Describe: describe, Logger: logger,
 		Audit: func(summary string) {
 			s := holder.Get()
 			if s == nil {

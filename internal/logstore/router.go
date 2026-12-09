@@ -222,7 +222,13 @@ type MoveSubject struct {
 var _ storemove.Subject = MoveSubject{}
 
 func (s MoveSubject) Open(ctx context.Context, id string) (storemove.Side, error) {
-	return s.Opener(ctx, id)
+	e, err := s.Opener(ctx, id)
+	if err != nil {
+		// Not e itself: an engine package's Open returns a nil pointer, which would make
+		// a non-nil Side.
+		return nil, err
+	}
+	return e, nil
 }
 func (s MoveSubject) Active() storemove.Side { return s.Router.Active() }
 

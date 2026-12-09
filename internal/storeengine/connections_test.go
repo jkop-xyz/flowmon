@@ -234,3 +234,23 @@ func TestResolveRejectsBadNumbers(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A connection a store uses, moves to or keeps its old copy on can't be removed: the data
+// on it would be left with no way to reach it.
+func TestDeleteRefusesAConnectionInUse(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newConns(t, nil)
+	added, err := c.Add(ctx, "Main", "fakedb", storeengine.Values{"host": "192.0.2.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inUse := true
+	c.Guard(func(id string) bool { return inUse && id == added.ID })
+	if err := c.Delete(ctx, added.ID); !errors.Is(err, storeengine.ErrInUse) {
+		t.Fatalf("deleted a connection in use: %v", err)
+	}
+	inUse = false
+	if err := c.Delete(ctx, added.ID); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -128,6 +128,10 @@ var writePermissions = map[string]auth.Permission{
 	"POST /api/storage/connections":                              auth.SettingsWrite,
 	"DELETE /api/storage/connections/{id}":                       auth.SettingsWrite,
 	"POST /api/storage/test":                                     auth.SettingsWrite,
+	"POST /api/storage/moves/{store}":                            auth.SettingsWrite,
+	"POST /api/storage/moves/{store}/pause":                      auth.SettingsWrite,
+	"POST /api/storage/moves/{store}/resume":                     auth.SettingsWrite,
+	"DELETE /api/storage/moves/{store}/old-copy":                 auth.SettingsWrite,
 }
 
 // Every route under /api/ behind a session answers 403 exactly when the caller's role

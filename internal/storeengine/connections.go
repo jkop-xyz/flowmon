@@ -42,6 +42,8 @@ var (
 	ErrNotFound = errors.New("no such connection")
 	// ErrLocked is a change to a connection the environment sets.
 	ErrLocked = errors.New("this connection is set by environment variables, so it can't be changed here")
+	// ErrInUse is removing a connection that a store uses or is moving to or from.
+	ErrInUse = errors.New("a store uses this connection, or keeps an old copy on it, so it can't be removed")
 )
 
 // Connection is a connection as the UI sees it. Secret values are never included.
@@ -68,7 +70,11 @@ type Connections struct {
 	box   Sealer
 	env   map[string]Connection // by engine name
 	vals  map[string]Values     // the environment's full values, secrets included
+	inUse func(id string) bool
 }
+
+// Guard sets what says a connection is in use by a store, which Delete then refuses to remove.
+func (c *Connections) Guard(inUse func(id string) bool) { c.inUse = inUse }
 
 // NewConnections reads the environment (lookup is os.LookupEnv in the program) and
 // returns the connections. A secret field also reads <variable>_FILE. Settings in the
@@ -244,6 +250,9 @@ func (c *Connections) Add(ctx context.Context, name, engine string, v Values) (C
 func (c *Connections) Delete(ctx context.Context, id string) error {
 	if _, ok := c.env[id]; ok {
 		return ErrLocked
+	}
+	if c.inUse != nil && c.inUse(id) {
+		return ErrInUse
 	}
 	rows, err := c.store.StorageConnections(ctx)
 	if err != nil {

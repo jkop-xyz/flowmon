@@ -30,11 +30,11 @@ FLOWMON_TEST_CLICKHOUSE_ADDR=127.0.0.1:19000 FLOWMON_TEST_CLICKHOUSE_USER=flowmo
 - Test creates the database when it's missing, so pressing Test on a new connection changes the server. Only an empty database appears, and Flowmon would create it later anyway.
 - A user who may create tables but not drop them leaves the scratch table behind and sees the missing `DROP TABLE` right named. Flowmon needs that right later for retention.
 - If `secret.key` is replaced, a saved connection's password no longer opens. The row shows that, Test says so, and the connection has to be added again.
-- Nothing reads a connection yet. A store moves to an engine in #225.
+- The Log Store reads a connection when it is moved to that engine (#225, below).
 
 ## The Log Store on ClickHouse (#224)
 
-`internal/logstore/clickhouse` is the Log Store engine on ClickHouse. It passes `logstoretest` and also implements `SourcePruner`. Nothing selects it yet; #225 does.
+`internal/logstore/clickhouse` is the Log Store engine on ClickHouse. It passes `logstoretest` and also implements `SourcePruner`. A Log Store is moved onto it from the Stores card (#225, below).
 
 ### Table design
 
@@ -100,3 +100,17 @@ Count is 4 to 14 times faster on ClickHouse for anything that scans the message.
 - ClickHouse refuses `DROP PARTITION` above `max_partition_size_to_drop` (50 GB by default). A day bigger than that needs the server setting raised, or retention and the disk budget fail with the server's error.
 - A dropped day leaves `Disk` at once but the server deletes its files after a few minutes.
 - Lightweight `DELETE` (source retention) masks rows and frees their space at the next merge.
+
+## Moving a store between engines (#225)
+
+`internal/storemove` moves any store that has day operations; the Log Store uses it first and Flow Data follows in #235 with no change to the mover. A store is described to it as a `Subject` (open an engine, copy a day, start writing to a second engine, switch) over `Side`s that have `Days`, `CountDay` and `DropDay`.
+
+- **The Router is the Engine everyone holds.** `logstore.Router` serves every operation from the active engine, so the switch changes all readers and writers at once, and `Queue`, the Keeper and the HTTP routes never get a new Engine. During a move `Append` also writes to the new engine; a failed write there is logged and does not fail the append, because the line is safe in the old engine and the final check finds the day.
+- **Which engine serves a store is kept in state** (migration 33, `store_moves` and `store_move_days`): the engine in use, the engine being moved to, whether the move is paused, the engine that holds the old copy, and the days already copied. Engines are a connection's ID, or `duckdb` for the built-in one. At start the active engine is opened first; a move that was going on resumes, and one whose new engine is down waits and retries. If the active external engine can't be opened at start, the Log Store is unavailable and Flowmon retries the open every 30 seconds.
+- **A Gate keeps writes out of the day being copied.** `ImportDay` replaces a day all at once, so a line written to the new engine while its day is copied would be wiped. A write waits while its days are held and a hold waits for writes under way. Only the day being copied is held, so nearly every write goes straight through; the newest day, which receives writes, is held for the length of its copy.
+- **A half-copied day needs no cleanup.** `ImportDay` is all at once or not at all, so a copy interrupted by a crash leaves the new engine's old content of that day, and the next run replaces it.
+- **The switch checks everything under a hold on all writes**: `CountDay` of every day either engine holds, on both. A day that differs (a write to the new engine failed, a day was dropped on one side only) is copied again, and only when every day matches are the state saved and reads switched. Retention during a move drops days on both engines.
+- **Moving back reuses the old copy.** The mover never trusts what is already on the target: every day is copied over it, and a day only the target holds is emptied. Starting a move while an old copy is on a third engine is refused.
+- **Delete the old copy** drops every day on the old engine. A dropped DuckDB day frees its space at once, because each `DropDay` checkpoints, so the file shrinks to its empty size. Nothing else deletes an old copy, and a connection that holds one, or that a move uses, can't be removed.
+- **DuckDB connections settle before they close.** A query cancelled by its context is interrupted inside DuckDB; closing the connection straight after leaves the instance cache spinning forever on the next open of the same file in the same process, which a move away and back does. Running one plain query before the close clears it (`settleConn`).
+
