@@ -13,6 +13,9 @@ import (
 
 const exportBatch = 10_000
 
+// loadChunk is the most rows one insert of a day operation carries.
+const loadChunk = 50_000
+
 func (s *Store) spec(t flowdata.Table) (*spec, error) {
 	sp, ok := specByTable[t]
 	if !ok {
@@ -151,10 +154,15 @@ func (s *Store) ExportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 // load inserts a stream of rows into table name, one insert per batch the stream yields.
 func (s *Store) load(ctx context.Context, name string, sp *spec, rows flowdata.Rows) error {
 	return rows(func(batch []flowdata.Row) error {
-		if len(batch) == 0 {
-			return nil
+		// A stream may yield a whole day in one batch; the server holds an insert block in memory.
+		for len(batch) > 0 {
+			n := min(len(batch), loadChunk)
+			if err := s.insert(ctx, name, sp, batch[:n]); err != nil {
+				return err
+			}
+			batch = batch[n:]
 		}
-		return s.insert(ctx, name, sp, batch)
+		return nil
 	})
 }
 
@@ -178,7 +186,7 @@ func (s *Store) markDirty(sp *spec, id string) {
 		return
 	}
 	s.mu.Lock()
-	s.dirty[dirtyKey{sp.name, id}] = true
+	s.dirty[dirtyKey{sp.name, id}] = time.Now()
 	s.mu.Unlock()
 }
 

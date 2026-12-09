@@ -56,7 +56,7 @@ type Store struct {
 
 	mu    sync.Mutex
 	asns  map[uint32]string
-	dirty map[dirtyKey]bool // partitions of aggregating tables written since the last Compact
+	dirty map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
 
 	topBuilt map[period]bool
 	topDirty map[period]bool
@@ -88,7 +88,7 @@ func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
 		read.Close()
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]bool{},
+	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{},
 		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
 	s.own = chconn.NewOwner(write, s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
 	if err := s.init(ctx); err != nil {

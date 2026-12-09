@@ -13,16 +13,25 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/rollup"
 )
 
-// Compact merges the partial rows each write batch appends, in the partitions written to
-// since the last call, so every key has one row again. The server merges them in the
-// background as well; reads sum partial rows, so Compact only saves space and reading time.
+// compactQuiet is how long a partition must have gone without a write before Compact asks
+// the server to merge it. A variable so tests can shorten it.
+var compactQuiet = 10 * time.Minute
+
+// Compact asks the server to merge the partial rows each write batch appends, in the
+// partitions that have been quiet for compactQuiet. The server merges them in the
+// background as well, and reads sum partial rows, so Compact only saves space and reading
+// time. A partition still being written is left to the server: an OPTIMIZE merges the
+// whole partition however it is asked, which took 3 to 11 s for up to 16M rows on a busy day
+// each time it ran (ADR 0010). It is a plain OPTIMIZE, never FINAL.
 func (s *Store) Compact(ctx context.Context) error {
 	s.mu.Lock()
-	keys := make([]dirtyKey, 0, len(s.dirty))
-	for k := range s.dirty {
-		keys = append(keys, k)
+	var keys []dirtyKey
+	for k, at := range s.dirty {
+		if time.Since(at) >= compactQuiet {
+			keys = append(keys, k)
+			delete(s.dirty, k)
+		}
 	}
-	s.dirty = map[dirtyKey]bool{}
 	s.mu.Unlock()
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i].table != keys[j].table {
@@ -31,10 +40,10 @@ func (s *Store) Compact(ctx context.Context) error {
 		return keys[i].id < keys[j].id
 	})
 	for i, k := range keys {
-		if err := s.write.Exec(bulk(ctx), `OPTIMIZE TABLE `+s.qual(k.table)+` PARTITION ID '`+k.id+`' FINAL`); err != nil {
+		if err := s.write.Exec(bulk(ctx), `OPTIMIZE TABLE `+s.qual(k.table)+` PARTITION ID '`+k.id+`'`); err != nil {
 			s.mu.Lock()
 			for _, r := range keys[i:] {
-				s.dirty[r] = true // try again next time
+				s.dirty[r] = time.Now() // try again next time
 			}
 			s.mu.Unlock()
 			return fmt.Errorf("compacting %s: %w", k.table, err)
