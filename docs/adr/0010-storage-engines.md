@@ -31,3 +31,66 @@ FLOWMON_TEST_CLICKHOUSE_ADDR=127.0.0.1:19000 FLOWMON_TEST_CLICKHOUSE_USER=flowmo
 - A user who may create tables but not drop them leaves the scratch table behind and sees the missing `DROP TABLE` right named. Flowmon needs that right later for retention.
 - If `secret.key` is replaced, a saved connection's password no longer opens. The row shows that, Test says so, and the connection has to be added again.
 - Nothing reads a connection yet. A store moves to an engine in #225.
+
+## The Log Store on ClickHouse (#224)
+
+`internal/logstore/clickhouse` is the Log Store engine on ClickHouse. It passes `logstoretest` and also implements `SourcePruner`. Nothing selects it yet; #225 does.
+
+### Table design
+
+One table, `log_lines`, in the connection's database. Numbered migrations are kept in `logstore_migrations`, and a newer schema than the binary knows is refused, as in the DuckDB engine.
+
+- **`PARTITION BY toYYYYMMDD(time)`** with `time` a UTC `DateTime64(6)`. A partition is a UTC day, so `DropDay` is `DROP PARTITION`, `Days` and `Disk` read `system.parts`, and `CountDay` runs an exact `count()`.
+- **`ORDER BY (time, id)`**, not the source-and-host-first key the ticket suggested. The Logs page asks for the newest lines first. With a time-first key the server reads the newest rows in order and stops once it has the page, and `ExportDay` streams a day in order without a server-side sort. A key led by source and host sorts every match. Measured on 5M generated lines (best of 3, ms, same indexes):
+
+  | query | `(source, host, time, id)` | `(time, id)` |
+  |---|---|---|
+  | newest 100, no filter | 66 | 6 |
+  | newest 100 with a common text | 83 | 8 |
+  | newest 100, source and host | 6 | 19 |
+  | Tail poll, 1000 new ids | 25 | 4 |
+  | table size | 179 MiB | 153 MiB |
+
+  Source and host filters lose a little on the time-first key, where each read scans two low-cardinality columns, and that is the only case it loses.
+- **Columns.** Data Source, sender, host, app, unit and container are `LowCardinality(String)`. `fields` is `Map(String, String)`. `message` is `String CODEC(ZSTD(3))`. The map lookup also checks `mapContains`, because a map answers a missing key with an empty string.
+- **Skip indexes.** `lowerUTF8(message)` has `ngrambf_v1(3, 32768, 2, 0)`: a Text search is `lowerUTF8(message) LIKE lowerUTF8(?)`, and `EXPLAIN` shows the index cutting the rare-text search from 617 granules to 100. `tokenbf_v1` and larger ngram filters pruned the same 100 granules and cost 3 to 6 times the index size, so the smallest filter stays. An index on `id` (`minmax`) lets Tail skip what it has seen, and blooms on `trace_id` and `span_id` serve Session. Index size is 8 MiB of the 153 MiB.
+- **Write path.** `Append` is one `INSERT` per batch from the write queue (5,000 lines by default), never one per line, and it lifts `max_partitions_per_insert_block` so a batch may span any number of days.
+- **Arrival ids** are a counter in the process, seeded from `max(id)` at open, and `committed` marks the last batch whose insert returned, as in the DuckDB engine. One Flowmon per database.
+- **Search** runs one query per day, newest day first, so a search cut short by its deadline keeps the newest days and a `Next` that goes on. **Tail** is one short query per poll, `id > cursor AND id <= committed`, and holds nothing open. **Facets** go a day at a time for the same reason.
+- **ImportDay** fills a staging table (`CREATE TABLE ... AS log_lines`) in batches of 20,000 and swaps it in with `REPLACE PARTITION`, which is atomic, so a failed import leaves the old day alone. An empty import drops the partition.
+- **PruneSource** counts the lines, then runs a lightweight `DELETE`.
+- **Times** outside 1900 to 2299 are refused with `ErrInvalidLine`, because `DateTime64` can't hold them. A zero `Received` is stored as 1900-01-01 and read back as zero.
+
+### Measurements
+
+5,000,000 generated lines over 14 days, 5 Data Sources, 60 hosts, loaded in 5,000-line batches into both engines on one machine (DuckDB in a file, ClickHouse 25.8 in a local container). Median of 5 runs, warm, `Limit` 100 for Search:
+
+| operation | DuckDB | ClickHouse |
+|---|---|---|
+| load, lines per second | 178,000 | 287,000 |
+| disk used | 155 MiB | 164 MiB |
+| Search: no filter | 19 ms | 8 ms |
+| Search: source and host | 8 ms | 10 ms |
+| Search: severity error or worse, 2 days | 11 ms | 7 ms |
+| Search: text, rare (100 of 5M) | 159 ms | 183 ms |
+| Search: text, common | 15 ms | 7 ms |
+| Search: regex | 15 ms | 9 ms |
+| Search: field | 12 ms | 12 ms |
+| Count: no filter | 3 ms | 1 ms |
+| Count: source and host | 12 ms | 6 ms |
+| Count: text, rare | 119 ms | 13 ms |
+| Count: text, common | 194 ms | 42 ms |
+| Count: regex | 213 ms | 44 ms |
+| Count: field | 171 ms | 27 ms |
+| Count: 1 h buckets | 59 ms | 9 ms |
+| Facets, five lists | 92 ms | 249 ms |
+| Tail, newest 5,000 of a source | 375 ms | 113 ms |
+| Tail poll, 1,000 new lines | 45 ms | 18 ms |
+
+Count is 4 to 14 times faster on ClickHouse for anything that scans the message. Search is at parity: both stop after the page. The two slow spots are a rare-text Search, where ClickHouse pays two queries per day for 14 days (the search and the Scanned count), and Facets, which is 70 small queries. Both are round trips, not scanning, and both stay well under the query timeout. The numbers are one laptop and a loopback socket; a remote server adds a round trip to each query, which weighs most on those two.
+
+### Consequences
+
+- ClickHouse refuses `DROP PARTITION` above `max_partition_size_to_drop` (50 GB by default). A day bigger than that needs the server setting raised, or retention and the disk budget fail with the server's error.
+- A dropped day leaves `Disk` at once but the server deletes its files after a few minutes.
+- Lightweight `DELETE` (source retention) masks rows and frees their space at the next merge.
