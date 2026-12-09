@@ -33,10 +33,17 @@ type Router struct {
 	// gen counts the switches, so a Tail cursor from before one is told apart.
 	gen uint64
 
-	// appendMu lets one Append at a time write, and guards copy. The mover takes it for
-	// the moment it counts a day to cut it.
+	// Lock order: appendMu, then the Gate (Append), and mu only briefly and last. DropDay and
+	// PruneSource take the Gate and never appendMu, so the Gate's HoldAll, which waits for
+	// writes to finish, can't wait on a lock a write waits on. They learn that a day is
+	// being copied from the atomic copy, not from appendMu.
+	//
+	// appendMu lets one Append at a time write, and guards the contents of the copy. The
+	// mover takes it for the moment it counts a day to cut it.
 	appendMu sync.Mutex
-	copy     *dayCopy
+	// copy is the day being copied, if one is. Set and cleared by the mover; read by
+	// anyone.
+	copy atomic.Pointer[dayCopy]
 
 	// down is when the new engine may be tried again, in nanoseconds since the Unix epoch.
 	down atomic.Int64
@@ -115,9 +122,7 @@ func (r *Router) CancelDual() {
 	r.mu.Lock()
 	r.target, r.gate = nil, nil
 	r.mu.Unlock()
-	r.appendMu.Lock()
-	r.copy = nil
-	r.appendMu.Unlock()
+	r.copy.Store(nil)
 }
 
 // Promote makes the engine from BeginDual the one that serves, stops writing to the old
@@ -192,7 +197,7 @@ type keptBatch struct {
 // writeTarget writes a batch to the new engine, or keeps it while a day is being copied.
 // appendMu is held.
 func (r *Router) writeTarget(target Engine, batch []LogLine) {
-	if c := r.copy; c != nil {
+	if c := r.copy.Load(); c != nil {
 		if c.overflow {
 			return
 		}
@@ -262,15 +267,9 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 		return 0, err
 	}
 	c := &dayCopy{day: day}
-	r.copy = c
+	r.copy.Store(c)
 	r.appendMu.Unlock()
-	defer func() {
-		r.appendMu.Lock()
-		if r.copy == c {
-			r.copy = nil
-		}
-		r.appendMu.Unlock()
-	}()
+	defer r.copy.CompareAndSwap(c, nil)
 
 	n, err := to.ImportDay(ctx, day, from.ExportDay(ctx, day))
 	if err != nil {
@@ -319,7 +318,7 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 		rest, lines := c.batches, c.lines
 		c.batches, c.lines = nil, 0
 		if lines <= tail {
-			r.copy = nil
+			r.copy.Store(nil)
 			n, err = r.writeKept(ctx, to, rest, n)
 			r.appendMu.Unlock()
 			if err != nil {
@@ -437,11 +436,7 @@ func (r *Router) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[L
 }
 
 // copying reports whether a day is being copied.
-func (r *Router) copying() bool {
-	r.appendMu.Lock()
-	defer r.appendMu.Unlock()
-	return r.copy != nil
-}
+func (r *Router) copying() bool { return r.copy.Load() != nil }
 
 // DropDay drops the day on the active engine and, during a move, on the new one too, so
 // retention doesn't leave a day behind that the counts would then disagree on. While a day

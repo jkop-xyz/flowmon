@@ -58,6 +58,7 @@ func newLogMover(ledger storemove.Ledger, r *logstore.Router, open func(context.
 		// and ClickHouse frees a dropped partition itself, so nothing is left to discard.
 		Subject: logstore.MoveSubject{Router: r, Opener: open},
 		Ledger:  ledger, Label: "Log Store", Describe: describe, Logger: logger,
+		Exists: func(ctx context.Context, id string) bool { return id == storemove.Builtin || conns.Exists(ctx, id) },
 		Audit: func(summary string) {
 			s := holder.Get()
 			if s == nil {

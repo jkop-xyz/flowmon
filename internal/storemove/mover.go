@@ -311,9 +311,10 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.deleting, m.opening = false, ""
-	m.publish()
+	m.deleting = false
 	if err != nil {
+		m.opening = ""
+		m.publish()
 		return fmt.Errorf("%w: %v", ErrOpen, err)
 	}
 	next := m.st
@@ -322,9 +323,13 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 	next.Copied = map[time.Time]int64{}
 	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
 		side.Close()
+		m.opening = ""
+		m.publish()
 		return err
 	}
-	m.st = next
+	// The target is in m.st before opening is let go, in one publish, so the engine is
+	// never seen as unused in between.
+	m.st, m.opening = next, ""
 	m.publish()
 	m.resetProgress()
 	m.launch(side)
