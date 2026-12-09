@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -81,8 +83,13 @@ func freePort(t *testing.T) int {
 // start runs a Source with settings on free high ports and waits until it listens.
 func start(t *testing.T, s *sink, settings datasource.Settings) (*reporter, func()) {
 	t.Helper()
+	return startWith(t, Options{Sink: s, DataDir: t.TempDir()}, settings)
+}
+
+func startWith(t *testing.T, o Options, settings datasource.Settings) (*reporter, func()) {
+	t.Helper()
 	rep := &reporter{}
-	k := New(Options{Sink: s, DataDir: t.TempDir()})
+	k := New(o)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { k.Run(ctx, datasource.Source{ID: "src", Kind: "syslog", Settings: settings}, rep); close(done) }()
@@ -335,5 +342,154 @@ func TestValidate(t *testing.T) {
 		if !isInv || inv.Field != field {
 			t.Errorf("setting %q: err = %v", field, err)
 		}
+	}
+}
+
+// flaky fails Accept the way a test says: with temp errors first, then with fatal after
+// the first real connection.
+type flaky struct {
+	net.Listener
+	mu    sync.Mutex
+	first []error
+	fatal error
+	conns int
+}
+
+func (f *flaky) Accept() (net.Conn, error) {
+	f.mu.Lock()
+	if len(f.first) > 0 {
+		err := f.first[0]
+		f.first = f.first[1:]
+		f.mu.Unlock()
+		return nil, err
+	}
+	if f.fatal != nil && f.conns > 0 {
+		err := f.fatal
+		f.mu.Unlock()
+		return nil, err
+	}
+	f.mu.Unlock()
+	c, err := f.Listener.Accept()
+	if err == nil {
+		f.mu.Lock()
+		f.conns++
+		f.mu.Unlock()
+	}
+	return c, err
+}
+
+func flakyListen(f *flaky) func(string, string) (net.Listener, error) {
+	return func(n, a string) (net.Listener, error) {
+		l, err := net.Listen(n, a)
+		f.Listener = l
+		return f, err
+	}
+}
+
+func TestTemporaryAcceptErrorsAreRetried(t *testing.T) {
+	port := freePort(t)
+	s := &sink{}
+	f := &flaky{first: []error{syscall.EMFILE, syscall.EMFILE, syscall.ECONNABORTED}}
+	startWith(t, Options{Sink: s, DataDir: t.TempDir(), listen: flakyListen(f)}, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
+	c := dialTCP(t, port)
+	defer c.Close()
+	fmt.Fprint(c, "<14>app: after the errors\n")
+	eventually(t, "the line", func() bool { return s.count() == 1 })
+}
+
+func TestFatalAcceptErrorIsReportedAtOnceAndRebinds(t *testing.T) {
+	port := freePort(t)
+	s := &sink{}
+	f := &flaky{fatal: errors.New("accept exploded")}
+	rep, _ := startWith(t, Options{Sink: s, DataDir: t.TempDir(), listen: flakyListen(f)}, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
+	c := dialTCP(t, port) // stays open: the failure must not wait for it
+	defer c.Close()
+	eventually(t, "the failure", func() bool {
+		rep.mu.Lock()
+		defer rep.mu.Unlock()
+		return len(rep.failed) > 0 && strings.Contains(rep.failed[0], "accept exploded")
+	})
+	if !strings.Contains(rep.warned(), "is not listening") {
+		// the ticker may not have run yet
+		eventually(t, "the warning", func() bool { return strings.Contains(rep.warned(), "is not listening") })
+	}
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Error("the open connection was not closed")
+	}
+}
+
+func TestOneSenderCannotTakeEveryConnection(t *testing.T) {
+	port := freePort(t)
+	s := &sink{}
+	rep, _ := startWith(t, Options{Sink: s, DataDir: t.TempDir(), MaxConnsPerSender: 2}, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
+	c1, c2 := dialTCP(t, port), dialTCP(t, port)
+	defer c1.Close()
+	defer c2.Close()
+	eventually(t, "two connections held", func() bool {
+		fmt.Fprint(c1, "\n")
+		fmt.Fprint(c2, "\n")
+		return true
+	})
+	time.Sleep(100 * time.Millisecond)
+	c3 := dialTCP(t, port)
+	defer c3.Close()
+	c3.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c3.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the third connection of one sender stayed open: %v", err)
+	}
+	eventually(t, "the warning", func() bool { return strings.Contains(rep.warned(), "from one sender") })
+	// Freeing a slot lets the next one in.
+	c1.Close()
+	eventually(t, "a slot", func() bool {
+		c := dialTCP(t, port)
+		defer c.Close()
+		fmt.Fprint(c, "<14>app: in\n")
+		time.Sleep(50 * time.Millisecond)
+		return s.count() > 0
+	})
+}
+
+func TestIdleConnectionIsClosed(t *testing.T) {
+	port := freePort(t)
+	s := &sink{}
+	startWith(t, Options{Sink: s, DataDir: t.TempDir(), IdleTimeout: 300 * time.Millisecond}, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
+	c := dialTCP(t, port)
+	defer c.Close()
+	// A sender that keeps sending is not idle.
+	for range 5 {
+		fmt.Fprint(c, "<14>app: alive\n")
+		time.Sleep(150 * time.Millisecond)
+	}
+	if s.count() != 5 {
+		t.Fatalf("%d lines", s.count())
+	}
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the idle connection stayed open: %v", err)
+	}
+}
+
+func TestSourceStaysFailingWhileAListenerIsDown(t *testing.T) {
+	taken, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	udp := freePort(t)
+	s := &sink{}
+	rep, _ := start(t, s, settings(datasource.Settings{FieldUDP: "true", FieldUDPPort: strconv.Itoa(udp),
+		FieldTCP: "true", FieldTCPPort: strconv.Itoa(taken.Addr().(*net.TCPAddr).Port)}))
+	uc, err := net.Dial("udp", "127.0.0.1:"+strconv.Itoa(udp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uc.Close()
+	eventually(t, "a UDP line", func() bool { fmt.Fprint(uc, "<14>app: x"); return s.count() > 0 })
+	time.Sleep(2500 * time.Millisecond) // two health ticks with lines arrived
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if rep.ok != 0 || len(rep.failed) == 0 {
+		t.Errorf("Succeeded %d times, Failed %d times while a listener is down", rep.ok, len(rep.failed))
 	}
 }

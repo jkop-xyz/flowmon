@@ -40,8 +40,12 @@ func unmapPrefix(p netip.Prefix) netip.Prefix {
 	return p
 }
 
+// canon is the form of a sender address that is compared and counted: IPv4 as IPv4, and
+// without the zone of a link-local IPv6 address ("fe80::1%eth0"), which no prefix contains.
+func canon(a netip.Addr) netip.Addr { return a.Unmap().WithZone("") }
+
 func allowed(list []netip.Prefix, a netip.Addr) bool {
-	a = a.Unmap()
+	a = canon(a)
 	for _, p := range list {
 		if p.Contains(a) {
 			return true

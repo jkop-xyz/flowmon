@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,5 +125,37 @@ func TestParseBlankAndBinary(t *testing.T) {
 	l, ok := Parse([]byte("<14>app: bad \xff\xfe bytes\x00"), ParseContext{Sender: testSender, Now: testNow})
 	if !ok || l.App != "app" || !strings.Contains(l.Message, "�") || strings.ContainsRune(l.Message, 0) {
 		t.Errorf("got %+v", l)
+	}
+}
+
+func TestStructuredDataIsCapped(t *testing.T) {
+	var sd strings.Builder
+	sd.WriteString("[big@1")
+	for i := range 7705 {
+		sd.WriteString(" p" + strconv.Itoa(i) + `="v"`)
+	}
+	sd.WriteString(`][long@1 ` + strings.Repeat("n", 300) + `="` + strings.Repeat("x", 5000) + `"] the message`)
+	l, ok := Parse([]byte("<14>1 2025-12-09T10:00:00Z host app 1 - "+sd.String()), ParseContext{Sender: testSender, Now: testNow})
+	if !ok || l.Message != "the message" {
+		t.Fatalf("ok=%v message=%q", ok, l.Message)
+	}
+	// 64 parameters, plus facility, pid and the cut note.
+	if len(l.Fields) > MaxFields+3 {
+		t.Errorf("%d fields", len(l.Fields))
+	}
+	if cut := l.Fields[FieldCut]; !strings.Contains(cut, "7642 structured data parameters over the limit") {
+		t.Errorf("cut = %q", cut)
+	}
+	for k, v := range l.Fields {
+		if len(k) > MaxFieldName || len(v) > MaxFieldValue {
+			t.Errorf("field %q is %d+%d bytes", k[:10], len(k), len(v))
+		}
+	}
+}
+
+func TestNULsAreRemoved(t *testing.T) {
+	l, _ := Parse([]byte("<14>app: a\x00b\x00"), ParseContext{Sender: testSender, Now: testNow})
+	if l.Message != "ab" {
+		t.Errorf("message = %q", l.Message)
 	}
 }

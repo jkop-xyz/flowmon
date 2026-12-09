@@ -234,7 +234,7 @@ Send over TCP or TLS where the device can. UDP has no acknowledgement, so a burs
 3. Choose the listeners. UDP and TCP are on by default at port 514, and TLS is off, at 6514. Two Syslog Data Sources can't use the same port and protocol.
 4. Set the **time zone of senders** if your devices don't use Flowmon's own zone (see below).
 
-The row's health is **Last line received** and how many lines arrived in the last minute. A Data Source whose port can't be bound (taken, or needing privileges) shows the error and tries again every 15 seconds, and the other listeners keep working.
+The row's health is **Last line received** and how many lines arrived in the last minute. A Data Source whose port can't be bound (taken, or needing privileges) shows the error as **Failing** and tries again every 15 seconds. The other listeners keep working, and the row stays Failing until every listener is up.
 
 Flowmon takes no key for syslog, because the protocol has none. The allowlist is the only gate, and **a UDP sender's address can be forged by anyone who can reach the port**. List only networks you trust, keep the port closed to the internet, and use TLS for devices across a network you don't trust. Each Log Line records the address it came from (the **sender**), so you can see what a line claimed to be against where it came from.
 
@@ -265,9 +265,9 @@ Port 514 is below 1024, so the program that binds it needs privileges. Flowmon's
 
 ### TLS
 
-With **Listen on TLS** on and no certificate file, Flowmon makes a self-signed certificate (ECDSA P-256, valid for 5 years, for `localhost`, the host name and the host's addresses) the first time it starts, in `/data/syslog/<data source ID>/cert.pem` with its key `key.pem` beside it (mode 0600). It makes a new one when less than 30 days are left, so the senders then need the new certificate. Copy `cert.pem` to a sender that checks the server's certificate, for example Docker's `syslog-tls-ca-cert`.
+With **Listen on TLS** on and no certificate file, Flowmon makes a self-signed certificate (ECDSA P-256, valid for 5 years, for `localhost`, the host name and the host's addresses) the first time it starts, in `/data/syslog/<data source ID>/cert.pem` with its key `key.pem` beside it (mode 0600). Flowmon looks at it once a minute and makes a new one when less than 30 days are left, with no restart, so the senders then need the new certificate. Copy `cert.pem` to a sender that checks the server's certificate, for example Docker's `syslog-tls-ca-cert`.
 
-To use your own certificate, set **TLS certificate file** and **TLS key file** to PEM paths that Flowmon can read inside its container. They are read at start, so restart or re-save the Data Source after renewing. Flowmon doesn't ask senders for a certificate.
+To use your own certificate, set **TLS certificate file** and **TLS key file** to PEM paths that Flowmon can read inside its container. Flowmon reads them again when either file changes (checked once a minute), so a renewal by an ACME client in place takes effect without a restart. If the new files can't be read, it keeps the certificate in use and logs why. Flowmon doesn't ask senders for a certificate.
 
 ### Setting up the senders
 
@@ -327,7 +327,7 @@ or for all containers in `/etc/docker/daemon.json`, then restart Docker:
 - **`facility`** (`user`, `daemon`, `local0` and so on) is a field of every line that has a PRI. The severity comes from the PRI, and a line without one is `notice`.
 - **A line that isn't syslog**, or that can't be read, is stored whole as its message, with the sender's address as its host and the time it arrived. It is never dropped.
 - **Times.** RFC 3164 times have no year and no zone. Flowmon takes the latest year that doesn't put the time more than a day ahead, and reads the time in the Data Source's **time zone of senders**, or Flowmon's own zone when that is empty. A container usually runs in UTC, so name the zone of your devices if they run on local time; otherwise their lines are filed hours early or late. A line without a time is filed at the time it arrived. Like every log Data Source, a time older than the log retention, or more than a day ahead, files the line at its arrival and keeps the sender's time in the field `sender_time`.
-- **Size.** A message is cut at 64 KiB and gets the field `flowmon_cut`. Invalid UTF-8 becomes `�`, and NUL bytes are removed.
+- **Size.** A message is cut at 64 KiB and gets the field `flowmon_cut`. Invalid UTF-8 becomes `�`, and NUL bytes anywhere in the message are removed. A line keeps at most 64 fields: structured data parameters past that are dropped, and names (128 bytes) and values (2 KiB) are cut, with a note in the field `flowmon_cut`.
 - **TCP and TLS framing** is chosen per message: `<length> <message>` (octet counting) or a message ending in a line feed (RFC 6587). A sender can mix them.
 - Any Data Source key shaped like `flm_...` in a line is replaced before storing, as for every log Data Source.
 
@@ -338,9 +338,9 @@ or for all containers in `/etc/docker/daemon.json`, then restart Docker:
 - **UDP** lines over the limit are dropped and counted. UDP has nothing to slow down.
 - **TCP and TLS** are read more slowly, so the sender's own buffer holds the rest. The same happens while the Log Store's write queue is full: Flowmon stops reading until it has room, and the row says that senders are being slowed down. A sender that keeps a buffer loses nothing.
 - If the queue is full (or the Log Store is unavailable) a UDP line is refused and counted, since it can't wait.
-- Flowmon holds at most 256 connections open per Data Source.
+- Flowmon holds at most 256 connections open per Data Source and 16 per sender address, and closes a connection that has sent nothing for 30 minutes.
 
-The Sources page shows each count as a warning on the row, from the start of Flowmon: lines outside the allowlist (datagrams and connections), UDP lines over the limit, UDP lines refused, and connections turned away.
+The Sources page shows each count as a warning on the row, since the Source last started: lines outside the allowlist (datagrams and connections), UDP lines over the limit, UDP lines refused, and connections turned away.
 
 ### Check it works
 

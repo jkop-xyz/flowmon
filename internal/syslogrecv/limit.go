@@ -10,6 +10,9 @@ import (
 // one second's worth, so that one noisy device can't use the whole Log Store queue.
 type limiter struct {
 	rate float64
+	// maxSenders bounds the map: an allowlist of a whole network lets forged UDP sources
+	// make a bucket each. Senders past it share one bucket (the zero address).
+	maxSenders int
 
 	mu sync.Mutex
 	m  map[netip.Addr]*bucket
@@ -20,11 +23,21 @@ type bucket struct {
 	at     time.Time
 }
 
-func newLimiter(rate float64) *limiter { return &limiter{rate: rate, m: map[netip.Addr]*bucket{}} }
+// maxSenders is how many senders get a bucket of their own.
+const maxSenders = 10_000
+
+func newLimiter(rate float64) *limiter {
+	return &limiter{rate: rate, maxSenders: maxSenders, m: map[netip.Addr]*bucket{}}
+}
 
 // take refills the sender's bucket and removes one token. It must hold l.mu.
 func (l *limiter) take(a netip.Addr, now time.Time) *bucket {
+	a = canon(a)
 	b := l.m[a]
+	if b == nil && len(l.m) >= l.maxSenders {
+		a = netip.Addr{}
+		b = l.m[a]
+	}
 	if b == nil {
 		b = &bucket{tokens: l.rate, at: now}
 		l.m[a] = b

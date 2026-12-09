@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
@@ -23,8 +24,13 @@ import (
 const (
 	// batchLines is the most lines of one TCP connection queued together.
 	batchLines = 500
-	// maxConns is the most connections one Source holds open at once.
-	maxConns = 256
+	// maxConns is the most connections one Source holds open at once, and
+	// maxConnsPerSender the most one sender address may hold, so that one sender can't use
+	// every slot.
+	maxConns          = 256
+	maxConnsPerSender = 16
+	// idleTimeout closes a connection that sent nothing for this long. Each read renews it.
+	idleTimeout = 30 * time.Minute
 	// rebindEvery is how long a listener that couldn't bind waits before it tries again.
 	rebindEvery = 15 * time.Second
 	// fullStep is the longest pause between tries on a full queue.
@@ -52,6 +58,10 @@ type server struct {
 	lim  *limiter
 	recv *logreceive.Receiver
 
+	idle         time.Duration
+	perSenderCap int
+	listen       func(network, addr string) (net.Listener, error)
+
 	// accepted counts lines queued since the last health report.
 	accepted atomic.Int64
 	// The totals below count since the Source started.
@@ -67,12 +77,22 @@ type server struct {
 	down    map[string]string // listeners that aren't bound, by name, with why
 	failing bool              // Failed was reported and not yet followed by a Succeeded
 	conns   int
+	perAddr map[netip.Addr]int
 }
 
 func newServer(o Options, c config, id string, rep datasource.Reporter) *server {
 	return &server{sink: o.Sink, id: id, cfg: c, log: o.Logger.With("source", id), rep: rep, now: o.Now,
 		dir: SelfSignedDir(o.DataDir, id), lim: newLimiter(c.rate), recv: logreceive.NewReceiver(id, rep),
-		down: map[string]string{}}
+		down: map[string]string{}, perAddr: map[netip.Addr]int{},
+		idle: or(o.IdleTimeout, idleTimeout), perSenderCap: int(or(time.Duration(o.MaxConnsPerSender), maxConnsPerSender)), listen: o.listen}
+}
+
+func or[T comparable](v, def T) T {
+	var zero T
+	if v == zero {
+		return def
+	}
+	return v
 }
 
 func (s *server) run(ctx context.Context) {
@@ -90,12 +110,11 @@ func (s *server) run(ctx context.Context) {
 	}
 	if s.cfg.tls {
 		listen(fmt.Sprintf("TLS :%d", s.cfg.tlsPort), func(ctx context.Context, ready func()) error {
-			cert, path, err := loadCertificate(s.cfg.tlsCert, s.cfg.tlsKey, s.dir, s.now())
+			p, err := newCertProvider(s.cfg.tlsCert, s.cfg.tlsKey, s.dir, s.now, s.log)
 			if err != nil {
 				return fmt.Errorf("certificate: %w", err)
 			}
-			s.log.Info("syslog TLS certificate", "file", path)
-			return s.serveTCP(ctx, s.cfg.tlsPort, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, ready)
+			return s.serveTCP(ctx, s.cfg.tlsPort, &tls.Config{GetCertificate: p.get, MinVersion: tls.VersionTLS12}, ready)
 		})
 	}
 	wg.Go(func() { s.report(ctx) })
@@ -160,8 +179,12 @@ func (s *server) report(ctx context.Context) {
 		case <-t.C:
 		}
 		now := s.now()
-		if n := s.accepted.Swap(0); n > 0 {
-			s.recv.Received(int(n), now)
+		// While a listener is down the Source stays Failing: Received would report a
+		// success and flip it to OK. The count is kept and reported once all are up.
+		if !s.anyDown() {
+			if n := s.accepted.Swap(0); n > 0 {
+				s.recv.Received(int(n), now)
+			}
 		}
 		if sweeps++; sweeps%30 == 0 {
 			s.lim.sweep(now)
@@ -171,6 +194,12 @@ func (s *server) report(ctx context.Context) {
 			last = w
 		}
 	}
+}
+
+func (s *server) anyDown() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.down) > 0
 }
 
 func (s *server) warnings(now time.Time) []string {
@@ -198,7 +227,7 @@ func (s *server) warnings(now time.Time) []string {
 		w = append(w, fmt.Sprintf("%d lines could not be queued.", n))
 	}
 	if n := s.tooManyConns.Load(); n > 0 {
-		w = append(w, fmt.Sprintf("%d connections were turned away because %d are open already.", n, maxConns))
+		w = append(w, fmt.Sprintf("%d connections were turned away because %d are open already, or %d from one sender.", n, maxConns, s.perSenderCap))
 	}
 	if at := s.stalledAt.Load(); at > 0 && now.Sub(time.Unix(0, at)) < stalledFor {
 		w = append(w, "TCP and TLS senders are being slowed down: Flowmon's log queue is full or the Log Store is unavailable.")
@@ -213,7 +242,7 @@ func (s *server) context(sender netip.Addr, now time.Time) ParseContext {
 // block counts a datagram or connection from an address the allowlist doesn't list.
 func (s *server) block(a netip.Addr) {
 	s.notAllowed.Add(1)
-	str := a.String()
+	str := canon(a).String()
 	s.lastBlocked.Store(&str)
 }
 
@@ -240,7 +269,7 @@ func (s *server) serveUDP(ctx context.Context, ready func()) error {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		s.datagram(buf[:n], ap.Addr().Unmap())
+		s.datagram(buf[:n], canon(ap.Addr()))
 	}
 }
 
@@ -274,62 +303,95 @@ func (s *server) datagram(b []byte, a netip.Addr) {
 
 // serveTCP accepts connections on port; with a TLS config, they are TLS connections.
 func (s *server) serveTCP(ctx context.Context, port int, tlsCfg *tls.Config, ready func()) error {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	listen := s.listen
+	if listen == nil {
+		listen = net.Listen
+	}
+	ln, err := listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return err
 	}
-	defer ln.Close()
+	cctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	// On any way out the listener and the connections are closed before waiting for them,
+	// so a listener that failed is reported at once and can bind again.
+	defer func() {
+		_ = ln.Close()
+		cancel()
+		wg.Wait()
+	}()
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	ready()
-	var wg sync.WaitGroup
-	defer wg.Wait()
+	var backoff time.Duration
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
+			if temporaryAccept(err) {
+				// Out of file descriptors, or a connection reset before it was accepted:
+				// wait and go on, as net/http does.
+				backoff = min(max(2*backoff, 5*time.Millisecond), time.Second)
+				s.log.Warn("syslog accept failed; retrying", "err", err, "in", backoff)
+				if !sleep(ctx, backoff) {
+					return nil
+				}
 				continue
 			}
 			return err
 		}
+		backoff = 0
 		ap, ok := netip.AddrPort{}, false
 		if ta, isTCP := c.RemoteAddr().(*net.TCPAddr); isTCP {
 			ap, ok = ta.AddrPort(), true
 		}
-		if !ok || !allowed(s.cfg.allow, ap.Addr()) {
-			s.block(ap.Addr().Unmap())
+		addr := canon(ap.Addr())
+		if !ok || !allowed(s.cfg.allow, addr) {
+			s.block(addr)
 			_ = c.Close()
 			continue
 		}
-		if !s.takeConn() {
+		if !s.takeConn(addr) {
 			s.tooManyConns.Add(1)
 			_ = c.Close()
 			continue
 		}
 		wg.Go(func() {
-			defer s.dropConn()
-			s.serveConn(ctx, c, ap.Addr().Unmap(), tlsCfg)
+			defer s.dropConn(addr)
+			s.serveConn(cctx, c, addr, tlsCfg)
 		})
 	}
 }
 
-func (s *server) takeConn() bool {
+// temporaryAccept says whether an Accept error is one to wait out.
+func temporaryAccept(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) ||
+		errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM)
+}
+
+func (s *server) takeConn(a netip.Addr) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conns >= maxConns {
+	if s.conns >= maxConns || s.perAddr[a] >= s.perSenderCap {
 		return false
 	}
 	s.conns++
+	s.perAddr[a]++
 	return true
 }
 
-func (s *server) dropConn() {
+func (s *server) dropConn(a netip.Addr) {
 	s.mu.Lock()
 	s.conns--
+	if s.perAddr[a]--; s.perAddr[a] <= 0 {
+		delete(s.perAddr, a)
+	}
 	s.mu.Unlock()
 }
 
@@ -361,7 +423,7 @@ func (s *server) serveConn(ctx context.Context, c net.Conn, sender netip.Addr, t
 		}
 		batch = batch[:0]
 	}
-	br := bufio.NewReaderSize(onBlock{c, flush}, 64<<10)
+	br := bufio.NewReaderSize(onBlock{c, flush, s.idle}, 64<<10)
 	fr := newFrameReader(br)
 	for !dead {
 		msg, cut, err := fr.Next()
@@ -395,10 +457,13 @@ func (s *server) serveConn(ctx context.Context, c net.Conn, sender netip.Addr, t
 type onBlock struct {
 	net.Conn
 	flush func()
+	idle  time.Duration
 }
 
+// Read also renews the idle deadline: a connection that sends nothing for r.idle is closed.
 func (r onBlock) Read(p []byte) (int, error) {
 	r.flush()
+	_ = r.Conn.SetReadDeadline(time.Now().Add(r.idle))
 	return r.Conn.Read(p)
 }
 

@@ -65,3 +65,31 @@ func TestLimiter(t *testing.T) {
 		t.Error("quiet senders are kept")
 	}
 }
+
+func TestLinkLocalSenderWithAZoneMatches(t *testing.T) {
+	list, _ := ParseAllowlist("fe80::/10")
+	if !allowed(list, netip.MustParseAddr("fe80::1%eth0")) {
+		t.Error("a zoned link-local address is refused")
+	}
+	l := newLimiter(1)
+	now := time.Unix(1000, 0)
+	if !l.allow(netip.MustParseAddr("fe80::1%eth0"), now) || l.allow(netip.MustParseAddr("fe80::1%eth1"), now) {
+		t.Error("one address under two zones has two buckets")
+	}
+}
+
+func TestLimiterMapIsBounded(t *testing.T) {
+	l := newLimiter(5)
+	l.maxSenders = 3
+	now := time.Unix(1000, 0)
+	for i := range 50 {
+		l.allow(netip.AddrFrom4([4]byte{192, 0, 2, byte(i)}), now)
+	}
+	if len(l.m) > 4 {
+		t.Errorf("%d buckets", len(l.m))
+	}
+	// Past the cap, senders share one bucket: 5 lines in all, not 5 each.
+	if l.allow(netip.MustParseAddr("198.51.100.9"), now) {
+		t.Error("a new sender past the cap got a bucket of its own")
+	}
+}

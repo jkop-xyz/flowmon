@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
@@ -24,6 +25,14 @@ const (
 var facilities = [...]string{"kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp",
 	"cron", "authpriv", "ftp", "ntp", "audit", "alert", "clock", "local0", "local1", "local2", "local3",
 	"local4", "local5", "local6", "local7"}
+
+// Limits on what one message may put in fields. A datagram can hold thousands of
+// structured data parameters, and every field costs the Log Store a row.
+const (
+	MaxFields     = 64
+	MaxFieldName  = 128
+	MaxFieldValue = 2048
+)
 
 // defaultPRI is user.notice, what RFC 3164 says to assume when a line has no PRI.
 const defaultPRI = 1<<3 | 5
@@ -52,7 +61,8 @@ type ParseContext struct {
 //   - UniFi: a host written "model,mac,firmware".
 //   - Docker's syslog driver: the container ID (or "docker/<name>") as the tag.
 func Parse(raw []byte, c ParseContext) (line logstore.LogLine, ok bool) {
-	text := strings.TrimRight(strings.ToValidUTF8(string(raw), "�"), "\r\n\x00 \t")
+	text := strings.ReplaceAll(strings.ToValidUTF8(string(raw), "\uFFFD"), "\x00", "")
+	text = strings.TrimRight(text, "\r\n \t")
 	if strings.TrimSpace(text) == "" {
 		return logstore.LogLine{}, false
 	}
@@ -151,8 +161,11 @@ func parse5424(l *logstore.LogLine, rest string) bool {
 	}
 	setField(l, FieldPID, nilToEmpty(head[4]))
 	setField(l, FieldMsgID, nilToEmpty(head[5]))
-	for k, v := range sd {
+	for k, v := range sd.fields {
 		setField(l, k, v)
+	}
+	if cut := sd.cutNote(); cut != "" {
+		setField(l, FieldCut, cut)
 	}
 	l.Message = strings.TrimPrefix(msg, "\uFEFF")
 	return true
@@ -178,13 +191,58 @@ func cutFields(s string, n int) (fields []string, rest string, ok bool) {
 	return fields, s, true
 }
 
-// parseSD reads the structured data at the start of s and returns it as "<id>.<param>"
-// values, and what follows it.
-func parseSD(s string) (map[string]string, string, bool) {
-	if s == "-" || strings.HasPrefix(s, "- ") {
-		return nil, strings.TrimPrefix(strings.TrimPrefix(s, "-"), " "), true
+// sdResult is parsed structured data: at most MaxFields parameters, with names and values
+// cut to their limits, and the counts of what was left out.
+type sdResult struct {
+	fields  map[string]string
+	dropped int // parameters past MaxFields
+	cut     int // names or values cut short
+}
+
+func (r sdResult) cutNote() string {
+	var parts []string
+	if r.dropped > 0 {
+		parts = append(parts, strconv.Itoa(r.dropped)+" structured data parameters over the limit of "+strconv.Itoa(MaxFields))
 	}
-	out := map[string]string{}
+	if r.cut > 0 {
+		parts = append(parts, strconv.Itoa(r.cut)+" structured data names or values cut short")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (r *sdResult) add(id, name, value string) {
+	key := id + "." + name
+	if len(key) > MaxFieldName {
+		key, r.cut = truncate(key, MaxFieldName), r.cut+1
+	}
+	if len(value) > MaxFieldValue {
+		value, r.cut = truncate(value, MaxFieldValue), r.cut+1
+	}
+	if _, repeat := r.fields[key]; !repeat && len(r.fields) >= MaxFields {
+		r.dropped++
+		return
+	}
+	r.fields[key] = value
+}
+
+// truncate cuts s to at most n bytes without splitting a character.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// parseSD reads the structured data at the start of s and returns it as "<id>.<param>"
+// values, and what follows it. It reads all of it, whatever the limits keep.
+func parseSD(s string) (sdResult, string, bool) {
+	out := sdResult{fields: map[string]string{}}
+	if s == "-" || strings.HasPrefix(s, "- ") {
+		return out, strings.TrimPrefix(strings.TrimPrefix(s, "-"), " "), true
+	}
 	for strings.HasPrefix(s, "[") {
 		i := 1
 		id := i
@@ -192,7 +250,7 @@ func parseSD(s string) (map[string]string, string, bool) {
 			i++
 		}
 		if i == id || i >= len(s) {
-			return nil, "", false
+			return out, "", false
 		}
 		sdID := s[id:i]
 		for i < len(s) && s[i] == ' ' {
@@ -203,7 +261,7 @@ func parseSD(s string) (map[string]string, string, bool) {
 			}
 			name := s[ns:i]
 			if name == "" || i+1 >= len(s) || s[i] != '=' || s[i+1] != '"' {
-				return nil, "", false
+				return out, "", false
 			}
 			i += 2
 			var v strings.Builder
@@ -224,17 +282,17 @@ func parseSD(s string) (map[string]string, string, bool) {
 				i++
 			}
 			if !closed {
-				return nil, "", false
+				return out, "", false
 			}
-			out[sdID+"."+name] = v.String()
+			out.add(sdID, name, v.String())
 		}
 		if i >= len(s) || s[i] != ']' {
-			return nil, "", false
+			return out, "", false
 		}
 		s = s[i+1:]
 	}
 	if s != "" && s[0] != ' ' {
-		return nil, "", false
+		return out, "", false
 	}
 	return out, strings.TrimPrefix(s, " "), true
 }

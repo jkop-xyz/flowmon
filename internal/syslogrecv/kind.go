@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -50,6 +51,12 @@ type Options struct {
 	DataDir string
 	Logger  *slog.Logger
 	Now     func() time.Time
+	// IdleTimeout closes a TCP or TLS connection that sent nothing for this long; 0 means
+	// 30 minutes. MaxConnsPerSender caps one sender address's connections; 0 means 16.
+	IdleTimeout       time.Duration
+	MaxConnsPerSender int
+
+	listen func(network, addr string) (net.Listener, error) // for tests
 }
 
 // Kind is the Syslog Data Source kind.

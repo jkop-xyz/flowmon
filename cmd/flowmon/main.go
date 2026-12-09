@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	// The image has no tzdata, and a Syslog Data Source names the zone of its senders.
+	_ "time/tzdata"
 
 	"github.com/jkop-xyz/flowmon/internal/adguard"
 	"github.com/jkop-xyz/flowmon/internal/appstore"
