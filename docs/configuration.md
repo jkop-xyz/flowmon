@@ -47,10 +47,19 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_MAXMIND_ACCOUNT_ID`, `FLOWMON_MAXMIND_LICENSE_KEY` (or `_FILE`) | none | Your free MaxMind account, for GeoLite2 instead of DB-IP Lite. Usually entered in Settings → GeoIP instead; set here, it is locked |
 | `FLOWMON_LOCAL_DNS_SERVER` | system resolver | The DNS server that knows your Local Hosts' names, such as the router or a Pi-hole: `192.168.88.1` or `[fd00::1]:53` |
 | `FLOWMON_SOURCE_<ID>_KIND`, `_NAME`, `_ENABLED`, `_<SETTING>` | none | A Data Source set by environment variables instead of on the Sources page, which then can't be changed there. `<ID>` is letters and digits (see the [deploy guide](deploy.md)) |
+| `FLOWMON_CLICKHOUSE_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD` (or `_FILE`), `_TLS`, `_TLS_SKIP_VERIFY` | none | A connection to a ClickHouse server, set here instead of in Settings → Storage → Stores. Any of them set makes the connection: the host is required, the port defaults to `9000` (the native port, not HTTP's `8123`), the database to `flowmon` and the user to `default`. It wins over connections added on the page, and shows there as read-only. See [Storage engines](#storage-engines) |
 | `FLOWMON_DEBUG_CAPTURE` | off | Path of a pcap file to record received datagrams to (see below) |
 | `FLOWMON_DEBUG_CAPTURE_MAX_MB` | `64` | Size at which the capture file is rotated |
 | `FLOWMON_DEBUG_CAPTURE_FILES` | `3` | Capture files kept, including the current one |
 | `FLOWMON_DEBUG_CAPTURE_MAX_DURATION` | `1h` | Capturing stops this long after start |
+
+## Storage engines
+
+The Flow Store and the Log Store keep their data in the built-in DuckDB unless you connect an external engine. ClickHouse is the only one for now. Settings → Storage → Stores has a **Storage engines** card that lists each store and its engine, and adds connections. **Test** connects and tells you, in plain words, whether the server answered, the login was accepted, the user may create, write, read and drop tables in its database, and the server is ClickHouse 24.8 or newer. A saved connection keeps its password sealed in the Flow Store's local file with `secret.key`. Connecting doesn't move any data.
+
+Give Flowmon its own database and a user with `CREATE DATABASE` (or an existing, empty database), `CREATE TABLE`, `INSERT`, `SELECT` and `DROP TABLE` on it. A user that can sign in but lacks one of these gets a Test result that names it.
+
+The `FLOWMON_CLICKHOUSE_*` variables set the same connection from the environment. Then it wins: connections added on the page are ignored and the page can't add another ClickHouse connection.
 
 ## SNMP and Reconciliation
 

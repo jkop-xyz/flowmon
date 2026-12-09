@@ -5,6 +5,7 @@ import { AuditLogCard } from "@/components/audit-log-card"
 import { AppStoreCard } from "@/components/app-store-card"
 import { FlowStoreCard } from "@/components/flow-store-card"
 import { LogStoreCard } from "@/components/log-store-card"
+import { StorageEnginesCard } from "@/components/storage-engines-card"
 import { DBIPAttribution } from "@/components/geoip"
 import { GeoIPSettings } from "@/components/geoip-settings"
 import { SSOSettingsCard } from "@/components/sso-settings"
@@ -96,11 +97,14 @@ export function SettingsLayout() {
 }
 
 export function StoresSettings() {
+  // Connections show hosts and users, so only those who may change settings see them.
+  const canConnect = useCan("settings:write")
   return (
     <>
       <AppStoreCard />
       <FlowStoreCard />
       <LogStoreCard />
+      {canConnect && <StorageEnginesCard />}
     </>
   )
 }

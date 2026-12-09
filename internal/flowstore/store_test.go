@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/duckfile"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
 )
 
 var (
@@ -83,5 +84,23 @@ func TestExporterRecords(t *testing.T) {
 	}
 	if got, _ := s.ExporterRecords(ctx); len(got) != 0 {
 		t.Errorf("after delete: %+v", got)
+	}
+}
+
+func TestStorageConnections(t *testing.T) {
+	s := open(t)
+	want := storeengine.Row{ID: "ab12", Name: "Main", Engine: "clickhouse", Settings: `{"host":"192.0.2.5"}`, Created: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
+	if err := s.PutStorageConnection(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.StorageConnections(ctx)
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := s.DeleteStorageConnection(ctx, "ab12"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.StorageConnections(ctx); len(got) != 0 {
+		t.Fatalf("%+v", got)
 	}
 }

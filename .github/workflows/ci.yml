@@ -16,7 +16,8 @@ jobs:
   go:
     name: Go
     runs-on: ubuntu-latest
-    # App Store tests run against SQLite and this Postgres (ADR 0001).
+    # App Store tests run against SQLite and this Postgres (ADR 0001). Storage engine
+    # tests run against this ClickHouse (ADR 0010); each test makes its own database.
     services:
       postgres:
         image: postgres:17
@@ -28,8 +29,22 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U flowmon"
           --health-interval 5s --health-timeout 5s --health-retries 10
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_USER: flowmon
+          CLICKHOUSE_PASSWORD: flowmon
+          # The tests create users to check the "missing a right" answer.
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports: ["9000:9000", "8123:8123"]
+        options: >-
+          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:8123/ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       FLOWMON_TEST_POSTGRES_URL: postgres://flowmon:flowmon@localhost:5432/flowmon?sslmode=disable
+      FLOWMON_TEST_CLICKHOUSE_ADDR: localhost:9000
+      FLOWMON_TEST_CLICKHOUSE_USER: flowmon
+      FLOWMON_TEST_CLICKHOUSE_PASSWORD: flowmon
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -41,6 +56,8 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "These files need gofmt:"; echo "$unformatted"; exit 1
           fi
+      - name: ClickHouse answers a query
+        run: curl -fsS 'http://localhost:8123/?user=flowmon&password=flowmon' --data 'SELECT 1' | grep -qx 1
       - run: go vet ./...
       - run: go test -race ./...
       - name: Fuzz the IPFIX decoder

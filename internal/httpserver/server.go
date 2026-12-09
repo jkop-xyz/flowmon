@@ -25,6 +25,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/settings"
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/sso"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
 )
 
 // Options configures the handler.
@@ -104,6 +105,8 @@ type Options struct {
 	FlowStore *FlowStoreOptions
 	// LogStore wires the Log Store card and the footer.
 	LogStore *LogStoreOptions
+	// Storage lists the external storage engines and the connections to them.
+	Storage *storeengine.Connections
 	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.
 	OTLP http.Handler
 	// Explorer answers the Flow Explorer.
@@ -172,6 +175,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerSettings(rt, opts)
 	registerAudit(rt, opts)
 	registerSources(rt, opts)
+	registerStorage(rt, opts)
 	registerNotifications(rt, opts)
 	registerUserNotifications(rt, opts)
 	registerNotificationLog(rt, opts)
