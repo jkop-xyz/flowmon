@@ -17,6 +17,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/ownlog/ownlogtest"
 )
 
 type clock struct {
@@ -95,12 +96,12 @@ func newRig(t *testing.T, dir string, sinks ...*sink) *rig {
 	r := &rig{env: newEnv(t, dir), clock: &clock{t: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)}}
 	if len(r.m.List()) == 0 {
 		for i, s := range sinks {
-			if _, err := r.m.Create(ctx, Input{Kind: "webhook", Name: string(rune('A' + i)), Enabled: true, Settings: map[string]string{"url": s.srv.URL}}); err != nil {
+			if _, err := r.m.Create(ctx, Input{Kind: "webhook", Name: string(rune('A' + i)), Enabled: true, Settings: map[string]string{"url": s.srv.URL}, Secrets: map[string]string{"signingSecret": ownlogtest.Secret}}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	r.eng = NewEngine(EngineOptions{Store: r.store, Channels: r.m, Now: r.clock.Now, PublicURL: func() string { return "https://flowmon.example" }})
+	r.eng = NewEngine(EngineOptions{Store: r.store, Channels: r.m, Now: r.clock.Now, Logger: ownlogtest.Logger(t), PublicURL: func() string { return "https://flowmon.example" }})
 	if err := r.eng.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func (r *rig) channelIDs() []string {
 
 func (r *rig) events(t *testing.T) []EventView {
 	t.Helper()
-	page, err := r.eng.Events(context.Background(), EventQuery{Limit: 100})
+	page, err := r.eng.Events(context.Background(), EventQuery{Limit: 100}, LinkAccess{})
 	if err != nil {
 		t.Fatal(err)
 	}

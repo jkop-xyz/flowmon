@@ -28,7 +28,7 @@ type logServer struct {
 	now time.Time
 }
 
-func newLogServer(t *testing.T, limits LogSearchLimits) *logServer {
+func newLogServer(t *testing.T, limits LogSearchLimits, more ...func(*Options)) *logServer {
 	t.Helper()
 	eng, err := logduckdb.Open(context.Background(), filepath.Join(t.TempDir(), "logs.duckdb"), logduckdb.Options{})
 	if err != nil {
@@ -37,6 +37,9 @@ func newLogServer(t *testing.T, limits LogSearchLimits) *logServer {
 	t.Cleanup(func() { eng.Close() })
 	s := newUsersServer(t, func(o *Options) {
 		o.LogStore = &LogStoreOptions{Engine: eng, Search: limits}
+		for _, f := range more {
+			f(o)
+		}
 	})
 	ls := &logServer{usersServer: s, eng: eng, now: s.now.UTC()}
 	ls.operator, _ = s.signedIn("op", "operator")

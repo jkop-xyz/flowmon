@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/exporters"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
+	"github.com/jkop-xyz/flowmon/internal/ownlog"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
@@ -109,6 +111,13 @@ var writePermissions = map[string]auth.Permission{
 	"GET /api/logs/tail":                                         auth.LogsRead,
 	"GET /api/logs/facets":                                       auth.LogsRead,
 	"GET /api/logs/session/{spanId}":                             auth.LogsRead,
+	"GET /api/system-logs":                                       auth.SystemLogs,
+	"GET /api/system-logs/tail":                                  auth.SystemLogs,
+	"GET /api/system-logs/facets":                                auth.SystemLogs,
+	"GET /api/system-logs/session/{spanId}":                      auth.SystemLogs,
+	"GET /api/system-logs/level":                                 auth.SystemLogs,
+	"PUT /api/system-logs/level":                                 auth.SystemLogs,
+	"PUT /api/system-logs/retention":                             auth.SystemLogs,
 	"POST /api/sources":                                          auth.SourcesWrite,
 	"POST /api/sources/test":                                     auth.SourcesWrite,
 	"POST /api/sources/{id}/rotate":                              auth.SourcesWrite,
@@ -156,6 +165,7 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 	}
 	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now, Storage: storage, LogStore: &LogStoreOptions{Engine: logs},
 		FlowStore:  &FlowStoreOptions{Store: fs.File, Cap: &fs.Cap, Data: fs},
+		SystemLogs: &SystemLogsOptions{Ring: ownlog.NewRing(10), Levels: ownlog.NewLevelSwitch(slog.LevelInfo, nil, nil)},
 		Interfaces: &InterfaceOptions{Registry: ifs, Stats: fakeStats{}, Changes: fs, RawRetention: func() time.Duration { return time.Hour }}})
 
 	admin := &client{t: t, h: h}
@@ -197,7 +207,7 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 		}
 		path = strings.NewReplacer("{address}", "192.168.88.1", "{mac}", "aa:bb:cc:dd:ee:ff", "{ip}", "192.168.88.2",
 			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff", "{tokenId}", "1", "{spanId}", "s1").Replace(path)
-		if strings.HasSuffix(path, "/api/logs/tail") {
+		if strings.HasSuffix(path, "logs/tail") {
 			path += "?after=bad" // a stream would never end; a bad cursor is refused before it starts
 		}
 		for role, c := range clients {

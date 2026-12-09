@@ -315,6 +315,9 @@ type EventView struct {
 	Body      string    `json:"body"`
 	// Link is the page of what caused it, from the Flowmon root; absent when it has none.
 	Link *EventLink `json:"link,omitempty"`
+	// MoreLinks are further pages for readers who may open them, such as System logs
+	// around this time for an Admin. The stored message link is only Link.
+	MoreLinks []EventLink `json:"moreLinks,omitempty"`
 	// Note says how the message was written when that isn't the usual way, such as that the
 	// Rule's own Message Template failed.
 	Note       string         `json:"note,omitempty"`
@@ -331,7 +334,7 @@ type EventPage struct {
 type EventQuery = flowstore.NotificationEventQuery
 
 // Events returns the log, newest first.
-func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
+func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (EventPage, error) {
 	logged, total, err := e.store.NotificationEvents(ctx, q)
 	if err != nil {
 		return EventPage{}, err
@@ -362,6 +365,7 @@ func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
 		if path := pathOfLink(l.Link); path != "" {
 			v.Link = &EventLink{Label: eventLinks[l.Kind].Label, Path: path}
 		}
+		v.MoreLinks = moreLinks(l.At, who)
 		for _, d := range l.Deliveries {
 			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error, Reason: d.Reason, User: d.User}
 			if d.User != "" {

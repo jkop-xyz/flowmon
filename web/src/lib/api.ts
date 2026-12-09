@@ -931,6 +931,8 @@ export function fetchFlowStore(signal?: AbortSignal) {
 export const flowStoreBackupURL = "/api/flow-store/backup"
 
 export type LogStoreInfo = {
+  /** Why the Log Store cannot be read, when it cannot. */
+  unavailable?: string
   engine: string
   /** The Log Store's file. */
   path: string
@@ -1016,6 +1018,8 @@ export type SourceKind = {
   successLabel?: string
   /** For kinds senders push to: the path after the address, such as "/otlp". */
   receivePath?: string
+  /** The sender can't send a header: the key is the last part of the address, after receivePath. */
+  keyInPath?: boolean
   fields: SourceField[]
 }
 
@@ -1228,6 +1232,8 @@ export type NotificationEvent = {
   body: string
   /** The page of what caused it, a path from the Flowmon root; absent for a kind without one. */
   link?: { label: string; path: string }
+  /** Further pages the user may open, such as System logs around this time for an Admin. */
+  moreLinks?: { label: string; path: string }[]
   /** Set when the message isn't the usual one, such as when the Rule's own template failed. */
   note?: string
   deliveries: NotificationDelivery[]

@@ -9,11 +9,15 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/ownlog/ownlogtest"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/setup"
 )
 
-const goodPassword = "long enough password"
+// goodPassword is the known secret: every test that signs in, changes a password or
+// issues a token runs through Flowmon's real log handler, which must keep it out of
+// every captured record (ownlogtest fails the test otherwise).
+const goodPassword = ownlogtest.Secret
 
 // usersServer is a set-up server with its own clock and an admin signed in.
 type usersServer struct {
@@ -45,7 +49,7 @@ func newUsersServer(t *testing.T, configure ...func(*Options)) *usersServer {
 	}
 	m := auth.NewManager(holder.Get, auth.Options{Now: clock, Box: box})
 	ctrl := setup.New(setup.Options{Holder: holder, Auth: m, BootstrapPath: filepath.Join(dir, "bootstrap.json"), DefaultSQLitePath: filepath.Join(dir, "flowmon.db"), Now: clock})
-	opts := Options{UI: builtUI, Auth: m, Setup: ctrl, AppStore: holder, Now: clock}
+	opts := Options{UI: builtUI, Auth: m, Setup: ctrl, AppStore: holder, Now: clock, Logger: ownlogtest.Logger(t)}
 	for _, f := range configure {
 		f(&opts)
 	}

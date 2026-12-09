@@ -52,8 +52,12 @@ type KindInfo struct {
 	SuccessLabel string `json:"successLabel,omitempty"`
 	// ReceivePath is set by kinds that senders push to: the path on Flowmon's own address
 	// that the sender is given, such as "/otlp". The page shows it after the Public URL.
-	ReceivePath string  `json:"receivePath,omitempty"`
-	Fields      []Field `json:"fields"`
+	ReceivePath string `json:"receivePath,omitempty"`
+	// KeyInPath means the sender can't send a header, so the key is the last part of the
+	// address it is given: ReceivePath + "/" + key. The page then shows the whole address
+	// when it issues the key.
+	KeyInPath bool    `json:"keyInPath,omitempty"`
+	Fields    []Field `json:"fields"`
 }
 
 // FieldType is how a setting is entered and checked.

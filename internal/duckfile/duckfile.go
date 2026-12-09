@@ -11,6 +11,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,8 @@ type Options struct {
 	MemoryLimit string
 	// Threads is DuckDB's thread count. 0 uses DuckDB's default.
 	Threads int
+	// Logger gets the Debug records of migrations; nil logs nothing.
+	Logger *slog.Logger
 }
 
 // legacyTable is the migration table of the Flow Store before it was split: one linear
@@ -37,6 +40,7 @@ type File struct {
 	path      string
 	db        *sql.DB
 	connector *duckdb.Connector
+	logger    *slog.Logger
 	// legacy is the version of the single pre-split migration track when the file was
 	// opened (0 for a new file). Flow Data starts its own track from it.
 	legacy int
@@ -71,7 +75,7 @@ func Open(ctx context.Context, path string, opts Options) (*File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening flow store: %w", err)
 	}
-	f := &File{path: path, db: sql.OpenDB(connector), connector: connector}
+	f := &File{path: path, db: sql.OpenDB(connector), connector: connector, logger: opts.Logger}
 	if _, err := f.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+legacyTable+` (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL)`); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("flow store migrations: %w", err)
@@ -191,7 +195,13 @@ func (f *File) Migrate(ctx context.Context, name, table string, baseline int, ms
 	if current > len(ms) {
 		return fmt.Errorf("%s is at schema version %d, newer than this Flowmon (%d); upgrade Flowmon", name, current, len(ms))
 	}
+	if f.logger != nil {
+		f.logger.Debug("checking a Flow Store schema", "track", name, "path", f.path, "version", current, "latest", len(ms))
+	}
 	for v := current + 1; v <= len(ms); v++ {
+		if f.logger != nil {
+			f.logger.Debug("applying a Flow Store migration", "track", name, "version", v)
+		}
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err

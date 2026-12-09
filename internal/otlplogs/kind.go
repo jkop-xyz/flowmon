@@ -5,14 +5,11 @@
 package otlplogs
 
 import (
-	"context"
-	"crypto/sha256"
-	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
 )
 
 // Options configure the kind.
@@ -26,14 +23,11 @@ type Options struct {
 	Now                 func() time.Time
 }
 
-// Kind is the OTLP logs Data Source kind. A Source has no work of its own to run: it
-// is a key the receiver accepts while the Source is enabled, and a health that the
-// receiver reports as lines arrive.
+// Kind is the OTLP logs Data Source kind. Its Sources are keys the receiver accepts
+// while enabled (see logreceive).
 type Kind struct {
+	*logreceive.Receivers
 	opts Options
-
-	mu      sync.Mutex
-	running map[string]*running
 }
 
 // New returns the kind.
@@ -50,11 +44,11 @@ func New(opts Options) *Kind {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Kind{opts: opts, running: map[string]*running{}}
+	return &Kind{Receivers: logreceive.New(opts.Now), opts: opts}
 }
 
 // KeyField is the setting that holds a Source's key.
-const KeyField = "key"
+const KeyField = logreceive.KeyField
 
 // Info describes the kind.
 func (k *Kind) Info() datasource.KindInfo {
@@ -73,68 +67,4 @@ func (k *Kind) Info() datasource.KindInfo {
 				Help: "Flowmon makes it and shows it once. Rotate it to replace it; senders then need the new one."},
 		},
 	}
-}
-
-// Validate has nothing to add to the fields' own checks.
-func (k *Kind) Validate(datasource.Settings) error { return nil }
-
-// Test has nothing to connect to: senders connect to Flowmon.
-func (k *Kind) Test(context.Context, datasource.Settings) (string, error) {
-	return "Nothing to connect to: the sender connects to Flowmon. Send a line and \"Last line received\" shows it.", nil
-}
-
-// Run accepts the Source's key until ctx ends. A disabled or deleted Source isn't run,
-// so its key stops working at once.
-func (k *Kind) Run(ctx context.Context, src datasource.Source, r datasource.Reporter) {
-	run := &running{id: src.ID, keySum: sha256.Sum256([]byte(src.Settings[KeyField])), rep: r}
-	if src.Settings[KeyField] == "" {
-		r.Failed(fmt.Errorf("the Source has no key"))
-		<-ctx.Done()
-		return
-	}
-	k.mu.Lock()
-	k.running[src.ID] = run
-	k.mu.Unlock()
-	<-ctx.Done()
-	k.mu.Lock()
-	if k.running[src.ID] == run {
-		delete(k.running, src.ID)
-	}
-	k.mu.Unlock()
-}
-
-// running is one enabled Source the receiver accepts.
-type running struct {
-	id     string
-	keySum [sha256.Size]byte
-	rep    datasource.Reporter
-
-	mu     sync.Mutex
-	recent []arrival
-}
-
-type arrival struct {
-	at time.Time
-	n  int
-}
-
-// rateWindow is what "lines per minute" counts over.
-const rateWindow = time.Minute
-
-// received records n lines and reports them: last line received, and how many arrived
-// in the last minute.
-func (r *running) received(n int, now time.Time) {
-	r.mu.Lock()
-	r.recent = append(r.recent, arrival{now, n})
-	total := 0
-	keep := r.recent[:0]
-	for _, a := range r.recent {
-		if now.Sub(a.at) < rateWindow {
-			keep = append(keep, a)
-			total += a.n
-		}
-	}
-	r.recent = keep
-	r.mu.Unlock()
-	r.rep.Succeeded(fmt.Sprintf("%d lines in the last minute", total))
 }

@@ -107,8 +107,12 @@ type Options struct {
 	LogStore *LogStoreOptions
 	// Storage lists the external storage engines and the connections to them.
 	Storage *storeengine.Connections
+	// SystemLogs wires System logs: Flowmon's own log and its level switch. It needs LogStore.
+	SystemLogs *SystemLogsOptions
 	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.
 	OTLP http.Handler
+	// Journal receives systemd-journal-upload at /journal/<key>/upload; nil leaves it off.
+	Journal http.Handler
 	// Explorer answers the Flow Explorer.
 	Explorer FlowStore
 	// Services names Service Ports.
@@ -182,6 +186,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerReports(rt, opts)
 	registerFlowStore(public, rt, opts)
 	registerLogStore(rt, opts)
+	registerSystemLogs(rt, opts)
 	rt.handle(auth.Read, "GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "flow store not available"})
@@ -252,6 +257,9 @@ func build(opts Options) (http.Handler, *router) {
 	public.Handle("/api/", requireSession(rt.mux, opts))
 	if opts.OTLP != nil {
 		public.Handle("/otlp/", opts.OTLP)
+	}
+	if opts.Journal != nil {
+		public.Handle("/journal/", opts.Journal)
 	}
 	public.Handle("/", spaHandler(opts.UI, opts.Logger))
 	return http.NewCrossOriginProtection().Handler(public), rt

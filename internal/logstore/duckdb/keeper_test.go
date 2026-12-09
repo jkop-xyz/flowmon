@@ -75,3 +75,34 @@ func TestBudgetStopsTheFileGrowing(t *testing.T) {
 		t.Error("the budget never dropped a day")
 	}
 }
+
+// pruneFails is an engine whose per-source pruning always fails.
+type pruneFails struct{ *Engine }
+
+func (pruneFails) PruneSource(context.Context, string, time.Time) (int64, error) {
+	return 0, fmt.Errorf("pruning broke")
+}
+
+// A failed PruneSource is logged and the disk budget still runs.
+func TestFailedSourcePruneDoesNotSkipTheBudget(t *testing.T) {
+	ctx := context.Background()
+	e, err := Open(ctx, filepath.Join(t.TempDir(), "logs.duckdb"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	old := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	now := old.AddDate(0, 0, 3)
+	if err := e.Append(ctx, []logstore.LogLine{{Time: old, Source: "ds", Message: "old day"}, {Time: now, Source: "ds", Message: "today"}}); err != nil {
+		t.Fatal(err)
+	}
+	k := &logstore.Keeper{Engine: pruneFails{e}, RetentionDays: func() int { return 365 }, MaxBytes: 1, Now: func() time.Time { return now },
+		SourceRetention: func() map[string]time.Duration { return map[string]time.Duration{"flowmon": time.Hour} },
+		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := k.Once(ctx); err != nil {
+		t.Fatalf("Once = %v, want the prune failure only logged", err)
+	}
+	if days, _ := e.Days(ctx); len(days) != 1 {
+		t.Errorf("%d days left, want the budget to have dropped the old one", len(days))
+	}
+}

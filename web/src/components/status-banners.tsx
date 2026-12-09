@@ -3,6 +3,7 @@ import { DatabaseZap, HardDrive, Unplug } from "lucide-react"
 import { Link } from "react-router"
 
 import { pageWidth, TimeAgo } from "@/components/page"
+import { useCan } from "@/hooks/use-can"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchStatus, type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
@@ -27,6 +28,7 @@ export function StatusBanners() {
 }
 
 function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
+  const canSeeSystemLogs = useCan("system:logs")
   return (
     <Alert variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
       <Unplug />
@@ -45,7 +47,18 @@ function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
           <Link to="/sources" className="underline underline-offset-4">
             Sources
           </Link>{" "}
-          page shows what arrives. This warning appears after {formatSeconds(c.warnAfterSeconds)} without Flows
+          page shows what arrives.
+          {canSeeSystemLogs && (
+            <>
+              {" "}
+              Flowmon's own{" "}
+              <Link to="/system-logs" className="underline underline-offset-4">
+                System logs
+              </Link>{" "}
+              show what the collector saw.
+            </>
+          )}{" "}
+          This warning appears after {formatSeconds(c.warnAfterSeconds)} without Flows
           (FLOWMON_NO_FLOWS_WARNING).
         </p>
       </AlertDescription>

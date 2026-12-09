@@ -27,6 +27,9 @@ type Keeper struct {
 	Engine Engine
 	// RetentionDays is how many days of logs to keep, read each run so a change applies.
 	RetentionDays func() int
+	// SourceRetention is how long each listed Data Source's lines are kept, when that is
+	// shorter than RetentionDays, read each run. It needs an Engine that is a SourcePruner.
+	SourceRetention func() map[string]time.Duration
 	// MaxBytes is the disk budget; 0 means none.
 	MaxBytes int64
 	Logger   *slog.Logger
@@ -97,6 +100,10 @@ func (k *Keeper) Once(ctx context.Context) error {
 		}
 		days = kept
 	}
+	// A source that can't be pruned must not stop the disk budget from being kept.
+	if err := k.pruneSources(ctx, now); err != nil {
+		k.logger().Error("pruning a Data Source's old lines", "err", err)
+	}
 	var dropped []time.Time
 	over := false
 	if k.MaxBytes > 0 {
@@ -131,6 +138,28 @@ func (k *Keeper) Once(ctx context.Context) error {
 	}
 	if over && !wasOver {
 		k.logger().Warn("the Log Store is over its disk budget and only today's logs are left: raise FLOWMON_LOG_STORE_MAX_GB", "max_bytes", k.MaxBytes)
+	}
+	return nil
+}
+
+// pruneSources deletes the lines of each Data Source with its own retention that are
+// older than it.
+func (k *Keeper) pruneSources(ctx context.Context, now time.Time) error {
+	pr, ok := k.Engine.(SourcePruner)
+	if !ok || k.SourceRetention == nil {
+		return nil
+	}
+	for source, keep := range k.SourceRetention() {
+		if keep <= 0 {
+			continue
+		}
+		n, err := pr.PruneSource(ctx, source, now.Add(-keep))
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			k.logger().Info("retention deleted old lines of a Data Source", "source", source, "lines", n)
+		}
 	}
 	return nil
 }

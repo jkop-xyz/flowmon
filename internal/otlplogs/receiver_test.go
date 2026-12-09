@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -20,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/otlplogs"
@@ -418,5 +421,72 @@ func TestEndToEndIntoTheLogStore(t *testing.T) {
 	// A session's lines are found by span.
 	if lines, _ := eng.Session(ctx, "aabbccddeeff0011"); len(lines) != 2 {
 		t.Errorf("session = %d lines", len(lines))
+	}
+}
+
+// With the Log Store unavailable, the receiver must not say "received": the sender keeps
+// its lines and retries, and the lines count as refused.
+func TestUnavailableLogStoreAnswers503AndKeepsTheLines(t *testing.T) {
+	ctx := context.Background()
+	q := logstore.NewQueue(logstore.Unavailable(errors.New("permission denied")), logstore.QueueOptions{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	defer q.Close(ctx)
+	srv, _, _ := start(t, q, otlplogs.Options{})
+	body, _ := proto.Marshal(request(authFailed()))
+	resp := post(t, srv, "application/x-protobuf", nil, body, key)
+	if resp.StatusCode != 503 || resp.Header.Get("Retry-After") == "" {
+		t.Errorf("%d Retry-After %q, want 503 with a Retry-After", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	if c := q.Counts()["src1"]; c.Accepted != 0 || c.Refused != 1 {
+		t.Errorf("counts %+v, want 0 accepted and 1 refused", c)
+	}
+}
+
+func TestKeysInLinesAreRedacted(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, logreceive.RedactingSink(s), otlplogs.Options{})
+	rec := authFailed()
+	rec.Body = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "retry with Authorization: Bearer flm_Secret-Key_123_abcdefghijklmnopqrst"}}
+	rec.Attributes = append(rec.Attributes, str("cmdline", "curl -H 'Authorization: Bearer flm_Secret-Key_123_abcdefghijklmnopqrst'"))
+	body, _ := proto.Marshal(request(rec))
+	if resp := post(t, srv, "application/x-protobuf", nil, body, key); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+	l := s.got["src1"][0]
+	if strings.Contains(l.Message, "Secret") || strings.Contains(l.Fields["cmdline"], "Secret") {
+		t.Errorf("a key reached the sink: %q %q", l.Message, l.Fields["cmdline"])
+	}
+}
+
+func TestKeysInBytesAttributesAreRedacted(t *testing.T) {
+	s := &sink{}
+	srv, _, _ := start(t, s, otlplogs.Options{})
+	secret := "flm_Secret-Key_123_abcdefghijklmnopqrst"
+	rec := authFailed()
+	rec.Attributes = append(rec.Attributes,
+		&commonpb.KeyValue{Key: "blob", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BytesValue{BytesValue: []byte("url " + secret)}}},
+		&commonpb.KeyValue{Key: "list", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_ArrayValue{ArrayValue: &commonpb.ArrayValue{Values: []*commonpb.AnyValue{
+			{Value: &commonpb.AnyValue_BytesValue{BytesValue: []byte("again " + secret)}}}}}}})
+	body, _ := proto.Marshal(request(rec))
+	if resp := post(t, srv, "application/x-protobuf", nil, body, key); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+	l := s.got["src1"][0]
+	raw, err := base64.StdEncoding.DecodeString(l.Fields["blob"])
+	if err != nil || strings.Contains(string(raw), "Secret") || !strings.Contains(string(raw), "flm_[redacted]") {
+		t.Errorf("blob = %q, %v", raw, err)
+	}
+	var parsed struct {
+		ArrayValue struct {
+			Values []struct {
+				BytesValue string `json:"bytesValue"`
+			} `json:"values"`
+		} `json:"arrayValue"`
+	}
+	if err := json.Unmarshal([]byte(l.Fields["list"]), &parsed); err != nil || len(parsed.ArrayValue.Values) != 1 {
+		t.Fatalf("list = %q, %v", l.Fields["list"], err)
+	}
+	inner, _ := base64.StdEncoding.DecodeString(parsed.ArrayValue.Values[0].BytesValue)
+	if strings.Contains(string(inner), "Secret") || !strings.Contains(string(inner), "flm_[redacted]") {
+		t.Errorf("inner = %q", inner)
 	}
 }

@@ -35,11 +35,15 @@ const (
 	keyRetentionHour   = "retention_hour"
 	keyRetentionDNS    = "retention_dns"
 	keyRetentionLogs   = "retention_logs"
+	keySystemLogs      = "retention_system_logs"
 	keyLineDown        = "line_down_bps"
 	keyLineUp          = "line_up_bps"
 	keyPublicURL       = "public_url"
 	keyLearningDays    = "learning_days"
 )
+
+// DefaultSystemLogRetention is how long Flowmon's own logs are kept by default.
+const DefaultSystemLogRetention = 7 * 24 * time.Hour
 
 // DefaultLearningDays is how many days a new install learns before first-time Events are
 // sent, and MaxLearningDays the longest it may be set to.
@@ -54,6 +58,9 @@ type Values struct {
 	Retention     flowdata.Retention
 	// LogRetention is how long Log Lines are kept: whole days.
 	LogRetention time.Duration
+	// SystemLogRetention is how long Flowmon's own logs are kept in the Log Store (#219),
+	// set on System logs, not with the other retention.
+	SystemLogRetention time.Duration
 	// Line is the internet line's speed, which the Overview measures WAN load against.
 	Line Line
 	// PublicURL is the address Flowmon is reached at, without a trailing slash; links in
@@ -120,7 +127,7 @@ type Manager struct {
 
 // Load reads the stored settings. Unset or locked ones come from env.
 func Load(ctx context.Context, store Store, env Env) (*Manager, error) {
-	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention, LogRetention: env.LogRetention, PublicURL: env.PublicURL, LearningDays: DefaultLearningDays}}
+	m := &Manager{store: store, env: env, current: Values{LocalNetworks: env.LocalNetworks, Retention: env.Retention, LogRetention: env.LogRetention, SystemLogRetention: DefaultSystemLogRetention, PublicURL: env.PublicURL, LearningDays: DefaultLearningDays}}
 	if v, ok, err := store.Setting(ctx, keyLearningDays); err != nil {
 		return nil, err
 	} else if ok {
@@ -155,6 +162,13 @@ func Load(ctx context.Context, store Store, env Env) (*Manager, error) {
 			if *into, err = strconv.ParseUint(v, 10, 64); err != nil {
 				return nil, fmt.Errorf("stored %s: %w", key, err)
 			}
+		}
+	}
+	if v, ok, err := store.Setting(ctx, keySystemLogs); err != nil {
+		return nil, err
+	} else if ok {
+		if m.current.SystemLogRetention, err = time.ParseDuration(v); err != nil {
+			return nil, fmt.Errorf("stored %s: %w", keySystemLogs, err)
 		}
 	}
 	if !env.Locks.RetentionLogs {
@@ -234,7 +248,9 @@ type Update struct {
 	Raw, Minute, Hour, DNS *time.Duration
 	// Logs is how long Log Lines are kept.
 	Logs *time.Duration
-	Line *Line
+	// SystemLogs is how long Flowmon's own logs are kept.
+	SystemLogs *time.Duration
+	Line       *Line
 	// PublicURL replaces the Public URL; a pointer to "" clears it.
 	PublicURL *string
 	// LearningDays replaces the learning period.
@@ -304,6 +320,13 @@ func (m *Manager) Update(ctx context.Context, u Update) (Values, error) {
 		}
 		next.LogRetention = *u.Logs
 		save[keyRetentionLogs] = u.Logs.String()
+	}
+	if u.SystemLogs != nil {
+		if *u.SystemLogs < MinRetention || *u.SystemLogs > MaxRetention {
+			return Values{}, fmt.Errorf("%w: retention must be between 1 and %d days", ErrInvalid, int(MaxRetention.Hours()/24))
+		}
+		next.SystemLogRetention = *u.SystemLogs
+		save[keySystemLogs] = u.SystemLogs.String()
 	}
 	if u.Line != nil {
 		if u.Line.Down > MaxLine || u.Line.Up > MaxLine {
