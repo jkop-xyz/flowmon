@@ -51,6 +51,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/journalupload"
 	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
+	logclickhouse "github.com/jkop-xyz/flowmon/internal/logstore/clickhouse"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/notify"
 	"github.com/jkop-xyz/flowmon/internal/otlplogs"
@@ -66,6 +67,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/sso"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 	"github.com/jkop-xyz/flowmon/internal/syslogrecv"
 	"github.com/jkop-xyz/flowmon/web"
 )
@@ -209,23 +211,59 @@ func serve(stderr io.Writer) int {
 	}
 	classifier := classify.New(collectionSettings.Current().LocalNetworks)
 
+	box, err := secret.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
+	if err != nil {
+		logger.Error("secret key", "err", err)
+		return 1
+	}
+	// External storage engines the Stores card can connect to, and move a store to (ADR 0010).
+	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), store, box, os.LookupEnv)
+	if err != nil {
+		fmt.Fprintln(stderr, "configuration error:", err)
+		return 2
+	}
+
 	// The Log Store has its own file and its own writer, so a burst of logs never waits
-	// on, or slows, flow ingest (ADR 0008).
+	// on, or slows, flow ingest (ADR 0008). Which engine serves it is kept in state: the
+	// built-in DuckDB until it is moved (#225).
 	logStorePath := filepath.Join(cfg.DataDir, "logs.duckdb")
+	openLogEngine := func(ctx context.Context, id string) (logstore.Engine, error) {
+		if id == storemove.Builtin {
+			return logduckdb.Open(ctx, logStorePath, logduckdb.Options{
+				MemoryLimit: cfg.LogStoreMemoryLimit,
+				Threads:     cfg.LogStoreThreads,
+				Logger:      component("migrations"),
+			})
+		}
+		name, v, err := storage.Values(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: %w", id, err)
+		}
+		if name != "clickhouse" {
+			return nil, fmt.Errorf("connection %q: engine %q can't hold the Log Store", id, name)
+		}
+		return logclickhouse.Open(ctx, v)
+	}
+	logActiveID, err := storemove.ActiveID(ctx, store, "logs")
+	if err != nil {
+		logger.Error("log store placement", "err", err)
+		return 1
+	}
 	var logEngine logstore.Engine
 	logStoreOK := true
-	logEngine, err = logduckdb.Open(ctx, logStorePath, logduckdb.Options{
-		MemoryLimit: cfg.LogStoreMemoryLimit,
-		Threads:     cfg.LogStoreThreads,
-		Logger:      component("migrations"),
-	})
+	logEngine, err = openLogEngine(ctx, logActiveID)
 	if err != nil {
 		// Flowmon keeps running without the Log Store, so System logs can still say why
 		// from the ring buffer. Flows and everything else don't depend on it (ADR 0008).
-		logsLogger.Error("the Log Store can't be opened; Data Sources are told to retry later and System logs shows memory only", "path", logStorePath, "err", err)
+		logsLogger.Error("the Log Store can't be opened; Data Sources are told to retry later and System logs shows memory only", "engine", logActiveID, "err", err)
 		logEngine, logStoreOK = logstore.Unavailable(err), false
 	}
+	logRouter := logstore.NewRouter(logEngine, logsLogger)
+	logEngine = logRouter
 	defer logEngine.Close()
+	if !logStoreOK {
+		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) })
+	}
 	// Receivers write through the queue. It drains before the engine closes.
 	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
 	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: logRetentionDays})
@@ -250,11 +288,6 @@ func serve(stderr io.Writer) int {
 	ifaceRegistry, err := interfaces.Load(ctx, store)
 	if err != nil {
 		logger.Error("interfaces", "err", err)
-		return 1
-	}
-	box, err := secret.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
-	if err != nil {
-		logger.Error("secret key", "err", err)
 		return 1
 	}
 	resolver := &geoip.Resolver{}
@@ -423,13 +456,6 @@ func serve(stderr io.Writer) int {
 	journalKind := journalupload.New(journalupload.Options{Sink: logSink, Store: logEngine, Logger: component("datasource.journal")})
 	syslogKind := syslogrecv.New(syslogrecv.Options{Sink: logSink, DataDir: cfg.DataDir, Logger: component("datasource.syslog")})
 	sources, err := datasource.New(datasource.Options{Store: store, Box: box, Kinds: []datasource.Kind{adguardKind, snmpKind, otlpKind, journalKind, syslogKind}, Env: sourceEnv, Logger: baseLogger})
-	if err != nil {
-		fmt.Fprintln(stderr, "configuration error:", err)
-		return 2
-	}
-	// External storage engines the Stores card can connect to (ADR 0010). Nothing reads
-	// the connections yet; a store moves to one with #225.
-	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), store, box, os.LookupEnv)
 	if err != nil {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2

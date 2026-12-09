@@ -1,0 +1,652 @@
+// Package storemove moves a store between storage engines without a gap (ADR 0010,
+// ticket #225). It knows a store only by its day operations, so the Log Store uses it
+// first and Flow Data joins later (#235) with no change here.
+//
+// A move goes in steps:
+//
+//  1. New data is written to both engines (the Subject's dual write, under a Gate).
+//  2. Each day is copied from the old engine to the new one and its count is checked.
+//  3. With every day equal, and writes held for a moment, reads switch in one step and
+//     writing to the old engine stops.
+//  4. The old copy stays until a person asks to delete it.
+//
+// Progress is kept in a Ledger, so a move resumes after a restart. A day that was half
+// copied is not a problem: ImportDay replaces a day all at once or not at all, so copying
+// it again leaves one complete copy.
+package storemove
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Builtin is the engine ID of the embedded DuckDB, which needs no connection. Any other
+// ID is a saved or environment connection (storeengine.Connections).
+const Builtin = "duckdb"
+
+// Side is one engine's copy of a store, as the mover sees it: the day operations.
+type Side interface {
+	// Days lists the UTC days that hold data, oldest first.
+	Days(ctx context.Context) ([]time.Time, error)
+	// CountDay is how many records the day holds.
+	CountDay(ctx context.Context, day time.Time) (int64, error)
+	// DropDay removes the day and frees its space for reuse.
+	DropDay(ctx context.Context, day time.Time) error
+	Close() error
+}
+
+// Subject adapts one kind of store, such as the Log Store, to the mover.
+type Subject interface {
+	// Open connects to the engine with id (Builtin or a connection's ID).
+	Open(ctx context.Context, id string) (Side, error)
+	// Active is the engine that serves reads and writes now.
+	Active() Side
+	// CopyDay replaces day on to with day on from, all at once or not at all, and returns
+	// how many records it copied. It uses ExportDay and ImportDay.
+	CopyDay(ctx context.Context, from, to Side, day time.Time) (int64, error)
+	// BeginDual starts writing new data to to as well as to the active engine, taking gate
+	// around every write. It is called again after a restart.
+	BeginDual(to Side, gate *Gate)
+	// Promote makes the engine passed to BeginDual the one that serves reads, stops
+	// writing to the old one and returns it.
+	Promote() (old Side)
+	// Discard frees what is left of the engine with id once its days are dropped, such as
+	// the DuckDB file, which doesn't shrink on its own.
+	Discard(ctx context.Context, id string) error
+}
+
+// State is a move's progress, kept in the Ledger.
+type State struct {
+	// Store is the Subject's name, such as "logs".
+	Store string
+	// Active is the engine that serves reads; Builtin when nothing was ever moved.
+	Active string
+	// Target is the engine being moved to; empty when no move is going on.
+	Target string
+	Paused bool
+	// Old is the engine that holds the old copy after a switch, until it is deleted.
+	Old string
+	// Started is when the move began; Switched when reads switched.
+	Started, Switched time.Time
+	// Copied are the days already copied and checked, with how many records each held.
+	Copied map[time.Time]int64
+}
+
+// Ledger keeps State in local state, so a move resumes after a restart. *flowstore.Store
+// implements it.
+type Ledger interface {
+	// Move returns the state of store; the zero State (Active Builtin) if it never moved.
+	Move(ctx context.Context, store string) (State, error)
+	// SaveMove replaces the state of the store, with its Copied days, all at once.
+	SaveMove(ctx context.Context, s State) error
+	// SaveCopied records one day as copied.
+	SaveCopied(ctx context.Context, store string, day time.Time, records int64) error
+}
+
+// Errors the HTTP layer turns into answers.
+var (
+	ErrBusy         = errors.New("this store is already moving")
+	ErrSameEngine   = errors.New("this store already uses that engine")
+	ErrOldCopy      = errors.New("delete the old copy first: it is on another engine than the one you picked")
+	ErrNotMoving    = errors.New("this store isn't moving")
+	ErrNoOldCopy    = errors.New("there is no old copy to delete")
+	ErrNotPaused    = errors.New("this move isn't paused")
+	ErrAlreadyPause = errors.New("this move is already paused")
+)
+
+// Phase says where a store is.
+type Phase string
+
+// Phases of a store.
+const (
+	Idle     Phase = "idle"
+	Moving   Phase = "moving"
+	Paused   Phase = "paused"
+	Switched Phase = "switched" // moved; the old copy awaits deletion
+)
+
+// Status is what the settings card and the footer show.
+type Status struct {
+	Store, Label string
+	Phase        Phase
+	// Active serves reads. Target is where it is moving to. Old holds the old copy.
+	Active, Target, Old string
+	Started, Switched   time.Time
+	DaysTotal           int
+	DaysCopied          int
+	RecordsTotal        int64
+	RecordsCopied       int64
+	// ETA is how long the rest of the copy is expected to take; nil until a day has been
+	// copied in this run of Flowmon.
+	ETA *time.Duration
+	// Waiting says why the move isn't going on right now: the new engine is unreachable,
+	// a copy failed, or the counts of a day differ and it is copied again.
+	Waiting string
+}
+
+// Options configure a Mover.
+type Options struct {
+	Subject Subject
+	Ledger  Ledger
+	// Label is the store's name in the UI, such as "Log Store".
+	Label string
+	// Describe names an engine ID in words for the audit log, such as "ClickHouse (prod)".
+	Describe func(id string) string
+	// Audit records what the mover does by itself, which is the switch. What a person
+	// presses is audited where the request is made.
+	Audit  func(summary string)
+	Logger *slog.Logger
+	// Retry is how long to wait after a failure before trying again. 0 means 15 seconds.
+	Retry time.Duration
+	Now   func() time.Time
+	// CloseDelay is how long the old engine stays open after the switch, for reads that
+	// were under way. 0 means 10 seconds.
+	CloseDelay time.Duration
+}
+
+// Mover runs the moves of one store.
+type Mover struct {
+	o    Options
+	name string
+
+	mu       sync.Mutex
+	st       State
+	running  bool // a move goroutine is going
+	deleting bool
+	cancel   context.CancelFunc
+	wake     chan struct{}
+	gate     *Gate
+
+	// progress, guarded by mu
+	daysTotal     int
+	recordsTotal  int64
+	recordsCopied int64
+	copiedRun     int64         // records copied since Flowmon started, for the ETA
+	copyTime      time.Duration // time spent copying them
+	remaining     int64         // records in days not yet copied
+	waiting       string
+}
+
+// New returns a Mover for the store named by subject. Call Resume once to pick up a move
+// that was going on when Flowmon stopped.
+func New(name string, o Options) *Mover {
+	if o.Retry <= 0 {
+		o.Retry = 15 * time.Second
+	}
+	if o.CloseDelay <= 0 {
+		o.CloseDelay = 10 * time.Second
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Logger == nil {
+		o.Logger = slog.Default()
+	}
+	if o.Describe == nil {
+		o.Describe = func(id string) string { return id }
+	}
+	return &Mover{o: o, name: name, wake: make(chan struct{}, 1), st: State{Store: name, Active: Builtin, Copied: map[time.Time]int64{}}}
+}
+
+// Name is the store's name in state, such as "logs".
+func (m *Mover) Name() string { return m.name }
+
+// Describe names an engine ID in words.
+func (m *Mover) Describe(id string) string { return m.o.Describe(id) }
+
+// ActiveID reads which engine serves the store from the Ledger. main opens that engine
+// before it builds the Mover.
+func ActiveID(ctx context.Context, l Ledger, store string) (string, error) {
+	s, err := l.Move(ctx, store)
+	if err != nil {
+		return "", err
+	}
+	return s.Active, nil
+}
+
+// Resume loads the state and, if a move was going on, carries on with it in the
+// background until Close or ctx ends. The new engine may be down at start: the move
+// waits and writes go on to the old one.
+func (m *Mover) Resume(ctx context.Context) error {
+	st, err := m.o.Ledger.Move(ctx, m.name)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.st = st
+	if m.st.Copied == nil {
+		m.st.Copied = map[time.Time]int64{}
+	}
+	if st.Target != "" {
+		m.launch(nil)
+	}
+	return nil
+}
+
+// Close stops a move that is going on. Its progress is kept.
+func (m *Mover) Close() {
+	m.mu.Lock()
+	cancel := m.cancel
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Start begins moving the store to the engine with id. The new engine is opened first, so
+// an engine that can't be reached is an error now.
+func (m *Mover) Start(ctx context.Context, target string) error {
+	m.mu.Lock()
+	switch {
+	case m.running || m.st.Target != "" || m.deleting:
+		m.mu.Unlock()
+		return ErrBusy
+	case target == m.st.Active:
+		m.mu.Unlock()
+		return ErrSameEngine
+	case m.st.Old != "" && m.st.Old != target:
+		m.mu.Unlock()
+		return ErrOldCopy
+	}
+	m.deleting = true // holds the others off while the engine opens
+	m.mu.Unlock()
+	side, err := m.o.Subject.Open(ctx, target)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deleting = false
+	if err != nil {
+		return err
+	}
+	next := m.st
+	next.Target, next.Paused, next.Old = target, false, ""
+	next.Started, next.Switched = m.o.Now().UTC(), time.Time{}
+	next.Copied = map[time.Time]int64{}
+	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
+		side.Close()
+		return err
+	}
+	m.st = next
+	m.resetProgress()
+	m.launch(side)
+	return nil
+}
+
+func (m *Mover) resetProgress() {
+	m.daysTotal, m.recordsTotal, m.recordsCopied, m.remaining, m.waiting = 0, 0, 0, 0, ""
+	m.copiedRun, m.copyTime = 0, 0
+}
+
+// launch starts the goroutine that carries the move out. m.mu is held. side is the new
+// engine if it is already open.
+func (m *Mover) launch(side Side) {
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel, m.running = cancel, true
+	m.gate = NewGate()
+	go func() {
+		m.run(ctx, side)
+		cancel()
+		m.mu.Lock()
+		m.running = false
+		m.mu.Unlock()
+	}()
+}
+
+// Pause stops copying. Writes still go to both engines, so nothing is missed. It is kept
+// across a restart.
+func (m *Mover) Pause(ctx context.Context) error { return m.setPaused(ctx, true) }
+
+// Continue resumes a paused move.
+func (m *Mover) Continue(ctx context.Context) error { return m.setPaused(ctx, false) }
+
+func (m *Mover) setPaused(ctx context.Context, paused bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.st.Target == "":
+		return ErrNotMoving
+	case paused && m.st.Paused:
+		return ErrAlreadyPause
+	case !paused && !m.st.Paused:
+		return ErrNotPaused
+	}
+	next := m.st
+	next.Paused = paused
+	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
+		return err
+	}
+	m.st = next
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// DeleteOld deletes the old copy after a switch: every day on the old engine, then
+// whatever is left of it. It returns how many days it dropped. Nothing else deletes it.
+func (m *Mover) DeleteOld(ctx context.Context) (int, error) {
+	m.mu.Lock()
+	if m.st.Old == "" {
+		m.mu.Unlock()
+		return 0, ErrNoOldCopy
+	}
+	if m.running || m.deleting {
+		m.mu.Unlock()
+		return 0, ErrBusy
+	}
+	m.deleting = true
+	old := m.st.Old
+	m.mu.Unlock()
+	n, err := m.deleteOld(ctx, old)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deleting = false
+	if err != nil {
+		return n, err
+	}
+	next := m.st
+	next.Old = ""
+	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
+		return n, err
+	}
+	m.st = next
+	return n, nil
+}
+
+func (m *Mover) deleteOld(ctx context.Context, old string) (int, error) {
+	side, err := m.o.Subject.Open(ctx, old)
+	if err != nil {
+		return 0, fmt.Errorf("opening the old copy: %w", err)
+	}
+	days, err := side.Days(ctx)
+	if err == nil {
+		for _, d := range days {
+			if err = side.DropDay(ctx, d); err != nil {
+				break
+			}
+		}
+	}
+	if cerr := side.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return 0, fmt.Errorf("deleting the old copy: %w", err)
+	}
+	if err := m.o.Subject.Discard(ctx, old); err != nil {
+		return len(days), fmt.Errorf("deleting the old copy: %w", err)
+	}
+	return len(days), nil
+}
+
+// Status says where the store is and how far a move has got.
+func (m *Mover) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := Status{Store: m.name, Label: m.o.Label, Phase: Idle, Active: m.st.Active, Target: m.st.Target, Old: m.st.Old,
+		Started: m.st.Started, Switched: m.st.Switched}
+	switch {
+	case m.st.Target != "" && m.st.Paused:
+		s.Phase = Paused
+	case m.st.Target != "":
+		s.Phase = Moving
+	case m.st.Old != "":
+		s.Phase = Switched
+	}
+	if m.st.Target == "" {
+		return s
+	}
+	s.DaysTotal, s.DaysCopied = m.daysTotal, len(m.st.Copied)
+	s.RecordsTotal, s.RecordsCopied = m.recordsTotal, m.recordsCopied
+	s.Waiting = m.waiting
+	if m.copiedRun > 0 && m.copyTime > 0 {
+		eta := time.Duration(float64(m.remaining) / (float64(m.copiedRun) / float64(m.copyTime)))
+		s.ETA = &eta
+	}
+	return s
+}
+
+func (m *Mover) setWaiting(msg string) {
+	m.mu.Lock()
+	m.waiting = msg
+	m.mu.Unlock()
+}
+
+// sleep waits d, or until ctx ends; it reports whether ctx is still live.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// run is the move: connect, then copy and check until the switch.
+func (m *Mover) run(ctx context.Context, to Side) {
+	m.mu.Lock()
+	target := m.st.Target
+	m.mu.Unlock()
+	for to == nil {
+		var err error
+		if to, err = m.o.Subject.Open(ctx, target); err != nil {
+			m.o.Logger.Warn("the move waits: the new engine can't be opened; writes go on to the old one", "store", m.name, "err", err)
+			m.setWaiting("The new engine can't be reached: " + err.Error())
+			if !sleep(ctx, m.o.Retry) {
+				return
+			}
+		}
+	}
+	m.o.Subject.BeginDual(to, m.gate)
+	for ctx.Err() == nil {
+		if !m.waitWhilePaused(ctx) {
+			break
+		}
+		switched, err := m.pass(ctx, to)
+		if switched {
+			return
+		}
+		if err != nil && ctx.Err() == nil {
+			m.o.Logger.Warn("the move waits", "store", m.name, "err", err)
+			m.setWaiting(err.Error())
+			sleep(ctx, m.o.Retry)
+		}
+	}
+	// Flowmon is stopping: the move resumes at the next start.
+	_ = to.Close()
+}
+
+func (m *Mover) waitWhilePaused(ctx context.Context) bool {
+	for {
+		m.mu.Lock()
+		paused := m.st.Paused
+		m.mu.Unlock()
+		if !paused {
+			return ctx.Err() == nil
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-m.wake:
+		}
+	}
+}
+
+func (m *Mover) isPaused() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.st.Paused
+}
+
+// pass copies every day not yet copied, then checks every day under a hold on writes and
+// switches if they all match. It reports whether it switched.
+func (m *Mover) pass(ctx context.Context, to Side) (bool, error) {
+	from := m.o.Subject.Active()
+	days, counts, err := m.plan(ctx, from, to)
+	if err != nil {
+		return false, err
+	}
+	for _, day := range days {
+		if m.isPaused() {
+			return false, nil
+		}
+		if err := m.copyDay(ctx, from, to, day, counts[day]); err != nil {
+			return false, fmt.Errorf("copying %s: %w", day.Format("2006-01-02"), err)
+		}
+	}
+	return m.switchIfEqual(ctx, from, to)
+}
+
+// plan lists the days to copy: every day either engine holds that isn't copied yet, the
+// old engine's oldest first. A day only the new engine holds is copied too, which empties it.
+func (m *Mover) plan(ctx context.Context, from, to Side) ([]time.Time, map[time.Time]int64, error) {
+	fd, err := from.Days(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing the days of the old engine: %w", err)
+	}
+	td, err := to.Days(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing the days of the new engine: %w", err)
+	}
+	all := map[time.Time]bool{}
+	for _, d := range append(fd, td...) {
+		all[Day(d)] = true
+	}
+	m.mu.Lock()
+	copied := m.st.Copied
+	m.mu.Unlock()
+	var todo []time.Time
+	var total, remaining int64
+	counts := map[time.Time]int64{}
+	for d := range all {
+		n, err := from.CountDay(ctx, d)
+		if err != nil {
+			return nil, nil, fmt.Errorf("counting a day of the old engine: %w", err)
+		}
+		counts[d] = n
+		total += n
+		if _, done := copied[d]; !done {
+			todo = append(todo, d)
+			remaining += n
+		}
+	}
+	slices.SortFunc(todo, func(a, b time.Time) int { return a.Compare(b) })
+	m.mu.Lock()
+	m.daysTotal, m.recordsTotal, m.remaining = len(all), total, remaining
+	m.recordsCopied = total - remaining
+	m.waiting = ""
+	m.mu.Unlock()
+	return todo, counts, nil
+}
+
+// copyDay copies one day with writes to it held, and checks the counts before letting
+// them go on.
+func (m *Mover) copyDay(ctx context.Context, from, to Side, day time.Time, expected int64) error {
+	release, err := m.gate.Hold(ctx, day)
+	if err != nil {
+		return err
+	}
+	defer release()
+	began := time.Now()
+	n, err := m.o.Subject.CopyDay(ctx, from, to, day)
+	if err != nil {
+		return err
+	}
+	a, err := from.CountDay(ctx, day)
+	if err != nil {
+		return err
+	}
+	b, err := to.CountDay(ctx, day)
+	if err != nil {
+		return err
+	}
+	if a != b {
+		return fmt.Errorf("the old engine holds %d and the new one %d after the copy", a, b)
+	}
+	if err := m.o.Ledger.SaveCopied(ctx, m.name, day, n); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.st.Copied[day] = n
+	m.remaining -= expected
+	m.recordsCopied += n
+	m.copiedRun += n
+	m.copyTime += time.Since(began)
+	m.mu.Unlock()
+	return nil
+}
+
+// switchIfEqual holds all writes, compares every day's count on both engines, and when
+// they all match makes the new engine the one that serves reads, in one step. A day that
+// differs, because a write to the new engine failed or a day was dropped on one side
+// only, is marked not copied, so the next pass copies it again.
+func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) {
+	release, err := m.gate.HoldAll(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	fd, err := from.Days(ctx)
+	if err != nil {
+		return false, err
+	}
+	td, err := to.Days(ctx)
+	if err != nil {
+		return false, err
+	}
+	days := map[time.Time]bool{}
+	for _, d := range append(fd, td...) {
+		days[Day(d)] = true
+	}
+	var differ []time.Time
+	for d := range days {
+		a, err := from.CountDay(ctx, d)
+		if err != nil {
+			return false, err
+		}
+		b, err := to.CountDay(ctx, d)
+		if err != nil {
+			return false, err
+		}
+		if a != b {
+			differ = append(differ, d)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(differ) > 0 {
+		next := m.st
+		next.Copied = map[time.Time]int64{}
+		for d, n := range m.st.Copied {
+			if !slices.Contains(differ, d) {
+				next.Copied[d] = n
+			}
+		}
+		if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
+			return false, err
+		}
+		m.st = next
+		return false, fmt.Errorf("%d days differ between the engines and will be copied again", len(differ))
+	}
+	next := m.st
+	next.Old, next.Active, next.Target = m.st.Active, m.st.Target, ""
+	next.Paused, next.Switched, next.Copied = false, m.o.Now().UTC(), map[time.Time]int64{}
+	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
+		return false, err
+	}
+	m.st = next
+	old := m.o.Subject.Promote()
+	time.AfterFunc(m.o.CloseDelay, func() { _ = old.Close() })
+	if m.o.Audit != nil {
+		m.o.Audit(fmt.Sprintf("%s now reads from %s. The old copy on %s stays until it is deleted.",
+			m.o.Label, m.o.Describe(next.Active), m.o.Describe(next.Old)))
+	}
+	return true, nil
+}
