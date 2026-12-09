@@ -92,6 +92,8 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWh
       apply({ ...view, fields: view.fields.includes(f) ? view.fields : [...view.fields, f] })
     },
     filterTrace: (traceId) => apply({ ...view, trace: traceId }),
+    filterMention: (address) => apply({ ...view, mention: address }),
+    filterDevice: (mac) => apply({ ...view, device: mac }),
     showSession: (spanId) => setView({ ...view, session: spanId }),
   }
 

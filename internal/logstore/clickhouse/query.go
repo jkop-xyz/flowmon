@@ -115,6 +115,36 @@ func where(f logstore.Filter) (string, []any) {
 	for k, v := range f.Fields {
 		add(`mapContains(fields, ?) AND fields[?] = ?`, k, k, v)
 	}
+	if f.Origin.None {
+		add(`false`)
+	} else if !f.Origin.IsZero() {
+		var ors []string
+		var oargs []any
+		if n := len(f.Origin.Senders); n > 0 {
+			ors = append(ors, `sender IN (`+placeholders(n)+`)`)
+			oargs = append(oargs, anySlice(f.Origin.Senders)...)
+		}
+		if n := len(f.Origin.Hosts); n > 0 {
+			host := `lowerUTF8(host) IN (` + strings.TrimSuffix(strings.Repeat("lowerUTF8(?),", n), ",") + `)`
+			oargs = append(oargs, anySlice(f.Origin.Hosts)...)
+			if m := len(f.Origin.HostsExceptSenders); m > 0 {
+				host += ` AND sender NOT IN (` + placeholders(m) + `)`
+				oargs = append(oargs, anySlice(f.Origin.HostsExceptSenders)...)
+			}
+			ors = append(ors, `(`+host+`)`)
+		}
+		add(`(`+strings.Join(ors, ` OR `)+`)`, oargs...)
+	}
+	if f.Mention != "" {
+		// The substring test is far cheaper than the regex, so it runs first.
+		ors := []string{`sender = ?`, `(positionCaseInsensitive(message, ?) > 0 AND match(message, ?))`}
+		oargs := []any{f.Mention, f.Mention, "(?-s)" + logstore.MentionRegex(f.Mention)}
+		for _, name := range logstore.IPFields {
+			ors = append(ors, `(mapContains(fields, ?) AND fields[?] = ?)`)
+			oargs = append(oargs, name, name, f.Mention)
+		}
+		add(`(`+strings.Join(ors, ` OR `)+`)`, oargs...)
+	}
 	if f.TraceID != "" {
 		add(`trace_id = ?`, f.TraceID)
 	}

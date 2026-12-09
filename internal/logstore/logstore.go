@@ -120,7 +120,11 @@ type Filter struct {
 	// unless it starts with (?i)). Scanning with it costs far more than Text.
 	Regex string
 	// Fields keeps lines that have every one of these key/value pairs.
-	Fields  map[string]string
+	Fields map[string]string
+	// Origin keeps lines from these senders or hosts (see Origin).
+	Origin Origin
+	// Mention, an IP address, keeps lines whose sender, an IPFields field or message names it.
+	Mention string
 	TraceID string
 	SpanID  string
 	// Limit is how many lines one Search or Tail returns: DefaultLimit when 0, at most MaxLimit.
@@ -172,7 +176,7 @@ func (f Filter) Validate() error {
 			return fmt.Errorf("%w: field with no name", ErrBadFilter)
 		}
 	}
-	return nil
+	return f.validateWho()
 }
 
 // PageSize is the number of lines the filter asks for.

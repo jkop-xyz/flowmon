@@ -79,6 +79,7 @@ func (k *Kind) Info() datasource.KindInfo {
 		Name:         "syslog",
 		Title:        "Syslog",
 		Category:     datasource.CategoryLogs,
+		Push:         true,
 		SuccessLabel: "Last line received",
 		Description: "Receives syslog (RFC 5424 and RFC 3164, with the variants of MikroTik, UniFi, OpenWrt, pfSense and OPNsense, Synology and Docker) over UDP, TCP and TLS, " +
 			"for routers, NAS boxes and anything else that only speaks syslog. Prefer TCP or TLS where the sender offers them: UDP can lose lines. " +

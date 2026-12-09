@@ -56,8 +56,12 @@ type KindInfo struct {
 	// KeyInPath means the sender can't send a header, so the key is the last part of the
 	// address it is given: ReceivePath + "/" + key. The page then shows the whole address
 	// when it issues the key.
-	KeyInPath bool    `json:"keyInPath,omitempty"`
-	Fields    []Field `json:"fields"`
+	KeyInPath bool `json:"keyInPath,omitempty"`
+	// Push is set by kinds that senders push lines to and that report them through
+	// Reporter.Received. The Manager adds a "quiet after" setting to such a kind and turns
+	// its Source unhealthy when no line arrives for that long (see push.go).
+	Push   bool    `json:"push,omitempty"`
+	Fields []Field `json:"fields"`
 }
 
 // FieldType is how a setting is entered and checked.
@@ -118,6 +122,11 @@ type Reporter interface {
 	Succeeded(detail string)
 	// Failed records a failed attempt.
 	Failed(err error)
+	// Received records n lines that a sender pushed, for a Push kind. It reports success
+	// and counts the lines of the last minute, and ends the unhealthy state of a Source
+	// that had gone quiet. It never hides a failure reported through Failed: a Source stays
+	// unhealthy for that cause until Succeeded says it is over.
+	Received(n int)
 	// Warn replaces the Source's warnings: problems that don't stop collection, such as
 	// "nearly all queries come from the router". nil clears them.
 	Warn(warnings []string)

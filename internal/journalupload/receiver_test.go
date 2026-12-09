@@ -63,6 +63,7 @@ type reporter struct {
 func (r *reporter) Succeeded(d string) { r.mu.Lock(); r.details = append(r.details, d); r.mu.Unlock() }
 func (r *reporter) Failed(error)       {}
 func (r *reporter) Warn([]string)      {}
+func (r *reporter) Received(n int)     { r.Succeeded(fmt.Sprintf("%d lines in the last minute", n)) }
 
 // start runs one Source with the key and returns the receiver's server.
 func start(t *testing.T, opts journalupload.Options) (*httptest.Server, *reporter, *bytes.Buffer) {

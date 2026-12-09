@@ -181,36 +181,11 @@ type Receiver struct {
 	ID     string
 	keySum [sha256.Size]byte
 	rep    datasource.Reporter
-
-	mu     sync.Mutex
-	recent []arrival
 }
 
-type arrival struct {
-	at time.Time
-	n  int
-}
-
-// rateWindow is what "lines per minute" counts over.
-const rateWindow = time.Minute
-
-// Received records n lines and reports them: last line received, and how many arrived
-// in the last minute.
-func (r *Receiver) Received(n int, now time.Time) {
-	r.mu.Lock()
-	r.recent = append(r.recent, arrival{now, n})
-	total := 0
-	keep := r.recent[:0]
-	for _, a := range r.recent {
-		if now.Sub(a.at) < rateWindow {
-			keep = append(keep, a)
-			total += a.n
-		}
-	}
-	r.recent = keep
-	r.mu.Unlock()
-	r.rep.Succeeded(fmt.Sprintf("%d lines in the last minute", total))
-}
+// Received records n lines. The Data Source framework turns them into the Source's health:
+// last line received, lines in the last minute, and recovery from being quiet.
+func (r *Receiver) Received(n int) { r.rep.Received(n) }
 
 // Refusal is how a receiver answers a batch the queue didn't take.
 type Refusal struct {
