@@ -10,6 +10,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 var (
@@ -133,5 +134,40 @@ func TestStorageConnections(t *testing.T) {
 	}
 	if got, _ := s.StorageConnections(ctx); len(got) != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestStoreMoveState(t *testing.T) {
+	s := open(t)
+	st, err := s.Move(ctx, "logs")
+	if err != nil || st.Active != storemove.Builtin || st.Target != "" || len(st.Copied) != 0 || !st.Started.IsZero() {
+		t.Fatalf("a store that never moved: %+v %v", st, err)
+	}
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	want := storemove.State{Store: "logs", Active: "duckdb", Target: "ab12", Paused: true, Started: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
+		Copied: map[time.Time]int64{day: 5}}
+	if err := s.SaveMove(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCopied(ctx, "logs", day.AddDate(0, 0, 1), 7); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Move(ctx, "logs")
+	if err != nil || got.Target != "ab12" || !got.Paused || !got.Started.Equal(want.Started) || !got.Switched.IsZero() ||
+		got.Copied[day] != 5 || got.Copied[day.AddDate(0, 0, 1)] != 7 || len(got.Copied) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// Saving replaces the copied days: after the switch none are left.
+	next := got
+	next.Old, next.Active, next.Target, next.Paused, next.Switched, next.Copied = "duckdb", "ab12", "", false, time.Now().UTC(), nil
+	if err := s.SaveMove(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Move(ctx, "logs")
+	if got.Active != "ab12" || got.Old != "duckdb" || got.Target != "" || len(got.Copied) != 0 || got.Switched.IsZero() {
+		t.Fatalf("%+v", got)
+	}
+	if other, _ := s.Move(ctx, "flows"); other.Active != storemove.Builtin {
+		t.Fatalf("another store: %+v", other)
 	}
 }

@@ -887,7 +887,14 @@ export type CollectionStatus = {
 export type FlowStoreCapStatus = { engine: string; usedBytes: number; maxBytes: number; overCap: boolean }
 
 /** The Log Store's engine and disk budget (FLOWMON_LOG_STORE_MAX_GB; maxBytes is 0 without one). */
-export type LogStoreStatus = { engine: string; usedBytes: number; maxBytes: number; overBudget: boolean }
+export type LogStoreStatus = {
+  engine: string
+  usedBytes: number
+  maxBytes: number
+  overBudget: boolean
+  /** The engine the Log Store is being moved to, while it is. */
+  movingTo?: string
+}
 
 export type Status = {
   appStore?: AppStoreStatus
@@ -934,8 +941,10 @@ export type LogStoreInfo = {
   /** Why the Log Store cannot be read, when it cannot. */
   unavailable?: string
   engine: string
-  /** The Log Store's file. */
+  /** The Log Store's file; empty when an external engine holds it. */
   path: string
+  /** Where an external engine holds it: the connection's name. */
+  location?: string
   usedBytes: number
   fileBytes: number
   /** The disk budget; 0 without one. */
@@ -1775,9 +1784,38 @@ export type StorageTestResult = {
 
 export type StorageInput = { name: string; engine: string; values: Record<string, string> }
 
-export function fetchStorage(signal?: AbortSignal) {
-  return getJSON<{ engines: StorageEngine[]; connections: StorageConnection[] }>("/api/storage", signal)
+/**
+ * A store's engine and move. Engines are a connection's id, or "duckdb" for the built-in one.
+ * A move waits ("waiting" says why) when the new engine is down; writes go on to the old one.
+ */
+export type StoreMove = {
+  store: string
+  label: string
+  phase: "idle" | "moving" | "paused" | "switched"
+  active: string
+  target?: string
+  old?: string
+  started?: string
+  switched?: string
+  daysTotal: number
+  daysCopied: number
+  recordsTotal: number
+  recordsCopied: number
+  etaSeconds?: number
+  waiting?: string
 }
+
+export function fetchStorage(signal?: AbortSignal) {
+  return getJSON<{ engines: StorageEngine[]; connections: StorageConnection[]; stores: StoreMove[] }>("/api/storage", signal)
+}
+
+const movePath = (store: string) => `/api/storage/moves/${encodeURIComponent(store)}`
+
+export const startStoreMove = (store: string, target: string) => postJSON<StoreMove>(movePath(store), { target })
+export const pauseStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/pause`, {})
+export const cancelStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/cancel`, {})
+export const resumeStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/resume`, {})
+export const deleteOldCopy = (store: string) => deleteJSON<StoreMove>(`${movePath(store)}/old-copy`)
 
 export const addStorageConnection = (c: StorageInput) => postJSON<StorageConnection>("/api/storage/connections", c)
 

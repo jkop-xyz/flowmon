@@ -11,6 +11,8 @@ import { logTailURL, type LogApi, type LogLine } from "@/lib/logs"
 export function useLogTail(api: LogApi, query: string) {
   const [tail, dispatch] = useReducer(tailReducer, tailOff)
   const [connected, setConnected] = useState(true)
+  // Bumped when the Log Store switched engines, which makes the stream's position meaningless.
+  const [epoch, setEpoch] = useState(0)
   const on = tail.mode !== "off"
 
   useEffect(() => {
@@ -23,8 +25,12 @@ export function useLogTail(api: LogApi, query: string) {
       setConnected(true)
       dispatch({ type: "lines", lines: JSON.parse((e as MessageEvent<string>).data) as LogLine[] })
     })
+    source.addEventListener("reset", () => {
+      source.close()
+      setEpoch((n) => n + 1)
+    })
     return () => source.close()
-  }, [api, on, query])
+  }, [api, on, query, epoch])
 
   return { tail: tail as Tail, connected, dispatch }
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	"github.com/jkop-xyz/flowmon/internal/metrics"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 // LogStoreOptions wires the Log Store card and the footer.
@@ -26,6 +27,11 @@ type LogStoreOptions struct {
 	Path string
 	// RetentionDays is how many days of logs are kept now.
 	RetentionDays func() int
+	// Mover moves the Log Store between engines; the footer says when it does.
+	Mover interface {
+		Status() storemove.Status
+		Describe(id string) string
+	}
 	// Search sets the limits of the log search routes; the zero value uses the defaults.
 	Search LogSearchLimits
 }
@@ -38,8 +44,11 @@ type logSourceJSON struct {
 }
 
 type logStoreJSON struct {
-	Engine        string          `json:"engine"`
+	Engine string `json:"engine"`
+	// Path is the DuckDB file, which only the built-in engine has. Location says where the
+	// Log Store is otherwise: the connection's name.
 	Path          string          `json:"path"`
+	Location      string          `json:"location,omitempty"`
 	UsedBytes     int64           `json:"usedBytes"`
 	FileBytes     int64           `json:"fileBytes"`
 	MaxBytes      int64           `json:"maxBytes"`
@@ -71,6 +80,8 @@ type logStoreStatusJSON struct {
 	UsedBytes  int64  `json:"usedBytes"`
 	MaxBytes   int64  `json:"maxBytes"`
 	OverBudget bool   `json:"overBudget"`
+	// MovingTo is the short name of the engine the Log Store is being moved to, while it is.
+	MovingTo string `json:"movingTo,omitempty"`
 }
 
 func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
@@ -80,7 +91,13 @@ func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
 	}
 	d, _ := lo.Engine.Disk(ctx)
 	st := lo.Keeper.Status()
-	return &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over}
+	out := &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over}
+	if lo.Mover != nil {
+		if m := lo.Mover.Status(); m.Target != "" {
+			out.MovingTo = engineNameOf(ctx, opts, m.Target)
+		}
+	}
+	return out
 }
 
 func registerLogStore(rt *router, opts Options) {
@@ -102,7 +119,11 @@ func registerLogStore(rt *router, opts Options) {
 			unavailable = err.Error()
 		}
 		st := lo.Keeper.Status()
-		out := logStoreJSON{Engine: lo.Engine.Name(), Path: lo.Path, UsedBytes: d.Used, FileBytes: d.File, MaxBytes: st.MaxBytes,
+		path, location := lo.Path, ""
+		if lo.Engine.Name() != "duckdb" && lo.Mover != nil {
+			path, location = "", lo.Mover.Describe(lo.Mover.Status().Active)
+		}
+		out := logStoreJSON{Engine: lo.Engine.Name(), Path: path, Location: location, UsedBytes: d.Used, FileBytes: d.File, MaxBytes: st.MaxBytes,
 			RetentionDays: lo.RetentionDays(), Days: len(days), Queue: queueJSON(lo.Queue.Stats()), Sources: []logSourceJSON{}, Unavailable: unavailable}
 		if len(days) > 0 {
 			out.OldestDay = &days[0]

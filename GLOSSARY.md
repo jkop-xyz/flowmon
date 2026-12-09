@@ -215,6 +215,13 @@ _Avoid_: Database (that is the App Store's word), backend
 The settings for reaching one server of an external Storage engine: host, port, database, user, password and TLS for ClickHouse. Kept in the Flow Store's local state with secrets sealed by `secret.key`, or set by `FLOWMON_<ENGINE>_*` variables, which win and show as read-only. Adding one doesn't move any data. **Test** runs the engine's `Ping`.
 _Avoid_: Database URL (the App Store's), credentials
 
+**Move** _(clickhouse)_:
+Taking a store from one Storage engine to another without a gap, from the Stores card (**Move to ClickHouse**, and back). New data is written to both engines; each older day is copied with `ExportDay` and `ImportDay` and its count checked; when every day matches, reads switch to the new engine in one step and writing to the old one stops. The card shows days copied out of the total and the time left, and has **Pause** and **Cancel move**. Progress is kept in local state, so a move resumes after a restart; if the new engine is down the move waits while writes go on to the old one. The footer says "Log Store: moving to ClickHouse" meanwhile. Every move and every deletion of an old copy is in the audit log.
+_Avoid_: Migration (that is for schema changes), copy, sync
+
+**Old copy** _(clickhouse)_:
+A store's data on the engine it moved away from. It stays, no longer written to, until someone presses **Delete the old copy**; nothing else deletes it. Moving back to that engine reuses it: every day is copied again over it. A Connection that holds an old copy can't be removed.
+
 **Log Store** _(logs)_:
 Where Log Lines are kept: a store of its own, separate from the Flow Store, in `/data/logs.duckdb` by default. It has its own retention (days) and disk budget, both of which drop whole days. Senders' lines reach it through one bounded write queue, which refuses lines when full instead of waiting. The footer names its engine, such as "Log Store: DuckDB".
 _Avoid_: Log database, log table

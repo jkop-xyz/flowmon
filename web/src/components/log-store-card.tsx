@@ -136,8 +136,17 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
             by dropping the oldest days early.
           </>
         )}{" "}
-        The file is <code className="font-mono text-ident break-all">{info.path}</code>; back it up with the rest of the data
-        volume.
+        {info.path ? (
+          <>
+            The file is <code className="font-mono text-ident break-all">{info.path}</code>; back it up with the rest of the data
+            volume.
+          </>
+        ) : (
+          <>
+            It is kept in <span className="font-medium text-foreground">{info.location}</span>; back it up there, not with the
+            data volume.
+          </>
+        )}
       </p>
 
       <div className="flex flex-col gap-2">

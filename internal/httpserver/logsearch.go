@@ -437,6 +437,19 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 	})
 }
 
+// tailReset ends a tail whose cursor the Log Store's engine switch made meaningless. The
+// event tells the page to start the tail again from the newest lines.
+func tailReset(w http.ResponseWriter, rc *http.ResponseController, started bool) {
+	if !started {
+		h := w.Header()
+		h.Set("Content-Type", "text/event-stream")
+		h.Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+	}
+	_, _ = fmt.Fprint(w, "event: reset\ndata: {}\n\n")
+	_ = rc.Flush()
+}
+
 func withoutSource(ls []logstore.LogLine, source string) []logstore.LogLine {
 	out := ls[:0:0]
 	for _, l := range ls {
@@ -475,7 +488,11 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 		if q.backlog == 0 {
 			first.Lines = nil
 		}
-	} else if _, err := poll(cur, 1); logEngineError(w, opts, "log tail", err) {
+	} else if _, err := poll(cur, 1); errors.Is(err, logstore.ErrStaleCursor) {
+		// A reconnecting browser from before the Log Store switched engines: tell it to start over.
+		tailReset(w, rc, false)
+		return
+	} else if logEngineError(w, opts, "log tail", err) {
 		// Only a bad cursor or filter is refused here; it's rejected before the stream starts.
 		return
 	}
@@ -514,6 +531,10 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 		case <-tick.C:
 			for {
 				tp, err := poll(cur, tailPage)
+				if errors.Is(err, logstore.ErrStaleCursor) {
+					tailReset(w, rc, true)
+					return
+				}
 				if err != nil {
 					if ctx.Err() == nil {
 						opts.Logger.Warn("log tail", "err", err)
