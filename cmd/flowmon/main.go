@@ -672,6 +672,7 @@ func serve(stderr io.Writer) int {
 		NotificationLog:   engine,
 		Reports:           reports,
 		Devices:           store,
+		Search:            store,
 		InterfaceCounters: store,
 		Usage:             store,
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
