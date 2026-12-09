@@ -9,6 +9,7 @@ import { TimeRangePicker } from "@/components/time-range-picker"
 import { UserMenu } from "@/components/user-menu"
 import { Badge } from "@/components/ui/badge"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
+import { SearchBox } from "@/components/search-box"
 import { StatusBanners } from "@/components/status-banners"
 import { appStoreNames, fetchHealth, fetchStatus } from "@/lib/api"
 import { engineStores } from "@/lib/stores"
@@ -84,6 +85,7 @@ export function AppLayout() {
         {/* On phones the filters move to a second row, so nothing is pushed off-screen. */}
         <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b px-4 py-2.5 sm:min-h-14">
           <SidebarTrigger className="-ml-1" />
+          <SearchBox />
           <div className="flex-1" />
           {hasFilters && (
             <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">

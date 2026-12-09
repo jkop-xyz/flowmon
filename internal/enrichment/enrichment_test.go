@@ -295,3 +295,23 @@ func TestPickURLPrefersHTTPS(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestReverseDNSFindListsCachedNamesOnly(t *testing.T) {
+	res := &fakeResolver{names: map[string][]string{"1.1.1.1": {"one.one.one.one."}, "8.8.8.8": {"dns.google."}}}
+	r := NewReverseDNS(ReverseDNSOptions{Resolver: res, Store: func() Persister { return nil }, Interval: time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Run(ctx)
+	r.Names([]netip.Addr{one})
+	waitFor(t, func() bool { return r.Names([]netip.Addr{one})[one].Status == NameResolved })
+
+	if got := r.Find("ONE.one"); len(got) != 1 || got[one] != "one.one.one.one" {
+		t.Errorf("Find = %v", got)
+	}
+	if got := r.Find("google"); len(got) != 0 {
+		t.Errorf("an address nobody asked about was found: %v", got)
+	}
+	if res.calls.Load() != 1 {
+		t.Errorf("Find asked DNS: %d lookups", res.calls.Load())
+	}
+}
