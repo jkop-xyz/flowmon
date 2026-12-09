@@ -11,6 +11,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { HostLink } from "@/components/host"
+import { FlowLogLines } from "@/components/log-link-cards"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { RemoteIPLink } from "@/components/remote"
 import { ServicePort } from "@/components/service-port"
@@ -353,6 +354,7 @@ function FlowDetailView({ d }: { d: FlowDetail }) {
           </div>
         ))}
       </dl>
+      <FlowLogLines localHost={d.localHost} start={d.start} end={d.end} />
       <div className="flex flex-col gap-2">
         <h3 className="text-sm font-medium">Fields</h3>
         {d.fieldsError ? (

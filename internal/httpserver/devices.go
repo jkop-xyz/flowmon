@@ -21,6 +21,8 @@ import (
 type DeviceStore interface {
 	DeviceAddressesOf(ctx context.Context, mac flow.MAC) ([]flowstore.DeviceAddress, error)
 	DevicesAt(ctx context.Context, addr netip.Addr) ([]flowstore.DeviceAddress, error)
+	// DeviceAddresses is every address every Device used, and when.
+	DeviceAddresses(ctx context.Context) ([]flowstore.DeviceAddress, error)
 	IsRouterMAC(ctx context.Context, mac flow.MAC) (bool, error)
 	DeviceMerges(ctx context.Context) ([]flowstore.DeviceMerge, error)
 	MergeDevice(ctx context.Context, mac, into flow.MAC, reason string, at time.Time) error

@@ -33,6 +33,10 @@ func (fakeDeviceStore) DevicesAt(_ context.Context, a netip.Addr) ([]flowstore.D
 	return []flowstore.DeviceAddress{{MAC: testPhone, Address: a}}, nil
 }
 
+func (fakeDeviceStore) DeviceAddresses(context.Context) ([]flowstore.DeviceAddress, error) {
+	return nil, nil
+}
+
 func (fakeDeviceStore) IsRouterMAC(context.Context, flow.MAC) (bool, error) { return false, nil }
 
 func (f fakeDeviceStore) DeviceMerges(context.Context) ([]flowstore.DeviceMerge, error) {

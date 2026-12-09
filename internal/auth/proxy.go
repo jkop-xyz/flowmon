@@ -12,6 +12,9 @@ type Proxies struct {
 	Trusted []netip.Prefix
 }
 
+// Trusts reports whether a is one of the trusted proxies.
+func (p Proxies) Trusts(a netip.Addr) bool { return p.trusted(a) }
+
 func (p Proxies) trusted(a netip.Addr) bool {
 	a = a.Unmap()
 	for _, pfx := range p.Trusted {

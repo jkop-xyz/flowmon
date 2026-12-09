@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { emptyView, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
+import { deviceTitle, emptyView, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
 
 describe("log view in the URL", () => {
   const view: LogView = {
@@ -14,6 +14,9 @@ describe("log view in the URL", () => {
     container: "",
     fields: ["remoteIp=192.0.2.7", "listener=smtp"],
     trace: "",
+    device: "02:00:5e:00:00:20",
+    address: "192.168.88.20",
+    mention: "198.51.100.7",
     group: "unit",
     session: "ab12",
   }
@@ -53,6 +56,14 @@ describe("log view in the URL", () => {
 })
 
 describe("log search query", () => {
+  it("sends a Device, an address and a mention to the API", () => {
+    const p = logQuery({ ...emptyView, device: "02:00:5e:00:00:20", address: "192.168.88.20", mention: "198.51.100.7" })
+    expect(p.get("device")).toBe("02:00:5e:00:00:20")
+    expect(p.get("address")).toBe("192.168.88.20")
+    expect(p.get("mention")).toBe("198.51.100.7")
+    expect(isFiltered({ ...emptyView, mention: "198.51.100.7" })).toBe(true)
+  })
+
   it("names the filters as the API does, repeating field", () => {
     const from = new Date("2026-12-08T10:00:00Z")
     const to = new Date("2026-12-08T11:00:00Z")
@@ -95,5 +106,13 @@ describe("download", () => {
 
   it("writes nothing for no lines", () => {
     expect(toJSONL([])).toBe("")
+  })
+})
+
+describe("naming a Device on a line", () => {
+  it("prefers the name given, then the vendor, then the MAC", () => {
+    expect(deviceTitle({ mac: "02:00:5e:00:00:20", label: "Mail server", vendor: "Acme" })).toBe("Mail server")
+    expect(deviceTitle({ mac: "02:00:5e:00:00:20", vendor: "Acme" })).toBe("Acme device")
+    expect(deviceTitle({ mac: "02:00:5e:00:00:20" })).toBe("02:00:5e:00:00:20")
   })
 })
