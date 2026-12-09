@@ -67,8 +67,50 @@ func (s *Store) LatestDNS(context.Context, string, time.Duration) (time.Time, []
 	return time.Time{}, nil, notYet(231, "LatestDNS")
 }
 
-func (s *Store) DNSQueries(context.Context, time.Time, time.Time, int) ([]flowdata.DNSQuery, error) {
-	return nil, notYet(231, "DNSQueries")
+// DNSQueries lists the queries in [from, to), oldest first. It is here, ahead of its
+// ticket, because moving a day of DNS Queries between engines is checked by reading them.
+func (s *Store) DNSQueries(ctx context.Context, from, to time.Time, limit int) ([]flowdata.DNSQuery, error) {
+	sp := specByTable[flowdata.TableDNS]
+	rows, err := s.read.Query(s.rctx(ctx), `SELECT `+sp.colNames()+` FROM `+s.table(sp)+`
+		WHERE time >= fromUnixTimestamp64Micro(?, 'UTC') AND time < fromUnixTimestamp64Micro(?, 'UTC') ORDER BY time, source, client, name LIMIT ?`,
+		from.UTC().UnixMicro(), to.UTC().UnixMicro(), uint64(max(limit, 0)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []flowdata.DNSQuery
+	for rows.Next() {
+		hs := make([]any, len(sp.cols))
+		for i, c := range sp.cols {
+			hs[i] = holder(c.kind)
+		}
+		if err := rows.Scan(hs...); err != nil {
+			return nil, err
+		}
+		r := make(flowdata.Row, len(hs))
+		for i, c := range sp.cols {
+			r[i] = value(c.kind, hs[i])
+		}
+		out = append(out, dnsQueryOf(r))
+	}
+	return out, rows.Err()
+}
+
+// dnsQueryOf is the DNS Query a row of TableDNS holds.
+func dnsQueryOf(r flowdata.Row) flowdata.DNSQuery {
+	q := flowdata.DNSQuery{Time: r[0].(time.Time), Source: r[1].(string), ClientName: r[3].(string), Name: r[4].(string), Registrable: r[5].(string),
+		Type: r[6].(string), Status: r[7].(string), Blocked: r[10].(bool), Reason: r[11].(string), Rule: r[12].(string), Upstream: r[13].(string),
+		Elapsed: time.Duration(r[14].(float64) * float64(time.Millisecond)), Cached: r[15].(bool), Protocol: r[16].(string)}
+	q.Client, _ = netip.ParseAddr(r[2].(string))
+	for _, a := range r[8].([]string) {
+		if addr, err := netip.ParseAddr(a); err == nil {
+			q.Answers = append(q.Answers, addr)
+		}
+	}
+	if c := r[9].([]string); len(c) > 0 {
+		q.CNAMEs = c
+	}
+	return q
 }
 
 func (s *Store) DNSSummary(context.Context, flowdata.DNSFilter) (flowdata.DNSSummary, error) {

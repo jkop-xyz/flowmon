@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/series"
 )
 
 // The write path, checked with the day operations alone: what Write, the builders,
@@ -25,6 +27,10 @@ var writeCases = []testCase{
 	{"ReprocessRewritesOneExportersDays", testWriteReprocess},
 	{"RetentionDropsOldDaysOnly", testWriteRetention},
 	{"DiskCapDropsTheOldestSettledRawDaysFirst", testWriteCap},
+	{"AFlowWrittenDuringReprocessIsKept", testWriteDuringReprocess},
+	{"InterfaceSamplesAreFiledInTheMiddleOfTheirInterval", testWriteInterfaceSamples},
+	{"SNMPDeltasAddAndAnIncompleteHourStaysIncomplete", testWriteSNMPDeltas},
+	{"DeviceHealthKeepsOnePollPerMinute", testWriteHealth},
 }
 
 var day0 = t0.Truncate(24 * time.Hour)
@@ -354,4 +360,112 @@ func testWriteCap(t *testing.T, newEngine NewEngine) {
 	dropped, err = c.Enforce(ctx, s, size+1, t0, 37*time.Minute)
 	must(t, err)
 	eq(t, "under the cap", len(dropped), 0)
+}
+
+// Flows that ingest writes while Reprocess rebuilds a day are in the day afterwards.
+func testWriteDuringReprocess(t *testing.T, newEngine NewEngine) {
+	mk := func(exp string, when time.Time, bytes uint64) flow.Flow {
+		f := instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, when, bytes)
+		f.Exporter = addr(exp)
+		return f
+	}
+	s := load(t, newEngine, mk("192.0.2.1", t0, 10), mk("192.0.2.2", t0, 20))
+	rs, ok := s.(flowdata.ReprocessStore)
+	if !ok {
+		t.Fatal("the engine is not a flowdata.ReprocessStore")
+	}
+	var wg sync.WaitGroup
+	var werr error
+	var once sync.Once
+	_, _, err := flowdata.Reprocess(ctx, rs, exporter, day0, func(f *flow.Flow) {
+		once.Do(func() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				werr = s.Write(ctx, []flow.Flow{mk("192.0.2.2", t0.Add(time.Minute), 30)})
+			}()
+			time.Sleep(300 * time.Millisecond) // the write is under way while the day is rebuilt
+		})
+		f.PeerCountry = "NL"
+	}, nil, nil)
+	must(t, err)
+	wg.Wait()
+	must(t, werr)
+	must(t, s.Compact(ctx))
+	eq(t, "raw Flows", len(rows(t, s, flowdata.TableFlows, day0)), 3)
+	eq(t, "Flows in the minute Rollups", sumColumn(t, flowdata.TableRollupMinute, rows(t, s, flowdata.TableRollupMinute, day0), "flows"), 3.0)
+	eq(t, "bytes in the minute Rollups", sumColumn(t, flowdata.TableRollupMinute, rows(t, s, flowdata.TableRollupMinute, day0), "bytes_tx"), 60.0)
+}
+
+func testWriteInterfaceSamples(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	// A sample belongs to the middle of its interval, not to the end of its poll.
+	must(t, s.WriteInterfaceSamples(ctx, []series.InterfaceSample{
+		{Source: "sw1", IfIndex: 1, At: t0.Add(30 * time.Second), Seconds: 60, InOctets: 100, OutOctets: 10, InPackets: 3, InErrors: 1},
+		{Source: "sw1", IfIndex: 1, At: t0.Add(90 * time.Second), Seconds: 60, InOctets: 50},
+		{Source: "sw1", IfIndex: 1, At: t0.Add(30 * time.Second), Seconds: 60, InOctets: 1},
+	}))
+	must(t, s.Compact(ctx))
+	tb := flowdata.TableIfaceMinute
+	min := byBucket2(tb, rows(t, s, tb, day0))
+	if len(min) != 2 {
+		t.Fatalf("minute rows: %v", min)
+	}
+	eq(t, "first minute", [4]any{cell(t, tb, min[0], "bucket"), cell(t, tb, min[0], "in_octets"), cell(t, tb, min[0], "seconds"), cell(t, tb, min[0], "in_errors")},
+		[4]any{t0, uint64(101), 120.0, uint64(1)})
+	eq(t, "second minute", [2]any{cell(t, tb, min[1], "bucket"), cell(t, tb, min[1], "in_octets")}, [2]any{t0.Add(time.Minute), uint64(50)})
+	th := flowdata.TableIfaceHour
+	hr := rows(t, s, th, day0)
+	if len(hr) != 1 {
+		t.Fatalf("hour rows: %v", hr)
+	}
+	eq(t, "hour", [4]any{cell(t, th, hr[0], "bucket"), cell(t, th, hr[0], "in_octets"), cell(t, th, hr[0], "out_octets"), cell(t, th, hr[0], "seconds")},
+		[4]any{t0, uint64(151), uint64(10), 180.0})
+}
+
+func byBucket2(tb flowdata.Table, rs []flowdata.Row) []flowdata.Row {
+	rs = slices.Clone(rs)
+	b := slices.Index(flowdata.Columns(tb), "bucket")
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i][b].(time.Time).Before(rs[j][b].(time.Time)) })
+	return rs
+}
+
+func testWriteSNMPDeltas(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	h := t0.Truncate(time.Hour)
+	for _, d := range []flowdata.SNMPHour{{Hour: h, InOctets: 5, OutOctets: 6, InPackets: 7, OutPackets: 8, Complete: true}, {Hour: h, InOctets: 1, Complete: false}} {
+		must(t, s.AddSNMPDelta(ctx, exporter, "ether1", d))
+	}
+	must(t, s.AddSNMPDelta(ctx, exporter, "ether2", flowdata.SNMPHour{Hour: h.Add(time.Hour), InOctets: 9, Complete: true}))
+	got := canon(rows(t, s, flowdata.TableSNMPHour, day0))
+	want := canon([]flowdata.Row{{"192.0.2.1", "ether1", h, uint64(6), uint64(6), uint64(7), uint64(8), false}, {"192.0.2.1", "ether2", h.Add(time.Hour), uint64(9), uint64(0), uint64(0), uint64(0), true}})
+	eq(t, "SNMP hours: deltas add, an incomplete one makes the hour incomplete", got, want)
+	// An imported hour replaces the one the engine has, and is imported again as itself.
+	repl := flowdata.Row{"192.0.2.1", "ether1", h, uint64(100), uint64(0), uint64(0), uint64(0), true}
+	must(t, s.ImportDay(ctx, flowdata.TableSNMPHour, day0, stream([]flowdata.Row{repl})))
+	must(t, s.ImportDay(ctx, flowdata.TableSNMPHour, day0, stream([]flowdata.Row{repl})))
+	n, err := s.CountDay(ctx, flowdata.TableSNMPHour, day0)
+	must(t, err)
+	eq(t, "hours after the imports", n, int64(2))
+	for _, r := range rows(t, s, flowdata.TableSNMPHour, day0) {
+		if r[1] == "ether1" {
+			eq(t, "the imported hour", r, repl)
+		}
+	}
+}
+
+func testWriteHealth(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	h := t0.Truncate(time.Hour)
+	poll := func(at time.Time, v float64) {
+		must(t, s.WriteHealth(ctx, series.Health{Source: "ap", At: at, Metrics: map[string]float64{"cpu": v}}))
+	}
+	poll(t0, 10)
+	poll(t0.Add(time.Second), 99) // the same minute: dropped
+	poll(t0.Add(time.Minute), 30)
+	must(t, s.Compact(ctx))
+	min := rows(t, s, flowdata.TableHealthMinute, day0)
+	eq(t, "minute rows", len(min), 2)
+	eq(t, "sum of the minutes", sumColumn(t, flowdata.TableHealthMinute, min, "value"), 40.0)
+	eq(t, "hour", rows(t, s, flowdata.TableHealthHour, day0), []flowdata.Row{{h, "ap", "cpu", 40.0, uint32(2), 10.0, 30.0}})
 }

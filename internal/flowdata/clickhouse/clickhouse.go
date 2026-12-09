@@ -12,8 +12,10 @@ package clickhouse
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +26,9 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 )
+
+//go:embed migration1.sql
+var migration1 string
 
 // ErrInUse means another Flowmon holds the database.
 var ErrInUse = errors.New("flowdata: another Flowmon is using this ClickHouse database")
@@ -54,9 +59,10 @@ type Store struct {
 	// domainMu keeps the Domain Rollup builder and a rebuild after reprocessing apart.
 	domainMu sync.Mutex
 
-	mu    sync.Mutex
-	asns  map[uint32]string
-	dirty map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
+	mu       sync.Mutex
+	dayLocks map[dayKey]*sync.RWMutex
+	asns     map[uint32]string
+	dirty    map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
 
 	topBuilt map[period]bool
 	topDirty map[period]bool
@@ -88,7 +94,7 @@ func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
 		read.Close()
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{},
+	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*sync.RWMutex{},
 		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
 	s.own = chconn.NewOwner(write, s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
 	if err := s.init(ctx); err != nil {
@@ -156,9 +162,14 @@ const (
 // migrations are Flow Data's schema track, recorded in flowdata_migrations. Never edit an
 // applied one; add a new one. Every statement must be safe to run again.
 func (s *Store) migrations() [][]string {
+	// Migration 1 is frozen as the text it was when it shipped: a later change to a table
+	// has to be a new migration, or fresh and upgraded databases would differ.
+	// TestMigrationOneIsFrozen fails when specs and this file part.
 	var one []string
-	for _, sp := range specs {
-		one = append(one, sp.ddl(s.table(sp)))
+	for _, stmt := range strings.Split(migration1, "\n;;\n") {
+		if stmt = strings.TrimSpace(stmt); stmt != "" {
+			one = append(one, strings.ReplaceAll(stmt, "{db}", s.db))
+		}
 	}
 	one = append(one,
 		`CREATE TABLE IF NOT EXISTS `+s.qual(tblASN)+` (asn UInt32, name String, updated DateTime64(6, 'UTC')) ENGINE = ReplacingMergeTree(updated) ORDER BY asn`,

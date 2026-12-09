@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,4 +228,104 @@ func TestReadsSayWhichTicketAddsThem(t *testing.T) {
 	if !errors.Is(err, ErrNotImplemented) {
 		t.Fatalf("Top: %v", err)
 	}
+}
+
+// Migration 1 is frozen: a change to a table in specs must be a new migration, or fresh and
+// upgraded databases would differ.
+func TestMigrationOneIsFrozen(t *testing.T) {
+	for _, sp := range specs {
+		want := strings.ReplaceAll(sp.ddl("`{db}`."+sp.name), "\n", "\n")
+		if !strings.Contains(migration1, want) {
+			t.Errorf("table %s no longer matches migration 1:\n%s", sp.name, want)
+		}
+	}
+}
+
+// An insert sent again under its token, as a retry after a lost answer is, adds nothing.
+func TestInsertTokenMakesRetriesHarmless(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	sp := specByTable[flowdata.TableRollupMinute]
+	row := flowdata.Row{t0, "192.0.2.1", "192.168.88.44", false, uint8(1), "", uint32(0), "", uint8(6), uint16(443), 10.0, 0.0, 1.0, 0.0, uint64(1), 0.0, 0.0, ""}
+	for range 3 {
+		if err := s.insertToken(ctx, s.table(sp), sp, []flowdata.Row{row}, "batch/rollup_minute"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := s.CountDay(ctx, flowdata.TableRollupMinute, day); n != 1 {
+		t.Fatalf("%d rows", n)
+	}
+	var sum float64
+	for _, r := range export(t, s, flowdata.TableRollupMinute) {
+		sum += r[10].(float64)
+	}
+	if sum != 10 {
+		t.Errorf("bytes %v after three sends of one insert", sum)
+	}
+	// Another batch is another token.
+	if err := s.insertToken(ctx, s.table(sp), sp, []flowdata.Row{row}, "next/rollup_minute"); err != nil {
+		t.Fatal(err)
+	}
+	sum = 0
+	for _, r := range export(t, s, flowdata.TableRollupMinute) {
+		sum += r[10].(float64)
+	}
+	if sum != 20 {
+		t.Errorf("bytes %v, want 20", sum)
+	}
+}
+
+// A chunk of Domain Rollups built again (its marker write failed after the rows went in)
+// adds nothing twice.
+func TestDomainChunkBuiltAgainCountsOnce(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	if _, err := s.BuildDomainRollups(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, []flow.Flow{rflow(exp, t0, 10)}); err != nil {
+		t.Fatal(err)
+	}
+	from := t0.Add(-5 * time.Minute)
+	for range 2 {
+		if _, err := s.buildDomainRollups(ctx, from, from.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tx float64
+	for _, r := range export(t, s, flowdata.TableDomainHour) {
+		tx += r[6].(float64)
+	}
+	if tx != 10 {
+		t.Errorf("hour Domain Rollups hold %v bytes after building the chunk twice, want 10", tx)
+	}
+}
+
+// An Exporter address with a zone and quotes is data, not SQL.
+func TestRebuildDomainRollupsBindsTheExporter(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	if _, err := s.BuildDomainRollups(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, []flow.Flow{rflow(exp, t0, 10)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BuildDomainRollups(ctx, t0.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	before := export(t, s, flowdata.TableDomainHour)
+	evil, err := netip.ParseAddr("fe80::1%x' OR 1=1 OR exporter='y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RebuildDomainRollups(ctx, evil, day); err != nil {
+		t.Fatal(err)
+	}
+	if after := export(t, s, flowdata.TableDomainHour); !reflect.DeepEqual(before, after) {
+		t.Errorf("rebuilding for another Exporter changed the rows:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func rflow(e netip.Addr, at time.Time, bytes uint64) flow.Flow {
+	return flow.Flow{Exporter: e, Received: at, ExportTime: at, Start: at, End: at, Src: netip.MustParseAddr("192.168.88.44"),
+		Dst: netip.MustParseAddr("198.51.100.1"), Protocol: 6, Bytes: bytes, Packets: 1, Direction: flow.DirectionOutbound,
+		Local: netip.MustParseAddr("192.168.88.44"), Peer: netip.MustParseAddr("198.51.100.1"), Fields: []byte{0}, Domain: "a.example.com"}
 }

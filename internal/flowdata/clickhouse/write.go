@@ -2,9 +2,12 @@ package clickhouse
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,8 +19,13 @@ import (
 
 // Write appends Flows and their Rollup contributions: one insert of raw Flows, then one of
 // minute and one of hour Rollup rows, however many days the batch spans. ClickHouse has no
-// transaction across them, so a failure between them leaves raw Flows without their
-// Rollups, which Reprocess rebuilds. Like the ingest path, it never inserts per Flow.
+// transaction across them. Each insert carries a deduplication token naming this batch and
+// the table, and a failed insert is retried with backoff while ctx allows, so a lost
+// answer or a restart of the server between the inserts doesn't count anything twice or
+// leave the batch half written. What remains is a crash of this process between two
+// inserts, which leaves raw Flows without all their Rollups; Reprocess rebuilds them. The
+// days the batch touches are held shared meanwhile, so a ReplaceDay of one of them waits
+// for the batch. Like the ingest path, it never inserts per Flow.
 func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	if len(flows) == 0 {
 		return nil
@@ -26,8 +34,8 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 		return err
 	}
 	raw := specByTable[flowdata.TableFlows]
-	// The Rollup rows are worked out while the raw Flows are on their way: the client side
-	// of a batch is a third of its time. They are inserted only after the raw Flows are in.
+	// The Rollup rows are worked out while the raw rows are encoded: the client side of a
+	// batch is a third of its time.
 	type rollupRows struct {
 		sp   *spec
 		rows []flowdata.Row
@@ -44,21 +52,35 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 		}()
 	}
 	rows := make([]flowdata.Row, len(flows))
+	rawDays := map[string]bool{}
 	for i := range flows {
 		rows[i] = flowdata.FlowRow(&flows[i])
+		rawDays[partitionID(flows[i].End)] = true
 	}
-	err := s.insert(ctx, s.table(raw), raw, rows)
 	wg.Wait()
-	if err != nil {
+	keys := ids(raw.name, rawDays)
+	for _, r := range rolled {
+		keys = append(keys, ids(r.sp.name, r.days)...)
+	}
+	defer s.lockShared(keys)()
+	batch := newBatchID()
+	if err := s.insertToken(ctx, s.table(raw), raw, rows, batch+"/"+raw.name); err != nil {
 		return err
 	}
 	for _, r := range rolled {
-		if err := s.insertRollups(ctx, r.sp, r.rows, r.days); err != nil {
+		if err := s.insertRollups(ctx, r.sp, r.rows, r.days, batch+"/"+r.sp.name); err != nil {
 			return err
 		}
 	}
 	s.markTopDirty(remoteSpans(flows))
 	return s.saveASNNames(ctx, flows)
+}
+
+// newBatchID names one Write call, for the deduplication tokens of its inserts.
+func newBatchID() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
 func rollupTable(g flowdata.Granularity) flowdata.Table {
@@ -92,11 +114,11 @@ func rollupRowsOf(g flowdata.Granularity, flows []flow.Flow, minBucket time.Time
 	return rows, days
 }
 
-func (s *Store) insertRollups(ctx context.Context, sp *spec, rows []flowdata.Row, days map[string]bool) error {
+func (s *Store) insertRollups(ctx context.Context, sp *spec, rows []flowdata.Row, days map[string]bool, token string) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := s.insert(ctx, s.table(sp), sp, rows); err != nil {
+	if err := s.insertToken(ctx, s.table(sp), sp, rows, token); err != nil {
 		return err
 	}
 	for id := range days {
@@ -202,6 +224,11 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 	}
 	sp := specByTable[flowdata.TableDNS]
 	rows := make([]flowdata.Row, len(qs))
+	dnsDays := map[string]bool{}
+	for i := range qs {
+		dnsDays[partitionID(qs[i].Time)] = true
+	}
+	defer s.lockShared(ids(sp.name, dnsDays))()
 	for i := range qs {
 		q := &qs[i]
 		answers := make([]string, len(q.Answers))
@@ -244,7 +271,10 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 				smp.InErrors, smp.OutErrors, smp.InDiscards, smp.OutDiscards, smp.Seconds}
 			days[partitionID(b)] = true
 		}
-		if err := s.insert(ctx, s.table(sp), sp, rows); err != nil {
+		unlock := s.lockShared(ids(sp.name, days))
+		err := s.insert(ctx, s.table(sp), sp, rows)
+		unlock()
+		if err != nil {
 			return err
 		}
 		for id := range days {
@@ -265,6 +295,7 @@ func (s *Store) WriteHealth(ctx context.Context, h series.Health) error {
 	}
 	minute, hour := h.At.UTC().Truncate(time.Minute), h.At.UTC().Truncate(time.Hour)
 	minSp, hourSp := specByTable[flowdata.TableHealthMinute], specByTable[flowdata.TableHealthHour]
+	defer s.lockShared([]dayKey{{minSp.name, partitionID(minute)}, {hourSp.name, partitionID(hour)}})()
 	var already uint64
 	if err := s.write.QueryRow(ctx, `SELECT count() FROM `+s.table(minSp)+` WHERE _partition_id = ? AND bucket = fromUnixTimestamp64Micro(toInt64(?), 'UTC') AND source = ?`,
 		partitionID(minute), minute.UnixMicro(), h.Source).Scan(&already); err != nil {
@@ -302,6 +333,7 @@ func (s *Store) AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName st
 	}
 	sp := specByTable[flowdata.TableSNMPHour]
 	hour := d.Hour.UTC().Truncate(time.Hour)
+	defer s.lockShared([]dayKey{{sp.name, partitionID(hour)}})()
 	if err := s.insert(ctx, s.table(sp), sp, []flowdata.Row{{exporter.String(), ifName, hour, d.InOctets, d.OutOctets, d.InPackets, d.OutPackets, d.Complete}}); err != nil {
 		return err
 	}
@@ -312,29 +344,59 @@ func (s *Store) AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName st
 // importSNMPHours adds hours to snmp_hours. An hour the engine already has is replaced by
 // the imported one: it comes from the engine being moved from, which counted the whole
 // hour, while this one may have counted only the end of it.
+// snmpChunk is how many hours one DELETE of an import names.
+const snmpChunk = 500
+
 func (s *Store) importSNMPHours(ctx context.Context, sp *spec, rows flowdata.Rows) error {
 	return rows(func(batch []flowdata.Row) error {
-		for _, r := range batch {
-			if len(r) != len(sp.cols) {
-				return fmt.Errorf("importing SNMP hours: %d values", len(r))
+		for len(batch) > 0 {
+			n := min(len(batch), snmpChunk)
+			if err := s.importSNMPChunk(ctx, sp, batch[:n]); err != nil {
+				return err
 			}
-			hour, _ := r[2].(time.Time)
-			if err := s.write.Exec(ctx, `DELETE FROM `+s.table(sp)+` WHERE exporter = ? AND if_name = ? AND hour = fromUnixTimestamp64Micro(toInt64(?), 'UTC')`,
-				r[0], r[1], hour.UTC().UnixMicro()); err != nil {
-				return fmt.Errorf("importing SNMP hours: %w", err)
-			}
-		}
-		if len(batch) == 0 {
-			return nil
-		}
-		if err := s.insert(ctx, s.table(sp), sp, batch); err != nil {
-			return err
-		}
-		for _, r := range batch {
-			s.markDirty(sp, partitionID(r[2].(time.Time)))
+			batch = batch[n:]
 		}
 		return nil
 	})
+}
+
+func (s *Store) importSNMPChunk(ctx context.Context, sp *spec, batch []flowdata.Row) error {
+	days := map[string]bool{}
+	for _, r := range batch {
+		if len(r) != len(sp.cols) {
+			return fmt.Errorf("importing SNMP hours: %d values", len(r))
+		}
+		hour, ok := r[2].(time.Time)
+		if !ok {
+			return fmt.Errorf("importing SNMP hours: %T is not a time", r[2])
+		}
+		days[partitionID(hour)] = true
+	}
+	defer s.lockShared(ids(sp.name, days))()
+	// The hours the engine already has are replaced: one DELETE for the batch, and none at
+	// all when the table has no rows yet.
+	have, err := s.partitions(ctx, sp.name)
+	if err != nil {
+		return err
+	}
+	if len(have) > 0 {
+		var where []string
+		var args []any
+		for _, r := range batch {
+			where = append(where, `(exporter = ? AND if_name = ? AND hour = fromUnixTimestamp64Micro(?, 'UTC'))`)
+			args = append(args, r[0], r[1], r[2].(time.Time).UTC().UnixMicro())
+		}
+		if err := s.write.Exec(ctx, `DELETE FROM `+s.table(sp)+` WHERE `+strings.Join(where, ` OR `), args...); err != nil {
+			return fmt.Errorf("importing SNMP hours: %w", err)
+		}
+	}
+	if err := s.insert(ctx, s.table(sp), sp, batch); err != nil {
+		return err
+	}
+	for id := range days {
+		s.markDirty(sp, id)
+	}
+	return nil
 }
 
 // RecordSeen adds obs: a new row, or an earlier first or later last time on one that

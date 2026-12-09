@@ -2,14 +2,22 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
+
+	ch "github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // The day operations (flowdata.Days). A day of a Table is one ClickHouse partition.
+
+// partitionIDPattern is what a day's partition id looks like. Ids are spliced into DROP and
+// REPLACE statements, which take no parameters, so nothing else gets through.
+var partitionIDPattern = regexp.MustCompile(`^[0-9]{8}$`)
 
 const exportBatch = 10_000
 
@@ -167,14 +175,58 @@ func (s *Store) load(ctx context.Context, name string, sp *spec, rows flowdata.R
 }
 
 func (s *Store) insert(ctx context.Context, name string, sp *spec, batch []flowdata.Row) error {
-	b, err := s.write.PrepareBatch(insertCtx(ctx), `INSERT INTO `+name+` (`+sp.colNames()+`)`)
+	return s.insertToken(ctx, name, sp, batch, "")
+}
+
+// errBadRow is a row that doesn't fit its table, which no retry fixes.
+type errBadRow struct{ err error }
+
+func (e errBadRow) Error() string { return e.err.Error() }
+func (e errBadRow) Unwrap() error { return e.err }
+
+// retryWait is how long the first retry of an insert waits; each one waits twice as long.
+var retryWait = 250 * time.Millisecond
+
+const insertTries = 4
+
+// insertToken inserts a batch. With a token the insert is idempotent: the server drops a
+// block it has already stored under the same token (the table's non_replicated_deduplication_window),
+// so a failed insert is retried with backoff, as long as ctx allows, without counting
+// anything twice. A token must name this batch and this table: reusing it for other rows
+// drops them.
+func (s *Store) insertToken(ctx context.Context, name string, sp *spec, batch []flowdata.Row, token string) error {
+	ictx := insertCtx(ctx)
+	if token != "" {
+		ictx = ch.Context(ctx, ch.WithSettings(ch.Settings{"max_partitions_per_insert_block": 0, "insert_deduplication_token": token}))
+	}
+	var err error
+	wait := retryWait
+	for try := 0; ; try++ {
+		if err = s.insertOnce(ictx, name, sp, batch); err == nil {
+			return nil
+		}
+		var bad errBadRow
+		if token == "" || errors.As(err, &bad) || try+1 >= insertTries || ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+		wait *= 2
+	}
+}
+
+func (s *Store) insertOnce(ctx context.Context, name string, sp *spec, batch []flowdata.Row) error {
+	b, err := s.write.PrepareBatch(ctx, `INSERT INTO `+name+` (`+sp.colNames()+`)`)
 	if err != nil {
 		return err
 	}
 	for _, r := range batch {
 		if err := appendRow(b, sp.cols, r); err != nil {
 			_ = b.Abort()
-			return fmt.Errorf("inserting into %s: %w", sp.name, err)
+			return errBadRow{fmt.Errorf("inserting into %s: %w", sp.name, err)}
 		}
 	}
 	return b.Send()
@@ -202,6 +254,7 @@ func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 	if t == flowdata.TableSNMPHour {
 		return s.importSNMPHours(ctx, sp, rows)
 	}
+	defer s.lockShared([]dayKey{{sp.name, partitionID(day)}})()
 	err = s.load(ctx, s.table(sp), sp, rows)
 	s.afterImport(t, day)
 	if err == nil {
@@ -232,6 +285,9 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 		// SNMP hours import by replacing the hours they name, which is what a day of them is.
 		defer s.afterImport(t, day)
 	}
+	id := partitionID(day)
+	// Nothing may be written into the day between the stream's first read and the swap.
+	defer s.lockDay(dayKey{sp.name, id})()
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	stg, err := s.stage(ctx, sp)
@@ -242,7 +298,6 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 	if err := s.load(ctx, stg, sp, rows); err != nil {
 		return err
 	}
-	id := partitionID(day)
 	// Rows that belong to other days would be ignored by the swap; say so instead.
 	var total, inDay uint64
 	if err := s.write.QueryRow(ctx, `SELECT count(), countIf(_partition_id = ?) FROM `+stg, id).Scan(&total, &inDay); err != nil {
@@ -280,6 +335,9 @@ func (s *Store) clearStage(stg string) {
 // swapPartition replaces partition id of sp's table with stg's rows (none: the partition
 // is dropped).
 func (s *Store) swapPartition(ctx context.Context, sp *spec, id, stg string) error {
+	if !partitionIDPattern.MatchString(id) {
+		return fmt.Errorf("partition id %q is not a day", id)
+	}
 	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` REPLACE PARTITION ID '`+id+`' FROM `+stg); err != nil {
 		return fmt.Errorf("replacing %s of %s: %w", sp.name, id, err)
 	}
@@ -287,6 +345,9 @@ func (s *Store) swapPartition(ctx context.Context, sp *spec, id, stg string) err
 }
 
 func (s *Store) dropPartition(ctx context.Context, sp *spec, id string) error {
+	if !partitionIDPattern.MatchString(id) {
+		return fmt.Errorf("partition id %q is not a day", id)
+	}
 	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` DROP PARTITION ID '`+id+`'`); err != nil {
 		return fmt.Errorf("dropping %s of %s: %w", sp.name, id, err)
 	}

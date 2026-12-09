@@ -55,7 +55,14 @@ type spec struct {
 	months bool
 	// extra is more DDL inside the column list, such as skip indexes.
 	extra string
+	// settings are table settings. Tables that Write fills with a deduplication token keep
+	// the tokens of their last inserts, so a retry of an insert that did reach the server
+	// is dropped.
+	settings string
 }
+
+// dedup keeps the deduplication tokens of the last 1000 inserts of a table.
+const dedup = `non_replicated_deduplication_window = 1000`
 
 const (
 	dt   = `DateTime64(6, 'UTC')`
@@ -141,16 +148,16 @@ var rollupKey = []string{"bucket", "exporter", "local_host", "local_is_exporter_
 // specs lists the tables of every flowdata.Table.
 var specs = []*spec{
 	{table: flowdata.TableFlows, name: "flows", cols: flowCols, part: "end_ts", order: "end_ts", engine: "MergeTree",
-		extra: `INDEX idx_received received TYPE minmax GRANULARITY 1`},
+		extra: `INDEX idx_received received TYPE minmax GRANULARITY 1`, settings: dedup},
 	{table: flowdata.TableDNS, name: "dns", cols: dnsCols, part: "time", order: "source, time", engine: "MergeTree"},
 	{table: flowdata.TableRollupMinute, name: "rollup_minute", cols: rollupCols, part: "bucket", order: strings.Join(rollupKey, ", "),
-		engine: "SummingMergeTree", agg: sums(rollupCols, rollupKey...)},
+		engine: "SummingMergeTree", agg: sums(rollupCols, rollupKey...), settings: dedup},
 	{table: flowdata.TableRollupHour, name: "rollup_hour", cols: rollupCols, part: "bucket", order: strings.Join(rollupKey, ", "),
-		engine: "SummingMergeTree", agg: sums(rollupCols, rollupKey...), months: true},
+		engine: "SummingMergeTree", agg: sums(rollupCols, rollupKey...), months: true, settings: dedup},
 	{table: flowdata.TableDomainMinute, name: "domain_minute", cols: domainCols, part: "bucket", order: "bucket, exporter, local_host, local_mac, registrable",
-		engine: "SummingMergeTree", agg: sums(domainCols, "bucket", "exporter", "local_host", "local_mac", "registrable")},
+		engine: "SummingMergeTree", agg: sums(domainCols, "bucket", "exporter", "local_host", "local_mac", "registrable"), settings: dedup},
 	{table: flowdata.TableDomainHour, name: "domain_hour", cols: domainCols, part: "bucket", order: "bucket, exporter, local_host, local_mac, registrable",
-		engine: "SummingMergeTree", agg: sums(domainCols, "bucket", "exporter", "local_host", "local_mac", "registrable"), months: true},
+		engine: "SummingMergeTree", agg: sums(domainCols, "bucket", "exporter", "local_host", "local_mac", "registrable"), months: true, settings: dedup},
 	{table: flowdata.TableIfaceMinute, name: "iface_minute", cols: ifaceCols, part: "bucket", order: "bucket, source, if_index",
 		engine: "SummingMergeTree", agg: sums(ifaceCols, "bucket", "source", "if_index")},
 	{table: flowdata.TableIfaceHour, name: "iface_hour", cols: ifaceCols, part: "bucket", order: "bucket, source, if_index",
@@ -191,7 +198,11 @@ func (s *spec) ddl(name string) string {
 		b.WriteString("\t" + s.extra + ",\n")
 	}
 	out := strings.TrimSuffix(b.String(), ",\n") + "\n"
-	return out + fmt.Sprintf(") ENGINE = %s\nPARTITION BY toYYYYMMDD(%s)\nORDER BY (%s)", s.engine, s.part, s.order)
+	out += fmt.Sprintf(") ENGINE = %s\nPARTITION BY toYYYYMMDD(%s)\nORDER BY (%s)", s.engine, s.part, s.order)
+	if s.settings != "" {
+		out += "\nSETTINGS " + s.settings
+	}
+	return out
 }
 
 // colNames lists the column names, in Row order.
