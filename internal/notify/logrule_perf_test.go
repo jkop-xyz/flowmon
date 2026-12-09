@@ -97,7 +97,7 @@ func TestLogRulesPerMinuteCost(t *testing.T) {
 		}
 		cost = append(cost, time.Since(began))
 		if m == 0 {
-			page, _ := r.eng.Events(ctx, EventQuery{Limit: 1})
+			page, _ := r.eng.Events(ctx, EventQuery{Limit: 1}, LinkAccess{})
 			t.Logf("the first minute recorded %d Events", page.Total)
 		}
 	}

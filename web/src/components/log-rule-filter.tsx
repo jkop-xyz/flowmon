@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FLOWMON_SOURCE, ruleFilterValue, ruleFilterView } from "@/lib/log-rule-filter"
-import { facetsOf, fetchLogFacets, severityNames, type Dimension, type LogView } from "@/lib/logs"
+import { facetsOf, fetchLogFacets, logsApi, severityNames, type Dimension, type LogView } from "@/lib/logs"
 import { useSources } from "@/lib/sources"
 
 const ANY = "any"
@@ -34,7 +34,7 @@ export function LogRuleFilter({ id, value, onChange }: { id: string; value: stri
   const names = new Map((sources.data?.sources ?? []).map((s) => [s.id, s.name]))
   const facets = useQuery({
     queryKey: ["rule-form-log-facets"],
-    queryFn: ({ signal }) => fetchLogFacets(new URLSearchParams({ from: new Date(Date.now() - 7 * 24 * 3600_000).toISOString(), to: new Date().toISOString() }), signal),
+    queryFn: ({ signal }) => fetchLogFacets(logsApi, new URLSearchParams({ from: new Date(Date.now() - 7 * 24 * 3600_000).toISOString(), to: new Date().toISOString() }), signal),
     staleTime: 60_000,
   })
   const addField = () => {
