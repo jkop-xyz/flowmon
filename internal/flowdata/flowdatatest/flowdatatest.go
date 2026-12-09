@@ -27,13 +27,49 @@ import (
 type NewEngine func(t *testing.T) flowdata.Store
 
 // Run runs the suite.
-func Run(t *testing.T, newEngine NewEngine) {
-	for _, group := range [][]testCase{
-		flowCases, bandwidthCases, topCases, hostCases, remoteCases, domainCases, dnsCases,
-		interfaceCases, healthCases, seenCases, searchCases, dayCases, edgeCases,
-	} {
-		for _, c := range group {
-			t.Run(c.name, func(t *testing.T) { c.fn(t, newEngine) })
+func Run(t *testing.T, newEngine NewEngine) { RunWith(t, newEngine, Skips{}) }
+
+// Skips names the cases an engine doesn't pass yet, each with the reason (the ticket that
+// adds what the case needs). A key is a group name ("flows", "top", ...) or a case name
+// (as "days/DropDay"). A key that names nothing fails the run, so a skip can't outlive
+// the case it skipped, and a finished ticket deletes its lines.
+type Skips map[string]string
+
+// groups is every case, by group.
+var groups = []struct {
+	name  string
+	cases []testCase
+}{
+	{"flows", flowCases}, {"bandwidth", bandwidthCases}, {"top", topCases}, {"hosts", hostCases}, {"remote", remoteCases},
+	{"domains", domainCases}, {"dns", dnsCases}, {"interfaces", interfaceCases}, {"health", healthCases}, {"seen", seenCases},
+	{"search", searchCases}, {"days", dayCases}, {"edge", edgeCases}, {"write", writeCases},
+}
+
+// RunWith runs the suite, skipping what skips names.
+func RunWith(t *testing.T, newEngine NewEngine, skips Skips) {
+	used := map[string]bool{}
+	for _, g := range groups {
+		for _, c := range g.cases {
+			name := g.name + "/" + c.name
+			reason, skipped := skips[g.name]
+			if r, ok := skips[name]; ok {
+				reason, skipped = r, true
+				used[name] = true
+			}
+			if skipped {
+				used[g.name] = true
+			}
+			t.Run(name, func(t *testing.T) {
+				if skipped {
+					t.Skip(reason)
+				}
+				c.fn(t, newEngine)
+			})
+		}
+	}
+	for k := range skips {
+		if !used[k] {
+			t.Errorf("skip %q names no case", k)
 		}
 	}
 }

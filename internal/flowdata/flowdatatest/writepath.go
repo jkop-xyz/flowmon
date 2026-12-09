@@ -1,0 +1,357 @@
+package flowdatatest
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+)
+
+// The write path, checked with the day operations alone: what Write, the builders,
+// Reprocess, retention and the disk cap leave in the tables, with no read operation
+// involved. An engine can pass these before it has any reads.
+var writeCases = []testCase{
+	{"RollupRowsSumPerKeyAfterCompact", testRollupSums},
+	{"RollupsSpreadAFlowOverItsMinutes", testRollupSpread},
+	{"InternalFlowsAreRolledUpForBothHosts", testRollupInternal},
+	{"RollupsKeepTheEstimatesOfSampledFlows", testRollupSampled},
+	{"DomainRollupsCountEachFlowOnce", testWriteDomainRollups},
+	{"TopRemoteListsAreBuiltAndRebuilt", testWriteTopRemote},
+	{"TopRemoteListsKeepFiftyAndSumTheRest", testWriteTopRemoteKeep},
+	{"ReprocessRewritesOneExportersDays", testWriteReprocess},
+	{"RetentionDropsOldDaysOnly", testWriteRetention},
+	{"DiskCapDropsTheOldestSettledRawDaysFirst", testWriteCap},
+}
+
+var day0 = t0.Truncate(24 * time.Hour)
+
+// canon is rows as text, sorted, with numbers rounded so sums in any order compare equal.
+func canon(rs []flowdata.Row) []string {
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		s := ""
+		for _, v := range r {
+			if f, ok := v.(float64); ok {
+				s += fmt.Sprintf("%.6f|", f)
+			} else {
+				s += fmt.Sprintf("%v|", v)
+			}
+		}
+		out[i] = s
+	}
+	sort.Strings(out)
+	return out
+}
+
+// byBucket orders Rollup rows by bucket, then by the Local Host.
+func byBucket(tb flowdata.Table, rs []flowdata.Row) []flowdata.Row {
+	rs = slices.Clone(rs)
+	b, h := slices.Index(flowdata.Columns(tb), "bucket"), slices.Index(flowdata.Columns(tb), "local_host")
+	sort.SliceStable(rs, func(i, j int) bool {
+		bi, bj := rs[i][b].(time.Time), rs[j][b].(time.Time)
+		if !bi.Equal(bj) {
+			return bi.Before(bj)
+		}
+		return rs[i][h].(string) < rs[j][h].(string)
+	})
+	return rs
+}
+
+func cell(t *testing.T, tb flowdata.Table, r flowdata.Row, name string) any {
+	t.Helper()
+	i := slices.Index(flowdata.Columns(tb), name)
+	if i < 0 {
+		t.Fatalf("%s has no column %s", tb, name)
+	}
+	return r[i]
+}
+
+func testRollupSums(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	// Two batches add to one key; an Inbound Flow of the same Peer and service shares its key.
+	must(t, s.Write(ctx, []flow.Flow{instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0, 100)}))
+	must(t, s.Write(ctx, []flow.Flow{instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0, 50),
+		instant(flow.DirectionInbound, "192.168.88.44", "198.51.100.1", 443, t0.Add(time.Minute), 7)}))
+	must(t, s.Compact(ctx))
+	min := byBucket(flowdata.TableRollupMinute, rows(t, s, flowdata.TableRollupMinute, day0))
+	if len(min) != 2 {
+		t.Fatalf("minute rows: %v", min)
+	}
+	tb := flowdata.TableRollupMinute
+	eq(t, "minute 1", [3]any{cell(t, tb, min[0], "bucket"), cell(t, tb, min[0], "bytes_tx"), cell(t, tb, min[0], "flows")}, [3]any{t0, 150.0, uint64(2)})
+	eq(t, "minute 2", [3]any{cell(t, tb, min[1], "bucket"), cell(t, tb, min[1], "bytes_rx"), cell(t, tb, min[1], "flows")}, [3]any{t0.Add(time.Minute), 7.0, uint64(1)})
+	hour := rows(t, s, flowdata.TableRollupHour, day0)
+	if len(hour) != 1 {
+		t.Fatalf("hour rows: %v", hour)
+	}
+	th := flowdata.TableRollupHour
+	eq(t, "hour", [4]any{cell(t, th, hour[0], "bucket"), cell(t, th, hour[0], "bytes_tx"), cell(t, th, hour[0], "bytes_rx"), cell(t, th, hour[0], "flows")},
+		[4]any{t0, 150.0, 7.0, uint64(3)})
+	n, err := s.CountDay(ctx, tb, day0)
+	must(t, err)
+	eq(t, "count", n, int64(2))
+}
+
+func testRollupSpread(t *testing.T, newEngine NewEngine) {
+	s := load(t, newEngine, at(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0, t0.Add(2*time.Minute), 120))
+	must(t, s.Compact(ctx))
+	min := byBucket(flowdata.TableRollupMinute, rows(t, s, flowdata.TableRollupMinute, day0))
+	if len(min) != 2 {
+		t.Fatalf("minute rows: %v", min)
+	}
+	tb := flowdata.TableRollupMinute
+	eq(t, "bytes", [2]any{cell(t, tb, min[0], "bytes_tx"), cell(t, tb, min[1], "bytes_tx")}, [2]any{60.0, 60.0})
+	eq(t, "the Flow is counted in its last bucket", [2]any{cell(t, tb, min[0], "flows"), cell(t, tb, min[1], "flows")}, [2]any{uint64(0), uint64(1)})
+}
+
+func testRollupInternal(t *testing.T, newEngine NewEngine) {
+	s := load(t, newEngine, internal(t0, t0, 100))
+	must(t, s.Compact(ctx))
+	min := byBucket(flowdata.TableRollupMinute, rows(t, s, flowdata.TableRollupMinute, day0))
+	if len(min) != 2 {
+		t.Fatalf("minute rows: %v", min)
+	}
+	tb := flowdata.TableRollupMinute
+	eq(t, "the receiver", [3]any{cell(t, tb, min[0], "local_host"), cell(t, tb, min[0], "bytes_rx"), cell(t, tb, min[0], "bytes_tx")}, [3]any{"192.168.88.20", 100.0, 0.0})
+	eq(t, "the sender", [3]any{cell(t, tb, min[1], "local_host"), cell(t, tb, min[1], "bytes_rx"), cell(t, tb, min[1], "bytes_tx")}, [3]any{"192.168.88.44", 0.0, 100.0})
+	eq(t, "peer kinds", [2]any{cell(t, tb, min[0], "peer_kind"), cell(t, tb, min[1], "peer_kind")}, [2]any{uint8(2), uint8(2)})
+}
+
+func testRollupSampled(t *testing.T, newEngine NewEngine) {
+	f := instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0, 1000)
+	f.SamplingRate = 10
+	s := load(t, newEngine, f, instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0, 500))
+	must(t, s.Compact(ctx))
+	rs := rows(t, s, flowdata.TableRollupMinute, day0)
+	eq(t, "rows", len(rs), 1)
+	tb := flowdata.TableRollupMinute
+	eq(t, "bytes and the part of them that is estimated", [2]any{cell(t, tb, rs[0], "bytes_tx"), cell(t, tb, rs[0], "estimated_tx")}, [2]any{1500.0, 1000.0})
+}
+
+func testWriteDomainRollups(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	built := func() time.Time {
+		b, err := s.DomainRollupsBuilt(ctx)
+		must(t, err)
+		return b
+	}
+	eq(t, "nothing built yet", built().IsZero(), true)
+	// The first build only says where counting starts.
+	n, err := s.BuildDomainRollups(ctx, t0)
+	must(t, err)
+	eq(t, "first build", n, 0)
+	sameTime(t, "counting starts", built(), t0.Add(-flowdata.DomainRollupDelay))
+	must(t, s.Write(ctx, []flow.Flow{
+		withDomain(instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0, 300), "www.example.com"),
+		instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.2", 443, t0, 100),
+		withDomain(instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0.Add(10*time.Minute), 900), "www.example.com"), // not counted yet
+	}))
+	now := t0.Add(flowdata.DomainRollupDelay + time.Minute)
+	n, err = s.BuildDomainRollups(ctx, now)
+	must(t, err)
+	eq(t, "Flows counted", n, 2)
+	n, err = s.BuildDomainRollups(ctx, now)
+	must(t, err)
+	eq(t, "counted again", n, 0)
+	sameTime(t, "counted through", built(), now.Add(-flowdata.DomainRollupDelay).Truncate(time.Minute))
+	must(t, s.Compact(ctx))
+	for _, tb := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableDomainHour} {
+		rs := rows(t, s, tb, day0)
+		got := map[string]float64{}
+		for _, r := range rs {
+			got[cell(t, tb, r, "registrable").(string)] += cell(t, tb, r, "bytes_tx").(float64)
+		}
+		eq(t, string(tb), got, map[string]float64{"example.com": 300, "": 100})
+	}
+}
+
+func testWriteTopRemote(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	must(t, s.Write(ctx, []flow.Flow{peerFlow("198.51.100.8", t0.Add(-30*time.Minute), t0.Add(-20*time.Minute), 1000)}))
+	late := t0.Add(36 * time.Hour)
+	n, err := s.BuildTopRemote(ctx, late, time.Minute)
+	must(t, err)
+	if n == 0 {
+		t.Fatal("no period was built")
+	}
+	n, err = s.BuildTopRemote(ctx, late, time.Minute)
+	must(t, err)
+	eq(t, "built periods are not built again", n, 0)
+	list := func(tb flowdata.Table) (float64, int) {
+		rs := rows(t, s, tb, day0)
+		return sumColumn(t, tb, rs, "bytes_tx"), len(rs)
+	}
+	tx, rows1 := list(flowdata.TableTopRemoteDay)
+	eq(t, "the day's list", [2]any{tx, rows1}, [2]any{1000.0, 1})
+	tx, rows1 = list(flowdata.TableTopRemoteHour)
+	eq(t, "the hours' lists", [2]any{tx, rows1}, [2]any{1000.0, 1})
+	// A late Flow changes a built period, which is built again.
+	must(t, s.Write(ctx, []flow.Flow{peerFlow("198.51.100.9", t0.Add(-25*time.Minute), t0.Add(-24*time.Minute), 400)}))
+	n, err = s.BuildTopRemote(ctx, late, time.Minute)
+	must(t, err)
+	if n == 0 {
+		t.Error("a late Flow did not make its periods build again")
+	}
+	tx, rows1 = list(flowdata.TableTopRemoteDay)
+	eq(t, "the day's list after a late Flow", [2]any{tx, rows1}, [2]any{1400.0, 2})
+	// Dropping the lists forgets they were built.
+	dropped, err := s.DropDay(ctx, flowdata.TableTopRemoteDay, day0)
+	must(t, err)
+	eq(t, "dropped", dropped, true)
+	n, err = s.BuildTopRemote(ctx, late, time.Minute)
+	must(t, err)
+	if n == 0 {
+		t.Error("a dropped list was not built again")
+	}
+	tx, _ = list(flowdata.TableTopRemoteDay)
+	eq(t, "the day's list built again", tx, 1400.0)
+}
+
+func testWriteTopRemoteKeep(t *testing.T, newEngine NewEngine) {
+	var fs []flow.Flow
+	var all float64
+	for i := 1; i <= 52; i++ {
+		fs = append(fs, peerFlow(fmt.Sprintf("203.0.113.%d", i), t0, t0, uint64(i*1000)))
+		all += float64(i * 1000)
+	}
+	s := load(t, newEngine, fs...)
+	_, err := s.BuildTopRemote(ctx, t0.Add(36*time.Hour), time.Minute)
+	must(t, err)
+	rs := rows(t, s, flowdata.TableTopRemoteDay, day0)
+	eq(t, "50 Remote IPs and the rest", len(rs), 51)
+	eq(t, "they add up", sumColumn(t, flowdata.TableTopRemoteDay, rs, "bytes_tx"), all)
+	for _, r := range rs {
+		if cell(t, flowdata.TableTopRemoteDay, r, "remote_ip") == "" {
+			eq(t, "the rest", [2]any{cell(t, flowdata.TableTopRemoteDay, r, "bytes_tx"), cell(t, flowdata.TableTopRemoteDay, r, "flows")}, [2]any{3000.0, 2.0})
+		}
+	}
+}
+
+// Reprocessing one Exporter's day gives the Rollups a fresh write of the reclassified
+// Flows would, and leaves the other Exporter's alone.
+func testWriteReprocess(t *testing.T, newEngine NewEngine) {
+	mk := func(exp string, dir flow.Direction, peer string, when time.Time, bytes uint64) flow.Flow {
+		f := at(dir, "192.168.88.44", peer, 443, when, when, bytes)
+		f.Exporter = addr(exp)
+		return f
+	}
+	flows := []flow.Flow{
+		mk("192.0.2.1", flow.DirectionOutbound, "198.51.100.1", t0, 100),
+		mk("192.0.2.1", flow.DirectionInbound, "198.51.100.2", t0.Add(time.Minute), 40),
+		mk("192.0.2.1", flow.DirectionOutbound, "198.51.100.1", t0.Add(25*time.Hour), 10), // the next day
+		mk("192.0.2.2", flow.DirectionOutbound, "198.51.100.1", t0, 7),
+	}
+	s := load(t, newEngine, flows...)
+	must(t, s.Compact(ctx))
+	rs, ok := s.(flowdata.ReprocessStore)
+	if !ok {
+		t.Fatal("the engine is not a flowdata.ReprocessStore")
+	}
+	var progress []time.Time
+	n, window, err := flowdata.Reprocess(ctx, rs, exporter, day0, func(f *flow.Flow) { f.PeerCountry, f.PeerASN = "NL", 64496 },
+		func(day time.Time, _ int) { progress = append(progress, day) }, nil)
+	must(t, err)
+	eq(t, "Flows rewritten", n, 3)
+	sameTime(t, "window", window, day0)
+	eq(t, "days reported", progress, []time.Time{day0, day0.Add(24 * time.Hour)})
+	must(t, s.Compact(ctx))
+
+	// The same Flows, classified before they are written.
+	want := newEngine(t)
+	var classified []flow.Flow
+	for _, f := range flows {
+		if f.Exporter == exporter {
+			f.PeerCountry, f.PeerASN = "NL", 64496
+		}
+		classified = append(classified, f)
+	}
+	must(t, want.Write(ctx, classified))
+	must(t, want.Compact(ctx))
+	for _, tb := range []flowdata.Table{flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+		for _, d := range []time.Time{day0, day0.Add(24 * time.Hour)} {
+			eq(t, fmt.Sprintf("%s of %s", tb, d.Format("2006-01-02")), canon(rows(t, s, tb, d)), canon(rows(t, want, tb, d)))
+		}
+	}
+	// And the raw Flows: only the Exporter's were reclassified.
+	countries := map[string]int{}
+	for _, d := range []time.Time{day0, day0.Add(24 * time.Hour)} {
+		for _, r := range rows(t, s, flowdata.TableFlows, d) {
+			f := flowdata.FlowFromRow(r)
+			countries[f.Exporter.String()+"/"+f.PeerCountry]++
+		}
+	}
+	eq(t, "raw Flows", countries, map[string]int{"192.0.2.1/NL": 3, "192.0.2.2/": 1})
+}
+
+func testWriteRetention(t *testing.T, newEngine NewEngine) {
+	old := day0.Add(-10 * 24 * time.Hour)
+	s := load(t, newEngine, instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, old.Add(12*time.Hour), 100),
+		instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, t0, 200))
+	must(t, s.WriteDNS(ctx, []flowdata.DNSQuery{query(old.Add(12*time.Hour), "192.168.88.44", "a.example"), query(t0, "192.168.88.44", "b.example")}))
+	must(t, s.Compact(ctx))
+	dropped, err := flowdata.ApplyRetention(ctx, s, flowdata.DefaultRetention(), t0, 37*time.Minute)
+	must(t, err)
+	eq(t, "dropped", dropped, []string{"dns_20261108", "flows_20261108"})
+	for tb, want := range map[flowdata.Table][]time.Time{
+		flowdata.TableFlows: {day0}, flowdata.TableDNS: {day0}, flowdata.TableRollupMinute: {old, day0}, flowdata.TableTopRemoteDay: {old},
+	} {
+		days, err := s.Days(ctx, tb)
+		must(t, err)
+		eq(t, string(tb)+" days", days, want)
+	}
+	// The raw day went with its Top Remote IPs list built first.
+	rs := rows(t, s, flowdata.TableTopRemoteDay, old)
+	eq(t, "the dropped day's list", sumColumn(t, flowdata.TableTopRemoteDay, rs, "bytes_tx"), 100.0)
+	// Nothing is dropped twice, and a later retention drops what has aged since.
+	dropped, err = flowdata.ApplyRetention(ctx, s, flowdata.DefaultRetention(), t0, 37*time.Minute)
+	must(t, err)
+	eq(t, "dropped again", len(dropped), 0)
+	dropped, err = flowdata.ApplyRetention(ctx, s, flowdata.DefaultRetention(), t0.Add(100*24*time.Hour), 37*time.Minute)
+	must(t, err)
+	eq(t, "a hundred days later", slices.Contains(dropped, "rollup_minute_20261118"), true)
+}
+
+func testWriteCap(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	days := []time.Time{day0.AddDate(0, 0, -3), day0.AddDate(0, 0, -2), day0.AddDate(0, 0, -1), day0}
+	for _, d := range days {
+		var fs []flow.Flow
+		for i := range 3000 {
+			f := instant(flow.DirectionOutbound, "192.168.88.44", fmt.Sprintf("198.51.%d.%d", 100+i/250, i%250+1), uint16(1024+i), d.Add(time.Duration(i)*time.Second), uint64(1000+i))
+			f.Fields = []byte{byte(i), byte(i >> 8), 7, 7, byte(i * 31), 1, 2, 3}
+			fs = append(fs, f)
+		}
+		must(t, s.Write(ctx, fs))
+	}
+	must(t, s.Compact(ctx))
+	_, err := s.BuildTopRemote(ctx, t0, 37*time.Minute)
+	must(t, err)
+	size, err := s.Size(ctx)
+	must(t, err)
+	if size <= 0 {
+		t.Fatalf("size %d", size)
+	}
+	var c flowdata.Cap
+	dropped, err := c.Enforce(ctx, s, size/2, t0, 37*time.Minute)
+	must(t, err)
+	if len(dropped) == 0 || dropped[0] != "flows_20261115" {
+		t.Fatalf("dropped %v, want the oldest raw day first", dropped)
+	}
+	for _, name := range dropped {
+		if name == "flows_20261118" || name == "rollup_minute_20261118" {
+			t.Errorf("the cap dropped %s, which may still receive Flows or is the newest minute Rollups", name)
+		}
+	}
+	st := c.Status()
+	eq(t, "status", [3]any{st.Max, st.LastDrop, slices.Equal(st.Dropped, dropped)}, [3]any{size / 2, t0, true})
+	// A cap the Flow Data is under drops nothing.
+	size, err = s.Size(ctx)
+	must(t, err)
+	dropped, err = c.Enforce(ctx, s, size+1, t0, 37*time.Minute)
+	must(t, err)
+	eq(t, "under the cap", len(dropped), 0)
+}

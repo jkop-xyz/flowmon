@@ -1,0 +1,360 @@
+package clickhouse
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+)
+
+// The day operations (flowdata.Days). A day of a Table is one ClickHouse partition.
+
+const exportBatch = 10_000
+
+func (s *Store) spec(t flowdata.Table) (*spec, error) {
+	sp, ok := specByTable[t]
+	if !ok {
+		return nil, fmt.Errorf("unknown table %q", t)
+	}
+	return sp, nil
+}
+
+// partitions lists the ids of the active partitions of table name, oldest first.
+func (s *Store) partitions(ctx context.Context, name string) ([]string, error) {
+	rows, err := s.read.Query(s.rctx(ctx), `SELECT DISTINCT partition FROM system.parts WHERE database = ? AND table = ? AND active ORDER BY partition`, s.db, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// Days lists the days a partition of t exists for.
+func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error) {
+	sp, err := s.spec(t)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := s.partitions(ctx, sp.name)
+	if err != nil {
+		return nil, err
+	}
+	var out []time.Time
+	seen := map[time.Time]bool{}
+	for _, id := range ids {
+		d, err := time.Parse("20060102", id)
+		if err != nil {
+			return nil, fmt.Errorf("Flow Data: partition %q of %s is not a day", id, sp.name)
+		}
+		d = d.UTC()
+		if sp.months {
+			// A month of hour tables is one partition in the DuckDB engine: every day of it counts.
+			first := time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC)
+			for x := first; x.Month() == first.Month(); x = x.AddDate(0, 0, 1) {
+				if !seen[x] {
+					seen[x] = true
+					out = append(out, x)
+				}
+			}
+			continue
+		}
+		out = append(out, d)
+	}
+	sortTimes(out)
+	return out, nil
+}
+
+func sortTimes(ts []time.Time) {
+	for i := 1; i < len(ts); i++ {
+		for j := i; j > 0 && ts[j].Before(ts[j-1]); j-- {
+			ts[j], ts[j-1] = ts[j-1], ts[j]
+		}
+	}
+}
+
+// CountDay counts the rows of day. Partial rows of an aggregating table are counted once
+// per key, so the count is exact even before they are merged.
+func (s *Store) CountDay(ctx context.Context, t flowdata.Table, day time.Time) (int64, error) {
+	sp, err := s.spec(t)
+	if err != nil {
+		return 0, err
+	}
+	list, group := sp.selectRows()
+	q := `SELECT count() FROM ` + s.table(sp) + ` WHERE _partition_id = ?`
+	if group != "" {
+		_ = list
+		q = `SELECT count() FROM (SELECT 1 FROM ` + s.table(sp) + ` WHERE _partition_id = ? GROUP BY ` + group + `)`
+	}
+	var n uint64
+	if err := s.read.QueryRow(bulk(ctx), q, partitionID(day)).Scan(&n); err != nil {
+		return 0, err
+	}
+	return int64(n), nil
+}
+
+// ExportDay streams the rows of day.
+func (s *Store) ExportDay(ctx context.Context, t flowdata.Table, day time.Time, yield func([]flowdata.Row) error) error {
+	sp, err := s.spec(t)
+	if err != nil {
+		return err
+	}
+	list, group := sp.selectRows()
+	q := `SELECT ` + list + ` FROM ` + s.table(sp) + ` WHERE _partition_id = ?`
+	if group != "" {
+		q += ` GROUP BY ` + group
+	}
+	rows, err := s.read.Query(bulk(ctx), q, partitionID(day))
+	if err != nil {
+		return fmt.Errorf("exporting %s: %w", sp.name, err)
+	}
+	defer rows.Close()
+	batch := make([]flowdata.Row, 0, exportBatch)
+	for rows.Next() {
+		hs := make([]any, len(sp.cols))
+		for i, c := range sp.cols {
+			hs[i] = holder(c.kind)
+		}
+		if err := rows.Scan(hs...); err != nil {
+			return err
+		}
+		row := make(flowdata.Row, len(hs))
+		for i, c := range sp.cols {
+			row[i] = value(c.kind, hs[i])
+		}
+		batch = append(batch, row)
+		if len(batch) == exportBatch {
+			if err := yield(batch); err != nil {
+				return err
+			}
+			batch = make([]flowdata.Row, 0, exportBatch)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(batch) > 0 {
+		return yield(batch)
+	}
+	return nil
+}
+
+// load inserts a stream of rows into table name, one insert per batch the stream yields.
+func (s *Store) load(ctx context.Context, name string, sp *spec, rows flowdata.Rows) error {
+	return rows(func(batch []flowdata.Row) error {
+		if len(batch) == 0 {
+			return nil
+		}
+		return s.insert(ctx, name, sp, batch)
+	})
+}
+
+func (s *Store) insert(ctx context.Context, name string, sp *spec, batch []flowdata.Row) error {
+	b, err := s.write.PrepareBatch(insertCtx(ctx), `INSERT INTO `+name+` (`+sp.colNames()+`)`)
+	if err != nil {
+		return err
+	}
+	for _, r := range batch {
+		if err := appendRow(b, sp.cols, r); err != nil {
+			_ = b.Abort()
+			return fmt.Errorf("inserting into %s: %w", sp.name, err)
+		}
+	}
+	return b.Send()
+}
+
+// markDirty remembers that a partition of an aggregating table has partial rows to merge.
+func (s *Store) markDirty(sp *spec, id string) {
+	if sp.agg == nil {
+		return
+	}
+	s.mu.Lock()
+	s.dirty[dirtyKey{sp.name, id}] = true
+	s.mu.Unlock()
+}
+
+// ImportDay adds rows to day.
+func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
+	sp, err := s.spec(t)
+	if err != nil {
+		return err
+	}
+	if err := s.owned(); err != nil {
+		return err
+	}
+	if t == flowdata.TableSNMPHour {
+		return s.importSNMPHours(ctx, sp, rows)
+	}
+	err = s.load(ctx, s.table(sp), sp, rows)
+	s.afterImport(t, day)
+	if err == nil {
+		s.markDirty(sp, partitionID(day))
+	}
+	return err
+}
+
+// afterImport marks what the engine keeps about a table that rows were added to.
+func (s *Store) afterImport(t flowdata.Table, day time.Time) {
+	if t == flowdata.TableFlows {
+		s.markTopDirtyFrom(dayStart(day))
+	}
+}
+
+// ReplaceDay makes day exactly rows. The rows are built in this instance's staging table
+// and the day's partition is swapped for it in one step, so readers see the old day or the
+// new one. A stream that fails leaves the day as it was.
+func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
+	sp, err := s.spec(t)
+	if err != nil {
+		return err
+	}
+	if err := s.owned(); err != nil {
+		return err
+	}
+	if t == flowdata.TableSNMPHour {
+		// SNMP hours import by replacing the hours they name, which is what a day of them is.
+		defer s.afterImport(t, day)
+	}
+	s.stageMu.Lock()
+	defer s.stageMu.Unlock()
+	stg, err := s.stage(ctx, sp)
+	if err != nil {
+		return err
+	}
+	defer s.clearStage(stg)
+	if err := s.load(ctx, stg, sp, rows); err != nil {
+		return err
+	}
+	id := partitionID(day)
+	// Rows that belong to other days would be ignored by the swap; say so instead.
+	var total, inDay uint64
+	if err := s.write.QueryRow(ctx, `SELECT count(), countIf(_partition_id = ?) FROM `+stg, id).Scan(&total, &inDay); err != nil {
+		return err
+	}
+	if total != inDay {
+		return fmt.Errorf("replacing %s of %s: %d of %d rows belong to other days", sp.name, id, total-inDay, total)
+	}
+	if err := s.swapPartition(ctx, sp, id, stg); err != nil {
+		return err
+	}
+	s.afterImport(t, day)
+	s.markDirty(sp, id)
+	return nil
+}
+
+// stage returns this instance's empty staging table shaped like sp's table.
+func (s *Store) stage(ctx context.Context, sp *spec) (string, error) {
+	stg := s.stagingName(sp)
+	if err := s.write.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+stg+` AS `+s.table(sp)); err != nil {
+		return "", fmt.Errorf("staging %s: %w", sp.name, err)
+	}
+	if err := s.write.Exec(ctx, `TRUNCATE TABLE `+stg); err != nil {
+		return "", fmt.Errorf("staging %s: %w", sp.name, err)
+	}
+	return stg, nil
+}
+
+func (s *Store) clearStage(stg string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = s.write.Exec(ctx, `TRUNCATE TABLE IF EXISTS `+stg)
+}
+
+// swapPartition replaces partition id of sp's table with stg's rows (none: the partition
+// is dropped).
+func (s *Store) swapPartition(ctx context.Context, sp *spec, id, stg string) error {
+	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` REPLACE PARTITION ID '`+id+`' FROM `+stg); err != nil {
+		return fmt.Errorf("replacing %s of %s: %w", sp.name, id, err)
+	}
+	return nil
+}
+
+func (s *Store) dropPartition(ctx context.Context, sp *spec, id string) error {
+	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` DROP PARTITION ID '`+id+`'`); err != nil {
+		return fmt.Errorf("dropping %s of %s: %w", sp.name, id, err)
+	}
+	return nil
+}
+
+// DropDay drops day, and says whether it freed a partition. A raw day's daily Top Remote
+// IPs list is built first. Hour tables go with the last day of their month, as in the
+// DuckDB engine, where a month is one table.
+func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (bool, error) {
+	sp, err := s.spec(t)
+	if err != nil {
+		return false, err
+	}
+	if err := s.owned(); err != nil {
+		return false, err
+	}
+	day = dayStart(day)
+	ids, err := s.partitions(ctx, sp.name)
+	if err != nil {
+		return false, err
+	}
+	has := func(id string) bool {
+		for _, p := range ids {
+			if p == id {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case sp.months:
+		if day.AddDate(0, 0, 1).Day() != 1 {
+			return false, nil
+		}
+		prefix := day.Format("200601")
+		dropped := false
+		for _, id := range ids {
+			if strings.HasPrefix(id, prefix) {
+				if err := s.dropPartition(ctx, sp, id); err != nil {
+					return dropped, err
+				}
+				dropped = true
+			}
+		}
+		return dropped, nil
+	case t == flowdata.TableTopRemoteHour || t == flowdata.TableTopRemoteDay:
+		if !has(partitionID(day)) {
+			return false, nil
+		}
+		if err := s.dropPartition(ctx, sp, partitionID(day)); err != nil {
+			return false, err
+		}
+		return true, s.forgetTopRemote(ctx, t, day)
+	case t == flowdata.TableFlows:
+		if !has(partitionID(day)) {
+			return false, nil
+		}
+		if err := s.buildDayTopBeforeDrop(ctx, day); err != nil {
+			return false, err
+		}
+	}
+	if !has(partitionID(day)) {
+		return false, nil
+	}
+	return true, s.dropPartition(ctx, sp, partitionID(day))
+}
+
+// Size is the bytes the Flow Data's active parts take. Parts of a dropped day leave the
+// count at once.
+func (s *Store) Size(ctx context.Context) (int64, error) {
+	names := []string{"'" + tblASN + "'", "'" + tblSeen + "'", "'" + tblMarker + "'", "'" + tblBuilt + "'"}
+	for _, sp := range specs {
+		names = append(names, "'"+sp.name+"'")
+	}
+	var n uint64
+	err := s.read.QueryRow(s.rctx(ctx), `SELECT sum(bytes_on_disk) FROM system.parts WHERE database = ? AND active AND table IN (`+strings.Join(names, ", ")+`)`, s.db).Scan(&n)
+	return int64(n), err
+}
