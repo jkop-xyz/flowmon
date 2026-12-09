@@ -225,7 +225,7 @@ _Avoid_: Application logs, server log
 The built-in source, with the ID `flowmon`, of Flowmon's own Log Lines in the Log Store. It is not a configurable Data Source and no Data Source list shows it. It is kept 7 days by default, set on System logs and not with the other Log retention.
 
 **Component** _(logs)_:
-Which part of Flowmon wrote a record, such as `collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `notify`, `auth`, `http` or `logs`. It is the `component` attribute of the logger each subsystem is given, and it is the App of the Log Line.
+Which part of Flowmon wrote a record, such as `collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `datasource.syslog`, `notify`, `auth`, `http` or `logs`. It is the `component` attribute of the logger each subsystem is given, and it is the App of the Log Line.
 
 **Ring buffer** _(logs)_:
 The last 20,000 records Flowmon logged, held in memory. System logs reads it first, so the page works when the Log Store is broken, and continues from the Log Store for anything older. A restart empties it; the Flowmon source keeps the history.
@@ -245,6 +245,18 @@ A field of a Log Line known to hold an IP address, such as Stalwart's `remoteIp`
 
 **Mention** _(logs)_:
 A Log Line mentions an IP address when the address is its sender, the value of an IP field, or a whole address in its message. "Lines mentioning this IP" is the Logs page filtered that way, and the Remote IP page counts them.
+
+**Syslog** _(logs)_:
+A Data Source kind that receives syslog on UDP, TCP (octet counting or newline framing) and TLS ports of its own, from routers, NAS boxes and anything else that only speaks syslog. It reads RFC 5424 and RFC 3164 and the variants of MikroTik, UniFi, OpenWrt, pfSense and OPNsense, Synology and Docker's `syslog` log driver; a line it can't read is stored whole as its message. It has no key: who may send is its Sender allowlist. Its health is the same as OTLP logs, and its warnings carry the counts of what it dropped.
+_Avoid_: Syslog server, rsyslog, remote logging
+
+**Sender allowlist** _(logs)_:
+The addresses and networks a Syslog Data Source accepts lines from. A datagram or connection from any other address is counted and dropped, and never stored. Each Log Line records the address it came from (its sender). A UDP sender's address can be forged, so the list is a filter and not a login.
+_Avoid_: Whitelist, ACL
+
+**Sender rate limit** _(logs)_:
+How many Log Lines a second a Syslog Data Source takes from one sender address. UDP lines over it are counted as dropped; TCP and TLS are read more slowly, so the sender's own buffer holds the rest and nothing is lost.
+_Avoid_: Throttle, quota
 
 **Log Rule** _(logs)_:
 A Rule made from the "Log lines match" Rule Template, or one of its two built-in Rules ("A sender's lines contain errors" and "Repeated sign-in failures"). It counts the Log Lines a filter matches in a window, once a minute, and notifies when there are more than a number: "When more than 10 log lines (field event=auth.failed) arrive in 5 minutes, per remoteIp." Its filter is the one `/api/logs` takes. It never matches Flowmon's own logs. Only users who can read logs see it, its Events and its mutes, and a user Recipient who can't read logs gets none of its messages; a Channel named directly gets the lines and so does everyone who reads that Channel.

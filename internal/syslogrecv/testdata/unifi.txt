@@ -1,0 +1,19 @@
+# Reconstructed from each vendor's documented and commonly seen line format, not captured
+# from a device. Addresses and MACs are example ones (RFC 5737, locally administered MACs).
+# A sample is "> raw line" then "= expected Log Line as JSON". The test reads them with
+# sender 192.0.2.1 and now = 2025-12-09T10:20:00Z, in UTC. "time" is "" when the line has none.
+# UniFi gateways, APs and switches. Devices other than the gateway write their host as
+# "model,mac,firmware".
+
+> <30>Dec  9 10:15:01 UDM-Pro dnsmasq-dhcp[1234]: DHCPACK(br0) 192.168.88.50 02:00:00:00:00:03 phone
+= {"time": "2025-12-09T10:15:01Z", "host": "UDM-Pro", "app": "dnsmasq-dhcp", "severity": "info", "message": "DHCPACK(br0) 192.168.88.50 02:00:00:00:00:03 phone", "fields": {"facility": "daemon", "pid": "1234"}}
+
+> <14>Dec  9 10:15:02 U6-Lite,0200000000aa,v6.6.65.15592 hostapd: ath0: STA 02:00:00:00:00:04 IEEE 802.11: associated
+= {"time": "2025-12-09T10:15:02Z", "host": "U6-Lite", "app": "hostapd", "severity": "info", "message": "ath0: STA 02:00:00:00:00:04 IEEE 802.11: associated", "fields": {"facility": "user", "unifi_mac": "0200000000aa", "unifi_firmware": "v6.6.65.15592"}}
+
+> <4>Dec  9 10:15:03 UDM-Pro kernel: [WAN_IN-3000-D]IN=eth8 OUT=br0 SRC=198.51.100.9 DST=192.168.88.20 LEN=40 PROTO=TCP SPT=443 DPT=51234
+= {"time": "2025-12-09T10:15:03Z", "host": "UDM-Pro", "app": "kernel", "severity": "warning", "message": "[WAN_IN-3000-D]IN=eth8 OUT=br0 SRC=198.51.100.9 DST=192.168.88.20 LEN=40 PROTO=TCP SPT=443 DPT=51234", "fields": {"facility": "kern"}}
+
+> <14>Dec  9 10:15:05 USW-Lite-8-PoE,0200000000bb,v7.0.50.15116 syslog: link up on port 5
+= {"time": "2025-12-09T10:15:05Z", "host": "USW-Lite-8-PoE", "app": "syslog", "severity": "info", "message": "link up on port 5", "fields": {"facility": "user", "unifi_mac": "0200000000bb", "unifi_firmware": "v7.0.50.15116"}}
+

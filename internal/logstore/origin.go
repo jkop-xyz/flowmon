@@ -11,7 +11,7 @@ import (
 // IPFields are the names of Log Line fields known to hold an IP address. They are the
 // one list in the code: the Logs page links the address in each of them to its Flows,
 // and a Filter's Mention matches them. A sender that puts an address in a field of
-// another name (syslog, #222) adds the name here.
+// another name adds the name here.
 var IPFields = []string{
 	"remoteIp",  // Stalwart
 	"remote_ip", // OpenTelemetry apps
@@ -20,6 +20,7 @@ var IPFields = []string{
 	"source.address",
 	"src_ip",
 	"net.peer.ip",
+	"origin.ip", // syslog: RFC 5424 "origin" structured data
 }
 
 // Origin keeps lines that came from a place: a sender address in Senders, or a host
