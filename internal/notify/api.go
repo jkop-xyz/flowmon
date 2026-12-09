@@ -102,13 +102,19 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 		if at, ok := last[r.ID]; ok {
 			v.LastFired = &at
 		}
-		if isThresholdTemplate(t.ID) {
+		switch {
+		case isThresholdTemplate(t.ID):
 			v.Values = paramsOf(r)
 			if spec, _, err := parseThreshold(t.ID, v.Values); err == nil {
 				v.Sentence = spec.sentence(e.subjectName(ctx, spec))
 				if spec.kind() == kindWAN {
 					_, v.Problem, _ = wanValues(ctx, e.wan, spec, e.now().UTC().Truncate(time.Minute).Add(-time.Minute), 1)
 				}
+			}
+		case IsLogTemplate(t.ID):
+			v.Values = paramsOf(r)
+			if spec, prepared, err := parseLog(t.ID, v.Values); err == nil {
+				v.Sentence, v.Values = spec.sentence(), prepared
 			}
 		}
 		var ids []string
@@ -161,10 +167,7 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleV
 		}
 	}
 	if u.Params != nil {
-		if !isThresholdTemplate(TemplateID(r.Template)) {
-			return RuleView{}, invalid("params", "this Rule has no parameters to change")
-		}
-		_, prepared, err := parseThreshold(TemplateID(r.Template), *u.Params)
+		prepared, err := ruleParams(TemplateID(r.Template), *u.Params)
 		if err != nil {
 			return RuleView{}, err
 		}

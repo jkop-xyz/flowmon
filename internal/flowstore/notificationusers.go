@@ -7,13 +7,15 @@ import (
 
 // NotificationUser is the Flow Store's copy of a user: the delivery addresses a message
 // to them needs. Users live in the App Store; the copy lets sending work while it is down
-// (ADR 0001, ADR 0007). Username, Email and Disabled are refreshed from the App Store.
+// (ADR 0001, ADR 0007). Username, Email, Disabled and ReadsLogs are refreshed from the App Store.
 // UseEmail and MutedRules are the user's own notification settings and live only here.
 type NotificationUser struct {
 	ID       string
 	Username string
 	Email    string
 	Disabled bool
+	// ReadsLogs says the user's role may read logs, refreshed with the others.
+	ReadsLogs bool
 	// UseEmail says the user asked to get messages at Email.
 	UseEmail bool
 	// MutedRules is JSON: the ids of the Rules the user turned off for themselves.
@@ -23,7 +25,7 @@ type NotificationUser struct {
 
 // NotificationUsers returns every user's copy, by username.
 func (s *Store) NotificationUsers(ctx context.Context) ([]NotificationUser, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, username, email, disabled, use_email, muted_rules, updated FROM notification_users ORDER BY username, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, username, email, disabled, coalesce(reads_logs, false), use_email, muted_rules, updated FROM notification_users ORDER BY username, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -31,7 +33,7 @@ func (s *Store) NotificationUsers(ctx context.Context) ([]NotificationUser, erro
 	var out []NotificationUser
 	for rows.Next() {
 		var u NotificationUser
-		if err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.Disabled, &u.UseEmail, &u.MutedRules, &u.Updated); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.Disabled, &u.ReadsLogs, &u.UseEmail, &u.MutedRules, &u.Updated); err != nil {
 			return nil, err
 		}
 		u.Updated = u.Updated.UTC()
@@ -53,10 +55,11 @@ func (s *Store) SyncNotificationUsers(ctx context.Context, users []NotificationU
 	present := map[string]bool{}
 	for _, u := range users {
 		present[u.ID] = true
-		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_users (id, username, email, disabled, use_email, muted_rules, updated)
-			VALUES (?, ?, ?, ?, false, '[]', ?)
-			ON CONFLICT (id) DO UPDATE SET username = excluded.username, email = excluded.email, disabled = excluded.disabled, updated = excluded.updated`,
-			u.ID, u.Username, u.Email, u.Disabled, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_users (id, username, email, disabled, reads_logs, use_email, muted_rules, updated)
+			VALUES (?, ?, ?, ?, ?, false, '[]', ?)
+			ON CONFLICT (id) DO UPDATE SET username = excluded.username, email = excluded.email, disabled = excluded.disabled,
+				reads_logs = excluded.reads_logs, updated = excluded.updated`,
+			u.ID, u.Username, u.Email, u.Disabled, u.ReadsLogs, now); err != nil {
 			return nil, err
 		}
 	}

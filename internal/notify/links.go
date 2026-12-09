@@ -39,6 +39,7 @@ var eventLinks = map[string]linkSpec{
 		return devicePath(ev.Data.(NewInboundPortsData).Device.MAC) + hourBefore(ev.Time)
 	}},
 	KindThreshold: {"At that time", thresholdPath},
+	KindLogMatch:  {"Log lines", logPath},
 }
 
 // linksOf is every link of an Event, the first the one the message carries. Further ones

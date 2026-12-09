@@ -21,6 +21,8 @@ type Account struct {
 	Username string
 	Email    string
 	Disabled bool
+	// ReadsLogs says the user's role may read logs.
+	ReadsLogs bool
 }
 
 // UsersStore keeps the copy of the users and their notification settings. *flowstore.Store
@@ -73,7 +75,7 @@ func (u *Users) Sync(ctx context.Context) error {
 	copies := make([]flowstore.NotificationUser, len(accounts))
 	keep := make(map[string]bool, len(accounts))
 	for i, a := range accounts {
-		copies[i] = flowstore.NotificationUser{ID: a.ID, Username: a.Username, Email: a.Email, Disabled: a.Disabled}
+		copies[i] = flowstore.NotificationUser{ID: a.ID, Username: a.Username, Email: a.Email, Disabled: a.Disabled, ReadsLogs: a.ReadsLogs}
 		keep[a.ID] = true
 	}
 	gone, err := u.store.SyncNotificationUsers(ctx, copies)
@@ -108,7 +110,7 @@ func (u *Users) Directory(ctx context.Context) ([]UserRef, error) {
 	}
 	out := make([]UserRef, 0, len(list))
 	for _, c := range list {
-		reason, _ := book.problem(c.ID, "", chans)
+		reason, _ := book.problem(c.ID, "", false, chans)
 		out = append(out, UserRef{ID: c.ID, Username: c.Username, Disabled: c.Disabled, Problem: reason})
 	}
 	return out, nil
@@ -156,7 +158,7 @@ func (u *Users) Settings(ctx context.Context, id string) (UserSettings, error) {
 	if s.MutedRules == nil {
 		s.MutedRules = []string{}
 	}
-	s.Problem, _ = book.problem(id, "", chans)
+	s.Problem, _ = book.problem(id, "", false, chans)
 	return s, nil
 }
 

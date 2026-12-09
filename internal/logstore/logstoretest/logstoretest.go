@@ -43,6 +43,7 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"SearchDeadline", testSearchDeadline},
 		{"SearchScanned", testScanned},
 		{"Count", testCount},
+		{"CountBy", testCountBy},
 		{"Days", testDays},
 		{"DropDay", testDropDay},
 		{"DiskShrinksWhenDayDropped", testDisk},
@@ -489,6 +490,84 @@ func testCount(t *testing.T, newEngine NewEngine) {
 				t.Errorf("width %s: buckets are not oldest first", width)
 			}
 		}
+	}
+}
+
+func testCountBy(t *testing.T, newEngine NewEngine) {
+	ls := stamp(fixture())
+	e := load(t, newEngine, ls)
+	// valueOf is what the line has in the group, "" for none.
+	valueOf := func(by logstore.Group, l logstore.LogLine) string {
+		switch by.Column {
+		case "source":
+			return l.Source
+		case "host":
+			return l.Host
+		case "app":
+			return l.App
+		case "unit":
+			return l.Unit
+		case "container":
+			return l.Container
+		}
+		return l.Fields[by.Field]
+	}
+	for name, tc := range map[string]struct {
+		f      logstore.Filter
+		by     logstore.Group
+		bucket time.Duration
+	}{
+		"host":              {logstore.Filter{}, logstore.Group{Column: "host"}, 0},
+		"unit skips none":   {logstore.Filter{}, logstore.Group{Column: "unit"}, 0},
+		"source filtered":   {logstore.Filter{AtLeast: sev(logstore.Notice)}, logstore.Group{Column: "source"}, 0},
+		"field":             {logstore.Filter{}, logstore.Group{Field: "remoteIp"}, 0},
+		"field with filter": {logstore.Filter{Fields: map[string]string{"listener": "smtp"}}, logstore.Group{Field: "remoteIp"}, 0},
+		"field in buckets":  {logstore.Filter{}, logstore.Group{Field: "remoteIp"}, time.Hour},
+		"host in minutes":   {logstore.Filter{From: base.Add(-3 * time.Hour), To: base.Add(time.Hour)}, logstore.Group{Column: "host"}, time.Minute},
+		"no field":          {logstore.Filter{}, logstore.Group{Field: "nothing"}, 0},
+	} {
+		want := map[string]int64{}
+		for _, l := range ls {
+			v := valueOf(tc.by, l)
+			if !match(tc.f, l) || (tc.by != logstore.Group{} && v == "") {
+				continue
+			}
+			start := time.Time{}
+			if tc.bucket > 0 {
+				start = l.Time.UTC().Truncate(tc.bucket)
+			}
+			want[v+"|"+start.Format(time.RFC3339Nano)]++
+		}
+		got, err := e.CountBy(ctx, tc.f, tc.by, tc.bucket)
+		must(t, err)
+		if len(got) != len(want) {
+			t.Errorf("%s: %d counts, want %d: %v", name, len(got), len(want), got)
+		}
+		for i, g := range got {
+			if k := g.Value + "|" + g.Start.Format(time.RFC3339Nano); want[k] != g.Count || g.Count == 0 {
+				t.Errorf("%s: %q has %d, want %d", name, k, g.Count, want[k])
+			}
+			if i > 0 && (got[i-1].Value > g.Value || (got[i-1].Value == g.Value && !got[i-1].Start.Before(g.Start))) {
+				t.Errorf("%s: counts are not sorted by value, then start", name)
+			}
+		}
+	}
+	// The zero Group counts everything together, as Count does.
+	all, err := e.CountBy(ctx, logstore.Filter{}, logstore.Group{}, 0)
+	must(t, err)
+	if len(all) != 1 || all[0].Value != "" || all[0].Count != int64(len(ls)) {
+		t.Errorf("zero group: %v", all)
+	}
+	for name, by := range map[string]logstore.Group{
+		"both":           {Column: "host", Field: "x"},
+		"unknown column": {Column: "message"},
+	} {
+		if _, err := e.CountBy(ctx, logstore.Filter{}, by, 0); !errors.Is(err, logstore.ErrBadFilter) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := e.CountBy(ctx, logstore.Filter{Regex: "("}, logstore.Group{}, 0); !errors.Is(err, logstore.ErrBadFilter) {
+		t.Errorf("bad filter: %v", err)
 	}
 }
 

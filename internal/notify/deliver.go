@@ -226,7 +226,7 @@ func (e *Engine) addressFor(ctx context.Context, g *group, msg *Message) (reason
 	if !ok {
 		return "", nil
 	}
-	address, reason := book.stillWanted(g.user, g.items[0].Event.Rule, c)
+	address, reason := book.stillWanted(g.user, g.items[0].Event.Rule, slices.ContainsFunc(g.items, func(d flowstore.DueDelivery) bool { return isLogKind(d.Event.Kind) }), c)
 	if reason == "" && c.Kind == KindEmail {
 		msg.To = []string{address}
 	}

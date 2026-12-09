@@ -393,7 +393,7 @@ func (r *Reports) view(ctx context.Context, s flowstore.NotificationReport, stat
 		return ReportView{}, err
 	}
 	usable := 0
-	for _, t := range book.targets(d.Recipients, "", chans) {
+	for _, t := range book.targets(d.Recipients, "", false, chans) {
 		if c, ok := chans[t.Channel]; t.Reason == "" && ok && c.Enabled && c.Problem == "" {
 			usable++
 		}
@@ -457,7 +457,7 @@ func (r *Reports) Check(ctx context.Context, now time.Time) error {
 					errs = append(errs, err)
 					continue
 				}
-				for _, t := range book.targets(d.Recipients, "", channelMap(r.channels.List())) {
+				for _, t := range book.targets(d.Recipients, "", false, channelMap(r.channels.List())) {
 					it := runItem{Channel: t.Channel, User: t.User, State: flowstore.DeliveryPending, Next: now.Unix()}
 					if t.Reason != "" {
 						it.State, it.Error, it.Next = flowstore.DeliverySuppressed, t.Reason, 0
@@ -526,7 +526,7 @@ func (r *Reports) sendDue(ctx context.Context, d reportDef, run *runState, now t
 			if it.User != "" {
 				// A message for a user is checked again as it goes, as an Event's is.
 				var address string
-				if address, skip = book.stillWanted(it.User, "", chans[it.Channel]); skip == "" && chans[it.Channel].Kind == KindEmail {
+				if address, skip = book.stillWanted(it.User, "", false, chans[it.Channel]); skip == "" && chans[it.Channel].Kind == KindEmail {
 					msg.To = []string{address}
 				}
 			}
@@ -600,7 +600,7 @@ func (r *Reports) SendNow(ctx context.Context, id string) ([]SendResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range book.targets(d.Recipients, "", chans) {
+	for _, t := range book.targets(d.Recipients, "", false, chans) {
 		c := chans[t.Channel]
 		name := c.Name
 		if t.User != "" {
@@ -618,7 +618,7 @@ func (r *Reports) SendNow(ctx context.Context, id string) ([]SendResult, error) 
 			var skip string
 			if t.User != "" {
 				var address string
-				if address, skip = book.stillWanted(t.User, "", c); skip == "" && c.Kind == KindEmail {
+				if address, skip = book.stillWanted(t.User, "", false, c); skip == "" && c.Kind == KindEmail {
 					msg.To = []string{address}
 				}
 			}

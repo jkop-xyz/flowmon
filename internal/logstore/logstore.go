@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"iter"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -228,6 +229,38 @@ type Bucket struct {
 	Count int64
 }
 
+// Group says what CountBy counts lines per: the value of one column, or of one field.
+// The zero Group counts every line together.
+type Group struct {
+	// Column is one of GroupColumns.
+	Column string
+	// Field is the key of a field. Set at most one of Column and Field.
+	Field string
+}
+
+// GroupColumns are the columns a Group can name.
+var GroupColumns = []string{"source", "host", "app", "unit", "container"}
+
+// Validate reports why g can't be counted by.
+func (g Group) Validate() error {
+	switch {
+	case g.Column != "" && g.Field != "":
+		return fmt.Errorf("%w: group by a column or a field, not both", ErrBadFilter)
+	case g.Column != "" && !slices.Contains(GroupColumns, g.Column):
+		return fmt.Errorf("%w: cannot group by %q", ErrBadFilter, g.Column)
+	}
+	return nil
+}
+
+// GroupCount is how many lines one value of a Group had in the span starting at Start.
+type GroupCount struct {
+	// Value is what the lines have in the Group; "" for the zero Group.
+	Value string
+	// Start is the start of the span; zero when CountBy was asked for no buckets.
+	Start time.Time
+	Count int64
+}
+
 // Disk is the space a store takes.
 type Disk struct {
 	// Used is what the data takes. Dropped days free their space for reuse, but a file
@@ -274,6 +307,11 @@ type Engine interface {
 	// one Bucket with the total. Otherwise it returns one Bucket per non-empty span of
 	// that width, aligned to the Unix epoch, oldest first.
 	Count(ctx context.Context, f Filter, bucket time.Duration) ([]Bucket, error)
+	// CountBy counts the lines matching f (its Limit is ignored) per value of by. Lines
+	// with no value for by are not counted, unless by is the zero Group. With bucket 0 each
+	// value has one GroupCount with a zero Start; otherwise one per non-empty span of that
+	// width, aligned to the Unix epoch. The result is sorted by Value, then Start.
+	CountBy(ctx context.Context, f Filter, by Group, bucket time.Duration) ([]GroupCount, error)
 	// Facets lists the values of Sources, Hosts, Apps, Units and Containers among the
 	// lines matching f, with counts, most frequent first, at most perFacet of each (f's
 	// Limit is ignored). Each list is counted without f's own condition on that field,
