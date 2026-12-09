@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"math"
@@ -529,4 +530,103 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 		}
 	}
 	return n, top, flush()
+}
+
+// groupSQL is the SQL of what lines are grouped by and the conditions that follow from it,
+// each with its arguments. Lines with no value are left out of a real group. A map answers
+// a missing key with "", which is the same as no value.
+func groupSQL(by logstore.Group) (value string, valueArgs []any, cond string, condArgs []any) {
+	value = `''`
+	switch {
+	case by.Field != "":
+		value, valueArgs = `fields[?]`, []any{by.Field}
+	case by.Column != "":
+		value = by.Column
+	default:
+		return value, nil, "", nil
+	}
+	cond, condArgs = ` AND `+value+` != ''`, slices.Clone(valueArgs)
+	if len(by.Only) > 0 {
+		cond += ` AND ` + value + ` IN (` + placeholders(len(by.Only)) + `)`
+		condArgs = slices.Concat(condArgs, valueArgs, anySlice(by.Only))
+	}
+	return value, valueArgs, cond, condArgs
+}
+
+// CountBy counts matching lines per value of a column or field, in one query.
+func (e *Engine) CountBy(ctx context.Context, f logstore.Filter, by logstore.Group, bucket time.Duration) ([]logstore.GroupCount, error) {
+	if err := errors.Join(f.Validate(), by.Validate()); err != nil {
+		return nil, err
+	}
+	cond, condArgs := where(f)
+	value, valueArgs, extra, extraArgs := groupSQL(by)
+	cond, condArgs = cond+extra, append(condArgs, extraArgs...)
+	width := bucket.Microseconds()
+	span, spanArgs := `toInt64(0)`, []any(nil)
+	if width > 0 {
+		span, spanArgs = `intDiv(toUnixTimestamp64Micro(time), toInt64(?)) * toInt64(?)`, []any{width, width}
+	}
+	rows, err := e.read.Query(e.rctx(ctx), `SELECT `+value+` AS v, `+span+` AS b, count() FROM `+e.table()+` WHERE `+cond+` GROUP BY v, b`,
+		slices.Concat(valueArgs, spanArgs, condArgs)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []logstore.GroupCount
+	for rows.Next() {
+		var gc logstore.GroupCount
+		var start int64
+		var n uint64
+		if err := rows.Scan(&gc.Value, &start, &n); err != nil {
+			return nil, err
+		}
+		gc.Count = int64(n)
+		if width > 0 {
+			gc.Start = time.UnixMicro(start).UTC()
+		}
+		out = append(out, gc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b logstore.GroupCount) int {
+		if c := strings.Compare(a.Value, b.Value); c != 0 {
+			return c
+		}
+		return a.Start.Compare(b.Start)
+	})
+	return out, nil
+}
+
+// TopBy counts matching lines per value and returns the busiest values with more than
+// moreThan lines. The server groups and keeps the top, so a field with a value on every
+// line sends back limit values, not every line's.
+func (e *Engine) TopBy(ctx context.Context, f logstore.Filter, by logstore.Group, moreThan int64, limit int) (logstore.Top, error) {
+	if err := errors.Join(f.Validate(), by.Validate()); err != nil {
+		return logstore.Top{}, err
+	}
+	cond, condArgs := where(f)
+	value, valueArgs, extra, extraArgs := groupSQL(by)
+	cond, condArgs = cond+extra, append(condArgs, extraArgs...)
+	if limit <= 0 {
+		limit = math.MaxInt32
+	}
+	rows, err := e.read.Query(e.rctx(ctx), `SELECT v, c, count() OVER () FROM (SELECT `+value+` AS v, count() AS c FROM `+e.table()+` WHERE `+cond+
+		` GROUP BY v HAVING c > toUInt64(?)) ORDER BY c DESC, v LIMIT ?`,
+		slices.Concat(valueArgs, condArgs, []any{max(moreThan, 0), int64(limit)})...)
+	if err != nil {
+		return logstore.Top{}, err
+	}
+	defer rows.Close()
+	var out logstore.Top
+	for rows.Next() {
+		var fc logstore.Facet
+		var n, total uint64
+		if err := rows.Scan(&fc.Value, &n, &total); err != nil {
+			return logstore.Top{}, err
+		}
+		fc.Count, out.Total = int64(n), int(total)
+		out.Values = append(out.Values, fc)
+	}
+	return out, rows.Err()
 }
