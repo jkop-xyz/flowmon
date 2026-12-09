@@ -64,7 +64,10 @@ func TestFlowEndpoints(t *testing.T) {
 	if rec := get(t, h, "/api/flows"); rec.Code != http.StatusOK || f.q.HasASN || f.q.LocalHosts != nil || f.q.Asc {
 		t.Errorf("no filters: %d %+v", rec.Code, f.q)
 	}
-	for _, path := range []string{"/api/flows?host=x", "/api/flows?remote=1.1.1.0/24", "/api/flows?asn=AS15169", "/api/flows?country=USA",
+	if rec := get(t, h, "/api/flows?remote=198.51.100.77/24"); rec.Code != http.StatusOK || f.q.RemoteNet != netip.MustParsePrefix("198.51.100.0/24") || f.q.Remote.IsValid() {
+		t.Errorf("a Remote IP network: %d %+v", rec.Code, f.q)
+	}
+	for _, path := range []string{"/api/flows?host=x", "/api/flows?remote=2001:db8::/32", "/api/flows?remote=1.1.1.0/33", "/api/flows?asn=AS15169", "/api/flows?country=USA",
 		"/api/flows?direction=sideways", "/api/flows?limit=5000", "/api/flows?offset=999999", "/api/flows?port=70000", "/api/flows?sort=colour"} {
 		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())

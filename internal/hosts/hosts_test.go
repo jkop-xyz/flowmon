@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,5 +188,53 @@ func TestLabelsRetryWhileFailing(t *testing.T) {
 	d.Labels(ctx)
 	if store.reads != 2 {
 		t.Errorf("reads once loaded: %d", store.reads)
+	}
+}
+
+// findDNS is a Resolver that also lists the names it has cached.
+type findDNS struct{ fakeDNS }
+
+func (f findDNS) Find(needle string) map[netip.Addr]string {
+	out := map[netip.Addr]string{}
+	for a, n := range f.fakeDNS {
+		if n.Name != "" && strings.Contains(strings.ToLower(n.Name), needle) {
+			out[a] = n.Name
+		}
+	}
+	return out
+}
+
+func TestFindNamesHostLabelsFirstThenKnownReverseDNS(t *testing.T) {
+	ctx := context.Background()
+	store := &fakeStore{}
+	dns := findDNS{fakeDNS{
+		netip.MustParseAddr("192.168.88.5"): {Name: "printer.lan", Status: enrichment.NameResolved},
+		netip.MustParseAddr("192.168.88.6"): {Name: "Kitchen-Printer.lan", Status: enrichment.NameResolved},
+		netip.MustParseAddr("192.168.88.7"): {Name: "tv.lan", Status: enrichment.NameResolved},
+		netip.MustParseAddr("192.168.88.8"): {Name: "office-printer.lan", Status: enrichment.NameResolved},
+	}}
+	d := NewDirectory(func() LabelStore { return store }, dns)
+	for _, in := range []LabelInput{{"192.168.88.8", "Office Printer"}, {"fd00:88::/64", "Printers"}} {
+		if _, err := d.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, f := range d.Find(ctx, "printer") {
+		got = append(got, KeyString(f.Key)+"="+f.Name.Name)
+	}
+	// Two names start with it, the others contain it. A name's own label wins over its
+	// reverse DNS name, so .8 is listed once.
+	want := []string{"192.168.88.5=printer.lan", "fd00:88::/64=Printers", "192.168.88.6=Kitchen-Printer.lan", "192.168.88.8=Office Printer"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Find = %v, want %v", got, want)
+	}
+	if got := d.Find(ctx, "nothing"); len(got) != 0 {
+		t.Errorf("no match: %v", got)
+	}
+	// A Resolver that can't list its names finds Host Labels only.
+	d = NewDirectory(func() LabelStore { return store }, dns.fakeDNS)
+	if got := d.Find(ctx, "printer"); len(got) != 2 {
+		t.Errorf("without a Finder: %v", got)
 	}
 }
