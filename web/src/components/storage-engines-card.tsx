@@ -11,16 +11,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import {
   addStorageConnection,
+  cancelStoreMove,
+  deleteOldCopy,
   fetchStatus,
   fetchStorage,
+  pauseStoreMove,
   removeStorageConnection,
+  resumeStoreMove,
+  startStoreMove,
   testStorage,
   type StorageConnection,
   type StorageEngine,
   type StorageTestResult,
+  type StoreMove,
 } from "@/lib/api"
 import { initialValues } from "@/lib/storage"
-import { engineStores } from "@/lib/stores"
+import { builtinEngine, engineLabel, engineName, engineStores, moveEta, moveProgress } from "@/lib/stores"
 
 const storageKey = ["storage"]
 
@@ -29,7 +35,12 @@ const storageKey = ["storage"]
  * built from what the server says each engine needs, so a new engine needs no code here.
  */
 export function StorageEnginesCard() {
-  const query = useQuery({ queryKey: storageKey, queryFn: ({ signal }) => fetchStorage(signal) })
+  const query = useQuery({
+    queryKey: storageKey,
+    queryFn: ({ signal }) => fetchStorage(signal),
+    // Progress changes by itself while a store moves.
+    refetchInterval: (q) => (q.state.data?.stores.some((m) => m.phase === "moving" || m.phase === "paused") ? 2000 : false),
+  })
   const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal) })
   const [adding, setAdding] = useState(false)
   const stores = engineStores(status.data)
@@ -41,8 +52,8 @@ export function StorageEnginesCard() {
           Storage engines
         </CardTitle>
         <CardDescription>
-          The Flow Store and the Log Store keep their data in the built-in DuckDB. Connect an external engine here to
-          move a store to it. Connecting doesn't move anything.
+          The Flow Store and the Log Store keep their data in the built-in DuckDB until a store is moved. Connect an
+          external engine here, then move the Log Store to it and back. Connecting doesn't move anything.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
@@ -60,6 +71,9 @@ export function StorageEnginesCard() {
           <QueryError title="Couldn't load the connections" error={query.error} />
         ) : (
           <>
+            {query.data.stores.map((m) => (
+              <StoreMovePanel key={m.store} move={m} connections={query.data.connections} engines={query.data.engines} />
+            ))}
             <div className="flex flex-col gap-2">
               <h3 className="text-sm font-medium">Connections</h3>
               {query.data.connections.length === 0 && <p className="text-sm text-muted-foreground">None yet.</p>}
@@ -85,6 +99,132 @@ export function StorageEnginesCard() {
         )}
       </CardContent>
     </Card>
+  )
+}
+
+/**
+ * Where one store can move to, how far a move has got, and the button that deletes the old
+ * copy once the store has switched. Nothing is deleted without that press.
+ */
+function StoreMovePanel({
+  move: m,
+  connections,
+  engines,
+}: {
+  move: StoreMove
+  connections: StorageConnection[]
+  engines: StorageEngine[]
+}) {
+  const queryClient = useQueryClient()
+  const labels = Object.fromEntries(engines.map((e) => [e.name, e.label]))
+  const name = (id: string) => engineLabel(id, connections, labels)
+  const targets = [builtinEngine, ...connections.filter((c) => !c.problem).map((c) => c.id)].filter((id) => id !== m.active)
+  const [target, setTarget] = useState("")
+  const chosen = targets.includes(target) ? target : (targets.find((id) => id === m.old) ?? targets[0] ?? "")
+  const done = () => {
+    void queryClient.invalidateQueries({ queryKey: storageKey })
+    void queryClient.invalidateQueries({ queryKey: ["status"] })
+  }
+  const start = useMutation({ mutationFn: () => startStoreMove(m.store, chosen), onSuccess: done })
+  const pause = useMutation({ mutationFn: () => pauseStoreMove(m.store), onSuccess: done })
+  const resume = useMutation({ mutationFn: () => resumeStoreMove(m.store), onSuccess: done })
+  const cancel = useMutation({ mutationFn: () => cancelStoreMove(m.store), onSuccess: done })
+  const remove = useMutation({ mutationFn: () => deleteOldCopy(m.store), onSuccess: done })
+  const moving = m.phase === "moving" || m.phase === "paused"
+  const percent = m.daysTotal > 0 ? Math.round((m.daysCopied / m.daysTotal) * 100) : 0
+  const eta = moveEta(m)
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-medium">{m.label}</h3>
+        <Badge variant="secondary">{moving && m.target ? `Moving to ${name(m.target)}` : name(m.active)}</Badge>
+      </div>
+      {moving && (
+        <>
+          <div
+            role="progressbar"
+            aria-label={`${m.label} move`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="h-2 overflow-hidden rounded-full bg-muted"
+          >
+            <div className="h-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
+          </div>
+          <p className="text-sm">
+            {m.daysTotal === 0 ? "Counting the days…" : moveProgress(m)}
+            {m.phase === "paused" ? " · paused" : eta ? ` · ${eta}` : ""}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            New data is written to both engines while this goes on, and reads switch to {m.target ? name(m.target) : "the new engine"}{" "}
+            once every day matches.
+          </p>
+          {m.waiting && <p className="text-sm text-destructive">Waiting: {m.waiting}</p>}
+          <div className="flex flex-wrap gap-2">
+            {m.phase === "paused" ? (
+              <Button size="sm" variant="outline" disabled={resume.isPending} onClick={() => resume.mutate()}>
+                Resume
+              </Button>
+            ) : (
+              <Button size="sm" variant="outline" disabled={pause.isPending} onClick={() => pause.mutate()}>
+                Pause
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={cancel.isPending}
+              onClick={() => {
+                if (confirm(`Cancel moving the ${m.label}? It stays on ${name(m.active)}. What was copied stays on the new engine until a move to it copies over it.`)) cancel.mutate()
+              }}
+            >
+              Cancel move
+            </Button>
+          </div>
+        </>
+      )}
+      {m.phase === "switched" && m.old && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm">
+            Moved. The old copy on {name(m.old)} is still there and is no longer written to.
+          </p>
+          <div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (confirm(`Delete the old ${m.label} copy on ${name(m.old ?? "")}? This can't be undone.`)) remove.mutate()
+              }}
+            >
+              <Trash2 />
+              {remove.isPending ? "Deleting…" : "Delete the old copy"}
+            </Button>
+          </div>
+        </div>
+      )}
+      {!moving && targets.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={chosen} onValueChange={setTarget}>
+            <SelectTrigger aria-label={`Move the ${m.label} to`} className="w-full sm:w-64">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {targets.map((id) => (
+                <SelectItem key={id} value={id}>
+                  {name(id)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button size="sm" disabled={start.isPending || !chosen} onClick={() => start.mutate()}>
+            {start.isPending ? "Connecting…" : `Move to ${chosen === builtinEngine ? engineName(builtinEngine) : name(chosen)}`}
+          </Button>
+        </div>
+      )}
+      <FormError error={start.error ?? pause.error ?? resume.error ?? cancel.error ?? remove.error} />
+    </div>
   )
 }
 

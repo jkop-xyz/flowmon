@@ -237,4 +237,20 @@ var migrations = []duckfile.Migration{
 		}
 		return nil
 	},
+	// 33: where each store is moving between storage engines (ADR 0010, #225): which
+	// engine serves it, the engine it is moving to, whether the move is paused, which
+	// engine holds the old copy awaiting deletion, and the days already copied, so a move
+	// resumes after a restart. Every statement is idempotent.
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`CREATE TABLE IF NOT EXISTS store_moves (store VARCHAR PRIMARY KEY, active VARCHAR NOT NULL, target VARCHAR NOT NULL,
+		paused BOOLEAN NOT NULL, old VARCHAR NOT NULL, started TIMESTAMP, switched TIMESTAMP)`,
+			`CREATE TABLE IF NOT EXISTS store_move_days (store VARCHAR NOT NULL, day DATE NOT NULL, records BIGINT NOT NULL, PRIMARY KEY (store, day))`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }

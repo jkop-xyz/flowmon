@@ -234,3 +234,76 @@ func TestResolveRejectsBadNumbers(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A connection a store uses, moves to or keeps its old copy on can't be removed: the data
+// on it would be left with no way to reach it.
+func TestDeleteRefusesAConnectionInUse(t *testing.T) {
+	ctx := context.Background()
+	c, _ := newConns(t, nil)
+	added, err := c.Add(ctx, "Main", "fakedb", storeengine.Values{"host": "192.0.2.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inUse := true
+	c.Guard(func(id string) bool { return inUse && id == added.ID })
+	if err := c.Delete(ctx, added.ID); !errors.Is(err, storeengine.ErrInUse) {
+		t.Fatalf("deleted a connection in use: %v", err)
+	}
+	inUse = false
+	if err := c.Delete(ctx, added.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A store moved to a saved connection must find it again after the environment starts to
+// set that engine: Values still opens it, and the page lists it while a store uses it.
+func TestSavedConnectionOutlivesTheEnvironmentSettingTheEngine(t *testing.T) {
+	ctx := context.Background()
+	box, err := secret.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &memStore{}
+	open := func(env map[string]string) *storeengine.Connections {
+		c, err := storeengine.NewConnections(storeengine.NewRegistry(fake()), st, box, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	added, err := open(nil).Add(ctx, "Saved", "fakedb", storeengine.Values{"host": "192.0.2.9", "password": "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := open(map[string]string{"FLOWMON_FAKEDB_HOST": "192.0.2.77"})
+	engine, v, err := c.Values(ctx, added.ID)
+	if err != nil || engine != "fakedb" || v["host"] != "192.0.2.9" || v["password"] != "pw" {
+		t.Fatalf("the saved connection under the environment: %q %v %v", engine, v, err)
+	}
+	if list, _ := c.List(ctx); len(list) != 1 || !list[0].FromEnv {
+		t.Fatalf("the list shows a saved connection nothing uses: %+v", list)
+	}
+	c.Guard(func(id string) bool { return id == added.ID })
+	if list, _ := c.List(ctx); len(list) != 2 || list[1].ID != added.ID {
+		t.Fatalf("the list hides the connection a store uses: %+v", list)
+	}
+}
+
+// A move may start using a connection between the check and the delete: Delete asks again
+// afterwards and puts the connection back.
+func TestDeleteRestoresAConnectionAMoveStartedUsing(t *testing.T) {
+	ctx := context.Background()
+	c, st := newConns(t, nil)
+	added, err := c.Add(ctx, "Main", "fakedb", storeengine.Values{"host": "192.0.2.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := 0
+	c.Guard(func(string) bool { asks++; return asks > 1 })
+	if err := c.Delete(ctx, added.ID); !errors.Is(err, storeengine.ErrInUse) {
+		t.Fatalf("%v", err)
+	}
+	if len(st.rows) != 1 || st.rows[0].ID != added.ID || !c.Exists(ctx, added.ID) {
+		t.Fatalf("the connection wasn't put back: %+v", st.rows)
+	}
+}

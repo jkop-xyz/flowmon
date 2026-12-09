@@ -158,7 +158,7 @@ func (q *Queue) Append(source string, lines []LogLine) error {
 		c = &SourceCounts{}
 		q.counts[source] = c
 	}
-	if u, ok := q.engine.(interface{ Unavailable() error }); ok {
+	if u, ok := q.engine.(interface{ Unavailable() error }); ok && u.Unavailable() != nil {
 		// Nothing can be stored, so nothing is accepted: the sender keeps the lines.
 		c.Refused += int64(len(batch))
 		return &FullError{RetryAfter: unavailableRetry, Cause: u.Unavailable()}

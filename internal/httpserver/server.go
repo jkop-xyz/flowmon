@@ -26,6 +26,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/sso"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 // Options configures the handler.
@@ -111,6 +112,8 @@ type Options struct {
 	LogStore *LogStoreOptions
 	// Storage lists the external storage engines and the connections to them.
 	Storage *storeengine.Connections
+	// Moves move the stores between engines, one Mover per store.
+	Moves []*storemove.Mover
 	// SystemLogs wires System logs: Flowmon's own log and its level switch. It needs LogStore.
 	SystemLogs *SystemLogsOptions
 	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.

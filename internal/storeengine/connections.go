@@ -42,6 +42,8 @@ var (
 	ErrNotFound = errors.New("no such connection")
 	// ErrLocked is a change to a connection the environment sets.
 	ErrLocked = errors.New("this connection is set by environment variables, so it can't be changed here")
+	// ErrInUse is removing a connection that a store uses or is moving to or from.
+	ErrInUse = errors.New("a store uses this connection, or keeps an old copy on it, so it can't be removed")
 )
 
 // Connection is a connection as the UI sees it. Secret values are never included.
@@ -68,7 +70,11 @@ type Connections struct {
 	box   Sealer
 	env   map[string]Connection // by engine name
 	vals  map[string]Values     // the environment's full values, secrets included
+	inUse func(id string) bool
 }
+
+// Guard sets what says a connection is in use by a store, which Delete then refuses to remove.
+func (c *Connections) Guard(inUse func(id string) bool) { c.inUse = inUse }
 
 // NewConnections reads the environment (lookup is os.LookupEnv in the program) and
 // returns the connections. A secret field also reads <variable>_FILE. Settings in the
@@ -158,7 +164,10 @@ func (c *Connections) List(ctx context.Context) ([]Connection, error) {
 	}
 	for _, r := range rows {
 		e, ok := c.reg.Engine(r.Engine)
-		if !ok || c.locked(r.Engine) {
+		// While the environment sets an engine its saved connections are ignored, unless a
+		// store still uses one: that one keeps working and shows, so it can be seen and
+		// moved away from.
+		if !ok || (c.locked(r.Engine) && !c.used(r.ID)) {
 			continue
 		}
 		v, err := c.open(e, r)
@@ -172,6 +181,8 @@ func (c *Connections) List(ctx context.Context) ([]Connection, error) {
 }
 
 func (c *Connections) locked(engine string) bool { _, ok := c.env[engine]; return ok }
+
+func (c *Connections) used(id string) bool { return c.inUse != nil && c.inUse(id) }
 
 // open reads a row's settings with secrets opened.
 func (c *Connections) open(e Engine, r Row) (Values, error) {
@@ -240,19 +251,41 @@ func (c *Connections) Add(ctx context.Context, name, engine string, v Values) (C
 	return view(e, id, name, rv, false), nil
 }
 
-// Delete removes a saved connection.
+// Delete removes a saved connection. A connection a store uses can't be removed. The
+// check comes twice: a move may start using the connection between the first and the
+// delete, so after deleting it asks again and puts the row back if it is in use now. A
+// move that starts using it asks Exists afterwards, so one of the two always sees the other.
 func (c *Connections) Delete(ctx context.Context, id string) error {
 	if _, ok := c.env[id]; ok {
 		return ErrLocked
+	}
+	if c.used(id) {
+		return ErrInUse
 	}
 	rows, err := c.store.StorageConnections(ctx)
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(rows, func(r Row) bool { return r.ID == id }) {
+	i := slices.IndexFunc(rows, func(r Row) bool { return r.ID == id })
+	if i < 0 {
 		return ErrNotFound
 	}
-	return c.store.DeleteStorageConnection(ctx, id)
+	if err := c.store.DeleteStorageConnection(ctx, id); err != nil {
+		return err
+	}
+	if c.used(id) {
+		if err := c.store.PutStorageConnection(ctx, rows[i]); err != nil {
+			return err
+		}
+		return ErrInUse
+	}
+	return nil
+}
+
+// Exists says whether a saved connection, or the environment's, is there.
+func (c *Connections) Exists(ctx context.Context, id string) bool {
+	_, _, err := c.Values(ctx, id)
+	return !errors.Is(err, ErrNotFound)
 }
 
 // Values returns a connection's full settings, secrets included, for the code that
@@ -269,8 +302,10 @@ func (c *Connections) Values(ctx context.Context, id string) (engine string, v V
 		if r.ID != id {
 			continue
 		}
+		// Whatever the environment says: a store that was moved to this connection must
+		// find it again, or it would come up unavailable.
 		e, ok := c.reg.Engine(r.Engine)
-		if !ok || c.locked(r.Engine) {
+		if !ok {
 			return "", nil, ErrNotFound
 		}
 		v, err := c.open(e, r)

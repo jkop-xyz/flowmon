@@ -74,7 +74,7 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v, err := s.SchemaVersion(ctx); err != nil || v != 32 {
+		if v, err := s.SchemaVersion(ctx); err != nil || v != 33 {
 			t.Errorf("open %d: state version %d, %v", i, v, err)
 		}
 		if v, err := s.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
@@ -191,8 +191,8 @@ func TestFileFromBeforeTheSplitOpensWithoutMigrating(t *testing.T) {
 			if v, err := r.file.Version(ctx, dataTable); err != nil || v != len(migrations) {
 				t.Errorf("Flow Data version %d, %v", v, err)
 			}
-			if v, _ := r.state.SchemaVersion(ctx); v != 32 {
-				t.Errorf("state version %d, want 32, past what %s knows", v, name)
+			if v, _ := r.state.SchemaVersion(ctx); v != 33 {
+				t.Errorf("state version %d, want 33, past what %s knows", v, name)
 			}
 			var applied int
 			if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM flowdata_migrations WHERE version <= 29`).Scan(&applied); err != nil || applied != 29 {

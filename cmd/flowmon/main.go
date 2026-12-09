@@ -51,6 +51,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/journalupload"
 	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
+	logclickhouse "github.com/jkop-xyz/flowmon/internal/logstore/clickhouse"
 	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
 	"github.com/jkop-xyz/flowmon/internal/notify"
 	"github.com/jkop-xyz/flowmon/internal/otlplogs"
@@ -66,6 +67,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/sso"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 	"github.com/jkop-xyz/flowmon/internal/syslogrecv"
 	"github.com/jkop-xyz/flowmon/web"
 )
@@ -209,22 +211,63 @@ func serve(stderr io.Writer) int {
 	}
 	classifier := classify.New(collectionSettings.Current().LocalNetworks)
 
+	box, err := secret.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
+	if err != nil {
+		logger.Error("secret key", "err", err)
+		return 1
+	}
+	// External storage engines the Stores card can connect to, and move a store to (ADR 0010).
+	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), store, box, os.LookupEnv)
+	if err != nil {
+		fmt.Fprintln(stderr, "configuration error:", err)
+		return 2
+	}
+
 	// The Log Store has its own file and its own writer, so a burst of logs never waits
-	// on, or slows, flow ingest (ADR 0008).
+	// on, or slows, flow ingest (ADR 0008). Which engine serves it is kept in state: the
+	// built-in DuckDB until it is moved (#225).
 	logStorePath := filepath.Join(cfg.DataDir, "logs.duckdb")
+	openLogEngine := func(ctx context.Context, id string) (logstore.Engine, error) {
+		if id == storemove.Builtin {
+			e, err := logduckdb.Open(ctx, logStorePath, logduckdb.Options{
+				MemoryLimit: cfg.LogStoreMemoryLimit,
+				Threads:     cfg.LogStoreThreads,
+				Logger:      component("migrations"),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return e, nil
+		}
+		name, v, err := storage.Values(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: %w", id, err)
+		}
+		if name != "clickhouse" {
+			return nil, fmt.Errorf("connection %q: engine %q can't hold the Log Store", id, name)
+		}
+		e, err := logclickhouse.Open(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
+	}
+	logActiveID, err := storemove.ActiveID(ctx, store, "logs")
+	if err != nil {
+		logger.Error("log store placement", "err", err)
+		return 1
+	}
 	var logEngine logstore.Engine
 	logStoreOK := true
-	logEngine, err = logduckdb.Open(ctx, logStorePath, logduckdb.Options{
-		MemoryLimit: cfg.LogStoreMemoryLimit,
-		Threads:     cfg.LogStoreThreads,
-		Logger:      component("migrations"),
-	})
+	logEngine, err = openLogEngine(ctx, logActiveID)
 	if err != nil {
 		// Flowmon keeps running without the Log Store, so System logs can still say why
 		// from the ring buffer. Flows and everything else don't depend on it (ADR 0008).
-		logsLogger.Error("the Log Store can't be opened; Data Sources are told to retry later and System logs shows memory only", "path", logStorePath, "err", err)
+		logsLogger.Error("the Log Store can't be opened; Data Sources are told to retry later and System logs shows memory only", "engine", logActiveID, "err", err)
 		logEngine, logStoreOK = logstore.Unavailable(err), false
 	}
+	logRouter := logstore.NewRouter(logEngine, logsLogger)
+	logEngine = logRouter
 	defer logEngine.Close()
 	// Receivers write through the queue. It drains before the engine closes.
 	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
@@ -239,8 +282,13 @@ func serve(stderr io.Writer) int {
 	// Flowmon's own records go to the Log Store too, from the ones logged on the way up.
 	if logStoreOK {
 		logHandler.Attach(logQueue)
-		defer logHandler.Detach() // before the queue drains and closes
+	} else {
+		// An external engine that was down at start is opened again when it is back, and
+		// Flowmon's own logs then go to it too.
+		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) },
+			func() { logHandler.Attach(logQueue) })
 	}
+	defer logHandler.Detach() // before the queue drains and closes
 	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
 			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
@@ -250,11 +298,6 @@ func serve(stderr io.Writer) int {
 	ifaceRegistry, err := interfaces.Load(ctx, store)
 	if err != nil {
 		logger.Error("interfaces", "err", err)
-		return 1
-	}
-	box, err := secret.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
-	if err != nil {
-		logger.Error("secret key", "err", err)
 		return 1
 	}
 	resolver := &geoip.Resolver{}
@@ -427,13 +470,6 @@ func serve(stderr io.Writer) int {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
 	}
-	// External storage engines the Stores card can connect to (ADR 0010). Nothing reads
-	// the connections yet; a store moves to one with #225.
-	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), store, box, os.LookupEnv)
-	if err != nil {
-		fmt.Fprintln(stderr, "configuration error:", err)
-		return 2
-	}
 	if err := sources.Load(ctx); err != nil {
 		// Data Sources are optional; Flow collection starts regardless.
 		logger.Error("stored data sources unavailable", "err", err)
@@ -500,6 +536,13 @@ func serve(stderr io.Writer) int {
 		return 2
 	}
 	holder := &appstore.Holder{}
+	logMover := newLogMover(store, logRouter, openLogEngine, storage, holder, component("storemove"))
+	if err := logMover.Resume(ctx); err != nil {
+		logger.Error("resuming the Log Store move", "err", err)
+		return 1
+	}
+	defer logMover.Close()
+	storage.Guard(logMover.Uses)
 	defer func() {
 		if s := holder.Get(); s != nil {
 			s.Close()
@@ -730,10 +773,11 @@ func serve(stderr io.Writer) int {
 		OTLP:    otlpKind.Handler(),
 		Journal: journalKind.Handler(),
 		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
-			RetentionDays: logRetentionDays},
+			RetentionDays: logRetentionDays, Mover: logMover},
 		SystemLogs: &httpserver.SystemLogsOptions{Ring: ring, Levels: levels, Settings: collectionSettings, Dropped: logHandler.Dropped},
 		AppStore:   holder,
 		Storage:    storage,
+		Moves:      []*storemove.Mover{logMover},
 		Services: services.NewDirectory(func() services.Store {
 			if s := holder.Usable(); s != nil {
 				return s
