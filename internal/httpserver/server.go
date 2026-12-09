@@ -105,6 +105,8 @@ type Options struct {
 	SystemLogs *SystemLogsOptions
 	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.
 	OTLP http.Handler
+	// Journal receives systemd-journal-upload at /journal/<key>/upload; nil leaves it off.
+	Journal http.Handler
 	// Explorer answers the Flow Explorer.
 	Explorer FlowStore
 	// Services names Service Ports.
@@ -242,6 +244,9 @@ func build(opts Options) (http.Handler, *router) {
 	public.Handle("/api/", requireSession(rt.mux, opts))
 	if opts.OTLP != nil {
 		public.Handle("/otlp/", opts.OTLP)
+	}
+	if opts.Journal != nil {
+		public.Handle("/journal/", opts.Journal)
 	}
 	public.Handle("/", spaHandler(opts.UI, opts.Logger))
 	return http.NewCrossOriginProtection().Handler(public), rt

@@ -135,7 +135,7 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
               <>
                 <SourceRow source={selected} kind={kind} now={now} />
                 {issued?.id === selected.id && (
-                  <IssuedKey name={issued.name} secret={issued.key} onDone={() => setIssued(undefined)} />
+                  <IssuedKey name={issued.name} secret={issued.key} kind={kind} onDone={() => setIssued(undefined)} />
                 )}
                 {canWrite && !selected.locked && (
                   <SourceForm
