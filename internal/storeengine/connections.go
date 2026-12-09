@@ -251,22 +251,41 @@ func (c *Connections) Add(ctx context.Context, name, engine string, v Values) (C
 	return view(e, id, name, rv, false), nil
 }
 
-// Delete removes a saved connection.
+// Delete removes a saved connection. A connection a store uses can't be removed. The
+// check comes twice: a move may start using the connection between the first and the
+// delete, so after deleting it asks again and puts the row back if it is in use now. A
+// move that starts using it asks Exists afterwards, so one of the two always sees the other.
 func (c *Connections) Delete(ctx context.Context, id string) error {
 	if _, ok := c.env[id]; ok {
 		return ErrLocked
 	}
-	if c.inUse != nil && c.inUse(id) {
+	if c.used(id) {
 		return ErrInUse
 	}
 	rows, err := c.store.StorageConnections(ctx)
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(rows, func(r Row) bool { return r.ID == id }) {
+	i := slices.IndexFunc(rows, func(r Row) bool { return r.ID == id })
+	if i < 0 {
 		return ErrNotFound
 	}
-	return c.store.DeleteStorageConnection(ctx, id)
+	if err := c.store.DeleteStorageConnection(ctx, id); err != nil {
+		return err
+	}
+	if c.used(id) {
+		if err := c.store.PutStorageConnection(ctx, rows[i]); err != nil {
+			return err
+		}
+		return ErrInUse
+	}
+	return nil
+}
+
+// Exists says whether a saved connection, or the environment's, is there.
+func (c *Connections) Exists(ctx context.Context, id string) bool {
+	_, _, err := c.Values(ctx, id)
+	return !errors.Is(err, ErrNotFound)
 }
 
 // Values returns a connection's full settings, secrets included, for the code that

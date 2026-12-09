@@ -53,9 +53,11 @@ var (
 	targetBackoff = 30 * time.Second
 )
 
-// maxBuffered is the most lines kept for a day being copied, for the new engine. More than
-// that arriving while one day is copied fails the copy, which then starts again.
-const maxBuffered = 500_000
+// maxBuffered is the most lines kept at once for a day being copied, for the new engine:
+// those not written to it yet. The import fills it; once the day is in, rounds of writes
+// empty it while lines go on arriving. More than that waiting fails the copy, which then
+// starts again.
+var maxBuffered = 500_000
 
 // ErrCopyBuffer means more lines arrived in a day while it was copied than are kept for the
 // new engine, so the copy is repeated.
@@ -63,9 +65,9 @@ var ErrCopyBuffer = errors.New("logstore: too many lines arrived while the day w
 
 var routerCursor = regexp.MustCompile(`^[a-z]+\.[0-9]+:`)
 
-// ErrStaleCursor means a Tail cursor was made before the Log Store switched engines. The
-// client starts the tail again.
-var ErrStaleCursor = errors.New("logstore: the Log Store switched engines; start the tail again")
+// ErrStaleCursor means a Search or Tail cursor was made before the Log Store switched
+// engines. It is a bad cursor; the client starts the search or the tail again.
+var ErrStaleCursor = fmt.Errorf("%w: the Log Store switched engines; start again", ErrBadCursor)
 
 var (
 	_ Engine       = (*Router)(nil)
@@ -150,30 +152,29 @@ func (r *Router) targets() (active, target Engine, gate *storemove.Gate) {
 	return r.active, r.target, r.gate
 }
 
-// Append stores the batch in the active engine and, during a move, in the new one.
+// Append stores the batch in the active engine and, during a move, in the new one. One
+// Append at a time, always: the mover cuts a day between two of them, and one that had
+// already looked at whether a move is going on would write on the wrong side of the cut.
 func (r *Router) Append(ctx context.Context, batch []LogLine) error {
+	r.appendMu.Lock()
+	defer r.appendMu.Unlock()
 	active, target, gate := r.targets()
 	if target == nil {
 		return active.Append(ctx, batch)
 	}
 	done := gate.Write()
 	defer done()
-	r.appendMu.Lock()
-	defer r.appendMu.Unlock()
-	// The move may have switched, or been cancelled, while this waited.
-	active, target, _ = r.targets()
 	if err := active.Append(ctx, batch); err != nil {
 		return err
 	}
-	if target != nil {
-		r.writeTarget(target, batch)
-	}
+	r.writeTarget(target, batch)
 	return nil
 }
 
 // dayCopy is a day being copied. While it is, nothing is written to the new engine, which
 // is busy with the import: every batch is written to the old engine at once and kept here,
-// in the order it arrived, for the new engine once the day is in. appendMu guards it.
+// in the order it arrived, for the new engine once the day is in. lines counts the lines
+// kept that are not written to the new engine yet. appendMu guards it.
 type dayCopy struct {
 	day      time.Time
 	batches  []keptBatch
@@ -276,45 +277,50 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 		return 0, fmt.Errorf("copying a day of logs: %w", err)
 	}
 
-	// The kept batches whose lines of the day the export already holds.
+	// The kept batches whose lines of the day the export already holds: those lines are
+	// dropped from them, since they are in the new engine.
 	r.appendMu.Lock()
-	extra, inExport := n-n0, 0
-	acc := int64(0)
-	for !c.overflow && acc < extra && inExport < len(c.batches) {
-		acc += int64(c.batches[inExport].inDay)
-		inExport++
-	}
 	if c.overflow {
 		r.appendMu.Unlock()
 		return 0, ErrCopyBuffer
+	}
+	extra, inExport, acc := n-n0, 0, int64(0)
+	for acc < extra && inExport < len(c.batches) {
+		acc += int64(c.batches[inExport].inDay)
+		inExport++
 	}
 	if acc != extra {
 		r.appendMu.Unlock()
 		return 0, fmt.Errorf("copying a day of logs: the copy holds %d lines of the day and the old engine held %d when it was cut, which is not a whole number of writes", n, n0)
 	}
+	for i := 0; i < inExport; i++ {
+		k := &c.batches[i]
+		var rest []LogLine
+		for _, l := range k.lines {
+			if !Day(l.Time).Equal(day) {
+				rest = append(rest, l)
+			}
+		}
+		c.lines -= len(k.lines) - len(rest)
+		k.lines, k.inDay = rest, 0
+	}
 	r.appendMu.Unlock()
 
-	// Write what was kept without holding Appends, until a short tail is left; that is
-	// written under appendMu so nothing can slip in after it.
+	// Write what was kept in rounds, without holding Appends, until a short tail is left;
+	// that is written under appendMu so nothing can slip in after it. Each round empties
+	// the buffer, so what waits is only what arrived during that round.
 	const tail = 2000
-	next := 0
 	for {
 		r.appendMu.Lock()
 		if c.overflow {
 			r.appendMu.Unlock()
 			return 0, ErrCopyBuffer
 		}
-		rest := c.batches[next:]
-		lines := 0
-		for _, b := range rest {
-			lines += len(b.lines)
-		}
-		final := lines <= tail
-		first := next
-		next = len(c.batches)
-		if final {
+		rest, lines := c.batches, c.lines
+		c.batches, c.lines = nil, 0
+		if lines <= tail {
 			r.copy = nil
-			n, err = r.writeKept(to, rest, first, inExport, c.day, n)
+			n, err = r.writeKept(ctx, to, rest, n)
 			r.appendMu.Unlock()
 			if err != nil {
 				return 0, fmt.Errorf("writing what arrived while the day was copied: %w", err)
@@ -322,39 +328,27 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 			return n, nil
 		}
 		r.appendMu.Unlock()
-		if n, err = r.writeKept(to, rest, first, inExport, c.day, n); err != nil {
+		if n, err = r.writeKept(ctx, to, rest, n); err != nil {
 			return 0, fmt.Errorf("writing what arrived while the day was copied: %w", err)
-		}
-		if err := ctx.Err(); err != nil {
-			return 0, err
 		}
 	}
 }
 
-// writeKept writes kept batches to the new engine, the first of them being number first.
-// Batches before inExport have their lines of day in the copy already, so only the rest of
-// their lines are written. It returns n plus the lines of day it wrote.
-func (r *Router) writeKept(to Engine, kept []keptBatch, first, inExport int, day time.Time, n int64) (int64, error) {
+// writeKept writes kept batches to the new engine in a few big writes, in order, and
+// returns n plus the lines of the day it wrote. Lines of the day the copy already holds
+// were taken out of the batches.
+func (r *Router) writeKept(ctx context.Context, to Engine, kept []keptBatch, n int64) (int64, error) {
 	var lines []LogLine
-	for i, k := range kept {
-		if first+i < inExport {
-			for _, l := range k.lines {
-				if !Day(l.Time).Equal(day) {
-					lines = append(lines, l)
-				}
-			}
-			continue
-		}
+	for _, k := range kept {
 		lines = append(lines, k.lines...)
 		n += int64(k.inDay)
 	}
-	// In a few big writes, in order: one per kept batch would be slow enough to matter.
 	for len(lines) > 0 {
 		chunk := lines[:min(len(lines), 5000)]
 		lines = lines[len(chunk):]
 		// A write that fails leaves a gap, so the failure fails the copy.
-		ctx, cancel := context.WithTimeout(context.Background(), 4*targetTimeout)
-		err := to.Append(ctx, chunk)
+		wctx, cancel := context.WithTimeout(ctx, 4*targetTimeout)
+		err := to.Append(wctx, chunk)
 		cancel()
 		if err != nil {
 			return n, err
@@ -363,23 +357,47 @@ func (r *Router) writeKept(to Engine, kept []keptBatch, first, inExport int, day
 	return n, nil
 }
 
-func (r *Router) Search(ctx context.Context, f Filter, page Cursor) (Page, error) {
-	return r.read().Search(ctx, f, page)
-}
-
-// Tail follows the active engine. Its cursors carry the engine and how many times the Log
-// Store has switched, so a cursor from before a switch, which means nothing to the new
-// engine, fails with ErrStaleCursor instead of replaying or skipping lines.
-func (r *Router) Tail(ctx context.Context, f Filter, after Cursor) (TailPage, error) {
+// cursorOf is a cursor for the engine: with the engine and the switch count in front, or
+// the inner cursor of a cursor that has the current ones in front. A cursor of an earlier
+// engine or switch is stale. Cursors with nothing in front are the engine's own.
+func (r *Router) cursorOf(after Cursor) (eng Engine, prefix string, inner Cursor, err error) {
 	r.mu.RLock()
 	eng, gen := r.active, r.gen
 	r.mu.RUnlock()
-	prefix := fmt.Sprintf("%s.%d:", eng.Name(), gen)
-	inner := after
+	prefix = fmt.Sprintf("%s.%d:", eng.Name(), gen)
 	if rest, ok := strings.CutPrefix(string(after), prefix); ok {
-		inner = Cursor(rest)
-	} else if routerCursor.MatchString(string(after)) {
-		return TailPage{}, ErrStaleCursor
+		return eng, prefix, Cursor(rest), nil
+	}
+	if routerCursor.MatchString(string(after)) {
+		return eng, prefix, "", ErrStaleCursor
+	}
+	return eng, prefix, after, nil
+}
+
+// Search follows the active engine. Its cursors carry the engine and how many times the
+// Log Store has switched, so a cursor from before a switch, which the new engine would
+// read as a place in its own ids, fails with ErrStaleCursor instead of repeating or
+// skipping lines.
+func (r *Router) Search(ctx context.Context, f Filter, page Cursor) (Page, error) {
+	eng, prefix, inner, err := r.cursorOf(page)
+	if err != nil {
+		return Page{}, err
+	}
+	p, err := eng.Search(ctx, f, inner)
+	if err != nil {
+		return p, err
+	}
+	if p.Next != "" {
+		p.Next = Cursor(prefix) + p.Next
+	}
+	return p, nil
+}
+
+// Tail follows the active engine, with cursors like Search's.
+func (r *Router) Tail(ctx context.Context, f Filter, after Cursor) (TailPage, error) {
+	eng, prefix, inner, err := r.cursorOf(after)
+	if err != nil {
+		return TailPage{}, err
 	}
 	p, err := eng.Tail(ctx, f, inner)
 	if err != nil {
@@ -418,8 +436,17 @@ func (r *Router) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[L
 	return r.read().ImportDay(ctx, day, lines)
 }
 
+// copying reports whether a day is being copied.
+func (r *Router) copying() bool {
+	r.appendMu.Lock()
+	defer r.appendMu.Unlock()
+	return r.copy != nil
+}
+
 // DropDay drops the day on the active engine and, during a move, on the new one too, so
-// retention doesn't leave a day behind that the counts would then disagree on.
+// retention doesn't leave a day behind that the counts would then disagree on. While a day
+// is copied the new engine is busy importing and the drop is left to the mover's count
+// check, which finds the day on one side only and copies it again.
 func (r *Router) DropDay(ctx context.Context, day time.Time) error {
 	active, target, gate := r.targets()
 	if target == nil {
@@ -430,19 +457,19 @@ func (r *Router) DropDay(ctx context.Context, day time.Time) error {
 	if err := active.DropDay(ctx, day); err != nil {
 		return err
 	}
-	tctx, cancel := context.WithTimeout(context.Background(), targetTimeout)
-	defer cancel()
-	if time.Now().UnixNano() < r.down.Load() {
+	if r.copying() || time.Now().UnixNano() < r.down.Load() {
 		return nil
 	}
+	tctx, cancel := context.WithTimeout(context.Background(), targetTimeout)
+	defer cancel()
 	if err := target.DropDay(tctx, day); err != nil {
-		r.down.Store(time.Now().Add(targetBackoff).UnixNano())
 		r.warn(err, 0)
 	}
 	return nil
 }
 
-// PruneSource prunes the active engine and, during a move, the new one.
+// PruneSource prunes the active engine and, during a move, the new one, except while a day
+// is copied (see DropDay): the days it left differ then, and the mover copies them again.
 func (r *Router) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
 	active, target, _ := r.targets()
 	p, ok := active.(SourcePruner)
@@ -450,11 +477,10 @@ func (r *Router) PruneSource(ctx context.Context, source string, cutoff time.Tim
 		return 0, nil
 	}
 	n, err := p.PruneSource(ctx, source, cutoff)
-	if tp, ok := target.(SourcePruner); ok && err == nil && time.Now().UnixNano() >= r.down.Load() {
+	if tp, ok := target.(SourcePruner); ok && err == nil && !r.copying() && time.Now().UnixNano() >= r.down.Load() {
 		tctx, cancel := context.WithTimeout(context.Background(), targetTimeout)
 		defer cancel()
 		if _, terr := tp.PruneSource(tctx, source, cutoff); terr != nil {
-			r.down.Store(time.Now().Add(targetBackoff).UnixNano())
 			r.warn(terr, 0)
 		}
 	}

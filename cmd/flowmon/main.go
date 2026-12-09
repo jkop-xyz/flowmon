@@ -542,7 +542,7 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	defer logMover.Close()
-	storage.Guard(func(id string) bool { s := logMover.Status(); return s.Active == id || s.Target == id || s.Old == id })
+	storage.Guard(logMover.Uses)
 	defer func() {
 		if s := holder.Get(); s != nil {
 			s.Close()

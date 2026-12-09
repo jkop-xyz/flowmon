@@ -288,3 +288,22 @@ func TestSavedConnectionOutlivesTheEnvironmentSettingTheEngine(t *testing.T) {
 		t.Fatalf("the list hides the connection a store uses: %+v", list)
 	}
 }
+
+// A move may start using a connection between the check and the delete: Delete asks again
+// afterwards and puts the connection back.
+func TestDeleteRestoresAConnectionAMoveStartedUsing(t *testing.T) {
+	ctx := context.Background()
+	c, st := newConns(t, nil)
+	added, err := c.Add(ctx, "Main", "fakedb", storeengine.Values{"host": "192.0.2.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := 0
+	c.Guard(func(string) bool { asks++; return asks > 1 })
+	if err := c.Delete(ctx, added.ID); !errors.Is(err, storeengine.ErrInUse) {
+		t.Fatalf("%v", err)
+	}
+	if len(st.rows) != 1 || st.rows[0].ID != added.ID || !c.Exists(ctx, added.ID) {
+		t.Fatalf("the connection wasn't put back: %+v", st.rows)
+	}
+}

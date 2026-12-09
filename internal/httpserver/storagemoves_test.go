@@ -109,7 +109,7 @@ func TestStorageMoves(t *testing.T) {
 	mover := storemove.New("logs", storemove.Options{Subject: subj, Ledger: fs, Label: "Log Store", Retry: 10 * time.Millisecond, CloseDelay: time.Millisecond,
 		Describe: func(id string) string { return "engine " + id }})
 	defer mover.Close()
-	conns.Guard(func(id string) bool { s := mover.Status(); return s.Active == id || s.Target == id || s.Old == id })
+	conns.Guard(mover.Uses)
 	s := newUsersServer(t, func(o *Options) { o.Storage, o.Moves = conns, []*storemove.Mover{mover} })
 	c := s.admin
 	if w := c.do("POST", "/api/auth/login", `{"username":"admin","password":"`+goodPassword+`"}`); w.Code != http.StatusOK {
@@ -198,7 +198,7 @@ func TestCancelAMoveToAnUnreachableServer(t *testing.T) {
 		return storemove.New("logs", storemove.Options{Subject: subj, Ledger: fs, Label: "Log Store", Retry: 10 * time.Millisecond, CloseDelay: time.Millisecond})
 	}
 	mover := newMover()
-	conns.Guard(func(id string) bool { s := mover.Status(); return s.Active == id || s.Target == id || s.Old == id })
+	conns.Guard(func(id string) bool { return mover.Uses(id) })
 	s := newUsersServer(t, func(o *Options) { o.Storage = conns; o.Moves = []*storemove.Mover{mover} })
 	c := s.admin
 	if w := c.do("POST", "/api/auth/login", `{"username":"admin","password":"`+goodPassword+`"}`); w.Code != http.StatusOK {

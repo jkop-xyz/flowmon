@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -118,11 +119,13 @@ type Status struct {
 	Phase        Phase
 	// Active serves reads. Target is where it is moving to. Old holds the old copy.
 	Active, Target, Old string
-	Started, Switched   time.Time
-	DaysTotal           int
-	DaysCopied          int
-	RecordsTotal        int64
-	RecordsCopied       int64
+	// Opening is the engine Start is connecting to, before the move begins.
+	Opening           string
+	Started, Switched time.Time
+	DaysTotal         int
+	DaysCopied        int
+	RecordsTotal      int64
+	RecordsCopied     int64
 	// ETA is how long the rest of the copy is expected to take; nil until a day has been
 	// copied in this run of Flowmon.
 	ETA *time.Duration
@@ -141,7 +144,10 @@ type Options struct {
 	Describe func(id string) string
 	// Audit records what the mover does by itself, which is the switch. What a person
 	// presses is audited where the request is made.
-	Audit  func(summary string)
+	Audit func(summary string)
+	// Exists says whether the engine with id can still be connected to; Start asks after
+	// it opened the engine, so a connection removed meanwhile fails the start.
+	Exists func(ctx context.Context, id string) bool
 	Logger *slog.Logger
 	// Retry is how long to wait after a failure before trying again. 0 means 15 seconds.
 	Retry time.Duration
@@ -162,10 +168,13 @@ type Mover struct {
 	deleting bool
 	// opening is the engine Start is connecting to, so nobody removes its connection meanwhile.
 	opening string
-	cancel  context.CancelFunc
-	done    chan struct{} // closed when the move goroutine has ended
-	wake    chan struct{}
-	gate    *Gate
+	// uses is a copy of the engines in use that Uses reads without m.mu. Connections asks
+	// it while it lists connections, which the mover itself does under m.mu.
+	uses   atomic.Pointer[[3]string]
+	cancel context.CancelFunc
+	done   chan struct{} // closed when the move goroutine has ended
+	wake   chan struct{}
+	gate   *Gate
 
 	// progress, guarded by mu
 	daysTotal     int
@@ -208,6 +217,23 @@ func (m *Mover) Name() string { return m.name }
 // Describe names an engine ID in words.
 func (m *Mover) Describe(id string) string { return m.o.Describe(id) }
 
+// Uses reports whether the engine with id is in use by the store: it serves it, a move is
+// going to it or opening it, or it holds the old copy. It never takes the Mover's lock, so
+// code that runs while the Mover holds it can ask.
+func (m *Mover) Uses(id string) bool {
+	u := m.uses.Load()
+	return u != nil && id != "" && (u[0] == id || u[1] == id || u[2] == id)
+}
+
+// publish updates what Uses reads. m.mu is held.
+func (m *Mover) publish() {
+	target := m.st.Target
+	if target == "" {
+		target = m.opening
+	}
+	m.uses.Store(&[3]string{m.st.Active, target, m.st.Old})
+}
+
 // ActiveID reads which engine serves the store from the Ledger. main opens that engine
 // before it builds the Mover.
 func ActiveID(ctx context.Context, l Ledger, store string) (string, error) {
@@ -229,6 +255,7 @@ func (m *Mover) Resume(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.st = st
+	m.publish()
 	if m.st.Copied == nil {
 		m.st.Copied = map[time.Time]int64{}
 	}
@@ -274,11 +301,18 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 		return ErrOldCopy
 	}
 	m.deleting, m.opening = true, target // holds the others off while the engine opens
+	m.publish()
 	m.mu.Unlock()
 	side, err := m.o.Subject.Open(ctx, target)
+	if err == nil && m.o.Exists != nil && !m.o.Exists(ctx, target) {
+		// Removed while it was opening: the removal didn't see the move yet.
+		_ = side.Close()
+		err = errors.New("the connection was removed")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.deleting, m.opening = false, ""
+	m.publish()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrOpen, err)
 	}
@@ -291,6 +325,7 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 		return err
 	}
 	m.st = next
+	m.publish()
 	m.resetProgress()
 	m.launch(side)
 	return nil
@@ -343,6 +378,7 @@ func (m *Mover) setPaused(ctx context.Context, paused bool) error {
 		return err
 	}
 	m.st = next
+	m.publish()
 	select {
 	case m.wake <- struct{}{}:
 	default:
@@ -378,6 +414,7 @@ func (m *Mover) Cancel(ctx context.Context) error {
 		return err
 	}
 	m.st = next
+	m.publish()
 	m.resetProgress()
 	return nil
 }
@@ -411,6 +448,7 @@ func (m *Mover) DeleteOld(ctx context.Context) (int, error) {
 		return n, err
 	}
 	m.st = next
+	m.publish()
 	return n, nil
 }
 
@@ -442,9 +480,7 @@ func (m *Mover) Status() Status {
 	defer m.mu.Unlock()
 	s := Status{Store: m.name, Label: m.o.Label, Phase: Idle, Active: m.st.Active, Target: m.st.Target, Old: m.st.Old,
 		Started: m.st.Started, Switched: m.st.Switched}
-	if s.Target == "" {
-		s.Target = m.opening // not moving yet, but its connection is in use
-	}
+	s.Opening = m.opening
 	switch {
 	case m.st.Target != "" && m.st.Paused:
 		s.Phase = Paused
@@ -637,18 +673,31 @@ func (m *Mover) copyDay(ctx context.Context, from, to Side, day time.Time, expec
 // differs, because a write to the new engine failed or a day was dropped on one side
 // only, is marked not copied, so the next pass copies it again.
 func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) {
+	switched, active, old, err := m.trySwitch(ctx, from, to)
+	// Said after the locks are let go: naming an engine reads the connections, which ask
+	// the Mover which engines are in use.
+	if switched && m.o.Audit != nil {
+		m.o.Audit(fmt.Sprintf("%s now reads from %s. The old copy on %s stays until it is deleted.",
+			m.o.Label, m.o.Describe(active), m.o.Describe(old)))
+	}
+	return switched, err
+}
+
+// trySwitch is the check and the switch, under a hold on every write. It calls nothing
+// that could come back to the Mover.
+func (m *Mover) trySwitch(ctx context.Context, from, to Side) (switched bool, active, old string, err error) {
 	release, err := m.gate.HoldAll(ctx)
 	if err != nil {
-		return false, err
+		return false, "", "", err
 	}
 	defer release()
 	fd, err := from.Days(ctx)
 	if err != nil {
-		return false, err
+		return false, "", "", err
 	}
 	td, err := to.Days(ctx)
 	if err != nil {
-		return false, err
+		return false, "", "", err
 	}
 	days := map[time.Time]bool{}
 	for _, d := range append(fd, td...) {
@@ -658,11 +707,11 @@ func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) 
 	for d := range days {
 		a, err := from.CountDay(ctx, d)
 		if err != nil {
-			return false, err
+			return false, "", "", err
 		}
 		b, err := to.CountDay(ctx, d)
 		if err != nil {
-			return false, err
+			return false, "", "", err
 		}
 		if a != b {
 			differ = append(differ, d)
@@ -679,19 +728,21 @@ func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) 
 			}
 		}
 		if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
-			return false, err
+			return false, "", "", err
 		}
 		m.st = next
-		return false, fmt.Errorf("%d days differ between the engines and will be copied again", len(differ))
+		m.publish()
+		return false, "", "", fmt.Errorf("%d days differ between the engines and will be copied again", len(differ))
 	}
 	next := m.st
 	next.Old, next.Active, next.Target = m.st.Active, m.st.Target, ""
 	next.Paused, next.Switched, next.Copied = false, m.o.Now().UTC(), map[time.Time]int64{}
 	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
-		return false, err
+		return false, "", "", err
 	}
 	m.st = next
-	old := m.o.Subject.Promote()
+	m.publish()
+	oldSide := m.o.Subject.Promote()
 	var closer *time.Timer
 	closer = time.AfterFunc(m.o.CloseDelay, func() {
 		m.mu.Lock()
@@ -699,13 +750,9 @@ func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) 
 		delete(m.closers, closer)
 		m.mu.Unlock()
 		if pending {
-			_ = old.Close()
+			_ = oldSide.Close()
 		}
 	})
-	m.closers[closer] = old
-	if m.o.Audit != nil {
-		m.o.Audit(fmt.Sprintf("%s now reads from %s. The old copy on %s stays until it is deleted.",
-			m.o.Label, m.o.Describe(next.Active), m.o.Describe(next.Old)))
-	}
-	return true, nil
+	m.closers[closer] = oldSide
+	return true, next.Active, next.Old, nil
 }

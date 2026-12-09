@@ -624,12 +624,22 @@ func TestTailCursorFromBeforeASwitchIsStale(t *testing.T) {
 	if _, err := r.router.Tail(ctx, logstore.Filter{}, p.Next); err != nil {
 		t.Fatalf("a fresh cursor: %v", err)
 	}
+	sp, err := r.router.Search(ctx, logstore.Filter{Limit: 5}, "")
+	if err != nil || sp.Next == "" {
+		t.Fatalf("search: %v %q", err, sp.Next)
+	}
+	if _, err := r.router.Search(ctx, logstore.Filter{Limit: 5}, sp.Next); err != nil {
+		t.Fatalf("a fresh search cursor: %v", err)
+	}
 	if err := r.mover.Start(ctx, "new"); err != nil {
 		t.Fatal(err)
 	}
 	r.waitPhase(storemove.Switched)
 	if _, err := r.router.Tail(ctx, logstore.Filter{}, p.Next); !errors.Is(err, logstore.ErrStaleCursor) {
 		t.Fatalf("after the switch: %v", err)
+	}
+	if _, err := r.router.Search(ctx, logstore.Filter{}, sp.Next); !errors.Is(err, logstore.ErrStaleCursor) || !errors.Is(err, logstore.ErrBadCursor) {
+		t.Fatalf("a search cursor after the switch: %v", err)
 	}
 	if _, err := r.router.Tail(ctx, logstore.Filter{}, "x"); !errors.Is(err, logstore.ErrBadCursor) {
 		t.Fatalf("a bad cursor: %v", err)
@@ -653,5 +663,120 @@ func TestProgressStaysWithinTheCurrentPlan(t *testing.T) {
 			t.Fatalf("%d of %d days copied", s.DaysCopied, s.DaysTotal)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// slowAppend is an engine that takes its time to write.
+type slowAppend struct {
+	logstore.Engine
+	delay time.Duration
+}
+
+func (s slowAppend) Append(ctx context.Context, b []logstore.LogLine) error {
+	time.Sleep(s.delay)
+	return s.Engine.Append(ctx, b)
+}
+
+// The limit is on the lines waiting for the new engine, not on all that arrived during the
+// copy: the rounds of writes after the import empty it while lines go on arriving.
+func TestTheBufferLimitCountsWhatWaitsNotWhatArrived(t *testing.T) {
+	ctx := context.Background()
+	defer logstore.SetMaxBuffered(300)()
+	src, dst := newDuck(t), newDuck(t)
+	router := logstore.NewRouter(src, nil)
+	router.BeginDual(dst, storemove.NewGate())
+	subject := logstore.MoveSubject{Router: router}
+	copied := make(chan error, 1)
+	go func() {
+		// Every write to the new engine takes 100 ms, so the rounds take long.
+		_, err := subject.CopyDay(ctx, slowCopyEngine{Engine: src, exportDelay: 100 * time.Millisecond}, slowAppend{Engine: dst, delay: 100 * time.Millisecond}, base)
+		copied <- err
+	}()
+	written := 0
+	deadline := time.Now().Add(1200 * time.Millisecond)
+	for i := 0; time.Now().Before(deadline); i++ {
+		if err := router.Append(ctx, []logstore.LogLine{line(0, i), line(0, 100000+i)}); err != nil {
+			t.Fatal(err)
+		}
+		written += 2
+		time.Sleep(3 * time.Millisecond)
+	}
+	if err := <-copied; err != nil {
+		t.Fatalf("the copy failed with %d lines arriving over a limit of 300 waiting: %v", written, err)
+	}
+	if written <= 300 {
+		t.Fatalf("only %d lines arrived, which doesn't pass the limit", written)
+	}
+	if got, want := messages(t, dst, base), messages(t, src, base); len(got) != len(want) {
+		t.Fatalf("new engine holds %d lines, old one %d", len(got), len(want))
+	}
+}
+
+// Cancelling stops a copy that is writing to a new engine that doesn't answer, instead of
+// waiting out the write's own limit.
+func TestCancelReachesTheWritesOfACopy(t *testing.T) {
+	src, dst := newDuck(t), newDuck(t)
+	router := logstore.NewRouter(src, nil)
+	router.BeginDual(dst, storemove.NewGate())
+	subject := logstore.MoveSubject{Router: router}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := subject.CopyDay(ctx, src, hangingEngine{slowCopyEngine{Engine: dst, importDelay: 150 * time.Millisecond}}, base)
+		done <- err
+	}()
+	for i := 0; i < 20; i++ {
+		if err := router.Append(context.Background(), []logstore.LogLine{line(0, i)}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the copy succeeded against a new engine that never answers")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the copy kept waiting after it was cancelled")
+	}
+}
+
+// Retention drops a day while another is copied: the new engine is busy importing, so the
+// drop doesn't wait for it, doesn't count as the engine failing, and the day it left is for
+// the mover's count check.
+func TestADropDuringACopyDoesNotWaitOrBackOffTheTarget(t *testing.T) {
+	ctx := context.Background()
+	defer logstore.SetTargetLimits(300*time.Millisecond, time.Minute)()
+	src, dst := newDuck(t), newDuck(t)
+	router := logstore.NewRouter(src, nil)
+	old := base.AddDate(0, 0, -3)
+	if err := router.Append(ctx, []logstore.LogLine{{Time: old.Add(time.Hour), Received: old, Source: "s", Severity: logstore.Info, Message: "old"}, line(0, 1)}); err != nil {
+		t.Fatal(err)
+	}
+	router.BeginDual(dst, storemove.NewGate())
+	subject := logstore.MoveSubject{Router: router}
+	copied := make(chan error, 1)
+	go func() {
+		_, err := subject.CopyDay(ctx, slowCopyEngine{Engine: src, exportDelay: 500 * time.Millisecond}, dst, base)
+		copied <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	t0 := time.Now()
+	if err := router.DropDay(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(t0); d > 200*time.Millisecond {
+		t.Errorf("the drop waited %v for the import", d)
+	}
+	if err := <-copied; err != nil {
+		t.Fatal(err)
+	}
+	// The new engine wasn't written off: a line now reaches it.
+	if err := router.Append(ctx, []logstore.LogLine{line(0, 2)}); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := dst.CountDay(ctx, base); n != 2 {
+		t.Errorf("the new engine holds %d lines of today, want 2", n)
 	}
 }
