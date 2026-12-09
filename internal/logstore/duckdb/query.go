@@ -99,22 +99,32 @@ func where(f logstore.Filter) (string, []any) {
 	for k, v := range f.Fields {
 		add(`element_at(fields, ?)[1] = ?`, k, v)
 	}
-	if !f.Origin.IsZero() {
+	if f.Origin.None {
+		add(`false`)
+	} else if !f.Origin.IsZero() {
 		var ors []string
 		var oargs []any
+		marks := func(n int, each string) string { return strings.TrimSuffix(strings.Repeat(each+",", n), ",") }
 		if n := len(f.Origin.Senders); n > 0 {
-			ors = append(ors, `sender IN (`+strings.TrimSuffix(strings.Repeat("?,", n), ",")+`)`)
+			ors = append(ors, `sender IN (`+marks(n, "?")+`)`)
 			oargs = append(oargs, anySlice(f.Origin.Senders)...)
 		}
 		if n := len(f.Origin.Hosts); n > 0 {
-			ors = append(ors, `lower(host) IN (`+strings.TrimSuffix(strings.Repeat("lower(?),", n), ",")+`)`)
-			oargs = append(oargs, anySlice(f.Origin.Hosts)...)
+			host := `lower(host) IN (` + marks(n, "lower(?)") + `)`
+			oargs2 := anySlice(f.Origin.Hosts)
+			if m := len(f.Origin.HostsExceptSenders); m > 0 {
+				host += ` AND sender NOT IN (` + marks(m, "?") + `)`
+				oargs2 = append(oargs2, anySlice(f.Origin.HostsExceptSenders)...)
+			}
+			ors = append(ors, `(`+host+`)`)
+			oargs = append(oargs, oargs2...)
 		}
 		add(`(`+strings.Join(ors, ` OR `)+`)`, oargs...)
 	}
 	if f.Mention != "" {
-		ors := []string{`sender = ?`, `regexp_matches(message, ?)`}
-		oargs := []any{f.Mention, logstore.MentionRegex(f.Mention)}
+		// The substring test is far cheaper than the regex, so it runs first.
+		ors := []string{`sender = ?`, `(contains(lower(message), ?) AND regexp_matches(message, ?))`}
+		oargs := []any{f.Mention, strings.ToLower(f.Mention), logstore.MentionRegex(f.Mention)}
 		for _, name := range logstore.IPFields {
 			ors = append(ors, `element_at(fields, ?)[1] = ?`)
 			oargs = append(oargs, name, f.Mention)
