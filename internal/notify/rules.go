@@ -73,6 +73,9 @@ var templates = []RuleTemplate{
 	trafficWithTemplate,
 	sustainedTemplate,
 	lineBusyTemplate,
+	logMatchTemplate,
+	logErrorsTemplate,
+	authFailedTemplate,
 }
 
 // Templates returns the Rule Templates.

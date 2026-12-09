@@ -235,3 +235,11 @@ The level Flowmon logs at: Debug, Info, Warn or Error. It starts at `FLOWMON_LOG
 
 **Journal** _(logs)_:
 A Data Source kind that receives a systemd journal from `systemd-journal-upload` at `/journal/<key>/upload`, for Podman servers with quadlets and containers and for any systemd host. The key is the last part of the address, because the uploader can't send a header. Flowmon drops entries it has stored already by their `__CURSOR`, so a resent batch stores nothing twice. Its health is the same as OTLP logs: the time of the last line received and the lines in the last minute.
+
+**Log Rule** _(logs)_:
+A Rule made from the "Log lines match" Rule Template, or one of its two built-in Rules ("A sender's lines contain errors" and "Repeated sign-in failures"). It counts the Log Lines a filter matches in a window, once a minute, and notifies when there are more than a number: "When more than 10 log lines (field event=auth.failed) arrive in 5 minutes, per remoteIp." Its filter is the one `/api/logs` takes. It never matches Flowmon's own logs. Only users who can read logs see it, its Events and its mutes, and a user Recipient who can't read logs gets none of its messages; a Channel named directly gets the lines and so does everyone who reads that Channel.
+_Avoid_: Log alert, log monitor
+
+**Per** _(logs)_:
+The part of a Log Rule that counts each value on its own: nothing, Data Source, host, unit, app, container or a field such as `remoteIp`. The value is the Event's subject (`logs:<value>`), so cooldowns and mutes work per value. A Data Source value is written by its name in messages.
+

@@ -422,6 +422,9 @@ var migrations = []migration{
 		}
 		return nil
 	},
+	// 30: whether a user may read logs, so a message with log lines isn't sent to one who may not
+	// (see notificationusers.go).
+	stmt(`ALTER TABLE notification_users ADD COLUMN IF NOT EXISTS reads_logs BOOLEAN DEFAULT false`),
 }
 
 func (s *Store) migrate(ctx context.Context) error {
