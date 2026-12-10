@@ -389,6 +389,7 @@ func serve(stderr io.Writer) int {
 		Sink:          pipeline,
 		Gate:          gate,
 	})
+	registry.OnChange(coll.Decided)
 	for _, addr := range cfg.FlowUDPAddrs {
 		if err := coll.ListenUDP(ctx, addr); err != nil {
 			logger.Error("collector", "err", err)

@@ -283,6 +283,7 @@ func (c *Collector) exporterLocked(addr netip.Addr, admission Admission, now tim
 	if exp, ok := c.exporters[addr]; ok {
 		return exp, true
 	}
+	c.forgetIdleLocked(now)
 	if len(c.exporters) >= c.opts.MaxExporters {
 		c.overLimit++
 		return nil, false
@@ -312,6 +313,37 @@ func (c *Collector) exporterLocked(addr netip.Addr, admission Admission, now tim
 	c.exporters[addr] = exp
 	c.opts.Logger.Info("new exporter", "addr", addr.String())
 	return exp, true
+}
+
+// unapprovedIdle is how long an Exporter that isn't approved may stay silent before the
+// collector forgets it, so sources that stopped sending don't keep its slots. It comes
+// back if it sends again.
+const unapprovedIdle = 5 * time.Minute
+
+func (c *Collector) forgetIdleLocked(now time.Time) {
+	for a, e := range c.exporters {
+		if e.admission != AdmitAccept && now.Sub(e.lastSeen) > unapprovedIdle {
+			delete(c.exporters, a)
+		}
+	}
+}
+
+// Decided applies a changed decision about an Exporter at once, instead of at its next
+// datagram. An Exporter that is pending again, because its entry was deleted, is
+// forgotten, so it no longer holds a pending slot.
+func (c *Collector) Decided(addr netip.Addr) {
+	addr = addr.Unmap()
+	admission := c.opts.Gate.Admission(addr)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	exp, ok := c.exporters[addr]
+	switch {
+	case !ok:
+	case admission == AdmitPending:
+		delete(c.exporters, addr)
+	default:
+		c.admitLocked(exp, admission)
+	}
 }
 
 // Anyone who can reach the collector port can make an Exporter that isn't approved, so
@@ -433,6 +465,7 @@ func (c *Collector) Summary() Status { return c.status(false) }
 func (c *Collector) status(withTemplates bool) Status {
 	c.mu.Lock()
 	now := c.opts.Now()
+	c.forgetIdleLocked(now)
 	st := Status{
 		Listeners:                make([]ListenerStatus, len(c.listeners)),
 		Started:                  c.started,
