@@ -212,7 +212,7 @@ func (m *Manager) CreateFor(ctx context.Context, owner string, in Input) (Status
 	if owner != "" && in.Kind == KindEmail {
 		return Status{}, invalid("kind", "your email address is set on your profile; add a Channel of another kind")
 	}
-	settings, secrets, err := checkInput(in, nil)
+	settings, secrets, err := checkInput(in, nil, nil)
 	if err != nil {
 		return Status{}, err
 	}
@@ -247,14 +247,14 @@ func (m *Manager) UpdateFor(ctx context.Context, owner, id string, in Input) (St
 		m.mu.Unlock()
 		return Status{}, ErrNotFound
 	}
-	stored := old.secrets
+	storedSettings, stored := old.settings, old.secrets
 	kind, created := old.kind, old.created
 	m.mu.Unlock()
 	if in.Kind != "" && in.Kind != kind {
 		return Status{}, invalid("kind", "the kind of a channel can't change; add a new one")
 	}
 	in.Kind = kind
-	settings, secrets, err := checkInput(in, stored)
+	settings, secrets, err := checkInput(in, storedSettings, stored)
 	if err != nil {
 		return Status{}, err
 	}
@@ -316,7 +316,7 @@ func (m *Manager) TestFor(ctx context.Context, owner, id string) error {
 }
 
 // TestInput sends the test through settings that aren't saved. With an id, secrets that
-// are absent from in come from that Channel.
+// are absent from in come from that Channel, if it still connects to the same place.
 func (m *Manager) TestInput(ctx context.Context, id string, in Input) error {
 	return m.TestInputFor(ctx, "", id, in)
 }
@@ -326,13 +326,13 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 	if owner != "" && in.Kind == KindEmail {
 		return invalid("kind", "your email address is set on your profile; add a Channel of another kind")
 	}
-	var stored map[string]string
+	var storedSettings, stored map[string]string
 	if id != "" {
 		m.mu.Lock()
 		e, ok := m.entries[id]
 		ok = ok && e.owner == owner
 		if ok {
-			stored = e.secrets
+			storedSettings, stored = e.settings, e.secrets
 			if in.Kind == "" {
 				in.Kind = e.kind
 			}
@@ -342,7 +342,7 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 			return ErrNotFound
 		}
 	}
-	settings, secrets, err := checkInput(in, stored)
+	settings, secrets, err := checkInput(in, storedSettings, stored)
 	if err != nil {
 		return err
 	}
@@ -373,8 +373,11 @@ func (m *Manager) channel(owner string, kind Kind, settings, secrets map[string]
 	return kinds[kind].New(settings, secrets, env)
 }
 
-// checkInput validates in against its kind and merges its secrets over stored ones.
-func checkInput(in Input, stored map[string]string) (map[string]string, map[string]string, error) {
+// checkInput validates in against its kind and merges its secrets over stored ones, the
+// secrets of a Channel whose settings were storedSettings. A stored secret is kept only
+// while the Channel connects where it did; when it moves, each has to be entered again
+// or cleared.
+func checkInput(in Input, storedSettings, stored map[string]string) (map[string]string, map[string]string, error) {
 	spec, ok := kinds[in.Kind]
 	if !ok {
 		return nil, nil, invalid("kind", "unknown kind %q", in.Kind)
@@ -408,7 +411,18 @@ func checkInput(in Input, stored map[string]string) (map[string]string, map[stri
 			delete(merged, k)
 		}
 	}
-	return spec.prepare(in.Settings, merged)
+	settings, secrets, err := spec.prepare(in.Settings, merged)
+	if err != nil {
+		return nil, nil, err
+	}
+	if moved := spec.moved(settings, storedSettings); moved != nil {
+		for _, f := range spec.Fields {
+			if _, entered := in.Secrets[f.Key]; f.Type == FieldSecret && stored[f.Key] != "" && !entered {
+				return nil, nil, invalid(f.Key, "%s changed, so enter %s again", moved.Label, f.Label)
+			}
+		}
+	}
+	return settings, secrets, nil
 }
 
 // save stores e, sealing its secrets, and makes it current.

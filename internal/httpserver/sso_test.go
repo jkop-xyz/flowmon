@@ -815,3 +815,30 @@ func TestSSOEnvironmentLocksTheSettings(t *testing.T) {
 		t.Errorf("save while locked: %d", w.Code)
 	}
 }
+
+// The stored client secret goes only to the provider it was entered for.
+func TestSSOClientSecretStaysWithItsIssuer(t *testing.T) {
+	e := newSSOEnv(t, nil)
+	admin := e.browser()
+	admin.login("admin")
+	body := fmt.Sprintf(`{"issuer":%q,"clientId":%q,"clientSecret":%q}`, e.idp.srv.URL, testClientID, testClientSecret)
+	if w := admin.do("PUT", "/api/settings/sso", body); w.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	}
+	other := newFakeIDP(t)
+	if w := admin.do("PUT", "/api/settings/sso", `{"issuer":"`+other.srv.URL+`"}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "client secret again") {
+		t.Errorf("new issuer with the stored secret: %d %s", w.Code, w.Body.String())
+	}
+	var got ssoSettingsJSON
+	_ = json.Unmarshal(admin.do("GET", "/api/settings/sso", "").Body.Bytes(), &got)
+	if got.Issuer != e.idp.srv.URL {
+		t.Errorf("issuer = %q, want the old one kept", got.Issuer)
+	}
+	// Changing something else keeps it; entering it again moves it.
+	if w := admin.do("PUT", "/api/settings/sso", `{"buttonLabel":"Sign in"}`); w.Code != http.StatusOK {
+		t.Errorf("label: %d %s", w.Code, w.Body.String())
+	}
+	if w := admin.do("PUT", "/api/settings/sso", `{"issuer":"`+other.srv.URL+`","clientSecret":"another secret"}`); w.Code != http.StatusOK {
+		t.Errorf("new issuer with a new secret: %d %s", w.Code, w.Body.String())
+	}
+}

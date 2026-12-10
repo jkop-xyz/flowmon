@@ -13,7 +13,7 @@ import (
 var ntfySpec = KindSpec{
 	Name: "ntfy",
 	Fields: []Field{
-		{Key: "server", Label: "Server", Type: FieldURL, Required: true, Default: "https://ntfy.sh", Help: "Your own ntfy server, or ntfy.sh."},
+		{Key: "server", Label: "Server", Type: FieldURL, Required: true, Endpoint: true, Default: "https://ntfy.sh", Help: "Your own ntfy server, or ntfy.sh."},
 		{Key: "topic", Label: "Topic", Type: FieldText, Required: true, Placeholder: "flowmon-home", Help: "Anyone who knows the topic of a public server can read it. Pick a long one, or use an access token."},
 		{Key: "token", Label: "Access token", Type: FieldSecret, Help: "For a topic that needs a login. Use this or a username and password."},
 		{Key: "username", Label: "Username", Type: FieldText},

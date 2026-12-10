@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,11 +140,11 @@ func TestUpdateKeepsOrClearsSecrets(t *testing.T) {
 	}
 	// Omitted: kept. Empty: cleared.
 	st, err = e.m.Update(ctx, st.ID, Input{Name: "Hook 2", Enabled: false,
-		Settings: map[string]string{"url": "http://b.example"}, Secrets: map[string]string{"headers": ""}})
+		Settings: map[string]string{"url": "http://a.example/"}, Secrets: map[string]string{"headers": ""}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(st.SecretsSet) != 1 || st.SecretsSet[0] != "signingSecret" || st.Name != "Hook 2" || st.Enabled || st.Settings["url"] != "http://b.example" {
+	if len(st.SecretsSet) != 1 || st.SecretsSet[0] != "signingSecret" || st.Name != "Hook 2" || st.Enabled || st.Settings["url"] != "http://a.example/" {
 		t.Errorf("status = %+v", st)
 	}
 	if _, err := e.m.Update(ctx, st.ID, Input{Kind: "ntfy", Name: "x", Settings: map[string]string{"topic": "t"}}); err == nil {
@@ -197,11 +198,11 @@ func TestTestInputUsesStoredSecretsForAnId(t *testing.T) {
 	srv, got := receiver(t, 200, "")
 	e := newEnv(t, "")
 	st, _ := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "abc"}})
-	if err := e.m.TestInput(ctx, st.ID, Input{Name: "Hook", Settings: map[string]string{"url": srv.URL + "/new"}}); err != nil {
+	if err := e.m.TestInput(ctx, st.ID, Input{Name: "Renamed", Settings: map[string]string{"url": srv.URL}}); err != nil {
 		t.Fatal(err)
 	}
-	if got.Path != "/new" || got.Header.Get(SignatureHeader) != Sign("abc", got.Body) {
-		t.Errorf("path = %s, signature = %q", got.Path, got.Header.Get(SignatureHeader))
+	if got.Header.Get(SignatureHeader) != Sign("abc", got.Body) {
+		t.Errorf("signature = %q", got.Header.Get(SignatureHeader))
 	}
 	if err := e.m.TestInput(ctx, "", Input{Kind: "webhook", Name: "x", Settings: map[string]string{"url": srv.URL}}); err != nil {
 		t.Fatal(err)
@@ -239,5 +240,68 @@ func TestUnknownSecretIsRefused(t *testing.T) {
 	var inv *InvalidError
 	if !errors.As(err, &inv) || inv.Field != "signingsecret" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A stored secret goes only where it was entered for: a change to where a Channel connects
+// needs its secrets entered again, for a test as for a save.
+func TestStoredSecretsStayWithTheirEndpoint(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	elsewhere, got := counter(t, nil)
+	hook := Input{Kind: "webhook", Name: "Hook", Enabled: true, Settings: map[string]string{"url": "https://hooks.example.net/a"},
+		Secrets: map[string]string{"headers": "Authorization: Bearer stored", "signingSecret": "stored"}}
+	mail := Input{Kind: "email", Name: "Mail", Enabled: true,
+		Settings: map[string]string{"host": "smtp.example.net", "port": "587", "username": "me", "fromAddress": "flowmon@example.net", "to": "me@example.net"},
+		Secrets:  map[string]string{"password": "stored"}}
+	for _, owner := range []string{"", "user-1"} {
+		for _, in := range []Input{hook, mail} {
+			if owner != "" && in.Kind == KindEmail {
+				continue
+			}
+			st, err := e.m.CreateFor(ctx, owner, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moves := map[string]map[string]string{"url": {"url": elsewhere.URL}}
+			if in.Kind == KindEmail {
+				moves = map[string]map[string]string{
+					"host": {"host": "127.0.0.1"}, "port": {"port": "25"}, "security": {"security": "tls"}, "certificate": {"certificate": "skip"},
+				}
+			}
+			for field, change := range moves {
+				moved := in
+				moved.Secrets = nil
+				moved.Settings = maps.Clone(in.Settings)
+				maps.Copy(moved.Settings, change)
+				var inv *InvalidError
+				if _, err := e.m.UpdateFor(ctx, owner, st.ID, moved); !errors.As(err, &inv) || !strings.Contains(inv.Msg, "again") {
+					t.Errorf("%s %q: saving a new %s with the stored secrets: %v", in.Kind, owner, field, err)
+				}
+				if err := e.m.TestInputFor(ctx, owner, st.ID, moved); !errors.As(err, &inv) || !strings.Contains(inv.Msg, "again") {
+					t.Errorf("%s %q: testing a new %s with the stored secrets: %v", in.Kind, owner, field, err)
+				}
+			}
+			// The same endpoint keeps them.
+			same := in
+			same.Name, same.Secrets = "Renamed", nil
+			if after, err := e.m.UpdateFor(ctx, owner, st.ID, same); err != nil || len(after.SecretsSet) != len(in.Secrets) {
+				t.Errorf("%s %q: renaming: %+v, %v", in.Kind, owner, after, err)
+			}
+		}
+	}
+	if got.Load() != 0 {
+		t.Errorf("the new endpoint got %d requests", got.Load())
+	}
+	// Entering them again, or clearing them, moves the Channel.
+	st, err := e.m.Create(ctx, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := hook
+	moved.Settings = map[string]string{"url": elsewhere.URL}
+	moved.Secrets = map[string]string{"headers": "Authorization: Bearer new", "signingSecret": ""}
+	if _, err := e.m.Update(ctx, st.ID, moved); err != nil {
+		t.Errorf("moving with the secrets entered again: %v", err)
 	}
 }

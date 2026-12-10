@@ -66,6 +66,8 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
     save.mutate()
   }
   const locked = settings.locked
+  // The stored secret goes only to the provider it was entered for.
+  const issuerMoved = settings.clientSecretSet && form.issuer.trim() !== "" && form.issuer.trim() !== settings.issuer
   const text = (id: string, label: string, key: keyof typeof form, props: { hint?: string; placeholder?: string; mono?: boolean } = {}) => (
     <Field id={id} label={label} hint={props.hint}>
       <Input
@@ -100,7 +102,13 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
         <Field
           id="sso-client-secret"
           label="Client secret"
-          hint={settings.clientSecretSet ? "Saved and sealed. Leave empty to keep it." : undefined}
+          hint={
+            issuerMoved
+              ? "The issuer changed, so enter the client secret again."
+              : settings.clientSecretSet
+                ? "Saved and sealed. Leave empty to keep it."
+                : undefined
+          }
         >
           <Input
             id="sso-client-secret"
@@ -108,7 +116,7 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
             autoComplete="off"
             className="font-mono"
             disabled={locked}
-            placeholder={settings.clientSecretSet ? "••••••••" : ""}
+            placeholder={settings.clientSecretSet && !issuerMoved ? "••••••••" : ""}
             value={form.clientSecret}
             onChange={(e) => set("clientSecret", e.target.value)}
           />

@@ -242,6 +242,11 @@ function ChannelForm({
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [cleared, setCleared] = useState<string[]>([])
   const stored = (f: ChannelField) => !!channel?.secretsSet.includes(f.key)
+  // A stored secret is kept only while the Channel connects to the same place.
+  const endpointText = (f: ChannelField, v = "") => (f.type === "url" ? v.trim().replace(/\/+$/, "") : v.trim())
+  const moved = kind.fields.some(
+    (f) => f.endpoint && channel && endpointText(f, settings[f.key]) !== endpointText(f, channel.settings[f.key]),
+  )
 
   const input = (): ChannelInput => {
     const secrets: Record<string, string> = {}
@@ -322,7 +327,9 @@ function ChannelForm({
             const placeholder = isCleared
               ? "Will be removed when you save"
               : stored(f)
-                ? "Set. Leave empty to keep it."
+                ? moved
+                  ? "Enter again for the changed connection"
+                  : "Set. Leave empty to keep it."
                 : (f.placeholder ?? "")
             const props = {
               id: id(f.key),

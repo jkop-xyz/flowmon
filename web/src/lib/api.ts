@@ -1028,6 +1028,8 @@ export type ChannelField = {
   placeholder?: string
   help?: string
   multiline?: boolean
+  /** Where the Channel connects. Changing it means entering its secrets again. */
+  endpoint?: boolean
 }
 
 export type ChannelKind = { kind: string; name: string; fields: ChannelField[] }
