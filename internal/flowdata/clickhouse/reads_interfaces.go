@@ -16,11 +16,6 @@ import (
 // may hold several partial rows of a bucket until a merge, so every read groups by the
 // key and sums.
 
-// at is a bound time, in microseconds.
-const at = `fromUnixTimestamp64Micro(?, 'UTC')`
-
-func usec(t time.Time) int64 { return t.UTC().UnixMicro() }
-
 func ifaceTable(g flowdata.Granularity) *spec {
 	if g == flowdata.Hour {
 		return specByTable[flowdata.TableIfaceHour]
@@ -38,11 +33,12 @@ func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint
 	if to.Sub(from) >= 24*time.Hour {
 		g = flowdata.Hour
 	}
+	var a args
 	rows, err := s.read.Query(s.rctx(ctx), `SELECT bucket, toFloat64(sum(in_octets)), toFloat64(sum(out_octets)),
 			sum(in_errors + out_errors), sum(in_discards + out_discards), sum(seconds)
-		FROM `+s.table(ifaceTable(g))+` WHERE source = ? AND if_index = ? AND bucket >= `+at+` AND bucket < `+at+`
-		GROUP BY bucket ORDER BY bucket`,
-		source, ifIndex, usec(from.UTC().Truncate(g.Bucket())), usec(to))
+		FROM `+s.table(ifaceTable(g))+` WHERE source = `+a.add(source)+` AND if_index = `+a.add(ifIndex)+
+		` AND bucket >= `+a.time(from.UTC().Truncate(g.Bucket()))+` AND bucket < `+a.time(to)+`
+		GROUP BY bucket ORDER BY bucket`, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -74,9 +70,10 @@ const completeHour = 59 * 60
 func (s *Store) ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, ifIndexes []uint32, from, to time.Time) ([]flowdata.SNMPHour, error) {
 	byHour := map[time.Time]flowdata.SNMPHour{}
 	if source != "" && len(ifIndexes) > 0 {
+		var a args
 		rows, err := s.read.Query(s.rctx(ctx), `SELECT bucket, sum(in_octets), sum(out_octets), sum(in_packets), sum(out_packets), sum(seconds)
-			FROM `+s.table(ifaceTable(flowdata.Hour))+` WHERE source = ? AND if_index IN (?) AND bucket >= `+at+` AND bucket < `+at+`
-			GROUP BY bucket`, source, ifIndexes, usec(from), usec(to))
+			FROM `+s.table(ifaceTable(flowdata.Hour))+` WHERE source = `+a.add(source)+` AND if_index IN (`+a.add(ifIndexes)+`) AND bucket >= `+a.time(from)+
+			` AND bucket < `+a.time(to)+` GROUP BY bucket`, a...)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +106,7 @@ func (s *Store) ReconciliationHours(ctx context.Context, source string, exporter
 	for _, h := range byHour {
 		out = append(out, h)
 	}
-	slicesSortHours(out)
+	slices.SortFunc(out, func(x, y flowdata.SNMPHour) int { return x.Hour.Compare(y.Hour) })
 	return out, nil
 }
 
@@ -122,11 +119,12 @@ func (s *Store) InterfacesNow(ctx context.Context, source string, now time.Time)
 	if end.Before(now) {
 		end = end.Add(24 * time.Hour)
 	}
+	var a args
 	rows, err := s.read.Query(s.rctx(ctx), `WITH m AS (SELECT if_index, bucket, sum(in_octets) AS i, sum(out_octets) AS o, sum(seconds) AS secs,
 			sum(in_errors + out_errors) AS e, sum(in_discards + out_discards) AS d
-		FROM `+s.table(ifaceTable(flowdata.Minute))+` WHERE source = ? AND bucket >= `+at+` AND bucket < `+at+` GROUP BY if_index, bucket HAVING secs > 0)
+		FROM `+s.table(ifaceTable(flowdata.Minute))+` WHERE source = `+a.add(source)+` AND bucket >= `+a.time(from)+` AND bucket < `+a.time(end)+` GROUP BY if_index, bucket HAVING secs > 0)
 		SELECT if_index, max(bucket), argMax(i * 8 / secs, bucket), argMax(o * 8 / secs, bucket), sum(e), sum(d)
-		FROM m GROUP BY if_index`, source, usec(from), usec(end))
+		FROM m GROUP BY if_index`, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -159,21 +157,21 @@ func (s *Store) InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceR
 	if len(ifaces) == 0 {
 		return out, nil
 	}
-	args := make([]any, 0, 2*len(ifaces)+4)
+	var a args
 	pairs := make([]string, len(ifaces))
 	for i, r := range ifaces {
-		pairs[i] = `(?, ?)`
-		args = append(args, r.Source, r.IfIndex)
+		pairs[i] = `(` + a.add(r.Source) + `, ` + a.add(r.IfIndex) + `)`
 	}
 	secs := int64(step / time.Second)
-	args = append(args, usec(from.UTC().Truncate(step)), usec(to), secs, secs)
+	where := ` AND bucket >= ` + a.time(from.UTC().Truncate(step)) + ` AND bucket < ` + a.time(to)
+	div, mul := a.add(secs), a.add(secs)
 	rows, err := s.read.Query(s.rctx(ctx), `WITH m AS (
 			SELECT bucket, sum(in_octets) AS i, sum(out_octets) AS o, sum(seconds) AS secs
-			FROM `+s.table(ifaceTable(flowdata.Minute))+` WHERE (source, if_index) IN (`+strings.Join(pairs, `, `)+`) AND bucket >= `+at+` AND bucket < `+at+`
+			FROM `+s.table(ifaceTable(flowdata.Minute))+` WHERE (source, if_index) IN (`+strings.Join(pairs, `, `)+`)`+where+`
 			GROUP BY bucket, source, if_index HAVING secs > 0),
 		per AS (SELECT bucket, sum(i * 8 / secs) AS in_bps, sum(o * 8 / secs) AS out_bps FROM m GROUP BY bucket)
-		SELECT toDateTime64(`+itoa(bucketOrigin)+` + intDiv(toUnixTimestamp(bucket) - `+itoa(bucketOrigin)+`, ?) * ?, 6, 'UTC') AS b, max(in_bps), max(out_bps)
-		FROM per GROUP BY b ORDER BY b`, args...)
+		SELECT toDateTime64(`+itoa(bucketOrigin)+` + intDiv(toUnixTimestamp(bucket) - `+itoa(bucketOrigin)+`, `+div+`) * `+mul+`, 6, 'UTC') AS b, max(in_bps), max(out_bps)
+		FROM per GROUP BY b ORDER BY b`, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -193,13 +191,13 @@ func (s *Store) InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceR
 // Boot is left nil: when a device booted is state (flowstore.Boots).
 func (s *Store) LatestHealth(ctx context.Context, source string) (map[string]flowdata.HealthNow, error) {
 	var where string
-	var args []any
+	var a args
 	if source != "" {
-		where, args = ` WHERE source = ?`, []any{source}
+		where = ` WHERE source = ` + a.add(source)
 	}
 	t := s.table(specByTable[flowdata.TableHealthMinute])
 	rows, err := s.read.Query(s.rctx(ctx), `SELECT source, bucket, metric, value FROM `+t+`
-		WHERE (source, bucket) IN (SELECT source, max(bucket) FROM `+t+where+` GROUP BY source)`+strings.ReplaceAll(where, `WHERE`, `AND`), append(args, args...)...)
+		WHERE (source, bucket) IN (SELECT source, max(bucket) FROM `+t+where+` GROUP BY source)`+strings.ReplaceAll(where, `WHERE`, `AND`), append(a, a...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -232,11 +230,12 @@ func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.T
 	if to.Sub(from) >= 24*time.Hour {
 		table, sel, g = specByTable[flowdata.TableHealthHour], `bucket, metric, sum(total) / sum(n)`, time.Hour
 	}
-	q := `SELECT ` + sel + ` FROM ` + s.table(table) + ` WHERE source = ? AND bucket >= ` + at + ` AND bucket < ` + at
+	var a args
+	q := `SELECT ` + sel + ` FROM ` + s.table(table) + ` WHERE source = ` + a.add(source) + ` AND bucket >= ` + a.time(from.UTC().Truncate(g)) + ` AND bucket < ` + a.time(to)
 	if g == time.Hour {
 		q += ` GROUP BY bucket, metric`
 	}
-	rows, err := s.read.Query(s.rctx(ctx), q+` ORDER BY bucket`, source, usec(from.UTC().Truncate(g)), usec(to))
+	rows, err := s.read.Query(s.rctx(ctx), q+` ORDER BY bucket`, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -260,9 +259,10 @@ func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.T
 
 // SNMPHours returns an interface's hours in [from, to), oldest first.
 func (s *Store) SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]flowdata.SNMPHour, error) {
+	var a args
 	rows, err := s.read.Query(s.rctx(ctx), `SELECT hour, sum(in_octets), sum(out_octets), sum(in_packets), sum(out_packets), min(complete)
-		FROM `+s.table(specByTable[flowdata.TableSNMPHour])+` WHERE exporter = ? AND if_name = ? AND hour >= `+at+` AND hour < `+at+`
-		GROUP BY hour ORDER BY hour`, exporter.String(), ifName, usec(from), usec(to))
+		FROM `+s.table(specByTable[flowdata.TableSNMPHour])+` WHERE exporter = `+a.add(exporter.String())+` AND if_name = `+a.add(ifName)+` AND hour >= `+a.time(from)+` AND hour < `+a.time(to)+`
+		GROUP BY hour ORDER BY hour`, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -282,9 +282,10 @@ func (s *Store) SNMPHours(ctx context.Context, exporter netip.Addr, ifName strin
 // FlowBytesByInterface sums raw Flow bytes per hour that entered or left through an
 // interface number, by flow end time.
 func (s *Store) FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowdata.InterfaceHour, error) {
-	rows, err := s.read.Query(s.rctx(ctx), `SELECT toStartOfHour(end_ts), sumIf(bytes, ingress_interface = ?), sumIf(bytes, egress_interface = ?)
-		FROM `+s.table(specByTable[flowdata.TableFlows])+` WHERE exporter = ? AND end_ts >= `+at+` AND end_ts < `+at+`
-		GROUP BY 1`, index, index, exporter.String(), usec(from), usec(to))
+	var a args
+	rows, err := s.read.Query(s.rctx(ctx), `SELECT toStartOfHour(end_ts), sumIf(bytes, ingress_interface = `+a.add(index)+`), sumIf(bytes, egress_interface = `+a.add(index)+`)
+		FROM `+s.table(specByTable[flowdata.TableFlows])+` WHERE exporter = `+a.add(exporter.String())+` AND end_ts >= `+a.time(from)+` AND end_ts < `+a.time(to)+`
+		GROUP BY 1`, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +305,3 @@ func (s *Store) FlowBytesByInterface(ctx context.Context, exporter netip.Addr, i
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
-
-func slicesSortHours(h []flowdata.SNMPHour) {
-	slices.SortFunc(h, func(a, b flowdata.SNMPHour) int { return a.Hour.Compare(b.Hour) })
-}

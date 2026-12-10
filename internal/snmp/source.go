@@ -311,7 +311,11 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 				r.Warn(warn)
 				r.Succeeded(fmt.Sprintf("%d interfaces", len(cur.Table.Rows)))
 			}
-			prev = &cur
+			// A poll whose counters weren't stored stays out of prev, so the next one's
+			// deltas cover its interval too and nothing is lost.
+			if err == nil {
+				prev = &cur
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -224,6 +224,11 @@ func (s *Store) insertToken(ctx context.Context, name string, sp *spec, batch []
 }
 
 func (s *Store) insertOnce(ctx context.Context, name string, sp *spec, batch []flowdata.Row) error {
+	if s.beforeInsert != nil {
+		if err := s.beforeInsert(sp.name); err != nil {
+			return err
+		}
+	}
 	b, err := s.write.PrepareBatch(ctx, `INSERT INTO `+name+` (`+sp.colNames()+`)`)
 	if err != nil {
 		return err

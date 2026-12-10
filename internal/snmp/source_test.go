@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/series"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
@@ -200,5 +201,68 @@ func TestSourcePollsDeviceHealth(t *testing.T) {
 	defer rep.mu.Unlock()
 	if len(rep.warnings) != 1 || !strings.Contains(rep.warnings[0], "restarted") {
 		t.Errorf("warnings %v", rep.warnings)
+	}
+}
+
+// flakyWriter fails its first write that has samples.
+type flakyWriter struct {
+	inner   series.Writer
+	mu      sync.Mutex
+	failed  bool
+	written [][]series.InterfaceSample
+}
+
+func (w *flakyWriter) WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(samples) > 0 && !w.failed {
+		w.failed = true
+		return errors.New("storage unavailable")
+	}
+	if len(samples) > 0 {
+		w.written = append(w.written, samples)
+	}
+	return w.inner.WriteInterfaceSamples(ctx, samples)
+}
+
+// A write that fails doesn't lose the interval it covered: the next poll's deltas span it.
+func TestFailedWriteIsCoveredByTheNextPoll(t *testing.T) {
+	ctx := context.Background()
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	w := &flakyWriter{inner: store}
+	fake := &fakeTable{speed: 1000}
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
+	k := NewSourceKind(SourceOptions{Writer: w, Interfaces: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
+	rep := &reports{}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		k.Run(runCtx, datasource.Source{ID: "sw1", Settings: datasource.Settings{"address": "192.0.2.2", "version": "v2c", "community": "public"}}, rep)
+		close(done)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		w.mu.Lock()
+		n := len(w.written)
+		w.mu.Unlock()
+		if n >= 1 {
+			break
+		}
+	}
+	cancel()
+	<-done
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.written) == 0 {
+		t.Fatal("nothing written after the failure")
+	}
+	// Polls 1 (no deltas yet), 2 (fails), 3: the one written covers polls 1 to 3, 120 s.
+	if got := w.written[0][0]; got.Seconds != 120 {
+		t.Errorf("the write after the failure covers %v s, want 120", got.Seconds)
 	}
 }

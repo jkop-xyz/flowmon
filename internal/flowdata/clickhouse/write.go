@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
@@ -265,7 +266,8 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 	if err := s.owned(); err != nil {
 		return err
 	}
-	for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
+	token := samplesToken(samples)
+	for _, g := range []flowdata.Granularity{flowdata.Hour, flowdata.Minute} {
 		t := flowdata.TableIfaceMinute
 		if g == flowdata.Hour {
 			t = flowdata.TableIfaceHour
@@ -283,7 +285,9 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 		if err != nil {
 			return err
 		}
-		err = s.insert(ctx, s.table(sp), sp, rows)
+		// The token names these samples and this table: sending the same samples again, as
+		// a caller does after a failure, adds only the half that is missing.
+		err = s.insertToken(ctx, s.table(sp), sp, rows, token+"/"+sp.name)
 		unlock()
 		if err != nil {
 			return err
@@ -293,6 +297,16 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 		}
 	}
 	return nil
+}
+
+// samplesToken names a batch of samples by what identifies each: its source, interface
+// and time.
+func samplesToken(samples []series.InterfaceSample) string {
+	h := sha256.New()
+	for _, smp := range samples {
+		fmt.Fprintf(h, "%s/%d/%d/%v\n", smp.Source, smp.IfIndex, smp.At.UnixMicro(), smp.Seconds)
+	}
+	return "iface/" + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // WriteHealth records a poll's readings in its minute and hour. A second poll in the same
@@ -311,6 +325,9 @@ func (s *Store) WriteHealth(ctx context.Context, h series.Health) error {
 		return err
 	}
 	defer unlock()
+	// The hour goes first and the minute last, so a minute that is there means its hour is
+	// too. A poll whose minute never landed is written again, and the token drops the
+	// half that did.
 	var already uint64
 	if err := s.write.QueryRow(ctx, `SELECT count() FROM `+s.table(minSp)+` WHERE _partition_id = ? AND bucket = fromUnixTimestamp64Micro(toInt64(?), 'UTC') AND source = ?`,
 		partitionID(minute), minute.UnixMicro(), h.Source).Scan(&already); err != nil {
@@ -330,10 +347,11 @@ func (s *Store) WriteHealth(ctx context.Context, h series.Health) error {
 		mins = append(mins, flowdata.Row{minute, h.Source, n, v})
 		hours = append(hours, flowdata.Row{hour, h.Source, n, v, uint32(1), v, v})
 	}
-	if err := s.insert(ctx, s.table(minSp), minSp, mins); err != nil {
+	token := fmt.Sprintf("health/%s/%d", h.Source, minute.UnixMicro())
+	if err := s.insertToken(ctx, s.table(hourSp), hourSp, hours, token+"/"+hourSp.name); err != nil {
 		return fmt.Errorf("saving health: %w", err)
 	}
-	if err := s.insert(ctx, s.table(hourSp), hourSp, hours); err != nil {
+	if err := s.insertToken(ctx, s.table(minSp), minSp, mins, token+"/"+minSp.name); err != nil {
 		return fmt.Errorf("saving health: %w", err)
 	}
 	s.markDirty(hourSp, partitionID(hour))
