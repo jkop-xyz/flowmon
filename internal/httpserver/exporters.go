@@ -54,7 +54,8 @@ func CollectionSummary(c interface{ Status() collector.Status }, reg *exporters.
 }
 
 // mergeExporterStatus adds names and roles from the registry, and approved or ignored
-// Exporters that haven't sent anything since Flowmon started.
+// Exporters the collector doesn't track: approved ones that haven't sent anything since
+// Flowmon started, and ignored ones that haven't sent anything recently.
 func mergeExporterStatus(st *collector.Status, reg *exporters.Registry) {
 	if reg == nil {
 		return

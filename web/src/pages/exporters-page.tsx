@@ -193,6 +193,8 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
               {" · "}from <span className="font-mono">{exporter.lastSource}</span>
               {domains.length > 0 && <> · Observation Domain {domains.join(", ")}</>}
             </>
+          ) : exporter.approval === "ignored" ? (
+            "Not heard from recently"
           ) : (
             "Not heard from since Flowmon started"
           )}
