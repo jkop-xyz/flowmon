@@ -28,6 +28,9 @@ How an Exporter's Flows are sorted into local and remote. **By interface** uses 
 One flow record sent by an Exporter. It describes packets that shared a key (addresses, ports, protocol) between a start time and an end time.
 _Avoid_: Connection, session, conversation
 
+**Flow ID**:
+The opaque text that names one raw Flow in a link, such as a Flow Explorer link to its detail. It is made from the Flow's Exporter, observation domain, received, start and end times, addresses, ports, protocol and bytes (`flowdata.FlowKey`), the same on every storage engine. Identical Flows share one; it stops finding a Flow when retention drops its day or reprocessing changes it.
+
 **Sampling Rate**:
 The share of packets an Exporter counts: at 1 in N it counts one packet in every N, so a Flow's real bytes and packets are about N times what it reported. Flowmon takes the rate the Exporter announces (in its records or Options records), or one set by hand on the Sources page when it announces none, and scales the counts up. The results are estimates, and every chart, list and Flow made of them says so.
 _Avoid_: sample ratio, sampling interval (the IPFIX element names vary)

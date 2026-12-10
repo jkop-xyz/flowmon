@@ -21,6 +21,8 @@ var flowCases = []testCase{
 	{"FlowDetailOfMissingValues", testFlowDetailMissing},
 	{"FlowDetailSaysWhichBiflowHalf", testBiflow},
 	{"FlowIDsAreOpaqueAndMissOnGarbage", testFlowIDs},
+	{"FlowsSortByDurationInMilliseconds", testDurationSort},
+	{"FlowsTieOnObservationDomainPageWithoutOverlap", testDomainTies},
 }
 
 // explorer is six Flows around a = 11:30, newest last; the number in a comment is how the
@@ -350,4 +352,43 @@ func testFlowIDs(t *testing.T, newEngine NewEngine) {
 		seen[it.ID] = true
 	}
 	eq(t, "distinct IDs", len(seen), 6)
+}
+
+// Duration is counted in milliseconds: A (0 to 1.000900 s) and B (0.000500 to 1.001300 s)
+// are 1.0009 and 1.0008 s long, but cross 1000 and 1001 millisecond marks, so B is longer.
+func testDurationSort(t *testing.T, newEngine NewEngine) {
+	a := t0.Add(-10 * time.Minute)
+	fa := outbound(a, a.Add(time.Second+900*time.Microsecond), 1)
+	fb := outbound(a.Add(500*time.Microsecond), a.Add(time.Second+1300*time.Microsecond), 2)
+	s := load(t, newEngine, fa, fb)
+	p, err := s.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0, Sort: flowdata.SortDuration})
+	must(t, err)
+	eq(t, "longest first, by bytes", []uint64{p.Items[0].Bytes, p.Items[1].Bytes}, []uint64{2, 1})
+}
+
+// Flows that differ only in observation domain have different IDs, so they must keep
+// their places from page to page.
+func testDomainTies(t *testing.T, newEngine NewEngine) {
+	a := t0.Add(-10 * time.Minute)
+	var fs []flow.Flow
+	for d := uint32(1); d <= 3; d++ {
+		f := instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, a, 10)
+		f.ObservationDomain = d
+		fs = append(fs, f)
+	}
+	s := load(t, newEngine, fs...)
+	for _, asc := range []bool{false, true} {
+		var ids []string
+		for off := 0; off < 3; off++ {
+			p, err := s.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0, Asc: asc, Limit: 1, Offset: off})
+			must(t, err)
+			ids = append(ids, p.Items[0].ID)
+		}
+		if got := slices.Compact(slices.Sorted(slices.Values(ids))); len(got) != 3 {
+			t.Errorf("asc=%v: pages gave %d distinct Flows, want 3", asc, len(got))
+		}
+		d, err := s.Flow(ctx, ids[0])
+		must(t, err)
+		eq(t, "ties break by the lowest domain first, in either direction", d.ObservationDomain, uint32(1))
+	}
 }

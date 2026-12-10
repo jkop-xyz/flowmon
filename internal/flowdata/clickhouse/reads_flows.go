@@ -20,7 +20,7 @@ import (
 // sortExprs are the ORDER BY expressions of each FlowSort.
 var sortExprs = map[flowdata.FlowSort]string{
 	flowdata.SortEnd: "end_ts", flowdata.SortStart: "start_ts", flowdata.SortBytes: "bytes", flowdata.SortPackets: "packets",
-	flowdata.SortDuration: "end_ts - start_ts",
+	flowdata.SortDuration: "dateDiff('millisecond', start_ts, end_ts)",
 }
 
 // itemColumns are the columns scanItem reads.
@@ -68,7 +68,7 @@ func flowWhere(q flowdata.FlowQuery, a *args) string {
 		w = append(w, "direction IN (1, 2) AND peer = "+a.add(q.Remote.Unmap().String()))
 	}
 	if q.RemoteNet.IsValid() {
-		// A peer that isn't an IPv4 address is outside the network, not an error.
+		// isIPAddressInRange throws on an empty or zoned address, and is false for an address of the other family. A peer is NULL or written by addrValue, which is never empty or zoned, so only the other family is left.
 		w = append(w, "direction IN (1, 2) AND isIPAddressInRange(peer, "+a.add(q.RemoteNet.Masked().String())+")")
 	}
 	if q.HasASN {
@@ -137,10 +137,10 @@ func (s *Store) Flows(ctx context.Context, q flowdata.FlowQuery) (flowdata.FlowP
 	where := flowWhere(q, &a)
 	tbl := s.table(specByTable[flowdata.TableFlows])
 	// The count and the page read the same rows, so they run side by side.
-	var g errgroup.Group
+	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		var total uint64
-		if err := s.read.QueryRow(s.rctx(ctx), `SELECT count() FROM `+tbl+` WHERE `+where, []any(a)...).Scan(&total); err != nil {
+		if err := s.read.QueryRow(s.rctx(gctx), `SELECT count() FROM `+tbl+` WHERE `+where, []any(a)...).Scan(&total); err != nil {
 			return fmt.Errorf("flows count: %w", err)
 		}
 		page.Total = int(total)
@@ -153,9 +153,9 @@ func (s *Store) Flows(ctx context.Context, q flowdata.FlowQuery) (flowdata.FlowP
 		}
 		// Ties are broken by every key column, so pages don't overlap.
 		query := fmt.Sprintf(`SELECT %s FROM %s WHERE %s
-ORDER BY %s %s, end_ts %[5]s, start_ts %[5]s, exporter, src, dst, src_port, dst_port, protocol, bytes, received
+ORDER BY %s %s, end_ts %[5]s, start_ts %[5]s, exporter, src, dst, src_port, dst_port, protocol, bytes, observation_domain, received
 LIMIT %d OFFSET %d`, itemColumns, tbl, where, order, dir, q.Limit, q.Offset)
-		rows, err := s.read.Query(s.rctx(ctx), query, []any(a)...)
+		rows, err := s.read.Query(s.rctx(gctx), query, []any(a)...)
 		if err != nil {
 			return fmt.Errorf("flows query: %w", err)
 		}

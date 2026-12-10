@@ -152,7 +152,7 @@ func (s *Store) Flows(ctx context.Context, q flowdata.FlowQuery) (flowdata.FlowP
 		dir = "ASC"
 	}
 	// Ties are broken by every key column, so pages don't overlap.
-	query := fmt.Sprintf(`SELECT %s FROM (%s) ORDER BY %s %s, end_ts %[4]s, start_ts %[4]s, exporter, src, dst, src_port, dst_port, protocol, bytes, received
+	query := fmt.Sprintf(`SELECT %s FROM (%s) ORDER BY %s %s, end_ts %[4]s, start_ts %[4]s, exporter, src, dst, src_port, dst_port, protocol, bytes, observation_domain, received
 LIMIT %d OFFSET %d`, listColumns, union, order, dir, q.Limit, q.Offset)
 	rows, err := s.db.QueryContext(ctx, query, a.args...)
 	if err != nil {
