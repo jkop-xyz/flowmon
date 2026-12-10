@@ -93,15 +93,15 @@ func (s *Store) ObserveSeen(ctx context.Context, src flowdata.SeenSource, g flow
 			t = flowdata.TableRollupHour
 		}
 		dev := seenDeviceExpr(devs, "local_mac")
-		window := `bucket >= ` + a.time(from) + ` AND bucket < ` + a.time(to) + ` AND peer_kind = 1`
+		window := func() string {
+			return `bucket >= ` + a.time(from) + ` AND bucket < ` + a.time(to) + ` AND peer_kind = 1`
+		}
 		tbl := s.table(specByTable[t])
 		q = `SELECT mac, dim, value, min(bucket) AS first, max(bucket) AS last FROM (
-				SELECT ` + dev + ` AS mac, 'asn' AS dim, toString(peer_asn) AS value, bucket FROM ` + tbl + ` WHERE ` + window + ` AND peer_asn != 0
+				SELECT ` + dev + ` AS mac, 'asn' AS dim, toString(peer_asn) AS value, bucket FROM ` + tbl + ` WHERE ` + window() + ` AND peer_asn != 0
 				UNION ALL
-				SELECT ` + dev + ` AS mac, 'country' AS dim, peer_country AS value, bucket FROM ` + tbl + ` WHERE ` + window + ` AND peer_country != ''
+				SELECT ` + dev + ` AS mac, 'country' AS dim, peer_country AS value, bucket FROM ` + tbl + ` WHERE ` + window() + ` AND peer_country != ''
 			) GROUP BY mac, dim, value HAVING mac != '' ORDER BY mac, dim, value`
-		// The window's placeholders appear twice.
-		a = append(a, a...)
 	}
 	rows, err := s.read.Query(s.rctx(ctx), q, []any(a)...)
 	if err != nil {
