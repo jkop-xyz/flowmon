@@ -108,20 +108,20 @@ func flowDataEngine(ctx context.Context, opts Options) (engine, location string)
 	return engineNameOf(ctx, opts, active), fo.Mover.Describe(active)
 }
 
-// flowDataSize is the bytes Flow Data takes and, for the built-in engine, the files it is
-// in. An external engine has no file of ours.
+// flowDataSize is the bytes Flow Data takes, and the bytes of the Flow Store's file, which
+// holds the state whatever engine Flow Data is in.
 func flowDataSize(ctx context.Context, opts Options) (used, file int64, err error) {
 	fo := opts.FlowStore
+	d, err := fo.Store.Disk(ctx)
+	used, file = d.Used, d.File
 	if _, location := flowDataEngine(ctx, opts); location != "" {
 		if sz, ok := fo.Data.(interface {
 			Size(context.Context) (int64, error)
 		}); ok {
 			used, err = sz.Size(ctx)
 		}
-		return used, 0, err
 	}
-	d, err := fo.Store.Disk(ctx)
-	return d.Used, d.File, err
+	return used, file, err
 }
 
 func flowStoreStatus(ctx context.Context, opts Options) *flowStoreStatusJSON {

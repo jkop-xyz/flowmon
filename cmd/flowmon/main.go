@@ -565,20 +565,20 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	defer logMover.Close()
-	flowMover := newFlowMover(store, data, openFlowData, storage, holder, component("storemove"))
-	if flowDataOK {
-		if err := flowMover.Resume(ctx); err != nil {
-			logger.Error("resuming the Flow Store move", "err", err)
-			return 1
+	flowMover := newFlowMover(store, data, openFlowData, storage, holder, component("storemove"), func() error {
+		if reprocessor.Status().Running {
+			return errors.New("a reprocess is running; start the move when it is done")
 		}
-	} else {
-		// A move is resumed once the engine it moves from is open: until then there is nothing to copy from.
-		go retryFlowEngine(ctx, component("storemove"), data, func(c context.Context) (*flowdata.Side, error) { return openFlowData(c, flowActiveID) },
-			func(c context.Context) {
-				if err := flowMover.Resume(c); err != nil {
-					logger.Error("resuming the Flow Store move", "err", err)
-				}
-			})
+		return nil
+	})
+	// Resumed even when its engine is down at start: the move waits for it, and the engines it
+	// uses can't be removed meanwhile.
+	if err := flowMover.Resume(ctx); err != nil {
+		logger.Error("resuming the Flow Store move", "err", err)
+		return 1
+	}
+	if !flowDataOK {
+		go retryFlowEngine(ctx, component("storemove"), data, func(c context.Context) (*flowdata.Side, error) { return openFlowData(c, flowActiveID) })
 	}
 	defer flowMover.Close()
 	storage.Guard(func(id string) bool { return logMover.Uses(id) || flowMover.Uses(id) })

@@ -18,6 +18,7 @@ func (fakeStore) ImportDay(context.Context, flowdata.Table, time.Time, flowdata.
 	return nil
 }
 func (fakeStore) DropDay(context.Context, flowdata.Table, time.Time) (bool, error) { return false, nil }
+func (fakeStore) SumDay(context.Context, flowdata.Table, time.Time) ([]float64, error) { return nil, nil }
 func (fakeStore) Size(context.Context) (int64, error)                              { return 0, nil }
 
 func (f fakeStore) Days(_ context.Context, tb flowdata.Table) ([]time.Time, error) {

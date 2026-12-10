@@ -3,7 +3,9 @@ package flowdata
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,9 +33,126 @@ type Side struct {
 }
 
 var (
-	_ storemove.Side    = (*Side)(nil)
-	_ storemove.Counter = (*Side)(nil)
+	_ storemove.Side     = (*Side)(nil)
+	_ storemove.Counter  = (*Side)(nil)
+	_ storemove.Comparer = (*Side)(nil)
 )
+
+// sameSums reports whether two lists of sums are equal to the precision floats that were
+// added in a different order have.
+func sameSums(a, b []float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if math.Abs(a[i]-b[i]) > 1e-9*math.Max(1, math.Max(math.Abs(a[i]), math.Abs(b[i]))) {
+			return false
+		}
+	}
+	return true
+}
+
+// Differ lists the days on which this side and other differ, Table by Table: in how many
+// rows each holds, and in the sums of the numeric columns (SumColumns), which catch a write
+// that landed half, or not at all, on a row that was already there. The Sets are compared
+// by their rows and sums. It compacts both first.
+func (s *Side) Differ(ctx context.Context, other storemove.Side, days []time.Time) ([]time.Time, error) {
+	o, ok := other.(*Side)
+	if !ok {
+		return nil, fmt.Errorf("can't compare with a %T", other)
+	}
+	for _, side := range []*Side{s, o} {
+		if err := side.Store.Compact(ctx); err != nil {
+			return nil, fmt.Errorf("compacting before a comparison: %w", err)
+		}
+	}
+	pa, err := s.tableDays(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pb, err := o.tableDays(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	var out []time.Time
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(countParallel)
+	for _, d := range days {
+		d = storemove.Day(d)
+		g.Go(func() error {
+			same, err := s.sameDay(gctx, o, d, pa, pb)
+			if err != nil {
+				return err
+			}
+			if !same {
+				mu.Lock()
+				out = append(out, d)
+				mu.Unlock()
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Side) sameDay(ctx context.Context, o *Side, d time.Time, pa, pb map[Table]map[time.Time]bool) (bool, error) {
+	if d.Equal(SetsDay) {
+		for _, set := range AllSets {
+			na, err := s.Store.CountSet(ctx, set)
+			if err != nil {
+				return false, err
+			}
+			nb, err := o.Store.CountSet(ctx, set)
+			if err != nil {
+				return false, err
+			}
+			sa, err := s.Store.SumSet(ctx, set)
+			if err != nil {
+				return false, err
+			}
+			sb, err := o.Store.SumSet(ctx, set)
+			if err != nil {
+				return false, err
+			}
+			if na != nb || !sameSums(sa, sb) {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+	for _, t := range Tables {
+		if !pa[t][d] && !pb[t][d] {
+			continue
+		}
+		na, err := s.Store.CountDay(ctx, t, d)
+		if err != nil {
+			return false, err
+		}
+		nb, err := o.Store.CountDay(ctx, t, d)
+		if err != nil {
+			return false, err
+		}
+		if na != nb {
+			return false, nil
+		}
+		sa, err := s.Store.SumDay(ctx, t, d)
+		if err != nil {
+			return false, err
+		}
+		sb, err := o.Store.SumDay(ctx, t, d)
+		if err != nil {
+			return false, err
+		}
+		if !sameSums(sa, sb) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
 
 // Close closes the engine.
 func (s *Side) Close() error {
@@ -144,12 +263,23 @@ func (s *Side) CountDays(ctx context.Context, days []time.Time) (map[time.Time]i
 	return out, nil
 }
 
-// DropDay drops the day of every Table, raw Flows first, so their Top Remote IPs are built
-// before the Top Remote IPs go. SetsDay clears the Sets.
+// DropDay drops the day of every Table. SetsDay clears the Sets, which the mover reaches
+// first of all days, since they sort oldest.
 func (s *Side) DropDay(ctx context.Context, day time.Time) error {
 	day = storemove.Day(day)
 	if day.Equal(SetsDay) {
 		return s.Store.DropSets(ctx)
+	}
+	// Dropping raw Flows builds the day's Top Remote IPs list first, which is wasted on a day
+	// that is going: they are emptied, which builds nothing, before they are dropped.
+	raw, err := s.Store.Days(ctx, TableFlows)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(raw, day.Equal) {
+		if err := s.Store.ReplaceDay(ctx, TableFlows, day, func(func([]Row) error) error { return nil }); err != nil {
+			return fmt.Errorf("emptying %s of %s: %w", TableFlows, day.Format("2006-01-02"), err)
+		}
 	}
 	for _, t := range Tables {
 		if _, err := s.Store.DropDay(ctx, t, day); err != nil {
@@ -185,6 +315,8 @@ type MoveSubject struct {
 	Router *Router
 	// Opener opens the engine with the given ID (storemove.Builtin or a connection's).
 	Opener func(ctx context.Context, id string) (*Side, error)
+	// Busy, when set, says why a move can't start now, such as a reprocess that is running.
+	Busy func() error
 }
 
 var _ storemove.Subject = MoveSubject{}
@@ -213,3 +345,20 @@ func (s MoveSubject) Promote() storemove.Side {
 	}
 	return nil
 }
+
+// Ready says whether the old engine can be read, which it can't when it was down at start.
+func (s MoveSubject) Ready() error {
+	if u, ok := s.Router.read().(Unavailable); ok {
+		return u.err
+	}
+	if s.Busy != nil {
+		return s.Busy()
+	}
+	return nil
+}
+
+// TakeStale lists the days the new engine may lack data on, and forgets them.
+func (s MoveSubject) TakeStale() []time.Time { return s.Router.takeStale() }
+
+// Quiet says whether the move is copying (false) or not (true).
+func (s MoveSubject) Quiet(q bool) { s.Router.quietly(q) }

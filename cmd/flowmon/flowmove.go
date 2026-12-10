@@ -39,7 +39,7 @@ func flowDataOpener(builtin flowdata.Store, conns *storeengine.Connections) func
 // retryFlowEngine opens Flow Data's engine again every 30 seconds until it opens, for an
 // external engine that was down at start. Until then every read and write fails with the
 // reason, and the Exporters' Flows are not stored.
-func retryFlowEngine(ctx context.Context, logger *slog.Logger, r *flowdata.Router, open func(context.Context) (*flowdata.Side, error), opened func(context.Context)) {
+func retryFlowEngine(ctx context.Context, logger *slog.Logger, r *flowdata.Router, open func(context.Context) (*flowdata.Side, error)) {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
@@ -54,13 +54,12 @@ func retryFlowEngine(ctx context.Context, logger *slog.Logger, r *flowdata.Route
 		}
 		r.SetActive(s)
 		logger.Info("the Flow Store's engine is open again")
-		opened(ctx)
 		return
 	}
 }
 
 // newFlowMover moves Flow Data between engines (ADR 0010, #235).
 func newFlowMover(ledger storemove.Ledger, r *flowdata.Router, open func(context.Context, string) (*flowdata.Side, error),
-	conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger) *storemove.Mover {
-	return newMover("flows", "Flow Store", flowdata.MoveSubject{Router: r, Opener: open}, ledger, conns, holder, logger)
+	conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger, busy func() error) *storemove.Mover {
+	return newMover("flows", "Flow Store", flowdata.MoveSubject{Router: r, Opener: open, Busy: busy}, ledger, conns, holder, logger)
 }

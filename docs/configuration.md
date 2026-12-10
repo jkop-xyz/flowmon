@@ -55,7 +55,7 @@ Flowmon is set with environment variables. All of them are optional: with none s
 
 ## Storage engines
 
-The Flow Store and the Log Store keep their data in the built-in DuckDB unless you connect an external engine. ClickHouse is the only one for now. Settings → Storage → Stores has a **Storage engines** card that lists each store and its engine, and adds connections. **Test** connects and tells you, in plain words, whether the server answered, the login was accepted, the user may create, write, read and drop tables in its database, and the server is ClickHouse 24.8 or newer. A saved connection keeps its password sealed in the Flow Store's local file with `secret.key`. Connecting doesn't move any data.
+The Flow Store and the Log Store keep their data in the built-in DuckDB unless you connect an external engine. ClickHouse is the only one for now. Settings → Storage → Stores has a **Storage engines** card that lists each store and its engine, and adds connections. **Test** connects and tells you, in plain words, whether the server answered, the login was accepted, the user may create, write, read, alter, optimize, truncate and drop tables in its database, and the server is ClickHouse 24.8 or newer. A saved connection keeps its password sealed in the Flow Store's local file with `secret.key`. Connecting doesn't move any data.
 
 Give Flowmon its own database and a user with `CREATE DATABASE` (or an existing, empty database), `CREATE TABLE`, `INSERT`, `SELECT` and `DROP TABLE` on it. A user that can sign in but lacks one of these gets a Test result that names it.
 

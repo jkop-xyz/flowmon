@@ -3,6 +3,7 @@ package flowdatatest
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,8 @@ var dayCases = []testCase{
 	{"ImportSetMergesAndIsRepeatable", testImportSetMerges},
 	{"ImportSetKeepsTheLaterMarker", testMarkerLaterWins},
 	{"DropSetsClearsEverySet", testDropSets},
+	{"SumsSeeWhatACountCant", testSums},
+	{"TopRemoteStateIsCopiedWithTheLists", testTopState},
 	{"FlowRowsRoundTrip", testFlowRows},
 	{"DaysAreUTCDays", testDayBoundaries},
 	{"ImportDayAdds", testImportDay},
@@ -263,6 +266,56 @@ func testDropSets(t *testing.T, newEngine NewEngine) {
 	n, err := s.CountSet(ctx, flowdata.SetFirstSeen)
 	must(t, err)
 	eq(t, "first-seen records after writing again", n, int64(1))
+}
+
+func testSums(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	filled(t, s)
+	day := t0.Truncate(24 * time.Hour)
+	for _, tb := range flowdata.Tables {
+		got, err := s.SumDay(ctx, tb, day)
+		must(t, err)
+		eq(t, string(tb)+" sums as many as its columns", len(got), len(flowdata.SumColumns(tb)))
+	}
+	got, err := s.SumDay(ctx, flowdata.TableFlows, day)
+	must(t, err)
+	eq(t, "raw Flows' bytes and packets", got, []float64{1500, 2})
+	empty, err := s.SumDay(ctx, flowdata.TableFlows, day.AddDate(0, 0, -40))
+	must(t, err)
+	eq(t, "an empty day", empty, []float64{0, 0})
+	seen, err := s.SumSet(ctx, flowdata.SetFirstSeen)
+	must(t, err)
+	eq(t, "first-seen times", seen, []float64{float64(t0.Unix()), float64(t0.Unix())})
+}
+
+func testTopState(t *testing.T, newEngine NewEngine) {
+	from, to := newEngine(t), newEngine(t)
+	filled(t, from)
+	day := t0.Truncate(24 * time.Hour)
+	states, err := from.TopRemoteState(ctx, day)
+	must(t, err)
+	if len(states) == 0 {
+		t.Fatal("no Top Remote IPs period is built, so the case proves nothing")
+	}
+	states[0].Dirty = true
+	must(t, to.SetTopRemoteState(ctx, day, states))
+	got, err := to.TopRemoteState(ctx, day)
+	must(t, err)
+	sort := func(l []flowdata.TopState) {
+		slices.SortFunc(l, func(a, b flowdata.TopState) int {
+			if c := a.Period.Compare(b.Period); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Granularity, b.Granularity)
+		})
+	}
+	sort(got)
+	sort(states)
+	eq(t, "built periods and which are stale", got, states)
+	must(t, to.SetTopRemoteState(ctx, day, nil))
+	got, err = to.TopRemoteState(ctx, day)
+	must(t, err)
+	eq(t, "periods after setting none", len(got), 0)
 }
 
 func testFlowRows(t *testing.T, newEngine NewEngine) {

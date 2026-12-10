@@ -48,6 +48,9 @@ type Sets interface {
 	// (how far a build has got), so a copy of an engine that built further moves it on,
 	// and an old copy's stale marker never holds the newer one back.
 	ImportSet(ctx context.Context, s Set, rows Rows) error
+	// SumSet adds up what a count can't tell of s: for first-seen records the first and last
+	// times in seconds, for ASN Owners the ASNs. Markers and the rest give zeros.
+	SumSet(ctx context.Context, s Set) ([]float64, error)
 	// DropSets removes every row of every Set, which is what is left to delete of an old
 	// copy once its days are dropped.
 	DropSets(ctx context.Context) error

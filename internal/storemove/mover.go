@@ -63,6 +63,24 @@ func countDays(ctx context.Context, s Side, days []time.Time) (map[time.Time]int
 	return out, nil
 }
 
+// Comparer is a Side that can compare itself with another more closely than by counts,
+// per table and day, and says which of the days differ. The mover asks it, under the hold on
+// writes, in place of comparing counts.
+type Comparer interface {
+	Differ(ctx context.Context, other Side, days []time.Time) ([]time.Time, error)
+}
+
+// Staler is a Subject that knows days the new engine may lack data on, such as a write that
+// failed on it: TakeStale returns them and forgets them, and the mover copies them again.
+type Staler interface{ TakeStale() []time.Time }
+
+// Quieter is a Subject told when a move isn't copying (paused, or waiting after a failure),
+// so a store may do on the old engine what it holds back while a move copies.
+type Quieter interface{ Quiet(quiet bool) }
+
+// Readier is a Subject that can say its old engine can't be moved from right now.
+type Readier interface{ Ready() error }
+
 // Subject adapts one kind of store, such as the Log Store, to the mover.
 type Subject interface {
 	// Open connects to the engine with id (Builtin or a connection's ID).
@@ -112,6 +130,9 @@ type Ledger interface {
 	SaveCopied(ctx context.Context, store string, day time.Time, records int64) error
 }
 
+// errDiffer says days differed between the engines at the final check and are copied again.
+var errDiffer = errors.New("days differ between the engines")
+
 // Errors the HTTP layer turns into answers.
 var (
 	ErrBusy         = errors.New("this store is already moving")
@@ -122,6 +143,8 @@ var (
 	ErrNoOldCopy    = errors.New("there is no old copy to delete")
 	ErrNotPaused    = errors.New("this move isn't paused")
 	ErrAlreadyPause = errors.New("this move is already paused")
+	// ErrSourceDown means the engine the store is on can't be read, so nothing can be copied.
+	ErrSourceDown = errors.New("the store's own engine can't be reached, so it can't be moved")
 )
 
 // Phase says where a store is.
@@ -321,6 +344,12 @@ func (m *Mover) Start(ctx context.Context, target string) error {
 	case m.st.Old != "" && m.st.Old != target:
 		m.mu.Unlock()
 		return ErrOldCopy
+	}
+	if r, ok := m.o.Subject.(Readier); ok {
+		if err := r.Ready(); err != nil {
+			m.mu.Unlock()
+			return fmt.Errorf("%w: %v", ErrSourceDown, err)
+		}
 	}
 	m.deleting, m.opening = true, target // holds the others off while the engine opens
 	m.publish()
@@ -582,20 +611,44 @@ func (m *Mover) run(ctx context.Context, to Side) {
 		if err != nil && ctx.Err() == nil {
 			m.o.Logger.Warn("the move waits", "store", m.name, "err", err)
 			m.setWaiting(err.Error())
+			// A failure leaves the move idle for a while; days that differ are copied at once.
+			failed := !errors.Is(err, errDiffer)
+			if failed {
+				m.quiet(true)
+			}
 			sleep(ctx, m.o.Retry)
+			if failed {
+				m.quiet(false)
+			}
 		}
 	}
 	// Flowmon is stopping: the move resumes at the next start.
 	_ = to.Close()
 }
 
+func (m *Mover) quiet(q bool) {
+	if qr, ok := m.o.Subject.(Quieter); ok {
+		qr.Quiet(q)
+	}
+}
+
 func (m *Mover) waitWhilePaused(ctx context.Context) bool {
+	waited := false
+	defer func() {
+		if waited {
+			m.quiet(false)
+		}
+	}()
 	for {
 		m.mu.Lock()
 		paused := m.st.Paused
 		m.mu.Unlock()
 		if !paused {
 			return ctx.Err() == nil
+		}
+		if !waited {
+			waited = true
+			m.quiet(true)
 		}
 		select {
 		case <-ctx.Done():
@@ -648,6 +701,9 @@ func (m *Mover) plan(ctx context.Context, from, to Side) ([]time.Time, map[time.
 	for _, d := range append(fd, td...) {
 		all[Day(d)] = true
 	}
+	if err := m.markStale(ctx); err != nil {
+		return nil, nil, err
+	}
 	m.mu.Lock()
 	copied := m.st.Copied
 	m.mu.Unlock()
@@ -675,6 +731,39 @@ func (m *Mover) plan(ctx context.Context, from, to Side) ([]time.Time, map[time.
 	m.waiting = ""
 	m.mu.Unlock()
 	return todo, counts, nil
+}
+
+// markStale takes the days the Subject says the new engine may lack data on out of the days
+// copied, so they are copied again.
+func (m *Mover) markStale(ctx context.Context) error {
+	st, ok := m.o.Subject.(Staler)
+	if !ok {
+		return nil
+	}
+	return m.unmark(ctx, st.TakeStale())
+}
+
+func (m *Mover) unmark(ctx context.Context, days []time.Time) error {
+	if len(days) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.st
+	next.Copied = map[time.Time]int64{}
+	for d, n := range m.st.Copied {
+		if !slices.ContainsFunc(days, func(x time.Time) bool { return Day(x).Equal(d) }) {
+			next.Copied[d] = n
+		}
+	}
+	if len(next.Copied) == len(m.st.Copied) {
+		return nil
+	}
+	if err := m.o.Ledger.SaveMove(ctx, next); err != nil {
+		return err
+	}
+	m.st = next
+	return nil
 }
 
 // copyDay copies one day and checks the counts. Writes go on meanwhile (see Subject.CopyDay).
@@ -737,17 +826,32 @@ func (m *Mover) trySwitch(ctx context.Context, from, to Side) (switched bool, ac
 	for d := range days {
 		every = append(every, d)
 	}
-	a, err := countDays(ctx, from, every)
-	if err != nil {
-		return false, "", "", err
+	if cmp, ok := from.(Comparer); ok {
+		if differ, err = cmp.Differ(ctx, to, every); err != nil {
+			return false, "", "", err
+		}
+	} else {
+		a, err := countDays(ctx, from, every)
+		if err != nil {
+			return false, "", "", err
+		}
+		b, err := countDays(ctx, to, every)
+		if err != nil {
+			return false, "", "", err
+		}
+		for _, d := range every {
+			if a[d] != b[d] {
+				differ = append(differ, d)
+			}
+		}
 	}
-	b, err := countDays(ctx, to, every)
-	if err != nil {
-		return false, "", "", err
-	}
-	for _, d := range every {
-		if a[d] != b[d] {
-			differ = append(differ, d)
+	// Days a write or a build may have left behind on the new engine, which no comparison
+	// could see if it was lost with a restart's memory, are copied again too.
+	if st, ok := m.o.Subject.(Staler); ok {
+		for _, d := range st.TakeStale() {
+			if !slices.ContainsFunc(differ, func(x time.Time) bool { return x.Equal(Day(d)) }) {
+				differ = append(differ, Day(d))
+			}
 		}
 	}
 	m.mu.Lock()
@@ -765,7 +869,7 @@ func (m *Mover) trySwitch(ctx context.Context, from, to Side) (switched bool, ac
 		}
 		m.st = next
 		m.publish()
-		return false, "", "", fmt.Errorf("%d days differ between the engines and will be copied again", len(differ))
+		return false, "", "", fmt.Errorf("%w: %d days will be copied again", errDiffer, len(differ))
 	}
 	next := m.st
 	next.Old, next.Active, next.Target = m.st.Active, m.st.Target, ""

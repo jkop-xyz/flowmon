@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -56,13 +57,20 @@ type Router struct {
 	// copy is the day being copied, if one is. Set and cleared by the mover; read by anyone.
 	copy atomic.Pointer[dayCopy]
 
+	// stale are the days a write or a build touched that the new engine may not have, which
+	// the mover copies again before it switches. quiet says the move isn't copying right
+	// now (paused, or waiting), so the builders run on the old engine.
+	staleMu sync.Mutex
+	stale   map[time.Time]bool
+	quiet   atomic.Bool
+
 	// replacing is held shared by a call that rewrites days (ReplaceDay, ImportDay,
 	// RebuildDomainRollups) and exclusively for an instant by BeginDual, so none is under
 	// way when a move starts.
 	replacing sync.RWMutex
-	// building is held by a builder (Domain Rollups, Top Remote IPs) while it runs, for the
-	// same reason.
-	building sync.Mutex
+	// buildingTop and buildingDomain are held by the builders (Top Remote IPs, Domain
+	// Rollups) while they run, for the same reason.
+	buildingTop, buildingDomain sync.Mutex
 
 	// down is when the new engine may be tried again, in nanoseconds since the Unix epoch.
 	down atomic.Int64
@@ -156,8 +164,51 @@ func (r *Router) beginDual(target *Side, gate *storemove.Gate) {
 	// What was under way when the target was set is let finish, and what starts later sees it.
 	r.replacing.Lock()
 	r.replacing.Unlock() //nolint:staticcheck // an empty section waits for the holders
-	r.building.Lock()
-	r.building.Unlock() //nolint:staticcheck // an empty section waits for the holders
+	r.drainBuilders()
+}
+
+func (r *Router) drainBuilders() {
+	r.buildingTop.Lock()
+	r.buildingTop.Unlock() //nolint:staticcheck // an empty section waits for the holders
+	r.buildingDomain.Lock()
+	r.buildingDomain.Unlock() //nolint:staticcheck // an empty section waits for the holders
+}
+
+// quietly says whether the move is copying (false) or not, because it is paused or waiting
+// (true). While it is not, the builders run on the old engine, and the days they touch are
+// copied again.
+func (r *Router) quietly(q bool) {
+	r.quiet.Store(q)
+	if !q {
+		r.drainBuilders() // a build that began while it was quiet is let finish
+	}
+}
+
+// taint says the new engine may lack what was written to the old one on these days.
+func (r *Router) taint(days ...time.Time) {
+	if len(days) == 0 {
+		return
+	}
+	r.staleMu.Lock()
+	defer r.staleMu.Unlock()
+	if r.stale == nil {
+		r.stale = map[time.Time]bool{}
+	}
+	for _, d := range days {
+		r.stale[storemove.Day(d)] = true
+	}
+}
+
+// takeStale returns the days to copy again, and forgets them.
+func (r *Router) takeStale() []time.Time {
+	r.staleMu.Lock()
+	defer r.staleMu.Unlock()
+	out := make([]time.Time, 0, len(r.stale))
+	for d := range r.stale {
+		out = append(out, d)
+	}
+	r.stale = nil
+	return out
 }
 
 func (r *Router) cancelDual() {
@@ -165,6 +216,8 @@ func (r *Router) cancelDual() {
 	r.target, r.gate = nil, nil
 	r.mu.Unlock()
 	r.copy.Store(nil)
+	r.quiet.Store(false)
+	r.takeStale()
 }
 
 // promote makes the target the engine that serves and returns the old one; nil with no move.
@@ -176,13 +229,25 @@ func (r *Router) promote() *Side {
 	}
 	old := r.active
 	r.active, r.target, r.gate = r.target, nil, nil
+	r.quiet.Store(false)
 	return old
 }
 
 // op is one write, as it can be made again on another engine.
 type op struct {
 	rows  int
+	days  []time.Time
 	apply func(ctx context.Context, s Store) error
+}
+
+// flowDays are the days a Flow's rows go to: those of its start and its end.
+func flowDays(flows []flow.Flow) []time.Time {
+	seen := map[time.Time]bool{SetsDay: true} // ASN Owner names
+	for i := range flows {
+		seen[storemove.Day(flows[i].Start)] = true
+		seen[storemove.Day(flows[i].End)] = true
+	}
+	return slices.Collect(maps.Keys(seen))
 }
 
 // write stores what apply writes in the active engine and, during a move, in the new one.
@@ -191,7 +256,7 @@ type op struct {
 //
 // mk makes apply; own says it may be kept for later, so what it holds must not belong to
 // the caller, whose buffers are reused when the call returns.
-func (r *Router) write(ctx context.Context, rows int, mk func(own bool) func(context.Context, Store) error) error {
+func (r *Router) write(ctx context.Context, rows int, days []time.Time, mk func(own bool) func(context.Context, Store) error) error {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
 	active, target, gate := r.targets()
@@ -200,16 +265,21 @@ func (r *Router) write(ctx context.Context, rows int, mk func(own bool) func(con
 	}
 	done := gate.Write()
 	defer done()
+	// A write that waited for a hold on writes may have been let go after the switch, when
+	// what was the new engine is the only one.
+	if active, target, _ = r.targets(); target == nil {
+		return mk(false)(ctx, active.Store)
+	}
 	apply := mk(true)
 	if err := apply(ctx, active.Store); err != nil {
 		return err
 	}
-	r.toTarget(target, op{rows: rows, apply: apply})
+	r.toTarget(target, op{rows: rows, days: days, apply: apply})
 	return nil
 }
 
 func (r *Router) Write(ctx context.Context, flows []flow.Flow) error {
-	return r.write(ctx, len(flows), func(own bool) func(context.Context, Store) error {
+	return r.write(ctx, len(flows), flowDays(flows), func(own bool) func(context.Context, Store) error {
 		if own {
 			flows = slices.Clone(flows)
 		}
@@ -218,7 +288,7 @@ func (r *Router) Write(ctx context.Context, flows []flow.Flow) error {
 }
 
 func (r *Router) WriteDNS(ctx context.Context, qs []DNSQuery) error {
-	return r.write(ctx, len(qs), func(own bool) func(context.Context, Store) error {
+	return r.write(ctx, len(qs), dnsDays(qs), func(own bool) func(context.Context, Store) error {
 		if own {
 			qs = slices.Clone(qs)
 		}
@@ -227,7 +297,7 @@ func (r *Router) WriteDNS(ctx context.Context, qs []DNSQuery) error {
 }
 
 func (r *Router) WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error {
-	return r.write(ctx, len(samples), func(own bool) func(context.Context, Store) error {
+	return r.write(ctx, len(samples), sampleDays(samples), func(own bool) func(context.Context, Store) error {
 		if own {
 			samples = slices.Clone(samples)
 		}
@@ -236,24 +306,40 @@ func (r *Router) WriteInterfaceSamples(ctx context.Context, samples []series.Int
 }
 
 func (r *Router) WriteHealth(ctx context.Context, h series.Health) error {
-	return r.write(ctx, len(h.Metrics)+1, func(own bool) func(context.Context, Store) error {
+	return r.write(ctx, len(h.Metrics)+1, []time.Time{h.At}, func(own bool) func(context.Context, Store) error {
 		return func(ctx context.Context, s Store) error { return s.WriteHealth(ctx, h) }
 	})
 }
 
 func (r *Router) AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName string, d SNMPHour) error {
-	return r.write(ctx, 1, func(own bool) func(context.Context, Store) error {
+	return r.write(ctx, 1, []time.Time{d.Hour}, func(own bool) func(context.Context, Store) error {
 		return func(ctx context.Context, s Store) error { return s.AddSNMPDelta(ctx, exporter, ifName, d) }
 	})
 }
 
 func (r *Router) RecordSeen(ctx context.Context, obs []Seen) error {
-	return r.write(ctx, len(obs), func(own bool) func(context.Context, Store) error {
+	return r.write(ctx, len(obs), []time.Time{SetsDay}, func(own bool) func(context.Context, Store) error {
 		if own {
 			obs = slices.Clone(obs)
 		}
 		return func(ctx context.Context, s Store) error { return s.RecordSeen(ctx, obs) }
 	})
+}
+
+func dnsDays(qs []DNSQuery) []time.Time {
+	var out []time.Time
+	for i := range qs {
+		out = append(out, qs[i].Time)
+	}
+	return out
+}
+
+func sampleDays(ss []series.InterfaceSample) []time.Time {
+	var out []time.Time
+	for i := range ss {
+		out = append(out, ss[i].At)
+	}
+	return out
 }
 
 // dayCopy is a day being copied. While it is, nothing is written to the new engine, which
@@ -264,12 +350,21 @@ type dayCopy struct {
 	ops      []op
 	rows     int
 	overflow bool
+	// days are the days of every write kept, applied or not, which are copied again when the
+	// copy fails.
+	days map[time.Time]bool
 }
 
 // toTarget makes a write on the new engine, or keeps it while a day is being copied. opMu
 // is held.
 func (r *Router) toTarget(target *Side, o op) {
 	if c := r.copy.Load(); c != nil {
+		if c.days == nil {
+			c.days = map[time.Time]bool{}
+		}
+		for _, d := range o.days {
+			c.days[storemove.Day(d)] = true
+		}
 		if c.overflow {
 			return
 		}
@@ -281,6 +376,8 @@ func (r *Router) toTarget(target *Side, o op) {
 		return
 	}
 	if err := r.applyTarget(target, o); err != nil {
+		// What the new engine lacks, or only half has, is copied again before the switch.
+		r.taint(o.days...)
 		r.warn(err, o.rows)
 	}
 }
@@ -330,24 +427,53 @@ func (r *Router) Compact(ctx context.Context) error {
 	return err
 }
 
-// BuildTopRemote builds Top Remote IPs, except during a move (see Router).
-func (r *Router) BuildTopRemote(ctx context.Context, now time.Time, watermark time.Duration) (int, error) {
-	r.building.Lock()
-	defer r.building.Unlock()
-	if r.Moving() {
-		return 0, nil
-	}
-	return r.read().BuildTopRemote(ctx, now, watermark)
+// building says whether a builder may run: it may when nothing moves, and during a move
+// only while the move is quiet (paused, or waiting for an engine that is down), when it runs
+// on the old engine and the days it changed are copied again. While a move is copying, a
+// build would change days already copied and the new engine can't repeat it.
+func (r *Router) building() (run, moving bool) {
+	moving = r.Moving()
+	return !moving || r.quiet.Load(), moving
 }
 
-// BuildDomainRollups builds Domain Rollups, except during a move (see Router).
-func (r *Router) BuildDomainRollups(ctx context.Context, now time.Time) (int, error) {
-	r.building.Lock()
-	defer r.building.Unlock()
-	if r.Moving() {
+// BuildTopRemote builds Top Remote IPs on the active engine (see building).
+func (r *Router) BuildTopRemote(ctx context.Context, now time.Time, watermark time.Duration) (int, error) {
+	r.buildingTop.Lock()
+	defer r.buildingTop.Unlock()
+	run, moving := r.building()
+	if !run {
 		return 0, nil
 	}
-	return r.read().BuildDomainRollups(ctx, now)
+	n, err := r.read().BuildTopRemote(ctx, now, watermark)
+	if moving && n > 0 {
+		d := storemove.Day(now)
+		r.taint(d, d.AddDate(0, 0, -1))
+	}
+	return n, err
+}
+
+// BuildDomainRollups builds Domain Rollups on the active engine (see building).
+func (r *Router) BuildDomainRollups(ctx context.Context, now time.Time) (int, error) {
+	r.buildingDomain.Lock()
+	defer r.buildingDomain.Unlock()
+	run, moving := r.building()
+	if !run {
+		return 0, nil
+	}
+	before, _ := r.read().DomainRollupsBuilt(ctx)
+	n, err := r.read().BuildDomainRollups(ctx, now)
+	if moving {
+		// From the marker's day on, and the marker is a Set.
+		after, _ := r.read().DomainRollupsBuilt(ctx)
+		days := []time.Time{SetsDay}
+		if !before.IsZero() {
+			for d := storemove.Day(before).AddDate(0, 0, -1); !d.After(after); d = d.AddDate(0, 0, 1) {
+				days = append(days, d)
+			}
+		}
+		r.taint(days...)
+	}
+	return n, err
 }
 
 // RebuildDomainRollups counts an Exporter's Domain Rollups again, after a reprocess. It is
@@ -371,12 +497,10 @@ func (r *Router) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, 
 // except while a day is copied: the new engine is busy replacing it, and the window is
 // asked again once the copy is done.
 func (r *Router) FillDomains(ctx context.Context, since time.Time, name func(local, remote netip.Addr, start time.Time) string) (int, error) {
-	active, target, gate := r.targets()
+	active, target, _ := r.targets()
 	if target == nil {
 		return active.Store.FillDomains(ctx, since, name)
 	}
-	done := gate.Write()
-	defer done()
 	n, err := active.Store.FillDomains(ctx, since, name)
 	if err != nil {
 		return n, err
@@ -418,14 +542,23 @@ func (r *Router) fillAgain(ctx context.Context, target *Side) {
 // DropDay drops the day of t on the active engine and, during a move, on the new one too,
 // so retention doesn't leave a day behind that the counts would then disagree on. While a
 // day is copied the new engine is busy replacing it and the drop is left to the mover's
-// count check, which finds the day on one side only and copies it again.
+// count check, which finds the day on one side only and copies it again. It doesn't hold the
+// Gate: a drop is long, and a hold on writes waiting behind it would stall ingest. One that
+// lands on the old engine after the check leaves the new engine a day that retention drops
+// at its next run.
 func (r *Router) DropDay(ctx context.Context, t Table, day time.Time) (bool, error) {
-	active, target, gate := r.targets()
+	active, target, _ := r.targets()
 	if target == nil {
 		return active.Store.DropDay(ctx, t, day)
 	}
-	done := gate.Write()
-	defer done()
+	// During a move the builders may be behind, so a raw day Domain Rollups haven't counted
+	// yet is kept until they have.
+	if t == TableFlows {
+		built, err := active.Store.DomainRollupsBuilt(ctx)
+		if err == nil && !built.IsZero() && built.Before(storemove.Day(day).Add(24*time.Hour)) {
+			return false, nil
+		}
+	}
 	dropped, err := active.Store.DropDay(ctx, t, day)
 	if err != nil {
 		return dropped, err
@@ -476,7 +609,7 @@ func (r *Router) String() string { return fmt.Sprintf("flowdata router (moving: 
 // whole writes in order, however many days each touches, so nothing is lost or doubled.
 // A write is one unit however many Tables it touches, so a Flow in the copy always has its
 // Rollups in it.
-func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (int64, error) {
+func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n int64, err error) {
 	day = storemove.Day(day)
 	if day.Equal(SetsDay) {
 		return copySets(ctx, from.Store, to.Store)
@@ -488,43 +621,54 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (in
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c := &dayCopy{}
+	defer func() {
+		// Writes kept for the new engine and dropped with a failed copy, or half applied by
+		// it, are on the old engine only: every day they touch is copied again.
+		if err != nil {
+			r.opMu.Lock()
+			r.taint(slices.Collect(maps.Keys(c.days))...)
+			r.opMu.Unlock()
+		}
+	}()
 	feeds, err := r.cut(cctx, from, day, c)
 	if err != nil {
 		return 0, err
 	}
 	defer r.copy.CompareAndSwap(c, nil)
 
-	// The Tables are replaced together, except the Top Remote IPs, which go last: replacing
-	// raw Flows marks the periods built so far as stale, and replacing their lists marks
-	// them built, so the lists must come after.
 	var exported atomic.Int64
-	for _, top := range []bool{false, true} {
-		g, gctx := errgroup.WithContext(cctx)
-		for _, f := range feeds {
-			if (TopRemoteGranularity(f.table) != "") != top {
-				continue
-			}
-			g.Go(func() error {
-				err := to.Store.ReplaceDay(gctx, f.table, day, func(yield func([]Row) error) error {
-					for b := range f.rows {
-						exported.Add(int64(len(b)))
-						if err := yield(b); err != nil {
-							return err
-						}
+	g, gctx := errgroup.WithContext(cctx)
+	for _, f := range feeds {
+		g.Go(func() error {
+			err := to.Store.ReplaceDay(gctx, f.table, day, func(yield func([]Row) error) error {
+				for b := range f.rows {
+					exported.Add(int64(len(b)))
+					if err := yield(b); err != nil {
+						return err
 					}
-					return f.err()
-				})
-				if err != nil {
-					return fmt.Errorf("copying %s of %s: %w", f.table, day.Format("2006-01-02"), err)
 				}
-				return nil
+				return f.err()
 			})
-		}
-		if err := g.Wait(); err != nil {
-			return 0, err
-		}
+			if err != nil {
+				return fmt.Errorf("copying %s of %s: %w", f.table, day.Format("2006-01-02"), err)
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return 0, err
 	}
 	if err := r.replay(ctx, to, c); err != nil {
+		return 0, err
+	}
+	// A copied list is as built, and as stale, as the one it was copied from. This reads the
+	// old engine after the kept writes were applied to both, so a Flow that landed between
+	// the cut and the list is stale on both.
+	states, err := from.Store.TopRemoteState(ctx, day)
+	if err != nil {
+		return 0, err
+	}
+	if err := to.Store.SetTopRemoteState(ctx, day, states); err != nil {
 		return 0, err
 	}
 	r.fillAgain(ctx, to)

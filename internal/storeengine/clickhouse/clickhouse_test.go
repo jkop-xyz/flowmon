@@ -106,7 +106,10 @@ func TestPingMissingRight(t *testing.T) {
 		{"SELECT, INSERT", "create tables"},
 		{"CREATE TABLE, DROP TABLE, SELECT", "write to database"},
 		{"CREATE TABLE, INSERT, DROP TABLE", "read from database"},
-		{"CREATE TABLE, INSERT, SELECT", "drop tables"},
+		{"CREATE TABLE, INSERT, SELECT, DROP TABLE", "alter tables"},
+		{"CREATE TABLE, INSERT, SELECT, DROP TABLE, ALTER DELETE", "optimize tables"},
+		{"CREATE TABLE, INSERT, SELECT, DROP TABLE, ALTER DELETE, OPTIMIZE", "truncate tables"},
+		{"CREATE TABLE, INSERT, SELECT, ALTER DELETE, OPTIMIZE, TRUNCATE", "drop tables"},
 	} {
 		u := clickhousetest.NewUser(t, admin, "pw-for-"+c.want)
 		u[clickhouse.Database] = db

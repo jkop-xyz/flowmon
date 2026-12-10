@@ -199,7 +199,19 @@ func (u Unavailable) SeenRemote(_ context.Context, _ netip.Addr) (r0 RemoteSight
 	return
 }
 
+func (u Unavailable) SetTopRemoteState(_ context.Context, _ time.Time, _ []TopState) (err error) {
+	return
+}
+
 func (u Unavailable) Size(_ context.Context) (r0 int64, err error) {
+	return
+}
+
+func (u Unavailable) SumDay(_ context.Context, _ Table, _ time.Time) (r0 []float64, err error) {
+	return
+}
+
+func (u Unavailable) SumSet(_ context.Context, _ Set) (r0 []float64, err error) {
 	return
 }
 
@@ -212,6 +224,10 @@ func (u Unavailable) TopDomains(_ context.Context, _ DomainQuery) (r0 DomainResu
 }
 
 func (u Unavailable) TopRemoteIPs(_ context.Context, _ RemoteQuery) (r0 RemoteResult, err error) {
+	return
+}
+
+func (u Unavailable) TopRemoteState(_ context.Context, _ time.Time) (r0 []TopState, err error) {
 	return
 }
 

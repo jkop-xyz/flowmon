@@ -160,8 +160,20 @@ func (r *Router) SeenRemote(ctx context.Context, ip netip.Addr) (RemoteSighting,
 	return r.read().SeenRemote(ctx, ip)
 }
 
+func (r *Router) SetTopRemoteState(ctx context.Context, from time.Time, states []TopState) error {
+	return r.read().SetTopRemoteState(ctx, from, states)
+}
+
 func (r *Router) Size(ctx context.Context) (int64, error) {
 	return r.read().Size(ctx)
+}
+
+func (r *Router) SumDay(ctx context.Context, t Table, day time.Time) ([]float64, error) {
+	return r.read().SumDay(ctx, t, day)
+}
+
+func (r *Router) SumSet(ctx context.Context, s Set) ([]float64, error) {
+	return r.read().SumSet(ctx, s)
 }
 
 func (r *Router) Top(ctx context.Context, q TopQuery) (TopResult, error) {
@@ -174,6 +186,10 @@ func (r *Router) TopDomains(ctx context.Context, q DomainQuery) (DomainResult, e
 
 func (r *Router) TopRemoteIPs(ctx context.Context, q RemoteQuery) (RemoteResult, error) {
 	return r.read().TopRemoteIPs(ctx, q)
+}
+
+func (r *Router) TopRemoteState(ctx context.Context, from time.Time) ([]TopState, error) {
+	return r.read().TopRemoteState(ctx, from)
 }
 
 func (r *Router) UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time) (unseen []Seen, known map[string]bool, err error) {

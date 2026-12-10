@@ -98,41 +98,43 @@ type Days interface {
 	// raw Flows keeps what can't be rebuilt without them: the day's Top Remote IPs list is
 	// built first. A partition longer than a day goes with its last day.
 	DropDay(ctx context.Context, t Table, day time.Time) (dropped bool, err error)
+	// SumDay adds up the SumColumns of t for day, in their order: the values a count of rows
+	// can't see. A Table with no such columns, or no rows, gives zeros.
+	SumDay(ctx context.Context, t Table, day time.Time) ([]float64, error)
 	// Size is the bytes the Flow Data takes, after space freed by dropped days is reusable.
 	Size(ctx context.Context) (int64, error)
 }
 
-// TopRemoteGranularity is "hour" or "day" for the two Top Remote IPs Tables, "" for the rest.
-func TopRemoteGranularity(t Table) string {
+// SumColumns are the numeric columns of a Table whose sums a move compares between
+// engines, per day, besides the row count: the values a half-written or lost write changes
+// without changing how many rows there are. Sums add across the partial rows a Rollup
+// holds before a merge, so they are exact at any time.
+func SumColumns(t Table) []string {
 	switch t {
-	case TableTopRemoteHour:
-		return "hour"
-	case TableTopRemoteDay:
-		return "day"
+	case TableFlows:
+		return []string{"bytes", "packets"}
+	case TableRollupMinute, TableRollupHour:
+		return []string{"bytes_rx", "bytes_tx", "packets_rx", "packets_tx", "flows", "estimated_rx", "estimated_tx"}
+	case TableDomainMinute, TableDomainHour:
+		return []string{"bytes_rx", "bytes_tx", "packets_rx", "packets_tx", "flows"}
+	case TableIfaceMinute, TableIfaceHour:
+		return []string{"in_octets", "out_octets", "in_packets", "out_packets", "in_errors", "out_errors", "in_discards", "out_discards", "seconds"}
+	case TableTopRemoteHour, TableTopRemoteDay:
+		return []string{"bytes_rx", "bytes_tx", "flows"}
+	case TableHealthMinute:
+		return []string{"value"}
+	case TableHealthHour:
+		return []string{"total", "n"}
+	case TableSNMPHour:
+		return []string{"in_octets", "out_octets", "in_packets", "out_packets"}
 	}
-	return ""
+	return nil
 }
 
-// TrackPeriods returns rows that also records the distinct values of Top Remote IPs rows'
-// period column, for an engine that must note which periods an import brought: a copied
-// list is a built list, and the engine must read it as one, not rebuild it from Flows.
-func TrackPeriods(rows Rows) (Rows, func() []time.Time) {
-	seen := map[time.Time]bool{}
-	tracked := func(yield func([]Row) error) error {
-		return rows(func(batch []Row) error {
-			for _, r := range batch {
-				if p, ok := r[1].(time.Time); ok {
-					seen[p.UTC()] = true
-				}
-			}
-			return yield(batch)
-		})
-	}
-	return tracked, func() []time.Time {
-		out := make([]time.Time, 0, len(seen))
-		for p := range seen {
-			out = append(out, p)
-		}
-		return out
-	}
+// TopState is whether a Top Remote IPs period is built, and whether Flows were added to its
+// period since (so it is built again). A move copies it with the list.
+type TopState struct {
+	Granularity string
+	Period      time.Time
+	Dirty       bool
 }

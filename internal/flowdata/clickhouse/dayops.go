@@ -269,38 +269,12 @@ func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 		return err
 	}
 	defer unlock()
-	rows, periods := trackTop(t, rows)
 	err = s.load(ctx, s.table(sp), sp, rows)
 	s.afterImport(t, day)
 	if err == nil {
 		s.markDirty(sp, partitionID(day))
-		err = s.noteBuilt(ctx, t, periods)
 	}
 	return err
-}
-
-func trackTop(t flowdata.Table, rows flowdata.Rows) (flowdata.Rows, func() []time.Time) {
-	if flowdata.TopRemoteGranularity(t) == "" {
-		return rows, func() []time.Time { return nil }
-	}
-	return flowdata.TrackPeriods(rows)
-}
-
-// noteBuilt records the Top Remote IPs periods that imported rows hold as built: a copied
-// list is a built one.
-func (s *Store) noteBuilt(ctx context.Context, t flowdata.Table, periods func() []time.Time) error {
-	gran := flowdata.TopRemoteGranularity(t)
-	for _, p := range periods() {
-		if err := s.write.Exec(ctx, `INSERT INTO `+s.qual(tblBuilt)+` (granularity, period, built_at) SELECT ?, `+micro(p)+`, now64(6, 'UTC')`, gran); err != nil {
-			return fmt.Errorf("noting built Top Remote IPs: %w", err)
-		}
-		k := period{gran, p.Unix()}
-		s.mu.Lock()
-		s.topBuilt[k] = true
-		delete(s.topDirty, k)
-		s.mu.Unlock()
-	}
-	return nil
 }
 
 // afterImport marks what the engine keeps about a table that rows were added to.
@@ -332,7 +306,6 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 		return err
 	}
 	defer unlock()
-	rows, periods := trackTop(t, rows)
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	stg, err := s.stage(ctx, sp)
@@ -356,7 +329,7 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 	}
 	s.afterImport(t, day)
 	s.markDirty(sp, id)
-	return s.noteBuilt(ctx, t, periods)
+	return nil
 }
 
 // stage returns this instance's empty staging table shaped like sp's table.

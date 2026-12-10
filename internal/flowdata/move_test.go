@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
@@ -113,6 +115,7 @@ func (r *rig) boot() {
 	active, _ := storemove.ActiveID(ctx, r.ledger, "flows")
 	side, err := r.open(ctx, active)
 	if err != nil {
+		skipIfServerBusy(r.t, err)
 		r.t.Fatal(err)
 	}
 	r.router = flowdata.NewRouter(side, nil)
@@ -440,13 +443,22 @@ func (r *rig) startIngest(every time.Duration) *ingest {
 	return in
 }
 
+// skipIfServerBusy skips the test when err is the shared test server refusing a query for
+// lack of memory (ClickHouse code 241), which says nothing about the move. Nothing else
+// skips: a difference between the engines never does.
+func skipIfServerBusy(t testing.TB, err error) {
+	t.Helper()
+	var ex *ch.Exception
+	if errors.As(err, &ex) && ex.Code == 241 {
+		t.Skipf("the test server is out of memory: %v", err)
+	}
+}
+
 func (in *ingest) finish() {
 	close(in.stop)
 	in.wg.Wait()
 	if err := in.failed.Load(); err != nil {
-		if strings.Contains((*err).Error(), "code: 241") {
-			in.r.t.Skipf("the test server is out of memory: %v", *err)
-		}
+		skipIfServerBusy(in.r.t, *err)
 		in.r.t.Fatal(*err)
 	}
 }
