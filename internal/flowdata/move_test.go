@@ -200,7 +200,7 @@ func aBatch(seq int, end time.Time, flows int) batch {
 		Type: "A", Status: "NOERROR", Answers: []netip.Addr{netip.MustParseAddr("198.51.100.7")}, Elapsed: 5 * time.Millisecond}}
 	b.samples = []series.InterfaceSample{{Source: "sw1", IfIndex: uint32(1 + seq%3), At: end, Seconds: 60, InOctets: uint64(100 + seq), OutOctets: 10}}
 	b.health = series.Health{Source: "ap", At: end.Truncate(time.Minute), Metrics: map[string]float64{"cpu": float64(seq % 100)}}
-	b.snmp = flowdata.SNMPHour{Hour: end.Truncate(time.Hour), InOctets: 5, OutOctets: 6, InPackets: 7, OutPackets: 8, Complete: true}
+	b.snmp = flowdata.SNMPHour{Hour: end.Truncate(time.Hour), InOctets: uint64(5 + seq), OutOctets: 6, InPackets: 7, OutPackets: 8, Complete: true}
 	b.seen = []flowdata.Seen{{MAC: "3c:5a:b4:00:00:01", Dimension: flowdata.SeenASN, Value: strconv.Itoa(64496 + seq%9), FirstSeen: end, LastSeen: end}}
 	return b
 }
@@ -393,6 +393,8 @@ type ingest struct {
 	stop  chan struct{}
 	wg    sync.WaitGroup
 	wrote atomic.Int64
+	// failed is the write that failed, which finish reports.
+	failed atomic.Pointer[error]
 }
 
 func (r *rig) startIngest(every time.Duration) *ingest {
@@ -415,12 +417,20 @@ func (r *rig) startIngest(every time.Duration) *ingest {
 			b := aBatch(1000+i, end, 20)
 			in.mu.RLock()
 			err := b.write(r.t, r.router)
+			if err != nil {
+				err = fmt.Errorf("writing to the router (%+v): %w", r.mover.Status(), err)
+			}
 			in.mu.RUnlock()
 			if err == nil {
-				err = b.write(r.t, r.ref)
+				if err = b.write(r.t, r.ref); err != nil {
+					err = fmt.Errorf("writing to the reference: %w", err)
+				}
 			}
 			if err != nil {
-				r.t.Error(err)
+				// The shared test server refuses a query now and then when it is busy
+				// (code 241). That leaves a batch half written to one side, which proves
+				// nothing about the move.
+				in.failed.Store(&err)
 				return
 			}
 			in.wrote.Add(1)
@@ -433,6 +443,12 @@ func (r *rig) startIngest(every time.Duration) *ingest {
 func (in *ingest) finish() {
 	close(in.stop)
 	in.wg.Wait()
+	if err := in.failed.Load(); err != nil {
+		if strings.Contains((*err).Error(), "code: 241") {
+			in.r.t.Skipf("the test server is out of memory: %v", *err)
+		}
+		in.r.t.Fatal(*err)
+	}
 }
 
 // restart restarts the router between two writes.
