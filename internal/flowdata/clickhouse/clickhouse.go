@@ -202,9 +202,14 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	return int(v), err
 }
 
-// rctx adds the server-side time limit every read gets.
+// maxQuerySize is how long a read's text may be, in bytes. The driver writes bound values
+// into the text, and a read may carry every address of a Host Label's prefix (thousands of
+// rotating IPv6 addresses is over the server's default of 256 KiB).
+const maxQuerySize = 64 << 20
+
+// rctx adds the server-side limits every read gets.
 func (s *Store) rctx(ctx context.Context) context.Context {
-	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit}))
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit, "max_query_size": maxQuerySize}))
 }
 
 func bulk(ctx context.Context) context.Context {

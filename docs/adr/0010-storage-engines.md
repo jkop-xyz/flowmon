@@ -200,6 +200,16 @@ Reprocessing also exposed a limit of the engine: a stream that yields a whole da
 - **DuckDB connections settle before they close.** A query cancelled by its context is interrupted inside DuckDB; closing the connection straight after leaves the instance cache spinning forever on the next open of the same file in the same process, which a move away and back does. Running one plain query before the close clears it (`settleConn`).
 
 
+## Flow Data on ClickHouse: Device, Local Host and Remote IP reads (#232)
+
+`HostAddresses`, `HostTraffic`, `HostDetail`, `BusyMACs`, `TopRemoteIPs` and `RemoteIP` (`reads_hosts.go`, `reads_remote.go`).
+
+- **Rollups are read with sums, never `FINAL`.** Every figure is a `sum` over the Rollup rows that match, so unmerged partial rows add up to the same answer. `HostDetail` is one scan with `GROUPING SETS` (address, port, Local Peer, country, ASN, remote and internal totals) and `grouping()` to tell the sets apart, as the DuckDB engine does. `HostTraffic` buckets with `toStartOfInterval`.
+- **Device and Host names stay out of ClickHouse.** A Device's addresses are the `local_host` values of its `local_mac` rows (`IN` the MAC and its merged MACs), and host groups are applied in Go with `flowdata.LongestGroup` and `GroupTopHosts`, shared with the DuckDB engine.
+- **Top Remote IPs** read `top_remote_hour` or `top_remote_day` up to the newest built period and raw Flows for the rest, with the same share-of-window arithmetic as the build. Totals, "other" and the count come from window functions over the one row per Remote IP.
+- **Ties are ordered** (address, port, country, ASN) where the DuckDB engine leaves them open, so a page doesn't reshuffle.
+- **Long address lists.** The driver writes bound values into the query text, and a Host Label on a prefix can mean thousands of rotating IPv6 addresses (HostDetail, HostTraffic, Top Remote IPs and the Flow Explorer's `?host=` take that list). Reads therefore carry `max_query_size` of 64 MiB instead of the server's 256 KiB. The list is the caller's (`HostAddresses` returns it), so it can't be turned into a server-side subquery for Top Remote IPs and Flows; one setting covers every read. `HostGroupOfThousandsOfAddresses` runs 8,000 addresses through all five reads on both engines.
+
 ## Flow Data on ClickHouse: Overview, Top and bandwidth reads (#230)
 
 - **Reads only sum.** Rollup tables hold one row per key per write batch until the server merges them, so `Top`, `Bandwidth` and `MinuteTraffic` use `sum`/`sumIf`/`max` over the rows and never `FINAL`. The answer is the same before and after a merge (a test checks both).
