@@ -296,8 +296,11 @@ func TestTemplateListIsBounded(t *testing.T) {
 	if len(exp.Templates) >= 300 {
 		t.Errorf("listed %d Templates", len(exp.Templates))
 	}
-	if len(exp.Templates) == 0 || exp.Templates[0].ID != 256 {
-		t.Errorf("the lowest Template IDs come first: %+v", exp.Templates[:1])
+	if len(exp.Templates) == 0 || exp.Templates[0].ID != 256 || exp.TemplateCount != 300 {
+		t.Errorf("the lowest Template IDs come first, of 300: %d, %+v", exp.TemplateCount, exp.Templates[:1])
+	}
+	if sum := c.Summary().Exporters[0]; len(sum.Templates) != 0 || sum.TemplateCount != 300 {
+		t.Errorf("summary lists %d of %d Templates", len(sum.Templates), sum.TemplateCount)
 	}
 }
 
@@ -305,7 +308,9 @@ func TestIdleUnapprovedExportersMakeRoom(t *testing.T) {
 	clk := &clock{now: t0}
 	gate := gateMap{netip.MustParseAddr("192.0.2.1"): AdmitAccept}
 	c := New(Options{Gate: gate, MaxPending: 2, NewExportersPerMinute: 100, Now: clk.Now})
-	from := func(last byte) netip.AddrPort { return netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, last}), 4000) }
+	from := func(last byte) netip.AddrPort {
+		return netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, last}), 4000)
+	}
 	for _, last := range []byte{1, 2, 3} { // one approved, two pending
 		c.HandleDatagram(from(last), local, mikrotikMessage(0, true))
 	}

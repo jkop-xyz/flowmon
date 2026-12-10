@@ -116,8 +116,11 @@ type ExporterStatus struct {
 	Records               uint64            `json:"records"`
 	ObservationDomains    []uint32          `json:"observationDomains"`
 	Deviations            []DeviationStatus `json:"deviations"`
-	Templates             []TemplateStatus  `json:"templates"`
-	Findings              []Finding         `json:"findings"`
+	// Templates lists the Exporter's Templates up to the listing limits, lowest
+	// Observation Domain and ID first; TemplateCount is how many it holds.
+	Templates     []TemplateStatus `json:"templates"`
+	TemplateCount int              `json:"templateCount"`
+	Findings      []Finding        `json:"findings"`
 	// Timing is filled in by the ingest pipeline once Flows have been normalised.
 	Timing *TimingStatus `json:"timing"`
 	// Sampling is filled in by the ingest pipeline: whether this Exporter's Flows are
@@ -211,7 +214,10 @@ type FieldStatus struct {
 // few seconds of undecodable data after a restart is normal.
 const noneDecodedGrace = 60 * time.Second
 
-func (e *exporter) status(now time.Time) ExporterStatus {
+// status returns e's status without its Templates, and the Templates it holds. It runs
+// under Collector.mu; Templates never change once decoded, so the caller formats them
+// after releasing it.
+func (e *exporter) status(now time.Time) (ExporterStatus, []ipfix.TemplateInfo) {
 	st := ExporterStatus{
 		Address:               e.addr.String(),
 		Approval:              e.admission.String(),
@@ -250,16 +256,11 @@ func (e *exporter) status(now time.Time) ExporterStatus {
 			}
 		}
 	}
+	templates := make([]ipfix.TemplateInfo, 0, len(latest))
 	for _, ti := range latest {
-		st.Templates = append(st.Templates, templateStatus(ti))
+		templates = append(templates, ti)
 	}
-	sort.Slice(st.Templates, func(i, j int) bool {
-		a, b := st.Templates[i], st.Templates[j]
-		if a.ObservationDomain != b.ObservationDomain {
-			return a.ObservationDomain < b.ObservationDomain
-		}
-		return a.ID < b.ID
-	})
+	st.TemplateCount = len(templates)
 
 	switch {
 	case e.admission != AdmitAccept:
@@ -271,7 +272,34 @@ func (e *exporter) status(now time.Time) ExporterStatus {
 		st.Findings = append(st.Findings, Finding{SeverityWarning, "not_ipfix",
 			"Nothing this Exporter sent could be read as IPFIX or NetFlow. Check that it exports IPFIX (version 10), NetFlow v9 or v5."})
 	}
-	return st
+	return st, templates
+}
+
+// An Exporter lists at most this many Templates, with at most this many fields between
+// them, so a status stays small whatever an Exporter sends. Real Exporters send far fewer.
+const (
+	maxListedTemplates = 128
+	maxListedFields    = 4096
+)
+
+// listTemplates fills in st.Templates from templates, lowest Observation Domain and ID
+// first, up to the listing limits.
+func listTemplates(st *ExporterStatus, templates []ipfix.TemplateInfo) {
+	sort.Slice(templates, func(i, j int) bool {
+		a, b := templates[i], templates[j]
+		if a.ObservationDomain != b.ObservationDomain {
+			return a.ObservationDomain < b.ObservationDomain
+		}
+		return a.Template.ID < b.Template.ID
+	})
+	fields := 0
+	for _, ti := range templates {
+		fields += len(ti.Template.Fields)
+		if len(st.Templates) == maxListedTemplates || fields > maxListedFields {
+			return
+		}
+		st.Templates = append(st.Templates, templateStatus(ti))
+	}
 }
 
 func templateStatus(ti ipfix.TemplateInfo) TemplateStatus {

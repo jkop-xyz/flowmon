@@ -239,6 +239,11 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
           ) : (
             exporter.templates.map((t) => <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />)
           )}
+          {exporter.templateCount > exporter.templates.length && (
+            <p className="text-sm text-muted-foreground">
+              Showing {formatNumber(exporter.templates.length)} of {formatNumber(exporter.templateCount)} Templates.
+            </p>
+          )}
         </Section>
       </CardContent>
     </Card>

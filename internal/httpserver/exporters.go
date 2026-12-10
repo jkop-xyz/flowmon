@@ -36,6 +36,23 @@ func CollectionStatus(c interface{ Status() collector.Status }, reg *exporters.R
 	return st
 }
 
+// summarizer is a collector that can report its status without formatting Templates.
+type summarizer interface{ Summary() collector.Status }
+
+var _ summarizer = (*collector.Collector)(nil)
+
+// CollectionSummary is CollectionStatus without the Templates' contents, for callers
+// that only need counters and approvals.
+func CollectionSummary(c interface{ Status() collector.Status }, reg *exporters.Registry) collector.Status {
+	s, ok := c.(summarizer)
+	if !ok {
+		return CollectionStatus(c, reg)
+	}
+	st := s.Summary()
+	mergeExporterStatus(&st, reg)
+	return st
+}
+
 // mergeExporterStatus adds names and roles from the registry, and approved or ignored
 // Exporters that haven't sent anything since Flowmon started.
 func mergeExporterStatus(st *collector.Status, reg *exporters.Registry) {

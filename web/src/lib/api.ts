@@ -120,7 +120,9 @@ export type ExporterStatus = {
   records: number
   observationDomains: number[] | null
   deviations: DeviationStatus[]
+  /** Up to a limit, lowest Observation Domain and ID first; templateCount is how many it holds. */
   templates: TemplateStatus[]
+  templateCount: number
   findings: Finding[]
   timing: TimingStatus | null
   /** Whether its Flows are sampled; null before any arrived. */
