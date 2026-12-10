@@ -118,6 +118,9 @@ var (
 	ErrNoSession      = errors.New("auth: not logged in")
 	// ErrUnavailable means the App Store is set up but not answering.
 	ErrUnavailable = errors.New("auth: the App Store is unavailable")
+	// ErrLockedOut is joined to a failure that used up the last attempt allowed, so the
+	// lockout can be recorded once rather than with every refusal that follows.
+	ErrLockedOut = errors.New("auth: no attempts left")
 )
 
 // RateLimitError says how long to wait.
@@ -137,18 +140,26 @@ func hashToken(token string) string {
 func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Request, username, password string) (appstore.User, error) {
 	now := m.opts.Now()
 	ip := m.opts.Proxies.ClientIP(r).String()
-	if ok, wait := m.IPLimiter.Allowed(ip, now); !ok {
+	name := UsernameKey(username)
+	if ok, wait := m.IPLimiter.Reserve(ip, now); !ok {
 		return appstore.User{}, RateLimitError{wait}
 	}
-	if ok, wait := m.UserLimiter.Allowed(username, now); !ok {
+	if ok, wait := m.UserLimiter.Reserve(name, now); !ok {
+		m.IPLimiter.Refund(ip, now)
 		return appstore.User{}, RateLimitError{wait}
+	}
+	// An attempt that wasn't decided either way doesn't count.
+	undecided := func(err error) (appstore.User, error) {
+		m.IPLimiter.Refund(ip, now)
+		m.UserLimiter.Refund(name, now)
+		return appstore.User{}, err
 	}
 	store := m.store()
 	if store == nil {
-		return appstore.User{}, ErrNoStore
+		return undecided(ErrNoStore)
 	}
 	if !m.opts.Available() {
-		return appstore.User{}, ErrUnavailable
+		return undecided(ErrUnavailable)
 	}
 
 	user, err := store.UserByUsername(ctx, username)
@@ -158,15 +169,20 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	match, verr := VerifyPassword(hash, password)
 	if err != nil && !errors.Is(err, appstore.ErrNotFound) {
-		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return undecided(fmt.Errorf("%w: %w", ErrUnavailable, err))
+	}
+	if errors.Is(verr, ErrBusy) {
+		return undecided(ErrBusy)
 	}
 	if err != nil || verr != nil || !match || user.Disabled || user.PasswordHash == "" {
-		m.IPLimiter.Fail(ip, now)
-		m.UserLimiter.Fail(username, now)
+		// The reservations stand as the failures.
+		if spent(m.IPLimiter, ip, now) || spent(m.UserLimiter, name, now) {
+			return appstore.User{}, fmt.Errorf("%w; %w", ErrBadCredentials, ErrLockedOut)
+		}
 		return appstore.User{}, ErrBadCredentials
 	}
 	m.IPLimiter.Reset(ip)
-	m.UserLimiter.Reset(username)
+	m.UserLimiter.Reset(name)
 	if user.TwoFactor {
 		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID), ExpiresIn: PendingTTL}
 	}
@@ -175,6 +191,12 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	user.LastLoginAt = now
 	return user, m.StartSession(ctx, w, r, user)
+}
+
+// spent reports whether key has no attempts left on l.
+func spent(l *Limiter, key string, now time.Time) bool {
+	ok, _ := l.Allowed(key, now)
+	return !ok
 }
 
 // StartSession creates a session for user and sets its cookie.

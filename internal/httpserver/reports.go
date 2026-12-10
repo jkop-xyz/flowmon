@@ -19,8 +19,9 @@ type NotificationReports interface {
 	Preview(ctx context.Context, in notify.ReportInput) (notify.ReportPreview, error)
 }
 
-// registerReports adds the Report endpoints. Send now and the preview change nothing a
-// Report remembers, so they are queries and not audited; the others need rules:write.
+// registerReports adds the Report endpoints; all but the reads need rules:write. The
+// preview changes nothing, so it is a query and not audited. Send now sends mail, so it
+// is audited.
 func registerReports(rt *router, opts Options) {
 	available := func(w http.ResponseWriter) bool {
 		if opts.Reports == nil {
@@ -104,7 +105,7 @@ func registerReports(rt *router, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, p)
 	})
-	rt.handleQuery(auth.RulesWrite, "POST /api/notifications/reports/{id}/send", func(w http.ResponseWriter, r *http.Request) {
+	rt.handle(auth.RulesWrite, "POST /api/notifications/reports/{id}/send", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}

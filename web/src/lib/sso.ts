@@ -48,3 +48,26 @@ const signInLabels: Record<string, string> = { password: "Password", sso: "SSO",
 
 /** How an account signs in, for the Users page. */
 export const signInLabel = (signIn: string) => signInLabels[signIn] ?? signIn
+
+/** What single sign-on failures say, by the code the server sends back. internal/sso/flow.go keeps the same sentences. */
+const ssoErrorMessages: Record<string, string> = {
+  not_configured: "Single sign-on isn't set up.",
+  no_public_url: "Single sign-on needs the Public URL to be set in Settings.",
+  provider_unreachable: "Couldn't reach the identity provider. Try again in a moment.",
+  provider_refused: "The identity provider didn't sign you in.",
+  failed: "The sign-in didn't work. Try again.",
+  not_added: "Ask an admin to add you.",
+  no_group: "Your account isn't in a group that may use Flowmon.",
+  disabled: "This account is disabled.",
+  last_admin: "Signing you in would demote the last admin. Ask another admin to change the groups first.",
+  store_unavailable: "Flowmon can't check accounts right now because the App Store isn't answering.",
+  already_taken: "That single sign-on account is already linked to another user.",
+  already_linked: "Your account is already linked to a single sign-on account. Unlink it first.",
+  sign_in_first: "Sign in to Flowmon first, then link your account from your profile.",
+}
+
+/** The sentence for the sso_error code in a page's address, or null without one. Only fixed sentences are shown, never text from the address. */
+export function ssoErrorMessage(code: string | null): string | null {
+  if (!code) return null
+  return Object.hasOwn(ssoErrorMessages, code) ? ssoErrorMessages[code] : ssoErrorMessages.failed
+}

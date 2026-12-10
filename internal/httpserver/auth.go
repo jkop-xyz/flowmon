@@ -44,6 +44,9 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 // unavailableMessage explains an App Store outage to someone trying to log in.
 const unavailableMessage = "The App Store isn't answering, so logins can't be checked right now. Flowmon is still collecting Flows."
 
+// busyMessage answers a password check that came while too many others were running.
+const busyMessage = "Flowmon is busy checking other passwords; try again in a moment."
+
 func errorJSON(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
@@ -184,12 +187,19 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			opts.audit.record(r, appstore.AuditEntry{UserID: user.ID, Username: user.Username, Action: "auth login", Summary: "signed in with a password"})
 			writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, user))
 		case errors.As(err, &rl):
-			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "blocked: too many failed sign-ins"})
+			// The failure that started the block was recorded; refusals during it aren't.
 			w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
 			errorJSON(w, http.StatusTooManyRequests, "too many failed logins; try again later")
 		case errors.Is(err, auth.ErrBadCredentials):
-			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "wrong username or password"})
+			summary := "wrong username or password"
+			if errors.Is(err, auth.ErrLockedOut) {
+				summary += "; blocked: too many failed sign-ins"
+			}
+			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: summary})
 			errorJSON(w, http.StatusUnauthorized, "wrong username or password")
+		case errors.Is(err, auth.ErrBusy):
+			w.Header().Set("Retry-After", "1")
+			errorJSON(w, http.StatusServiceUnavailable, busyMessage)
 		case errors.Is(err, auth.ErrNoStore):
 			errorJSON(w, http.StatusServiceUnavailable, "the App Store isn't available")
 		case errors.Is(err, auth.ErrUnavailable):

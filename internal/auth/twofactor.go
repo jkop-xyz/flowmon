@@ -101,25 +101,27 @@ func (m *Manager) beginPending(userID string) string {
 	return token
 }
 
-// pendingUser returns the user a challenge belongs to, without using it up.
-func (m *Manager) pendingUser(challenge string) (string, bool) {
+// reservePending returns the user a challenge belongs to and counts an attempt
+// against it before the code is checked, so attempts made at the same time can't all
+// get through. A challenge that has had its attempts is gone.
+func (m *Manager) reservePending(challenge string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.pending[hashToken(challenge)]
-	if p == nil || !m.opts.Now().Before(p.expires) {
+	if p == nil || !m.opts.Now().Before(p.expires) || p.attempts >= maxPendingAttempts {
 		delete(m.pending, hashToken(challenge))
 		return "", false
 	}
+	p.attempts++
 	return p.userID, true
 }
 
-func (m *Manager) pendingFailed(challenge string) {
+// refundPending takes back an attempt whose code was never checked.
+func (m *Manager) refundPending(challenge string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if p := m.pending[hashToken(challenge)]; p != nil {
-		if p.attempts++; p.attempts >= maxPendingAttempts {
-			delete(m.pending, hashToken(challenge))
-		}
+	if p := m.pending[hashToken(challenge)]; p != nil && p.attempts > 0 {
+		p.attempts--
 	}
 }
 
@@ -164,25 +166,34 @@ func (m *Manager) openSecret(sealed string) ([]byte, error) {
 	return totp.DecodeSecret(text)
 }
 
-// limitTwoFactor refuses an attempt when the user has failed too often.
-func (m *Manager) limitTwoFactor(userID string) error {
-	if ok, wait := m.TwoFactorLimiter.Allowed(userID, m.opts.Now()); !ok {
-		return RateLimitError{wait}
+// wrongFactor reports whether err says a second factor was wrong or reused.
+func wrongFactor(err error) bool { return errors.Is(err, ErrBadCode) || errors.Is(err, ErrCodeReused) }
+
+// settleFactor settles the second-factor attempt Reserve counted at now: a right code
+// clears the user's failures, a wrong one keeps the attempt, and one never checked
+// gets it back.
+func (m *Manager) settleFactor(userID string, now time.Time, err error) {
+	switch {
+	case err == nil:
+		m.TwoFactorLimiter.Reset(userID)
+	case !wrongFactor(err):
+		m.TwoFactorLimiter.Refund(userID, now)
 	}
-	return nil
 }
 
 // CheckSecondFactor checks a TOTP code or a recovery code for a user who has 2FA on.
 // A TOTP code works once per time step and a recovery code once ever. Wrong codes
 // count against the user's failure limit, right ones clear it.
-func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, code string) (FactorMethod, error) {
+func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, code string) (method FactorMethod, err error) {
 	store := m.store()
 	if store == nil {
 		return "", ErrNoStore
 	}
-	if err := m.limitTwoFactor(user.ID); err != nil {
-		return "", err
+	now := m.opts.Now()
+	if ok, wait := m.TwoFactorLimiter.Reserve(user.ID, now); !ok {
+		return "", RateLimitError{wait}
 	}
+	defer func() { m.settleFactor(user.ID, now, err) }()
 	state, err := store.TOTP(ctx, user.ID)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -190,8 +201,6 @@ func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, cod
 	if !state.Enabled {
 		return "", ErrNoTwoFactor
 	}
-	now := m.opts.Now()
-	var method FactorMethod
 	if looksLikeTOTP(code) {
 		method = MethodTOTP
 		secret, err := m.openSecret(state.Sealed)
@@ -200,7 +209,6 @@ func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, cod
 		}
 		step, ok := totp.Verify(secret, code, now)
 		if !ok {
-			m.TwoFactorLimiter.Fail(user.ID, now)
 			return method, ErrBadCode
 		}
 		fresh, err := store.AcceptTOTPStep(ctx, user.ID, step)
@@ -209,7 +217,6 @@ func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, cod
 		}
 		if !fresh {
 			// Someone who has seen this code can replay it, so it counts as a failure.
-			m.TwoFactorLimiter.Fail(user.ID, now)
 			return method, ErrCodeReused
 		}
 	} else {
@@ -219,23 +226,29 @@ func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, cod
 			return "", fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 		if !used {
-			m.TwoFactorLimiter.Fail(user.ID, now)
 			return method, ErrBadCode
 		}
 	}
-	m.TwoFactorLimiter.Reset(user.ID)
 	return method, nil
 }
 
 // CompleteLogin finishes a sign-in that Login answered with SecondFactorRequired: a
 // right code starts the session. The user is returned whenever the challenge named one,
 // so a failure can be recorded against them.
-func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *http.Request, challenge, code string) (appstore.User, FactorMethod, error) {
+func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *http.Request, challenge, code string) (user appstore.User, method FactorMethod, err error) {
 	now := m.opts.Now()
 	ip := m.opts.Proxies.ClientIP(r).String()
-	if ok, wait := m.IPLimiter.Allowed(ip, now); !ok {
+	if ok, wait := m.IPLimiter.Reserve(ip, now); !ok {
 		return appstore.User{}, "", RateLimitError{wait}
 	}
+	defer func() {
+		switch {
+		case err == nil:
+			m.IPLimiter.Reset(ip)
+		case !wrongFactor(err):
+			m.IPLimiter.Refund(ip, now)
+		}
+	}()
 	store := m.store()
 	if store == nil {
 		return appstore.User{}, "", ErrNoStore
@@ -243,29 +256,31 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 	if !m.opts.Available() {
 		return appstore.User{}, "", ErrUnavailable
 	}
-	userID, ok := m.pendingUser(challenge)
+	userID, ok := m.reservePending(challenge)
 	if !ok {
 		return appstore.User{}, "", ErrBadChallenge
 	}
-	user, err := store.UserByID(ctx, userID)
+	user, err = store.UserByID(ctx, userID)
 	if errors.Is(err, appstore.ErrNotFound) || (err == nil && (user.Disabled || !user.TwoFactor)) {
 		m.endPending(challenge)
 		return appstore.User{}, "", ErrBadChallenge
 	}
 	if err != nil {
+		m.refundPending(challenge)
 		return appstore.User{}, "", fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	method, err := m.CheckSecondFactor(ctx, user, code)
+	method, err = m.CheckSecondFactor(ctx, user, code)
 	switch {
-	case errors.Is(err, ErrBadCode), errors.Is(err, ErrCodeReused):
-		m.IPLimiter.Fail(ip, now)
-		m.pendingFailed(challenge)
+	case wrongFactor(err):
+		if spent(m.IPLimiter, ip, now) || spent(m.TwoFactorLimiter, user.ID, now) {
+			err = fmt.Errorf("%w; %w", err, ErrLockedOut)
+		}
 		return user, method, err
 	case err != nil:
+		m.refundPending(challenge)
 		return user, method, err
 	}
 	m.endPending(challenge)
-	m.IPLimiter.Reset(ip)
 	if err := store.RecordLogin(ctx, user.ID, now); err != nil {
 		return user, method, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -300,14 +315,16 @@ func (m *Manager) BeginSetup(ctx context.Context, user appstore.User) (secret, u
 
 // Enable confirms the pending secret with a code from the app, turns 2FA on, and
 // returns the recovery codes. This is the only time they are shown.
-func (m *Manager) Enable(ctx context.Context, user appstore.User, code string) ([]string, error) {
+func (m *Manager) Enable(ctx context.Context, user appstore.User, code string) (_ []string, err error) {
 	store := m.store()
 	if store == nil {
 		return nil, ErrNoStore
 	}
-	if err := m.limitTwoFactor(user.ID); err != nil {
-		return nil, err
+	now := m.opts.Now()
+	if ok, wait := m.TwoFactorLimiter.Reserve(user.ID, now); !ok {
+		return nil, RateLimitError{wait}
 	}
+	defer func() { m.settleFactor(user.ID, now, err) }()
 	state, err := store.TOTP(ctx, user.ID)
 	if err != nil {
 		return nil, err
@@ -322,10 +339,8 @@ func (m *Manager) Enable(ctx context.Context, user appstore.User, code string) (
 	if err != nil {
 		return nil, err
 	}
-	now := m.opts.Now()
 	step, ok := totp.Verify(secret, code, now)
 	if !ok {
-		m.TwoFactorLimiter.Fail(user.ID, now)
 		return nil, ErrBadCode
 	}
 	codes, hashes, err := newRecoveryCodes(user.ID)
@@ -335,7 +350,6 @@ func (m *Manager) Enable(ctx context.Context, user appstore.User, code string) (
 	if err := store.EnableTOTP(ctx, user.ID, step, hashes, now); err != nil {
 		return nil, err
 	}
-	m.TwoFactorLimiter.Reset(user.ID)
 	m.Revoke(user.ID)
 	return codes, nil
 }

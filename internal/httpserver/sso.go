@@ -39,14 +39,16 @@ type ssoSettingsJSON struct {
 
 func registerSSO(public *http.ServeMux, rt *router, opts Options) {
 	m := opts.SSO
+	// pageError sends the browser back with a code, never a sentence: the page shows its
+	// own sentence for the code, so a link can't put words on the login page.
 	pageError := func(w http.ResponseWriter, r *http.Request, page string, err error) {
 		var ue *sso.UserError
-		msg := "The sign-in didn't work. Try again."
+		code := "failed"
 		if errors.As(err, &ue) {
-			msg = ue.Msg
+			code = ue.Code
 		}
 		opts.Logger.Warn("single sign-on", "err", err)
-		http.Redirect(w, r, m.AppURL(page)+"?sso_error="+url.QueryEscape(msg), http.StatusFound)
+		http.Redirect(w, r, m.AppURL(page)+"?sso_error="+url.QueryEscape(code), http.StatusFound)
 	}
 
 	public.HandleFunc("GET /api/auth/methods", func(w http.ResponseWriter, r *http.Request) {
