@@ -16,6 +16,7 @@ var bandwidthCases = []testCase{
 	{"BandwidthExporterFilter", testBandwidthExporter},
 	{"BandwidthCountsEstimatesOfSampledFlows", testBandwidthSampled},
 	{"BandwidthAcrossMidnight", testBandwidthMidnight},
+	{"BandwidthLeavesOutFlowsThatEndDaysLater", testBandwidthEndsDaysLater},
 	{"BandwidthPicksTheCoarsestStore", testBandwidthSource},
 	{"BandwidthOfNothingIsZeroes", testBandwidthEmpty},
 	{"BandwidthRangeErrors", testBandwidthRange},
@@ -267,5 +268,23 @@ func testBandwidthRange(t *testing.T, newEngine NewEngine) {
 		if _, err := s.Bandwidth(ctx, q); !errors.Is(err, flowdata.ErrInvalidRange) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Flows are filed by end time and a query looks one hour past its end for Flows that
+// ended after it, so a Flow that ends in a later day is in no answer for a window before it.
+func testBandwidthEndsDaysLater(t *testing.T, newEngine NewEngine) {
+	s := load(t, newEngine,
+		outbound(midnight.Add(-150*time.Minute), midnight.Add(30*time.Hour), 1_000_000),
+		outbound(midnight.Add(-150*time.Minute), midnight.Add(-140*time.Minute), 600_000),
+	)
+	res, err := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: midnight.Add(-3 * time.Hour), To: midnight.Add(-2 * time.Hour), MaxPoints: 360})
+	must(t, err)
+	var bytes float64
+	for _, p := range res.Points {
+		bytes += p.OutboundBps * res.Step.Seconds() / 8
+	}
+	if !near(bytes, 600_000) {
+		t.Errorf("%v bytes counted, want only the Flow that ended in the window's day (600000)", bytes)
 	}
 }

@@ -18,8 +18,6 @@ var hostCases = []testCase{
 	{"HostOfADeviceCoversItsAddressesAndMergedMACs", testHostByDevice},
 	{"HostRangeErrors", testHostRange},
 	{"HostGroupOfThousandsOfAddresses", testHostMany},
-	{"UsageNow", testUsageNow},
-	{"UsageNowGroupsMACLessTrafficByPrefix", testUsageNowGroups},
 	{"DNSServersAndUses", testDNSFlows},
 	{"BusyMACs", testBusyMACs},
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
@@ -19,33 +18,18 @@ var estimateColumns = strings.NewReplacer("bytes_rx", "estimated_rx", "bytes_tx"
 // Service Port, country, ASN), so a Limit keeps the same ones every time. Ranges of a day
 // or more are answered from hour Rollups, shorter ones from minute Rollups.
 func (s *Store) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {
-	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
-		return flowdata.TopResult{}, flowdata.ErrInvalidRange
+	if err := q.Normalize(); err != nil {
+		return flowdata.TopResult{}, err
 	}
-	if q.Limit <= 0 {
-		q.Limit = 10
-	}
-	q.Limit = min(q.Limit, flowdata.MaxTopLimit)
 	if q.Dimension == flowdata.TopRemoteIPs {
 		r, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, Limit: q.Limit})
 		if err != nil {
 			return flowdata.TopResult{}, err
 		}
-		res := flowdata.TopResult{From: r.From, To: r.To, Source: r.Source, Items: []flowdata.TopItem{}, TotalBytes: r.TotalBytes,
-			EstimatedBytes: r.EstimatedBytes, Approximate: r.Approximate, Count: r.Count}
-		for _, it := range r.Items {
-			res.Items = append(res.Items, flowdata.TopItem{RemoteIP: it.RemoteIP, Country: it.Country, ASN: it.ASN, ASNOrg: it.ASNOrg,
-				ReceivedBytes: it.ReceivedBytes, SentBytes: it.SentBytes, TotalBytes: it.TotalBytes, Flows: it.Flows,
-				EstimatedBytes: it.EstimatedBytes})
-		}
-		return res, nil
+		return r.AsTop(), nil
 	}
-	g, source := flowdata.Minute, flowdata.SourceMinute
-	if q.To.Sub(q.From) >= 24*time.Hour {
-		g, source = flowdata.Hour, flowdata.SourceHour
-	}
-	from, to := q.From.UTC().Truncate(g.Bucket()), q.To.UTC()
-	res := flowdata.TopResult{From: from, To: to, Source: source, Items: []flowdata.TopItem{}}
+	g, res := q.Rollups()
+	from, to := res.From, res.To
 	if q.Dimension == flowdata.TopDevices {
 		return s.topDevices(ctx, q, g, res, q.Devices)
 	}
@@ -126,7 +110,7 @@ FROM g ORDER BY total DESC, 1, 3, 4, 5, 6 %[7]s`, union, selectKey, received, se
 		return flowdata.TopResult{}, err
 	}
 	if grouping {
-		all := groupTopHosts(res.Items, q.HostGroups, math.MaxInt)
+		all := flowdata.GroupTopHosts(res.Items, q.HostGroups, math.MaxInt)
 		res.Count = len(all)
 		res.Items = all[:min(q.Limit, len(all))]
 	}

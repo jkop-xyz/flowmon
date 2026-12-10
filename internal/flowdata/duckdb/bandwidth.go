@@ -11,47 +11,20 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-// sourceForStep picks the coarsest store whose buckets are no larger than step.
-func sourceForStep(step time.Duration) flowdata.Source {
-	switch {
-	case step < time.Minute:
-		return flowdata.SourceRaw
-	case step < time.Hour:
-		return flowdata.SourceMinute
-	}
-	return flowdata.SourceHour
-}
-
 // Bandwidth returns Network Totals per time bucket: inbound (received from Remote IPs),
 // outbound (sent to Remote IPs) and internal (sent to Local Hosts). Each Flow's bytes are
 // spread evenly over its duration, so a long download doesn't show up as a single spike
 // when its record arrives. Short steps are answered from raw Flows, longer ones from
 // minute or hour Rollups.
 func (s *Store) Bandwidth(ctx context.Context, q flowdata.BandwidthQuery) (flowdata.BandwidthResult, error) {
-	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
-		return flowdata.BandwidthResult{}, flowdata.ErrInvalidRange
+	res, err := flowdata.NewBandwidth(q)
+	if err != nil {
+		return flowdata.BandwidthResult{}, err
 	}
-	if q.MaxPoints <= 0 {
-		q.MaxPoints = 300
-	}
-	step := flowdata.StepFor(q.To.Sub(q.From), q.MaxPoints)
-	source := sourceForStep(step)
-	if source == flowdata.SourceRaw && q.To.Sub(q.From) > flowdata.MaxRawRange {
-		source = flowdata.SourceMinute
-		step = time.Minute
-	}
-	from := q.From.UTC().Truncate(step)
-	to := q.To.UTC()
+	from, to, step := res.From, res.To, res.Step
 
-	res := flowdata.BandwidthResult{From: from, To: to, Step: step, StepS: step.Seconds(), Source: source}
-	buckets := map[int64]int{} // bucket start (Unix seconds) → index in res.Points
-	for t := from; t.Before(to); t = t.Add(step) {
-		buckets[t.Unix()] = len(res.Points)
-		res.Points = append(res.Points, flowdata.BandwidthPoint{Time: t})
-	}
-
-	if source != flowdata.SourceRaw {
-		return res, s.bandwidthFromRollups(ctx, &res, buckets, q.Exporter)
+	if res.Source != flowdata.SourceRaw {
+		return res, s.bandwidthFromRollups(ctx, &res, q.Exporter)
 	}
 
 	tables := s.tablesFor(from, to)
@@ -108,29 +81,21 @@ GROUP BY bucket, direction`, strings.Join(parts, "\nUNION ALL\n"), stepSQL)
 		if err := rows.Scan(&bucket, &direction, &bytes, &estimated); err != nil {
 			return flowdata.BandwidthResult{}, err
 		}
-		i, ok := buckets[bucket.UTC().Unix()]
-		if !ok {
-			continue
-		}
-		p := &res.Points[i]
-		bps := bytes * 8 / step.Seconds()
-		if estimated > 0 {
-			p.EstimatedBps += estimated * 8 / step.Seconds()
-			res.EstimatedBytes += estimated
-		}
+		var in, out, internal float64
 		switch flow.Direction(direction) {
 		case flow.DirectionInbound:
-			p.InboundBps += bps
+			in = bytes
 		case flow.DirectionOutbound:
-			p.OutboundBps += bps
+			out = bytes
 		case flow.DirectionInternal:
-			p.InternalBps += bps
+			internal = bytes
 		}
+		res.Add(bucket.UTC(), in, out, internal, estimated)
 	}
 	return res, rows.Err()
 }
 
-func (s *Store) bandwidthFromRollups(ctx context.Context, res *flowdata.BandwidthResult, buckets map[int64]int, exporter netip.Addr) error {
+func (s *Store) bandwidthFromRollups(ctx context.Context, res *flowdata.BandwidthResult, exporter netip.Addr) error {
 	g := flowdata.Minute
 	if res.Source == flowdata.SourceHour {
 		g = flowdata.Hour
@@ -168,16 +133,7 @@ FROM (%s) GROUP BY b`, int64(res.Step.Seconds()), strings.Join(parts, "\nUNION A
 		if err := rows.Scan(&b, &in, &out, &internal, &estimated); err != nil {
 			return err
 		}
-		i, ok := buckets[b.UTC().Unix()]
-		if !ok {
-			continue
-		}
-		perSecond := 8 / res.Step.Seconds()
-		res.Points[i].InboundBps += in * perSecond
-		res.Points[i].OutboundBps += out * perSecond
-		res.Points[i].InternalBps += internal * perSecond
-		res.Points[i].EstimatedBps += estimated * perSecond
-		res.EstimatedBytes += estimated
+		res.Add(b.UTC(), in, out, internal, estimated)
 	}
 	return rows.Err()
 }

@@ -2,8 +2,11 @@ package flowdata
 
 import (
 	"errors"
+	"net"
 	"net/netip"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/oui"
 )
 
 // TopDimension is what a top-N list ranks.
@@ -38,7 +41,7 @@ type TopQuery struct {
 	// traffic (a NAS backup) is not what loads the line to the internet.
 	Internet bool
 	// HostGroups are Host Labels' prefixes: the addresses that count towards a wider one
-	// (see hostKey) are one Local Host, ranked under the prefix. For TopLocalHosts, and for TopDevices traffic without a MAC.
+	// (see HostKey) are one Local Host, ranked under the prefix. For TopLocalHosts, and for TopDevices traffic without a MAC.
 	HostGroups []netip.Prefix
 	// Devices is the Device state TopDevices counts by, read by the caller first.
 	Devices Devices
@@ -99,3 +102,53 @@ type TopResult struct {
 
 // ErrUnknownDimension is returned for an unsupported TopDimension.
 var ErrUnknownDimension = errors.New("flowdata: unknown top dimension")
+
+// Normalize fails for a range Top doesn't accept and applies the default and the largest
+// Limit.
+func (q *TopQuery) Normalize() error {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > MaxRange {
+		return ErrInvalidRange
+	}
+	if q.Limit <= 0 {
+		q.Limit = 10
+	}
+	q.Limit = min(q.Limit, MaxTopLimit)
+	return nil
+}
+
+// Rollups is where a normalized query reads: ranges of a day or more come from hour
+// Rollups, shorter ones from minute Rollups, and the first bucket is the one that holds
+// From. The result starts empty.
+func (q TopQuery) Rollups() (Granularity, TopResult) {
+	g, source := Minute, SourceMinute
+	if q.To.Sub(q.From) >= 24*time.Hour {
+		g, source = Hour, SourceHour
+	}
+	return g, TopResult{From: q.From.UTC().Truncate(g.Bucket()), To: q.To.UTC(), Source: source, Items: []TopItem{}}
+}
+
+// AsTop is the Top Remote IPs list as a TopResult.
+func (r RemoteResult) AsTop() TopResult {
+	res := TopResult{From: r.From, To: r.To, Source: r.Source, Items: []TopItem{}, TotalBytes: r.TotalBytes,
+		EstimatedBytes: r.EstimatedBytes, Approximate: r.Approximate, Count: r.Count}
+	for _, it := range r.Items {
+		res.Items = append(res.Items, TopItem{RemoteIP: it.RemoteIP, Country: it.Country, ASN: it.ASN, ASNOrg: it.ASNOrg,
+			ReceivedBytes: it.ReceivedBytes, SentBytes: it.SentBytes, TotalBytes: it.TotalBytes, Flows: it.Flows,
+			EstimatedBytes: it.EstimatedBytes})
+	}
+	return res
+}
+
+// SetDevice fills what a Device row says of its MAC: the maker, whether the MAC is
+// private, and how many addresses it used when more than one.
+func (it *TopItem) SetDevice(addrs int) {
+	if it.Mac == "" {
+		return
+	}
+	if addrs > 1 {
+		it.Addresses = addrs
+	}
+	if hw, err := net.ParseMAC(it.Mac); err == nil {
+		it.Vendor, it.PrivateMac = oui.Vendor(hw), oui.Private(hw)
+	}
+}
