@@ -258,6 +258,7 @@ func roundUptime(d time.Duration) string {
 func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasource.Reporter) {
 	c := ConfigOf(src.Settings)
 	var prev *Poll
+	var pending []sampleBatch
 	t := time.NewTicker(k.opts.Interval)
 	defer t.Stop()
 	for {
@@ -283,7 +284,11 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 			}
 			err := k.opts.Interfaces.SaveInterfaces(ctx, cur.At, Interfaces(src.ID, cur.Table))
 			if err == nil {
-				err = k.opts.Writer.WriteInterfaceSamples(ctx, samples)
+				var dropped int
+				pending, dropped, err = k.writeSamples(ctx, pending, samples)
+				if dropped > 0 {
+					r.Warn([]string{fmt.Sprintf("Gave up storing %d poll(s) of Interface Counters after %d tries.", dropped, maxWriteTries)})
+				}
 			}
 			restart, herr := k.writeHealth(ctx, src.ID, cur)
 			if ctx.Err() != nil {
@@ -311,11 +316,7 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 				r.Warn(warn)
 				r.Succeeded(fmt.Sprintf("%d interfaces", len(cur.Table.Rows)))
 			}
-			// A poll whose counters weren't stored stays out of prev, so the next one's
-			// deltas cover its interval too and nothing is lost.
-			if err == nil {
-				prev = &cur
-			}
+			prev = &cur
 		}
 		select {
 		case <-ctx.Done():
@@ -323,6 +324,39 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 		case <-t.C:
 		}
 	}
+}
+
+// maxWriteTries is how many times a batch of samples is sent before it is dropped.
+const maxWriteTries = 3
+
+// sampleBatch is samples whose write failed, and how many times it was sent.
+type sampleBatch struct {
+	samples []series.InterfaceSample
+	tries   int
+}
+
+// writeSamples stores the batches a failed write left, oldest first, and then samples. A
+// batch is sent again exactly as it was, so an engine that kept half of it takes only the
+// other half; it is dropped after maxWriteTries. It returns the batches still to send,
+// how many it dropped, and the error of the write that failed.
+func (k *SourceKind) writeSamples(ctx context.Context, pending []sampleBatch, samples []series.InterfaceSample) ([]sampleBatch, int, error) {
+	if len(samples) > 0 {
+		pending = append(pending, sampleBatch{samples: samples})
+	}
+	var dropped int
+	for i, b := range pending {
+		err := k.opts.Writer.WriteInterfaceSamples(ctx, b.samples)
+		if err == nil {
+			continue
+		}
+		rest := append([]sampleBatch(nil), pending[i:]...)
+		rest[0].tries++
+		if rest[0].tries >= maxWriteTries {
+			rest, dropped = rest[1:], 1
+		}
+		return rest, dropped, err
+	}
+	return nil, 0, nil
 }
 
 // writeHealth stores a poll's Device Health, and returns a restart it noticed.
