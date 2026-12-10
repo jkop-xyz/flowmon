@@ -84,6 +84,10 @@ func (s *Store) TopDomains(ctx context.Context, q flowdata.DomainQuery) (flowdat
 	return res, rs.Err()
 }
 
+// fillLimit is how long one FillDomains call may take, so that one stuck on a mutation
+// can't hold the loop that runs it (it also builds the Domain Rollups) for good.
+const fillLimit = 50 * time.Second
+
 // fillTable is this instance's scratch table of names for FillDomains.
 func (s *Store) fillTable() string { return s.qual(s.fillName()) }
 
@@ -102,6 +106,11 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 	if err := s.owned(); err != nil {
 		return 0, err
 	}
+	// Calls share one scratch table and kill each other's mutation, so they run one at a time.
+	s.fillMu.Lock()
+	defer s.fillMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, fillLimit)
+	defer cancel()
 	unnamed := fmt.Sprintf(`domain = '' AND end_ts >= %s AND direction IN (%d, %d) AND local_host IS NOT NULL AND peer IS NOT NULL`,
 		micro(since), flow.DirectionInbound, flow.DirectionOutbound)
 	rows, err := s.write.Query(bulk(ctx), `SELECT assumeNotNull(local_host), assumeNotNull(peer), start_ts, count() FROM `+s.qual("flows")+`
@@ -184,19 +193,24 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 	}
 	get := `joinGet('` + s.db + `.` + s.fillName() + `', 'name', assumeNotNull(local_host), assumeNotNull(peer), start_ts)`
 	// mutations_sync = 2 returns when the mutation is done, so the scratch table is not
-	// needed after the call.
-	err = s.write.Exec(ch.Context(ctx, ch.WithSettings(ch.Settings{"mutations_sync": 2, "max_execution_time": bulkLimit})),
+	// needed after the call. max_execution_time does not limit that wait, and a mutation
+	// stuck behind a failing one never ends, so ctx's deadline (fillLimit) does.
+	err = s.write.Exec(ch.Context(ctx, ch.WithSettings(ch.Settings{"mutations_sync": 2})),
 		`ALTER TABLE `+s.qual("flows")+` UPDATE domain = `+get+` WHERE `+unnamed+` AND `+get+` != ''`)
 	if err != nil {
 		// The mutation may still be queued: end it before its table goes.
-		_ = s.killFillMutations(context.Background())
+		kctx, kcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer kcancel()
+		_ = s.killFillMutations(kctx)
 		return 0, fmt.Errorf("filling domains: %w", err)
 	}
 	return filled, nil
 }
 
-// killFillMutations ends the unfinished mutations of flows that read this instance's
-// scratch table of names.
+// killFillMutations ends the unfinished fill mutations of flows, whichever instance
+// started them. The owner row makes this Flowmon the only writer of the database, so every
+// one of them is stale or its own. A fill mutation whose scratch table is gone fails for
+// good and holds every later mutation of its parts behind it.
 func (s *Store) killFillMutations(ctx context.Context) error {
-	return s.write.Exec(ctx, `KILL MUTATION WHERE database = ? AND table = 'flows' AND position(command, ?) > 0 SYNC`, s.db, s.fillName())
+	return s.write.Exec(ctx, `KILL MUTATION WHERE database = ? AND table = 'flows' AND match(command, 'stg_[0-9a-f]+_fill') SYNC`, s.db)
 }

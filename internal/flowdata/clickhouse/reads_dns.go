@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -133,8 +134,13 @@ func (s *Store) DNSSummary(ctx context.Context, f flowdata.DNSFilter) (flowdata.
 	from, to := f.From.UTC().Truncate(step), f.To.UTC()
 	res := flowdata.DNSSummary{From: from, To: to, StepSeconds: int(step.Seconds()), Points: []flowdata.DNSPoint{}, TopNames: []flowdata.DNSName{},
 		TopBlocked: []flowdata.DNSName{}, TopClients: []flowdata.DNSClient{}, Upstreams: []flowdata.DNSUpstream{}}
-	if days, _ := s.Days(ctx, flowdata.TableDNS); len(days) > 0 {
+	days, _ := s.Days(ctx, flowdata.TableDNS)
+	if len(days) > 0 {
 		res.Since = &days[0]
+	}
+	// With no day of queries in the range there are no points, as in the DuckDB engine.
+	if !slices.ContainsFunc(days, func(d time.Time) bool { return d.Before(to) && d.Add(24*time.Hour).After(from) }) {
+		return res, nil
 	}
 	where := `time >= ` + micro(from) + ` AND time < ` + micro(to)
 	var args []any

@@ -126,3 +126,84 @@ func TestFillDomainsAfterACancelledCall(t *testing.T) {
 		t.Errorf("%d mutations pending (%v)", pending, err)
 	}
 }
+
+// queueStuckFill registers what a FillDomains that died inside its ALTER leaves: a
+// mutation on flows that reads a scratch table which no longer exists, held back by
+// stopped merges so that it has not failed yet.
+func queueStuckFill(t *testing.T, s *Store, table string) {
+	t.Helper()
+	exec := func(q string) {
+		t.Helper()
+		if err := s.write.Exec(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	stg := s.qual(table)
+	exec(`CREATE TABLE ` + stg + ` (local_host String, peer String, start_ts ` + dt + `, name String) ENGINE = Join(ANY, LEFT, local_host, peer, start_ts)`)
+	exec(`SYSTEM STOP MERGES ` + s.qual("flows"))
+	get := `joinGet('` + s.db + `.` + table + `', 'name', assumeNotNull(local_host), assumeNotNull(peer), start_ts)`
+	exec(`ALTER TABLE ` + s.qual("flows") + ` UPDATE domain = ` + get + ` WHERE domain = '' SETTINGS mutations_sync = 0`)
+	exec(`DROP TABLE ` + stg + ` SYNC`)
+	exec(`SYSTEM START MERGES ` + s.qual("flows"))
+}
+
+func pendingMutations(t *testing.T, s *Store) uint64 {
+	t.Helper()
+	var n uint64
+	if err := s.read.QueryRow(ctx, `SELECT count() FROM system.mutations WHERE database = ? AND NOT is_done`, s.db).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A Flowmon that died with its fill mutation queued leaves a mutation that fails for good
+// (its scratch table is dropped when the next one opens), and every later mutation of the
+// same parts waits behind it. The next Flowmon ends it when it opens.
+func TestFillDomainsAfterARestartWithAQueuedFill(t *testing.T) {
+	v := clickhousetest.NewDatabase(t)
+	a, err := Open(ctx, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := a.Write(ctx, []flow.Flow{instantFlow(flow.DirectionOutbound, "192.168.88.44", "198.51.100.2", 443, now.Add(-time.Minute), flow.MAC{})}); err != nil {
+		t.Fatal(err)
+	}
+	queueStuckFill(t, a, "stg_0123456789ab_fill")
+	a.Close()
+
+	b := open(t, v)
+	if n := pendingMutations(t, b); n != 0 {
+		t.Fatalf("%d mutations still queued after the restart", n)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	n, err := b.FillDomains(cctx, now.Add(-10*time.Minute), func(netip.Addr, netip.Addr, time.Time) string { return "two.example" })
+	if err != nil || n != 1 {
+		t.Fatalf("FillDomains after the restart: %d %v", n, err)
+	}
+}
+
+// A call stuck behind a mutation it did not start gives up at its deadline and ends its own
+// mutation, instead of waiting for ever.
+func TestFillDomainsGivesUpAtItsDeadline(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	now := time.Now().UTC()
+	if err := s.Write(ctx, []flow.Flow{instantFlow(flow.DirectionOutbound, "192.168.88.44", "198.51.100.2", 443, now.Add(-time.Minute), flow.MAC{})}); err != nil {
+		t.Fatal(err)
+	}
+	// A mutation that fails for good, which no kill of fill mutations matches.
+	queueStuckFill(t, s, "scratch_of_another_tool")
+	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := s.FillDomains(cctx, now.Add(-10*time.Minute), func(netip.Addr, netip.Addr, time.Time) string { return "two.example" })
+	if err == nil || time.Since(start) > 20*time.Second {
+		t.Fatalf("FillDomains returned %v after %v; want an error at its deadline", err, time.Since(start))
+	}
+	var ours uint64
+	if err := s.read.QueryRow(ctx, `SELECT count() FROM system.mutations WHERE database = ? AND NOT is_done AND position(command, '_fill') > 0`, s.db).Scan(&ours); err != nil || ours != 0 {
+		t.Errorf("%d fill mutations left queued (%v)", ours, err)
+	}
+	_ = s.write.Exec(ctx, `KILL MUTATION WHERE database = ? SYNC`, s.db)
+}
