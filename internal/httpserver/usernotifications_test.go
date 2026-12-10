@@ -304,3 +304,44 @@ func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
 		}
 	}
 }
+
+// Where a user's messages go is changed only from a signed-in session, never with an API
+// token, as with two-factor settings.
+func TestTokensCantChangeWhereMessagesGo(t *testing.T) {
+	s := newNotifyServer(t)
+	url, got := hook(t)
+	vera, veraID := s.signedIn("vera", "viewer")
+	w := vera.do("POST", "/api/me/notifications/channels", channelBody("Mine", url))
+	if w.Code != http.StatusOK {
+		t.Fatalf("a session adding a personal Channel: %d %s", w.Code, w.Body)
+	}
+	own := idOf(t, w.Body.String())
+	prefs, _ := issue(t, vera, "prefs", "30d", "read", "preferences:write")
+	admin, _ := issue(t, s.admin, "admin", "30d", "read", "users:admin")
+	for _, call := range []struct{ token, method, path, body string }{
+		{prefs, "POST", "/api/me/notifications/channels", channelBody("Elsewhere", url)},
+		{prefs, "PUT", "/api/me/notifications/channels/" + own, channelBody("Elsewhere", url+"/x")},
+		{prefs, "PUT", "/api/me", `{"email":"someone@example.org"}`},
+		{admin, "POST", "/api/users/" + veraID + "/notifications/channels", channelBody("Elsewhere", url)},
+		{admin, "PUT", "/api/users/" + veraID + "/notifications/channels/" + own, channelBody("Elsewhere", url+"/x")},
+	} {
+		if code := s.withToken(call.token, call.method, call.path, call.body); code != http.StatusForbidden {
+			t.Errorf("%s %s with a token: %d, want 403", call.method, call.path, code)
+		}
+	}
+	w = vera.do("GET", "/api/me/notifications", "")
+	if strings.Contains(w.Body.String(), "Elsewhere") || strings.Contains(w.Body.String(), "someone@example.org") {
+		t.Errorf("a token changed the settings: %s", w.Body)
+	}
+	// Reading, muting and testing still work with a token.
+	if code := s.withToken(prefs, "GET", "/api/me/notifications", ""); code != http.StatusOK {
+		t.Errorf("reading with a token: %d", code)
+	}
+	if code := s.withToken(prefs, "POST", "/api/me/notifications/channels/"+own+"/test", ""); code != http.StatusOK || got.Load() != 1 {
+		t.Errorf("testing with a token: %d, %d sent", code, got.Load())
+	}
+	// A session still changes them.
+	if w := vera.do("PUT", "/api/me", `{"email":"vera@example.org"}`); w.Code != http.StatusOK {
+		t.Errorf("a session changing the email: %d %s", w.Code, w.Body)
+	}
+}

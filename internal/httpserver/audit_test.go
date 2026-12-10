@@ -142,7 +142,7 @@ func TestAuditRecordsSignInsTokensAndRoleChanges(t *testing.T) {
 	}
 
 	secret, tokenID := issue(t, s.admin, "grafana", "30d", "read", "preferences:write")
-	if code := s.withToken(secret, "PUT", "/api/me", `{"email":"admin@example.org"}`); code != http.StatusOK {
+	if code := s.withToken(secret, "PUT", "/api/me/overview-layout", `{"sections":[{"id":"load","hidden":false}]}`); code != http.StatusOK {
 		t.Fatalf("write with token: %d", code)
 	}
 	if w := s.admin.do("DELETE", "/api/me/tokens/"+tokenID, ""); w.Code != http.StatusOK {
@@ -186,7 +186,7 @@ func TestAuditRecordsSignInsTokensAndRoleChanges(t *testing.T) {
 		t.Errorf("token created: %+v", created)
 	}
 	viaToken := find(t, all, "preferences:write update", "")
-	if viaToken.Username != "admin" || viaToken.TokenName != "grafana" || viaToken.TokenID != tokenID || viaToken.Summary != "fields: email" {
+	if viaToken.Username != "admin" || viaToken.TokenName != "grafana" || viaToken.TokenID != tokenID || viaToken.Summary != "fields: sections" {
 		t.Errorf("write with a token: %+v", viaToken)
 	}
 	if e := find(t, all, "preferences:write delete", "grafana"); !strings.Contains(e.Summary, `"grafana"`) {
