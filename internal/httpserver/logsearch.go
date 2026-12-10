@@ -25,12 +25,16 @@ type LogSearchLimits struct {
 	RegexMaxRange time.Duration
 	// TailPoll is how often Tail looks for new lines.
 	TailPoll time.Duration
+	// TailMaxAge is how long one tail stream lasts before it ends; the browser reconnects
+	// from the last event ID, which checks the caller again from the start.
+	TailMaxAge time.Duration
 }
 
 const (
 	defaultLogTimeout   = 10 * time.Second
 	defaultRegexRange   = 24 * time.Hour
 	defaultTailPoll     = 500 * time.Millisecond
+	defaultTailMaxAge   = time.Hour
 	tailKeepAlive       = 15 * time.Second
 	tailPage            = 500
 	defaultTailBacklog  = logstore.DefaultLimit
@@ -53,6 +57,9 @@ func (l LogSearchLimits) withDefaults() LogSearchLimits {
 	}
 	if l.TailPoll <= 0 {
 		l.TailPoll = defaultTailPoll
+	}
+	if l.TailMaxAge <= 0 {
+		l.TailMaxAge = defaultTailMaxAge
 	}
 	return l
 }
@@ -447,9 +454,10 @@ func withoutSource(ls []logstore.LogLine, source string) []logstore.LogLine {
 	return out
 }
 
-// tailLogs streams new lines as Server-Sent Events until the client goes away. Each
-// "lines" event carries a JSON array and the cursor as its id, so a reconnecting
-// EventSource sends Last-Event-ID and resumes without a gap or a repeat.
+// tailLogs streams new lines as Server-Sent Events until the client goes away, the stream
+// reaches lim.TailMaxAge, or the caller no longer holds the route's permission (checked on
+// every tick). Each "lines" event carries a JSON array and the cursor as its id, so a
+// reconnecting EventSource sends Last-Event-ID and resumes without a gap or a repeat.
 func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes, lim LogSearchLimits, q logQuery) {
 	src := lr.src
 	rc := http.NewResponseController(w)
@@ -499,6 +507,19 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 		return
 	}
 
+	// The query already leaves out Flowmon's own lines for a caller without system:logs, so
+	// the stream ends if that changes either way.
+	opener, _ := auth.PrincipalFrom(ctx)
+	sawSystem := opener.Can(auth.SystemLogs)
+	stillAllowed := func() bool {
+		if opts.Auth == nil {
+			return true
+		}
+		p, err := authenticateRequest(r, opts)
+		return err == nil && refusal(p, true, lr.perm, routeGate{}) == "" && p.Can(auth.SystemLogs) == sawSystem
+	}
+	expired := time.NewTimer(lim.TailMaxAge)
+	defer expired.Stop()
 	tick := time.NewTicker(lim.TailPoll)
 	defer tick.Stop()
 	keepAlive := time.NewTicker(tailKeepAlive)
@@ -507,11 +528,19 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 		select {
 		case <-ctx.Done():
 			return
+		case <-expired.C:
+			return
 		case <-keepAlive.C:
+			if !stillAllowed() {
+				return
+			}
 			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil || rc.Flush() != nil {
 				return
 			}
 		case <-tick.C:
+			if !stillAllowed() {
+				return
+			}
 			for {
 				tp, err := poll(cur, tailPage)
 				if err != nil {

@@ -260,25 +260,33 @@ func requireSession(next http.Handler, opts Options) http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-			user, grant, err := opts.Auth.AuthenticateToken(r.Context(), r, bearer)
-			if err != nil {
-				unauthenticated(w, opts, err)
-				return
-			}
-			// A token is its own credential: it keeps working after an admin resets
-			// its owner's password. Their role is read fresh, so it still limits it.
-			p := principalOf(user)
-			p.MustChangePassword = false
-			p.Token = &grant
-			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
-			return
-		}
-		user, err := opts.Auth.Authenticate(r.Context(), r)
+		p, err := authenticateRequest(r, opts)
 		if err != nil {
 			unauthenticated(w, opts, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), sessionPrincipal(r.Context(), opts, user))))
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 	})
+}
+
+// authenticateRequest resolves who r is from its bearer token or its session, reading the
+// user fresh each time. Long-lived handlers call it again to see whether access has ended.
+func authenticateRequest(r *http.Request, opts Options) (auth.Principal, error) {
+	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		user, grant, err := opts.Auth.AuthenticateToken(r.Context(), r, bearer)
+		if err != nil {
+			return auth.Principal{}, err
+		}
+		// A token is its own credential: it keeps working after an admin resets
+		// its owner's password. Their role is read fresh, so it still limits it.
+		p := principalOf(user)
+		p.MustChangePassword = false
+		p.Token = &grant
+		return p, nil
+	}
+	user, err := opts.Auth.Authenticate(r.Context(), r)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	return sessionPrincipal(r.Context(), opts, user), nil
 }

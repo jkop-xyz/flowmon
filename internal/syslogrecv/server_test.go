@@ -420,35 +420,99 @@ func TestFatalAcceptErrorIsReportedAtOnceAndRebinds(t *testing.T) {
 	}
 }
 
-func TestOneSenderCannotTakeEveryConnection(t *testing.T) {
+// At the per-sender limit, the connection idle longest is closed and the new one stays.
+func TestAtTheSenderLimitTheLongestIdleConnectionMakesRoom(t *testing.T) {
 	port := freePort(t)
 	s := &sink{}
 	rep, _ := startWith(t, Options{Sink: s, DataDir: t.TempDir(), MaxConnsPerSender: 2}, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
-	c1, c2 := dialTCP(t, port), dialTCP(t, port)
+	c1 := dialTCP(t, port)
 	defer c1.Close()
+	fmt.Fprint(c1, "\n")
+	time.Sleep(100 * time.Millisecond)
+	c2 := dialTCP(t, port)
 	defer c2.Close()
-	eventually(t, "two connections held", func() bool {
-		fmt.Fprint(c1, "\n")
-		fmt.Fprint(c2, "\n")
-		return true
-	})
+	fmt.Fprint(c2, "\n")
 	time.Sleep(100 * time.Millisecond)
 	c3 := dialTCP(t, port)
 	defer c3.Close()
-	c3.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c3.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("the third connection of one sender stayed open: %v", err)
+	c1.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c1.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the longest-idle connection stayed open: %v", err)
 	}
+	fmt.Fprint(c3, "<14>app: in\n")
+	eventually(t, "the new connection's line", func() bool { return s.count() == 1 })
 	eventually(t, "the warning", func() bool { return strings.Contains(rep.warned(), "from one sender") })
-	// Freeing a slot lets the next one in.
-	c1.Close()
-	eventually(t, "a slot", func() bool {
-		c := dialTCP(t, port)
-		defer c.Close()
-		fmt.Fprint(c, "<14>app: in\n")
-		time.Sleep(50 * time.Millisecond)
-		return s.count() > 0
-	})
+}
+
+// Many senders in one /24 can't use every slot: a sender in another network still gets in.
+func TestOneNetworkCannotLockOutAnotherSender(t *testing.T) {
+	port := freePort(t)
+	s := &sink{}
+	startWith(t, Options{Sink: s, DataDir: t.TempDir()}, settings(datasource.Settings{FieldAllow: "127.0.0.0/8", FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
+	dialFrom := func(ip string) net.Conn {
+		t.Helper()
+		d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}
+		var c net.Conn
+		var err error
+		for range 200 {
+			if c, err = d.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
+				return c
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal(err)
+		return nil
+	}
+	// 16 hosts of 127.0.0.0/24 hold 16 connections each: all 256 slots, if they were let.
+	for host := 2; host < 18; host++ {
+		for range maxConnsPerSender {
+			c := dialFrom("127.0.0." + strconv.Itoa(host))
+			defer c.Close()
+			fmt.Fprint(c, "\n")
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	router := dialFrom("127.0.1.1")
+	defer router.Close()
+	fmt.Fprint(router, "<14>router: link up\n")
+	eventually(t, "the router's line", func() bool { return s.count() == 1 })
+}
+
+// A connection that sends nothing valid is closed at the first-line deadline, even when
+// it keeps sending bytes.
+func TestConnectionWithoutAValidLineIsClosedEarly(t *testing.T) {
+	port := freePort(t)
+	s := &sink{}
+	startWith(t, Options{Sink: s, DataDir: t.TempDir(), FirstLineTimeout: 300 * time.Millisecond}, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
+	silent, dripping, valid := dialTCP(t, port), dialTCP(t, port), dialTCP(t, port)
+	defer silent.Close()
+	defer dripping.Close()
+	defer valid.Close()
+	fmt.Fprint(valid, "<14>app: hello\n")
+	closed := func(c net.Conn) bool {
+		c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, err := c.Read(make([]byte, 1))
+		return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+	}
+	go func() {
+		for range 40 {
+			if _, err := fmt.Fprint(dripping, "\n"); err != nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	if !closed(silent) {
+		t.Error("a connection that sent nothing stayed open")
+	}
+	if !closed(dripping) {
+		t.Error("a connection that sent no valid line stayed open")
+	}
+	// A sender that did send a line is on the idle timeout, not the first-line one.
+	valid.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, err := valid.Read(make([]byte, 1)); err == nil || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the connection with a valid line was closed: %v", err)
+	}
 }
 
 func TestIdleConnectionIsClosed(t *testing.T) {

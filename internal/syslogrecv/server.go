@@ -24,13 +24,18 @@ import (
 const (
 	// batchLines is the most lines of one TCP connection queued together.
 	batchLines = 500
-	// maxConns is the most connections one Source holds open at once, and
-	// maxConnsPerSender the most one sender address may hold, so that one sender can't use
-	// every slot.
+	// maxConns is the most connections one Source holds open at once. maxConnsPerSender is
+	// the most one sender address may hold, and maxConnsPerNet the most one /24 (IPv4) or
+	// /64 (IPv6) may hold, so that one sender or one network can't use every slot. At a
+	// limit, the longest-idle connection in the way is closed to admit the new one.
 	maxConns          = 256
 	maxConnsPerSender = 16
+	maxConnsPerNet    = 32
 	// idleTimeout closes a connection that sent nothing for this long. Each read renews it.
 	idleTimeout = 30 * time.Minute
+	// firstLineTimeout is how long a new connection has to send its first valid line.
+	// Unlike the idle timeout, bytes that aren't a valid line don't renew it.
+	firstLineTimeout = 15 * time.Second
 	// rebindEvery is how long a listener that couldn't bind waits before it tries again.
 	rebindEvery = 15 * time.Second
 	// fullStep is the longest pause between tries on a full queue.
@@ -59,32 +64,35 @@ type server struct {
 	recv *logreceive.Receiver
 
 	idle         time.Duration
+	firstLine    time.Duration
 	perSenderCap int
 	listen       func(network, addr string) (net.Listener, error)
 
 	// accepted counts lines queued since the last health report.
 	accepted atomic.Int64
 	// The totals below count since the Source started.
-	notAllowed   atomic.Int64 // datagrams and connections from addresses off the allowlist
-	rateDropped  atomic.Int64 // UDP lines over the sender's limit
-	refused      atomic.Int64 // UDP lines the Log Store's queue turned away
-	failed       atomic.Int64 // lines the queue couldn't take for another reason
-	tooManyConns atomic.Int64 // connections turned away at the connection limit
-	lastBlocked  atomic.Pointer[string]
-	stalledAt    atomic.Int64 // unix nanos of the last wait on a full queue
+	notAllowed  atomic.Int64 // datagrams and connections from addresses off the allowlist
+	rateDropped atomic.Int64 // UDP lines over the sender's limit
+	refused     atomic.Int64 // UDP lines the Log Store's queue turned away
+	failed      atomic.Int64 // lines the queue couldn't take for another reason
+	evicted     atomic.Int64 // connections closed at a connection limit to admit a new one
+	turnedAway  atomic.Int64 // connections refused because too many closing ones were still winding down
+	lastBlocked atomic.Pointer[string]
+	stalledAt   atomic.Int64 // unix nanos of the last wait on a full queue
 
 	mu      sync.Mutex
-	down    map[string]string // listeners that aren't bound, by name, with why
-	failing bool              // Failed was reported and not yet followed by a Succeeded
-	conns   int
-	perAddr map[netip.Addr]int
+	down    map[string]string     // listeners that aren't bound, by name, with why
+	failing bool                  // Failed was reported and not yet followed by a Succeeded
+	conns   map[*tcpConn]struct{} // TCP and TLS connections that count against the limits
+	live    int                   // connection goroutines that have not exited, evicted ones included
+	seq     uint64
 }
 
 func newServer(o Options, c config, id string, rep datasource.Reporter) *server {
 	return &server{sink: o.Sink, id: id, cfg: c, log: o.Logger.With("source", id), rep: rep, now: o.Now,
 		dir: SelfSignedDir(o.DataDir, id), lim: newLimiter(c.rate), recv: logreceive.NewReceiver(id, rep),
-		down: map[string]string{}, perAddr: map[netip.Addr]int{},
-		idle: or(o.IdleTimeout, idleTimeout), perSenderCap: int(or(time.Duration(o.MaxConnsPerSender), maxConnsPerSender)), listen: o.listen}
+		down: map[string]string{}, conns: map[*tcpConn]struct{}{},
+		idle: or(o.IdleTimeout, idleTimeout), firstLine: or(o.FirstLineTimeout, firstLineTimeout), perSenderCap: int(or(time.Duration(o.MaxConnsPerSender), maxConnsPerSender)), listen: o.listen}
 }
 
 func or[T comparable](v, def T) T {
@@ -226,8 +234,11 @@ func (s *server) warnings(now time.Time) []string {
 	if n := s.failed.Load(); n > 0 {
 		w = append(w, fmt.Sprintf("%d lines could not be queued.", n))
 	}
-	if n := s.tooManyConns.Load(); n > 0 {
-		w = append(w, fmt.Sprintf("%d connections were turned away because %d are open already, or %d from one sender.", n, maxConns, s.perSenderCap))
+	if n := s.turnedAway.Load(); n > 0 {
+		w = append(w, fmt.Sprintf("%d connections were turned away while closed connections were still winding down.", n))
+	}
+	if n := s.evicted.Load(); n > 0 {
+		w = append(w, fmt.Sprintf("%d idle connections were closed to make room: %d are open already, %d from one sender, or %d from one network.", n, maxConns, s.perSenderCap, maxConnsPerNet))
 	}
 	if at := s.stalledAt.Load(); at > 0 && now.Sub(time.Unix(0, at)) < stalledFor {
 		w = append(w, "TCP and TLS senders are being slowed down: Flowmon's log queue is full or the Log Store is unavailable.")
@@ -353,14 +364,15 @@ func (s *server) serveTCP(ctx context.Context, port int, tlsCfg *tls.Config, rea
 			_ = c.Close()
 			continue
 		}
-		if !s.takeConn(addr) {
-			s.tooManyConns.Add(1)
+		tc := s.admit(cctx, c, addr)
+		if tc == nil {
+			s.turnedAway.Add(1)
 			_ = c.Close()
 			continue
 		}
 		wg.Go(func() {
-			defer s.dropConn(addr)
-			s.serveConn(cctx, c, addr, tlsCfg)
+			defer s.release(tc)
+			s.serveConn(tc, tlsCfg)
 		})
 	}
 }
@@ -375,30 +387,135 @@ func temporaryAccept(err error) bool {
 		errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM)
 }
 
-func (s *server) takeConn(a netip.Addr) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conns >= maxConns || s.perAddr[a] >= s.perSenderCap {
-		return false
-	}
-	s.conns++
-	s.perAddr[a]++
-	return true
+// liveCap is the most connection goroutines that may exist at once, evicted ones that are
+// still winding down included.
+const liveCap = 2 * maxConns
+
+// tcpConn is one open TCP or TLS connection and what the limits need to know about it.
+type tcpConn struct {
+	conn   net.Conn
+	sender netip.Addr
+	net    netip.Prefix // the sender's /24 or /64
+	seq    uint64       // admission order, to break ties
+	// ctx ends the connection's goroutine; cancel is called when it is evicted.
+	ctx    context.Context
+	cancel context.CancelFunc
+	// lastValid is when it last sent a valid line, or when it connected, in unix nanos.
+	lastValid atomic.Int64
+	// valid is set once it has sent a valid line. firstBy is when it must have by.
+	valid   atomic.Bool
+	firstBy time.Time
 }
 
-func (s *server) dropConn(a netip.Addr) {
-	s.mu.Lock()
-	s.conns--
-	if s.perAddr[a]--; s.perAddr[a] <= 0 {
-		delete(s.perAddr, a)
+// netOf is the network a sender's connections are counted under.
+func netOf(a netip.Addr) netip.Prefix {
+	bits := 64
+	if a.Is4() {
+		bits = 24
 	}
+	p, _ := a.Prefix(bits)
+	return p
+}
+
+// older orders the connections to close first: those that haven't sent a valid line, then
+// the longest since a valid line, then the earliest admitted.
+func (t *tcpConn) older(o *tcpConn) bool {
+	if tv, ov := t.valid.Load(), o.valid.Load(); tv != ov {
+		return !tv
+	}
+	if tl, ol := t.lastValid.Load(), o.lastValid.Load(); tl != ol {
+		return tl < ol
+	}
+	return t.seq < o.seq
+}
+
+// admit registers c from a, or returns nil when too many connection goroutines exist.
+// At a limit it closes connections to make room: at the sender limit the sender's own
+// longest-idle one; at the network and Source limits one connection of the sender holding
+// the most there, so a quiet sender isn't the one that loses.
+func (s *server) admit(parent context.Context, c net.Conn, a netip.Addr) *tcpConn {
+	now := time.Now()
+	t := &tcpConn{conn: c, sender: a, net: netOf(a), firstBy: now.Add(s.firstLine)}
+	t.lastValid.Store(now.UnixNano())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.live >= liveCap {
+		return nil
+	}
+	for s.count(func(o *tcpConn) bool { return o.sender == a }) >= s.perSenderCap {
+		s.evict(s.victim(func(o *tcpConn) bool { return o.sender == a }))
+	}
+	inNet := func(o *tcpConn) bool { return o.net == t.net }
+	for s.count(inNet) >= maxConnsPerNet {
+		s.evict(s.victim(inNet))
+	}
+	for len(s.conns) >= maxConns {
+		s.evict(s.victim(func(*tcpConn) bool { return true }))
+	}
+	t.ctx, t.cancel = context.WithCancel(parent)
+	s.seq++
+	t.seq = s.seq
+	s.conns[t] = struct{}{}
+	s.live++
+	return t
+}
+
+func (s *server) count(match func(*tcpConn) bool) int {
+	n := 0
+	for o := range s.conns {
+		if match(o) {
+			n++
+		}
+	}
+	return n
+}
+
+// victim picks the connection to close among those matching: from the sender holding the
+// most (the lowest address on a tie), the one that is first by older. s.mu is held.
+func (s *server) victim(match func(*tcpConn) bool) *tcpConn {
+	per := map[netip.Addr]int{}
+	for o := range s.conns {
+		if match(o) {
+			per[o.sender]++
+		}
+	}
+	var top netip.Addr
+	for a, n := range per {
+		if !top.IsValid() || n > per[top] || n == per[top] && a.Less(top) {
+			top = a
+		}
+	}
+	var v *tcpConn
+	for o := range s.conns {
+		if match(o) && o.sender == top && (v == nil || o.older(v)) {
+			v = o
+		}
+	}
+	return v
+}
+
+// evict closes t and ends its goroutine. s.mu is held.
+func (s *server) evict(t *tcpConn) {
+	delete(s.conns, t)
+	s.evicted.Add(1)
+	t.cancel()
+	_ = t.conn.Close()
+}
+
+// release is called when t's goroutine has exited.
+func (s *server) release(t *tcpConn) {
+	t.cancel()
+	s.mu.Lock()
+	delete(s.conns, t)
+	s.live--
 	s.mu.Unlock()
 }
 
 // serveConn reads messages from one connection until it ends. It reads no faster than the
 // sender's rate limit lets lines through, and not at all while the Log Store's queue is
 // full: the sender's own buffer holds the rest.
-func (s *server) serveConn(ctx context.Context, c net.Conn, sender netip.Addr, tlsCfg *tls.Config) {
+func (s *server) serveConn(t *tcpConn, tlsCfg *tls.Config) {
+	ctx, c, sender := t.ctx, t.conn, t.sender
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
@@ -423,13 +540,15 @@ func (s *server) serveConn(ctx context.Context, c net.Conn, sender netip.Addr, t
 		}
 		batch = batch[:0]
 	}
-	br := bufio.NewReaderSize(onBlock{c, flush, s.idle}, 64<<10)
+	br := bufio.NewReaderSize(onBlock{c, flush, s.idle, t}, 64<<10)
 	fr := newFrameReader(br)
-	for !dead {
+	for !dead && ctx.Err() == nil {
 		msg, cut, err := fr.Next()
 		if len(msg) > 0 {
 			now := s.now()
 			if line, ok := Parse(msg, s.context(sender, now)); ok {
+				t.valid.Store(true)
+				t.lastValid.Store(time.Now().UnixNano())
 				if cut {
 					setField(&line, FieldCut, "message")
 				}
@@ -458,12 +577,18 @@ type onBlock struct {
 	net.Conn
 	flush func()
 	idle  time.Duration
+	t     *tcpConn
 }
 
 // Read also renews the idle deadline: a connection that sends nothing for r.idle is closed.
+// Until its first valid line, the deadline is the one fixed when it connected instead.
 func (r onBlock) Read(p []byte) (int, error) {
 	r.flush()
-	_ = r.Conn.SetReadDeadline(time.Now().Add(r.idle))
+	deadline := time.Now().Add(r.idle)
+	if !r.t.valid.Load() && r.t.firstBy.Before(deadline) {
+		deadline = r.t.firstBy
+	}
+	_ = r.Conn.SetReadDeadline(deadline)
 	return r.Conn.Read(p)
 }
 
