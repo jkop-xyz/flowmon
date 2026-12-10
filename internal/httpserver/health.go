@@ -197,9 +197,9 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 		}
 	}
 	if fo := opts.FlowStore; fo != nil && fo.Store != nil {
-		if d, err := fo.Store.Disk(ctx); err == nil {
-			m.Gauge("flowmon_flowstore_disk_bytes", "Size of the Flow Store's files.", float64(d.File))
-			m.Gauge("flowmon_flowstore_used_bytes", "Space the Flow Store's data takes; space of dropped data is reused before the files grow.", float64(d.Used))
+		if used, file, err := flowDataSize(ctx, opts); err == nil {
+			m.Gauge("flowmon_flowstore_disk_bytes", "Size of the Flow Store's files.", float64(file))
+			m.Gauge("flowmon_flowstore_used_bytes", "Space the Flow Store's data takes; space of dropped data is reused before the files grow.", float64(used))
 		}
 		if fo.MaxBytes > 0 {
 			m.Gauge("flowmon_flowstore_max_bytes", "The Flow Store's size cap (FLOWMON_FLOW_STORE_MAX_GB).", float64(fo.MaxBytes))

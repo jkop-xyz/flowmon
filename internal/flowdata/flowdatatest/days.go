@@ -3,6 +3,7 @@ package flowdatatest
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,10 @@ var dayCases = []testCase{
 	{"DaysMoveBetweenEngines", testDaysMove},
 	{"MoveCarriesOwnersFirstSeenSNMPHoursAndMarker", testMoveCarries},
 	{"ImportSetMergesAndIsRepeatable", testImportSetMerges},
+	{"ImportSetKeepsTheLaterMarker", testMarkerLaterWins},
+	{"DropSetsClearsEverySet", testDropSets},
+	{"SumsSeeWhatACountCant", testSums},
+	{"TopRemoteStateIsCopiedWithTheLists", testTopState},
 	{"FlowRowsRoundTrip", testFlowRows},
 	{"DaysAreUTCDays", testDayBoundaries},
 	{"ImportDayAdds", testImportDay},
@@ -215,6 +220,107 @@ func testImportSetMerges(t *testing.T, newEngine NewEngine) {
 	hs, err := to.SNMPHours(ctx, exporter, "ether1", snmpHour.Hour, snmpHour.Hour.Add(time.Hour))
 	must(t, err)
 	eq(t, "SNMP hours", hs, []flowdata.SNMPHour{snmpHour})
+}
+
+// A copy of an engine that built further moves the marker on, and a stale marker of an old
+// copy never holds the newer one back.
+func testMarkerLaterWins(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	marker := func(v string) flowdata.Rows {
+		return stream([]flowdata.Row{{"domain_rollups_built", v}})
+	}
+	at := func(h int) time.Time { return time.Date(2026, 11, 18, h, 0, 0, 0, time.UTC) }
+	for _, step := range []struct {
+		imported time.Time
+		want     time.Time
+	}{{at(11), at(11)}, {at(10), at(11)}, {at(12), at(12)}, {at(12), at(12)}} {
+		must(t, s.ImportSet(ctx, flowdata.SetMarkers, marker(step.imported.Format(time.RFC3339Nano))))
+		got, err := s.DomainRollupsBuilt(ctx)
+		must(t, err)
+		sameTime(t, "Domain Rollups counted through after importing "+step.imported.Format("15:04"), got, step.want)
+	}
+}
+
+func testDropSets(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	filled(t, s)
+	for _, set := range flowdata.AllSets {
+		if n, err := s.CountSet(ctx, set); err != nil || n == 0 {
+			t.Fatalf("%s holds %d rows (%v) before the drop, so the case proves nothing", set, n, err)
+		}
+	}
+	must(t, s.DropSets(ctx))
+	for _, set := range flowdata.AllSets {
+		n, err := s.CountSet(ctx, set)
+		must(t, err)
+		eq(t, string(set)+" after the drop", n, int64(0))
+	}
+	eq(t, "ASN Owner after the drop", s.ASNName(64496), "")
+	built, err := s.DomainRollupsBuilt(ctx)
+	must(t, err)
+	if !built.IsZero() {
+		t.Errorf("Domain Rollups are counted through %v after the drop", built)
+	}
+	// What was dropped can be written again.
+	must(t, s.RecordSeen(ctx, []flowdata.Seen{seenASN}))
+	n, err := s.CountSet(ctx, flowdata.SetFirstSeen)
+	must(t, err)
+	eq(t, "first-seen records after writing again", n, int64(1))
+}
+
+func testSums(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	filled(t, s)
+	day := t0.Truncate(24 * time.Hour)
+	for _, tb := range flowdata.Tables {
+		got, err := s.SumDay(ctx, tb, day)
+		must(t, err)
+		eq(t, string(tb)+" sums as many as its columns", len(got), len(flowdata.SumColumns(tb)))
+	}
+	got, err := s.SumDay(ctx, flowdata.TableFlows, day)
+	must(t, err)
+	eq(t, "raw Flows' bytes and packets", got, []float64{1500, 2})
+	empty, err := s.SumDay(ctx, flowdata.TableFlows, day.AddDate(0, 0, -40))
+	must(t, err)
+	eq(t, "an empty day", empty, []float64{0, 0})
+	seen, err := s.SumSet(ctx, flowdata.SetFirstSeen)
+	must(t, err)
+	eq(t, "first-seen times", seen, []float64{float64(t0.Unix()), float64(t0.Unix())})
+	built, err := s.DomainRollupsBuilt(ctx)
+	must(t, err)
+	marks, err := s.SumSet(ctx, flowdata.SetMarkers)
+	must(t, err)
+	eq(t, "marker times", marks, []float64{float64(built.Unix())})
+}
+
+func testTopState(t *testing.T, newEngine NewEngine) {
+	from, to := newEngine(t), newEngine(t)
+	filled(t, from)
+	day := t0.Truncate(24 * time.Hour)
+	states, err := from.TopRemoteState(ctx, day, day.Add(24*time.Hour))
+	must(t, err)
+	if len(states) == 0 {
+		t.Fatal("no Top Remote IPs period is built, so the case proves nothing")
+	}
+	states[0].Dirty = true
+	must(t, to.SetTopRemoteState(ctx, day, day.Add(24*time.Hour), states))
+	got, err := to.TopRemoteState(ctx, day, day.Add(24*time.Hour))
+	must(t, err)
+	sort := func(l []flowdata.TopState) {
+		slices.SortFunc(l, func(a, b flowdata.TopState) int {
+			if c := a.Period.Compare(b.Period); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Granularity, b.Granularity)
+		})
+	}
+	sort(got)
+	sort(states)
+	eq(t, "built periods and which are stale", got, states)
+	must(t, to.SetTopRemoteState(ctx, day, day.Add(24*time.Hour), nil))
+	got, err = to.TopRemoteState(ctx, day, day.Add(24*time.Hour))
+	must(t, err)
+	eq(t, "periods after setting none", len(got), 0)
 }
 
 func testFlowRows(t *testing.T, newEngine NewEngine) {

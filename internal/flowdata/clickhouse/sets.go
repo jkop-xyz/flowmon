@@ -3,7 +3,6 @@ package clickhouse
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
@@ -88,7 +87,7 @@ func (s *Store) ExportSet(ctx context.Context, set flowdata.Set, yield func([]fl
 
 // ImportSet merges rows into set. Importing the same rows again changes nothing: ASN
 // Owner names keep the later update, first-seen rows the earliest first and latest last
-// time, and a marker the engine already has is kept.
+// time, and a marker keeps the later value.
 func (s *Store) ImportSet(ctx context.Context, set flowdata.Set, rows flowdata.Rows) error {
 	sp, err := setOf(set)
 	if err != nil {
@@ -137,9 +136,10 @@ func (s *Store) importMarkers(ctx context.Context, batch []flowdata.Row) error {
 	for _, r := range batch {
 		key, _ := r[0].(string)
 		val, _ := r[1].(string)
-		if _, ok, err := s.marker(ctx, key); err != nil {
+		// Markers are times, written in one width, so the later one is the greater text.
+		if have, ok, err := s.marker(ctx, key); err != nil {
 			return err
-		} else if ok {
+		} else if ok && have >= val {
 			continue
 		}
 		if err := s.setMarker(ctx, key, val); err != nil {
@@ -162,4 +162,18 @@ func (s *Store) setMarker(ctx context.Context, key, value string) error {
 	return s.write.Exec(ctx, `INSERT INTO `+s.qual(tblMarker)+` (key, value, version) SELECT ?, ?, toUnixTimestamp64Micro(now64(6, 'UTC'))`, key, value)
 }
 
-var _ = time.Time{}
+// DropSets removes every row of every Set.
+func (s *Store) DropSets(ctx context.Context) error {
+	if err := s.owned(); err != nil {
+		return err
+	}
+	for _, sp := range setSpecs {
+		if err := s.write.Exec(bulk(ctx), `TRUNCATE TABLE `+s.qual(sp.table)); err != nil {
+			return fmt.Errorf("clearing %s: %w", sp.table, err)
+		}
+	}
+	s.mu.Lock()
+	s.asns = map[uint32]string{}
+	s.mu.Unlock()
+	return nil
+}

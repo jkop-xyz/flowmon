@@ -1,0 +1,140 @@
+# Running Flowmon with ClickHouse
+
+Flowmon keeps raw Flows, Rollups and logs in the built-in DuckDB unless you connect ClickHouse and move a store to it. This guide says when that is worth doing, how to run both side by side, and how to move Flow Data (the Flow Store's bulk data) there and back without a gap. Settings and state (Exporters, Devices, Data Sources, Host Labels, notification rules) always stay in `/data`.
+
+## When ClickHouse is worth it
+
+Stay on DuckDB unless one of these is true:
+
+- Flows arrive faster than about 1,000 a second for long stretches, or you keep weeks of raw Flows at that rate. A 100 Flows a second network is 8.6 million Flows a day and DuckDB copes.
+- Reprocessing an Exporter's days takes too long. Measured on one generated day of 8.6 million Flows, reprocessing took about 40 minutes on DuckDB and 3 minutes on ClickHouse.
+- You want the data on a separate machine or disk from Flowmon, or already run ClickHouse.
+
+ClickHouse adds a server to run, upgrade and back up. Flowmon needs ClickHouse 24.8 or newer.
+
+## A compose.yaml with ClickHouse
+
+This file is not tested end to end; check it against your versions before you rely on it.
+
+```yaml
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"   # the native port, published on the host's loopback only
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse-users.xml:/etc/clickhouse-server/users.d/flowmon.xml:ro
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+  flowmon:
+    image: ghcr.io/jkop-xyz/flowmon:latest
+    network_mode: host
+    restart: unless-stopped
+    depends_on: [clickhouse]
+    volumes:
+      - flowmon-data:/data
+    secrets: [clickhouse_password]
+    environment:
+      FLOWMON_CLICKHOUSE_HOST: 127.0.0.1
+      FLOWMON_CLICKHOUSE_DATABASE: flowmon
+      FLOWMON_CLICKHOUSE_USER: flowmon
+      FLOWMON_CLICKHOUSE_PASSWORD_FILE: /run/secrets/clickhouse_password
+volumes:
+  clickhouse-data:
+  flowmon-data:
+secrets:
+  clickhouse_password:
+    file: ./clickhouse_password.txt   # the password, alone in the file
+```
+
+Flowmon uses host networking (see [the deploy guide](deploy.md)), so it reaches ClickHouse on the host's `127.0.0.1`. ClickHouse itself runs on the bridge network and sees Flowmon's connection arrive from the bridge's gateway, not from `127.0.0.1`, which is why the user below is allowed from any address: the published port is bound to the host's loopback, so only the host reaches it. Setting `FLOWMON_CLICKHOUSE_*` only makes the connection; nothing moves until you press **Move** (below). You can add the connection in Settings → Storage → Stores instead.
+
+## Users and rights
+
+Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`, `SELECT`, `ALTER` (partition swaps, deletes and mutations), `OPTIMIZE`, `TRUNCATE` and `DROP` on that database, and `CREATE DATABASE` if the database doesn't exist yet. **Test** checks each of these and names the first one that is missing. `clickhouse-users.xml`:
+
+```xml
+<clickhouse><users><flowmon>
+  <password_sha256_hex>REPLACE_WITH_SHA256_OF_THE_PASSWORD</password_sha256_hex>
+  <networks><ip>::/0</ip></networks>
+  <profile>default</profile><quota>default</quota>
+  <access_management>0</access_management>
+  <grants><query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON flowmon.* TO flowmon</query></grants>
+</flowmon></users></clickhouse>
+```
+
+Only one Flowmon may use a database: a second one is refused. The Log Store can share the database.
+
+## TLS
+
+Turn on `FLOWMON_CLICKHOUSE_TLS=true` (Settings has the same switch) and use the server's secure native port, `9440` by default. Flowmon checks the server's certificate against the system roots; for a private CA, add it to the image's trust store. `FLOWMON_CLICKHOUSE_TLS_SKIP_VERIFY=true` skips the check and should only be a stop-gap. Don't expose port 9000 beyond the host without TLS.
+
+## Moving Flow Data
+
+1. Settings → Storage → Stores, **Add connection** (or set `FLOWMON_CLICKHOUSE_*`) and **Test** it.
+2. On the **Flow Store** row pick the connection and press **Move to ClickHouse**.
+
+What happens, with Flowmon running and Flows arriving the whole time:
+
+- New data is written to both engines. Reads still come from DuckDB.
+- Each UTC day of every kind of Flow Data (raw Flows, Rollups, DNS Queries, Interface Counters, Device Health, SNMP hours, Top Remote IPs) is copied and its rows are counted on both engines. The card shows days copied and the time left. **Pause** stops copying; **Cancel move** abandons it and leaves everything on DuckDB.
+- When every day matches, with writes held for an instant, reads switch to ClickHouse in one step. The footer says "Flow Store: moving to ClickHouse" until then.
+- A restart in the middle is fine: the move picks up where it was. If ClickHouse is down the move waits and Flowmon keeps writing to DuckDB.
+
+While it copies, Domain Rollups and Top Remote IPs are not built (the copy carries what was built), so the last hours of the Domains page lag until the switch; they catch up afterwards. While the move is paused, or waits because ClickHouse is down or a copy failed, they are built on DuckDB as usual and the days they changed are copied again. Retention keeps a raw day that Domain Rollups haven't counted yet until they have. Reprocessing is refused until the move is done, and a move won't start while a reprocess runs. Before it switches, the move compares every table and day on both engines by rows and by the sums of their numbers, and copies a day again when they differ. If you move Flow Data *into* DuckDB, the DuckDB file is locked for each table-day while it is copied, so Devices' address history pauses for that long.
+
+A move takes as long as its data does: in a test with 30 days of 50,000 generated Flows a day (1.5 million Flows) it took 37 seconds to ClickHouse, with a restart in the middle.
+
+## Moving back
+
+Pick **DuckDB** on the same row and press **Move to DuckDB**. It works the same way and reuses whatever the old copy left in the DuckDB file: every day is copied over it. Moving back takes longer, since DuckDB takes rows slower than ClickHouse (about 10 minutes in the same run).
+
+## What stays in /data after a move
+
+- `flows.duckdb` keeps the settings, state, Exporters, Devices, Interfaces, Data Sources and the record of the move. It stays the Flow Store's file and its backup download still works.
+- The old copy of Flow Data stays in that file until you press **Delete the old copy**. Nothing else deletes it. Delete it once you are happy. The space its tables took is reused by the state, but the file does not get smaller on its own; to shrink it, back up `/data`, stop Flowmon and export and re-import the database with DuckDB. Moving back to DuckDB while the old copy exists copies over it.
+- `logs.duckdb` is the Log Store's, which moves on its own row.
+- `secret.key` still seals the saved connection's password.
+
+## Backups
+
+Back up both places and restore them from the same time:
+
+- `/data` as in [the deploy guide](deploy.md).
+- ClickHouse with its own `BACKUP`:
+
+```sql
+BACKUP DATABASE flowmon TO Disk('backups', 'flowmon-2026-12-10.zip');
+-- restore into an empty database:
+RESTORE DATABASE flowmon FROM Disk('backups', 'flowmon-2026-12-10.zip');
+```
+
+The `backups` disk is a path you configure on the server (`storage_configuration`, plus `<backups><allowed_disk>`). The **Download a backup** button covers `flows.duckdb` only.
+
+## Sizing
+
+Raw Flows take space in proportion to Flows × days of raw retention. Rollups don't: they hold a row per key (Exporter, Local Host, Peer kind, ASN, country, protocol, service port) per minute or hour, so they grow with how many distinct keys are active in each bucket × buckets × retention, and a quiet network with a few hundred Flows a minute costs as much per Flow as a busy one costs little. Plan raw Flows by rate and Rollups by variety.
+
+Measured on generated data, 30 days of 50,000 Flows a day (1.5 million Flows, 60 Local Hosts, 2,262 Remote IPs, 40 ASNs, 8 countries, 12 service ports, documentation addresses), after Domain Rollups and Top Remote IPs were built, in ClickHouse 25.8:
+
+| | rows | size | per Flow |
+|---|---|---|---|
+| raw Flows | 1,510,170 | 70.6 MiB | 49 bytes |
+| minute Rollups | 2,804,718 | 71.3 MiB | 50 bytes |
+| hour Rollups | 1,150,373 | 20.8 MiB | 14 bytes |
+| Domain Rollups (minute, hour) | 1,053,297 | 28.6 MiB | 20 bytes |
+| Top Remote IPs (hour, day) | 540,625 | 11.6 MiB | 8 bytes |
+| everything else | | 0.8 MiB | |
+| **total** | | **203.8 MiB** | **141 bytes** |
+
+The same data in DuckDB took 347 MiB.
+
+Rules of thumb from this and from a 60 million Flow benchmark of one generated week (ADR 0010: 6.0 GiB, about 100 bytes per Flow in all, 2.9 GiB of it raw Flows):
+
+- **Raw Flows:** 45 to 55 bytes per Flow, times the Flows of the retention. At 100 Flows a second, 7 days is about 60 million Flows and 3 GiB.
+- **Rollups, all kinds:** between 1 and 2 Rollup rows per Flow in the generated data above (many keys per minute), at 25 to 50 bytes a row. That is a ceiling for a quiet network; a busy one with the same keys per minute costs a fraction per Flow. Hour Rollups and Top Remote IPs add a few percent of the minute Rollups' size per year of retention each.
+- **Over the retention:** raw Flows are bounded by the raw retention (7 days by default), minute Rollups by 90 days, hour Rollups by 730 days. Expect the Rollups of a home network, whose key count per minute is small, in the low single GiB for the defaults, and measure your own after a week: Settings → Storage → Stores shows the size, and `FLOWMON_FLOW_STORE_MAX_GB` caps it. These are ranges, not a promise.
+
+Give ClickHouse at least 4 GiB of memory for a home network and cap its queries.

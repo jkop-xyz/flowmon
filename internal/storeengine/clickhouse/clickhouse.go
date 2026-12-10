@@ -170,11 +170,22 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	if err := conn.QueryRow(ctx, "SELECT count() FROM "+table).Scan(&n); err != nil {
 		return fail(fmt.Sprintf("read from database %q", db), "SELECT", err)
 	}
+	// Flowmon swaps partitions, deletes rows, asks for merges and empties tables, which
+	// each need a right of their own.
+	for _, step := range []struct{ query, does, right string }{
+		{"ALTER TABLE " + table + " DELETE WHERE n = 2", "alter tables (delete rows, swap partitions)", "ALTER"},
+		{"OPTIMIZE TABLE " + table, "optimize tables (merge parts)", "OPTIMIZE"},
+		{"TRUNCATE TABLE " + table, "truncate tables", "TRUNCATE"},
+	} {
+		if err := conn.Exec(ctx, step.query); err != nil {
+			return fail(step.does+fmt.Sprintf(" in database %q", db), step.right, err)
+		}
+	}
 	if err := conn.Exec(ctx, "DROP TABLE "+table); err != nil {
 		return fail(fmt.Sprintf("drop tables in database %q", db), "DROP TABLE", err)
 	}
 	return storeengine.Result{Outcome: storeengine.OK, Version: version,
-		Message: fmt.Sprintf("Connected to ClickHouse %s. User %q can create, write, read and drop tables in database %q.", version, v[User], db)}
+		Message: fmt.Sprintf("Connected to ClickHouse %s. User %q can create, write, read, alter, optimize, truncate and drop tables in database %q.", version, v[User], db)}
 }
 
 func connectFailure(err error, v storeengine.Values, addr string) storeengine.Result {

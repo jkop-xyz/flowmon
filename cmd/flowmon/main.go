@@ -192,11 +192,41 @@ func serve(stderr io.Writer) int {
 		logger.Error("flow store", "err", err)
 		return 1
 	}
-	data, err := duckdb.New(ctx, file)
+	box, err := secret.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
+	if err != nil {
+		logger.Error("secret key", "err", err)
+		return 1
+	}
+	// External storage engines the Stores card can connect to, and move a store to (ADR 0010).
+	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), store, box, os.LookupEnv)
+	if err != nil {
+		fmt.Fprintln(stderr, "configuration error:", err)
+		return 2
+	}
+	// Flow Data is in the built-in DuckDB, in the file above, until it is moved to an
+	// external engine (#235). Which engine serves it is kept in state; the Router is the
+	// Store everything else holds, so a move switches it all at once.
+	builtinData, err := duckdb.New(ctx, file)
 	if err != nil {
 		logger.Error("flow store", "err", err)
 		return 1
 	}
+	openFlowData := flowDataOpener(builtinData, storage)
+	flowActiveID, err := storemove.ActiveID(ctx, store, "flows")
+	if err != nil {
+		logger.Error("flow store placement", "err", err)
+		return 1
+	}
+	flowSide, err := openFlowData(ctx, flowActiveID)
+	flowDataOK := err == nil
+	if !flowDataOK {
+		// Flowmon keeps running, so the pages say why they are empty and the Log Store says
+		// what went wrong. The engine is opened again every 30 seconds.
+		logger.Error("the Flow Store's engine can't be opened; Flows are not stored and its pages fail until it is back", "engine", flowActiveID, "err", err)
+		flowSide = &flowdata.Side{Store: flowdata.NewUnavailable(err)}
+	}
+	data := flowdata.NewRouter(flowSide, component("storemove"))
+	defer data.Close()
 	diskCap := &flowdata.Cap{}
 	both := flowjoin.Joined{Store: data, State: store}
 	// The SNMP pages read Flow Data and state together.
@@ -210,18 +240,6 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	classifier := classify.New(collectionSettings.Current().LocalNetworks)
-
-	box, err := secret.LoadOrCreate(filepath.Join(cfg.DataDir, "secret.key"))
-	if err != nil {
-		logger.Error("secret key", "err", err)
-		return 1
-	}
-	// External storage engines the Stores card can connect to, and move a store to (ADR 0010).
-	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), store, box, os.LookupEnv)
-	if err != nil {
-		fmt.Fprintln(stderr, "configuration error:", err)
-		return 2
-	}
 
 	// The Log Store has its own file and its own writer, so a burst of logs never waits
 	// on, or slows, flow ingest (ADR 0008). Which engine serves it is kept in state: the
@@ -547,7 +565,23 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	defer logMover.Close()
-	storage.Guard(logMover.Uses)
+	flowMover := newFlowMover(store, data, openFlowData, storage, holder, component("storemove"), func() error {
+		if reprocessor.Status().Running {
+			return errors.New("a reprocess is running; start the move when it is done")
+		}
+		return nil
+	})
+	// Resumed even when its engine is down at start: the move waits for it, and the engines it
+	// uses can't be removed meanwhile.
+	if err := flowMover.Resume(ctx); err != nil {
+		logger.Error("resuming the Flow Store move", "err", err)
+		return 1
+	}
+	if !flowDataOK {
+		go retryFlowEngine(ctx, component("storemove"), data, func(c context.Context) (*flowdata.Side, error) { return openFlowData(c, flowActiveID) })
+	}
+	defer flowMover.Close()
+	storage.Guard(func(id string) bool { return logMover.Uses(id) || flowMover.Uses(id) })
 	defer func() {
 		if s := holder.Get(); s != nil {
 			s.Close()
@@ -773,7 +807,7 @@ func serve(stderr io.Writer) int {
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
 		NoFlowsWarning:    cfg.NoFlowsWarning,
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
-		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Engine: "duckdb", Path: flowStorePath,
+		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Engine: "duckdb", Mover: flowMover, Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
 		OTLP:    otlpKind.Handler(),
 		Journal: journalKind.Handler(),
@@ -782,7 +816,7 @@ func serve(stderr io.Writer) int {
 		SystemLogs: &httpserver.SystemLogsOptions{Ring: ring, Levels: levels, Settings: collectionSettings, Dropped: logHandler.Dropped},
 		AppStore:   holder,
 		Storage:    storage,
-		Moves:      []*storemove.Mover{logMover},
+		Moves:      []*storemove.Mover{flowMover, logMover},
 		Services: services.NewDirectory(func() services.Store {
 			if s := holder.Usable(); s != nil {
 				return s

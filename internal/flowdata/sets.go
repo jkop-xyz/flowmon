@@ -44,7 +44,14 @@ type Sets interface {
 	// ImportSet merges rows into s, and importing the same rows again changes nothing. A
 	// row the engine already has is kept unless the imported one carries more: an ASN
 	// Owner name with a later update time wins, first-seen records keep the earliest first
-	// and the latest last time, and a marker the engine already has is kept (its own
-	// builds have moved it).
+	// and the latest last time, and a marker keeps the later value. A marker is a time
+	// (how far a build has got), so a copy of an engine that built further moves it on,
+	// and an old copy's stale marker never holds the newer one back.
 	ImportSet(ctx context.Context, s Set, rows Rows) error
+	// SumSet adds up what a count can't tell of s: for first-seen records the first and last
+	// times in seconds, for ASN Owners the ASNs. Markers and the rest give zeros.
+	SumSet(ctx context.Context, s Set) ([]float64, error)
+	// DropSets removes every row of every Set, which is what is left to delete of an old
+	// copy once its days are dropped.
+	DropSets(ctx context.Context) error
 }

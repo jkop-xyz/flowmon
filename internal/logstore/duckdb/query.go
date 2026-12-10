@@ -15,6 +15,7 @@ import (
 
 	duck "github.com/duckdb/duckdb-go/v2"
 
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -609,7 +610,7 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 	}
 	defer conn.Close()
 	err = conn.Raw(func(dc any) error {
-		app, err := duck.NewAppenderFromConn(native(dc), "", table)
+		app, err := duck.NewAppenderFromConn(duckfile.Native(dc), "", table)
 		if err != nil {
 			return err
 		}

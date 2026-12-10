@@ -10,6 +10,7 @@ import (
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
@@ -308,7 +309,7 @@ func (s *Store) appendRows(ctx context.Context, name string, rows flowdata.Rows)
 	}
 	defer conn.Close()
 	return conn.Raw(func(dc any) error {
-		app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", name)
+		app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
 		if err != nil {
 			return fmt.Errorf("appender for %s: %w", name, err)
 		}

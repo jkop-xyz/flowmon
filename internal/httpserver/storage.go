@@ -38,7 +38,7 @@ func registerStorage(rt *router, opts Options) {
 		case errors.Is(err, storeengine.ErrLocked), errors.Is(err, storeengine.ErrInUse),
 			errors.Is(err, storemove.ErrBusy), errors.Is(err, storemove.ErrOpen), errors.Is(err, storemove.ErrSameEngine), errors.Is(err, storemove.ErrOldCopy),
 			errors.Is(err, storemove.ErrNotMoving), errors.Is(err, storemove.ErrNoOldCopy),
-			errors.Is(err, storemove.ErrNotPaused), errors.Is(err, storemove.ErrAlreadyPause):
+			errors.Is(err, storemove.ErrNotPaused), errors.Is(err, storemove.ErrAlreadyPause), errors.Is(err, storemove.ErrSourceDown):
 			errorJSON(w, http.StatusBadRequest, err.Error())
 		default:
 			opts.Logger.Error(what, "err", err)

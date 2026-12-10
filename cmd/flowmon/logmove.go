@@ -37,6 +37,15 @@ func retryLogEngine(ctx context.Context, logger *slog.Logger, r *logstore.Router
 // newLogMover moves the Log Store between engines (ADR 0010, #225).
 func newLogMover(ledger storemove.Ledger, r *logstore.Router, open func(context.Context, string) (logstore.Engine, error),
 	conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger) *storemove.Mover {
+	// Dropping every day of the DuckDB file frees its space (each DropDay checkpoints),
+	// and ClickHouse frees a dropped partition itself, so nothing is left to discard.
+	return newMover("logs", "Log Store", logstore.MoveSubject{Router: r, Opener: open}, ledger, conns, holder, logger)
+}
+
+// newMover builds the Mover of one store: the audit entry for the switch it makes by itself,
+// and the engine names it uses in words are the same for every store.
+func newMover(name, label string, subject storemove.Subject, ledger storemove.Ledger,
+	conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger) *storemove.Mover {
 	describe := func(id string) string {
 		if id == storemove.Builtin {
 			return "DuckDB"
@@ -53,11 +62,9 @@ func newLogMover(ledger storemove.Ledger, r *logstore.Router, open func(context.
 		}
 		return id
 	}
-	return storemove.New("logs", storemove.Options{
-		// Dropping every day of the DuckDB file frees its space (each DropDay checkpoints),
-		// and ClickHouse frees a dropped partition itself, so nothing is left to discard.
-		Subject: logstore.MoveSubject{Router: r, Opener: open},
-		Ledger:  ledger, Label: "Log Store", Describe: describe, Logger: logger,
+	return storemove.New(name, storemove.Options{
+		Subject: subject,
+		Ledger:  ledger, Label: label, Describe: describe, Logger: logger,
 		Exists: func(ctx context.Context, id string) bool { return id == storemove.Builtin || conns.Exists(ctx, id) },
 		Audit: func(summary string) {
 			s := holder.Get()
@@ -67,7 +74,7 @@ func newLogMover(ledger storemove.Ledger, r *logstore.Router, open func(context.
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if err := s.AppendAudit(ctx, appstore.AuditEntry{At: time.Now().UTC(), Username: appstore.AuditSystem,
-				Action: "settings:write switch", TargetKind: "storage/moves", Target: "logs", Summary: summary}); err != nil {
+				Action: "settings:write switch", TargetKind: "storage/moves", Target: name, Summary: summary}); err != nil {
 				logger.Error("writing the audit log", "err", err)
 			}
 		},

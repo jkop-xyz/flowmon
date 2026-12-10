@@ -2,7 +2,6 @@ package duckdb
 
 import (
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -11,6 +10,7 @@ import (
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/series"
 )
@@ -127,7 +127,7 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 	}
 	err = conn.Raw(func(dc any) error {
 		for _, b := range batches {
-			app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", b.name)
+			app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", b.name)
 			if err != nil {
 				return fmt.Errorf("appender for %s: %w", b.name, err)
 			}

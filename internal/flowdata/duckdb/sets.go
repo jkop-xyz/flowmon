@@ -93,7 +93,7 @@ func (s *Store) ImportSet(ctx context.Context, set flowdata.Set, rows flowdata.R
 		stmt = `INSERT INTO first_seen VALUES (?, ?, ?, ?, ?) ON CONFLICT (mac, dimension, value) DO UPDATE SET
 			first_seen = least(first_seen.first_seen, excluded.first_seen), last_seen = greatest(first_seen.last_seen, excluded.last_seen)`
 	case flowdata.SetMarkers:
-		stmt = `INSERT INTO flowdata_markers VALUES (?, ?) ON CONFLICT DO NOTHING`
+		stmt = `INSERT INTO flowdata_markers VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE excluded.value > flowdata_markers.value`
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -117,5 +117,20 @@ func (s *Store) ImportSet(ctx context.Context, set flowdata.Set, rows flowdata.R
 	if set == flowdata.SetASNOwners {
 		return s.loadASNNames(ctx)
 	}
+	return nil
+}
+
+// DropSets removes every row of every Set.
+func (s *Store) DropSets(ctx context.Context) error {
+	s.file.Lock()
+	defer s.file.Unlock()
+	for _, name := range setTables {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+name); err != nil {
+			return fmt.Errorf("clearing %s: %w", name, err)
+		}
+	}
+	s.mu.Lock()
+	s.asns = map[uint32]string{}
+	s.mu.Unlock()
 	return nil
 }

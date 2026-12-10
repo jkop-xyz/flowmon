@@ -142,18 +142,18 @@ func TestSetsMerge(t *testing.T) {
 		t.Errorf("%d first-seen rows", n)
 	}
 
-	if err := s.setMarker(ctx, "k", "mine"); err != nil {
+	if err := s.setMarker(ctx, "k", "n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ImportSet(ctx, flowdata.SetMarkers, stream(flowdata.Row{"k", "theirs"}, flowdata.Row{"j", "new"})); err != nil {
+	if err := s.ImportSet(ctx, flowdata.SetMarkers, stream(flowdata.Row{"k", "m"}, flowdata.Row{"j", "new"})); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
 	for _, r := range exportSet(t, s, flowdata.SetMarkers) {
 		got[r[0].(string)] = r[1].(string)
 	}
-	if !reflect.DeepEqual(got, map[string]string{"k": "mine", "j": "new"}) {
-		t.Errorf("markers %v: a marker the engine has is kept, one it hasn't is taken", got)
+	if !reflect.DeepEqual(got, map[string]string{"k": "n", "j": "new"}) {
+		t.Errorf("markers %v: the later marker is kept, one the engine hasn't is taken", got)
 	}
 }
 

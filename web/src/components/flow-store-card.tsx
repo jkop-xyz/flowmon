@@ -19,7 +19,11 @@ export function FlowStoreCard() {
           <HardDrive className="size-4" />
           Flow Store
         </CardTitle>
-        <CardDescription>Raw Flows, Rollups, Exporters, Interfaces and the settings above, in one DuckDB file.</CardDescription>
+        <CardDescription>
+          {query.data?.location
+            ? `Raw Flows and Rollups are in ${query.data.location}. Exporters, Interfaces and the settings above are in one DuckDB file.`
+            : "Raw Flows, Rollups, Exporters, Interfaces and the settings above, in one DuckDB file."}
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
         {query.isPending ? (
@@ -54,6 +58,8 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
   // The cap drops a day at a time, so while it limits history it drops about daily.
   const capLimiting = cap?.lastDrop !== undefined && now - new Date(cap.lastDrop).getTime() < 1.1 * day
   const share = info.maxBytes > 0 ? Math.min(1, info.usedBytes / info.maxBytes) : 0
+  // Flow Data in an external engine takes no file or memory of ours.
+  const external = !!info.location
 
   return (
     <>
@@ -102,12 +108,14 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
             </div>
           )}
         </Stat>
-        <Stat
-          label="Files on disk"
-          title="Space freed by dropped data is reused before the file grows, so the file can be larger than the data."
-        >
-          {formatBytes(info.fileBytes)}
-        </Stat>
+        {!external && (
+          <Stat
+            label="Files on disk"
+            title="Space freed by dropped data is reused before the file grows, so the file can be larger than the data."
+          >
+            {formatBytes(info.fileBytes)}
+          </Stat>
+        )}
         <Stat label="Raw Flows">
           {info.oldestRawDay ? (
             <>
@@ -118,16 +126,18 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
             "none yet"
           )}
         </Stat>
-        <Stat
-          label="Memory"
-          title="DuckDB's memory and threads: FLOWMON_FLOW_STORE_MEMORY_LIMIT and FLOWMON_FLOW_STORE_THREADS."
-        >
-          {formatBytes(info.memoryBytes)}
-          <span className="text-muted-foreground">
-            {" "}
-            of {info.memoryLimit}, {info.threads} {info.threads === 1 ? "thread" : "threads"}
-          </span>
-        </Stat>
+        {!external && (
+          <Stat
+            label="Memory"
+            title="DuckDB's memory and threads: FLOWMON_FLOW_STORE_MEMORY_LIMIT and FLOWMON_FLOW_STORE_THREADS."
+          >
+            {formatBytes(info.memoryBytes)}
+            <span className="text-muted-foreground">
+              {" "}
+              of {info.memoryLimit}, {info.threads} {info.threads === 1 ? "thread" : "threads"}
+            </span>
+          </Stat>
+        )}
       </dl>
       <p className="text-xs text-muted-foreground">
         {info.maxBytes > 0 ? (
@@ -141,8 +151,12 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
             size by dropping the oldest raw days early.
           </>
         )}{" "}
-        Memory and threads are set by <code className="font-mono">FLOWMON_FLOW_STORE_MEMORY_LIMIT</code> and{" "}
-        <code className="font-mono">FLOWMON_FLOW_STORE_THREADS</code>.
+        {!external && (
+          <>
+            Memory and threads are set by <code className="font-mono">FLOWMON_FLOW_STORE_MEMORY_LIMIT</code> and{" "}
+            <code className="font-mono">FLOWMON_FLOW_STORE_THREADS</code>.
+          </>
+        )}
       </p>
 
       <Section>
@@ -165,6 +179,12 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
           downloading. To restore, stop Flowmon, replace <code className="font-mono text-ident break-all">{info.path}</code> with the
           downloaded file, delete <code className="font-mono text-ident break-all">{info.path}.wal</code> if it exists, and start
           Flowmon. Accounts, Host Labels and Service Names live in the App Store and are backed up separately.
+          {external && (
+            <>
+              {" "}
+              Raw Flows and Rollups are in {info.location}, not in this file: back them up with the engine's own backup.
+            </>
+          )}
         </p>
         <p className="text-sm text-muted-foreground">
           {info.backupToken ? (

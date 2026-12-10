@@ -31,6 +31,11 @@ describe("engineStores while a store moves", () => {
     const logStore = { engine: "duckdb", usedBytes: 0, maxBytes: 0, overBudget: false, movingTo: "clickhouse" }
     expect(engineStores({ logStore })).toEqual([{ name: "Log Store", engine: "moving to ClickHouse" }])
   })
+
+  it("says the Flow Store is moving, and to what", () => {
+    const flowStore = { engine: "duckdb", usedBytes: 0, maxBytes: 0, overCap: false, movingTo: "clickhouse" }
+    expect(engineStores({ flowStore })).toEqual([{ name: "Flow Store", engine: "moving to ClickHouse" }])
+  })
 })
 
 describe("move text", () => {

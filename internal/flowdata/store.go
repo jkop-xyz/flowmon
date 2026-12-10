@@ -40,6 +40,12 @@ type Store interface {
 	Compact(ctx context.Context) error
 	BuildTopRemote(ctx context.Context, now time.Time, watermark time.Duration) (int, error)
 	BuildDomainRollups(ctx context.Context, now time.Time) (int, error)
+	// TopRemoteState lists the built Top Remote IPs periods that start in [from, to), and
+	// which are stale. SetTopRemoteState makes the engine's periods in that range exactly
+	// these: a copy of a list is as built, and as stale, as the one it was copied from. Flows
+	// written meanwhile that make a period stale keep it so.
+	TopRemoteState(ctx context.Context, from, to time.Time) ([]TopState, error)
+	SetTopRemoteState(ctx context.Context, from, to time.Time, states []TopState) error
 	// DomainRollupsBuilt is how far Domain Rollups are built: every Flow received before it
 	// is counted. Zero until the first build.
 	DomainRollupsBuilt(ctx context.Context) (time.Time, error)
