@@ -48,6 +48,14 @@ func TestRemoteFromRawFlowsAndLists(t *testing.T) {
 		short.Items[1].Flows != 3 || short.Source != flowdata.SourceRaw || short.Approximate || short.TotalBytes != 5410 || short.Count != 2 {
 		t.Errorf("last hour %+v", short)
 	}
+	one, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: now.Add(-time.Hour), To: now, Now: now, Limit: 1})
+	if err != nil || len(one.Items) != 1 || one.Count != 2 {
+		t.Errorf("limit 1 keeps the count: %+v %v", one, err)
+	}
+	byFlows, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: now.Add(-time.Hour), To: now, Now: now, Sort: flowdata.RemoteSortFlows})
+	if err != nil || byFlows.Items[0].RemoteIP != "198.51.100.1" {
+		t.Errorf("by Flows: %+v %v", byFlows, err)
+	}
 	long, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: t0.Add(-time.Hour), To: now, Now: now})
 	if err != nil {
 		t.Fatal(err)
