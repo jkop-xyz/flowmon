@@ -442,7 +442,12 @@ func serve(stderr io.Writer) int {
 		Stored:     func(qs []flowdata.DNSQuery) { attributor.Add(lookupsFrom(qs)) },
 		Logger:     component("datasource.adguard"),
 	})
-	go fillDomains(pipelineCtx, component("domains"), data, attributor)
+	// Shutdown waits for it, so a FillDomains cut short ends its mutation before the store closes.
+	pipelineDone.Add(1)
+	go func() {
+		defer pipelineDone.Done()
+		fillDomains(pipelineCtx, component("domains"), data, attributor)
+	}()
 	// SNMP Data Sources feed an Exporter's interface names, as its own polling did.
 	snmpKind := snmp.NewSourceKind(snmp.SourceOptions{Writer: data, Interfaces: store, Health: data, HealthState: store, Logger: component("datasource.snmp"),
 		Names: func(src datasource.Source, names map[uint32]string, at time.Time) {
