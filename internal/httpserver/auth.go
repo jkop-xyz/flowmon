@@ -44,6 +44,9 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 // unavailableMessage explains an App Store outage to someone trying to log in.
 const unavailableMessage = "The App Store isn't answering, so logins can't be checked right now. Flowmon is still collecting Flows."
 
+// busyMessage answers a password check that came while too many others were running.
+const busyMessage = "Flowmon is busy checking other passwords; try again in a moment."
+
 func errorJSON(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
@@ -190,6 +193,9 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 		case errors.Is(err, auth.ErrBadCredentials):
 			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "wrong username or password"})
 			errorJSON(w, http.StatusUnauthorized, "wrong username or password")
+		case errors.Is(err, auth.ErrBusy):
+			w.Header().Set("Retry-After", "1")
+			errorJSON(w, http.StatusServiceUnavailable, busyMessage)
 		case errors.Is(err, auth.ErrNoStore):
 			errorJSON(w, http.StatusServiceUnavailable, "the App Store isn't available")
 		case errors.Is(err, auth.ErrUnavailable):
