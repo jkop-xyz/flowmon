@@ -47,14 +47,6 @@ func (s *Store) RemoteIP(context.Context, netip.Addr, flowdata.RemoteQuery) (flo
 	return flowdata.RemoteDetail{}, notYet(232, "RemoteIP")
 }
 
-func (s *Store) SeenRemote(context.Context, netip.Addr) (flowdata.RemoteSighting, bool, error) {
-	return flowdata.RemoteSighting{}, false, notYet(234, "SeenRemote")
-}
-
-func (s *Store) SearchDomains(context.Context, string, int) ([]flowdata.DomainHit, error) {
-	return nil, notYet(234, "SearchDomains")
-}
-
 // SearchASNs reads the ASN Owner names, which are small enough to keep in memory.
 func (s *Store) SearchASNs(needle string, limit int) []flowdata.ASNHit {
 	s.mu.Lock()
@@ -100,22 +92,6 @@ func (s *Store) SNMPHours(context.Context, netip.Addr, string, time.Time, time.T
 
 func (s *Store) FlowBytesByInterface(context.Context, netip.Addr, uint32, time.Time, time.Time) (map[time.Time]flowdata.InterfaceHour, error) {
 	return nil, notYet(233, "FlowBytesByInterface")
-}
-
-func (s *Store) ObserveSeen(context.Context, flowdata.SeenSource, flowdata.Granularity, time.Time, time.Time, flowdata.Devices) ([]flowdata.Seen, error) {
-	return nil, notYet(234, "ObserveSeen")
-}
-
-func (s *Store) OldestRollup(context.Context) (time.Time, error) {
-	return time.Time{}, notYet(234, "OldestRollup")
-}
-
-func (s *Store) UnseenOf(context.Context, []flowdata.Seen, time.Time) ([]flowdata.Seen, map[string]bool, error) {
-	return nil, nil, notYet(234, "UnseenOf")
-}
-
-func (s *Store) SeenOf(context.Context, string, []string, int) ([]flowdata.Seen, error) {
-	return nil, notYet(234, "SeenOf")
 }
 
 var _ flowdata.Store = (*Store)(nil)
