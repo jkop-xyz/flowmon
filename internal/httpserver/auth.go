@@ -187,11 +187,15 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			opts.audit.record(r, appstore.AuditEntry{UserID: user.ID, Username: user.Username, Action: "auth login", Summary: "signed in with a password"})
 			writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, user))
 		case errors.As(err, &rl):
-			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "blocked: too many failed sign-ins"})
+			// The failure that started the block was recorded; refusals during it aren't.
 			w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
 			errorJSON(w, http.StatusTooManyRequests, "too many failed logins; try again later")
 		case errors.Is(err, auth.ErrBadCredentials):
-			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "wrong username or password"})
+			summary := "wrong username or password"
+			if errors.Is(err, auth.ErrLockedOut) {
+				summary += "; blocked: too many failed sign-ins"
+			}
+			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: summary})
 			errorJSON(w, http.StatusUnauthorized, "wrong username or password")
 		case errors.Is(err, auth.ErrBusy):
 			w.Header().Set("Retry-After", "1")

@@ -118,6 +118,9 @@ var (
 	ErrNoSession      = errors.New("auth: not logged in")
 	// ErrUnavailable means the App Store is set up but not answering.
 	ErrUnavailable = errors.New("auth: the App Store is unavailable")
+	// ErrLockedOut is joined to a failure that used up the last attempt allowed, so the
+	// lockout can be recorded once rather than with every refusal that follows.
+	ErrLockedOut = errors.New("auth: no attempts left")
 )
 
 // RateLimitError says how long to wait.
@@ -173,6 +176,9 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	if err != nil || verr != nil || !match || user.Disabled || user.PasswordHash == "" {
 		// The reservations stand as the failures.
+		if spent(m.IPLimiter, ip, now) || spent(m.UserLimiter, name, now) {
+			return appstore.User{}, fmt.Errorf("%w; %w", ErrBadCredentials, ErrLockedOut)
+		}
 		return appstore.User{}, ErrBadCredentials
 	}
 	m.IPLimiter.Reset(ip)
@@ -185,6 +191,12 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	user.LastLoginAt = now
 	return user, m.StartSession(ctx, w, r, user)
+}
+
+// spent reports whether key has no attempts left on l.
+func spent(l *Limiter, key string, now time.Time) bool {
+	ok, _ := l.Allowed(key, now)
+	return !ok
 }
 
 // StartSession creates a session for user and sets its cookie.

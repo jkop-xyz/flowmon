@@ -72,13 +72,15 @@ func registerTwoFactorLogin(mux *http.ServeMux, opts Options) {
 			}
 			writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, user))
 		case errors.As(err, &rl):
-			entry.Summary = "blocked: too many wrong codes"
-			opts.audit.record(r, entry)
+			// The wrong code that started the block was recorded; refusals during it aren't.
 			factorFailure(w, err)
 		case errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrCodeReused):
 			entry.Summary = "wrong " + codeKind(method)
 			if errors.Is(err, auth.ErrCodeReused) {
 				entry.Summary = "authenticator code already used"
+			}
+			if errors.Is(err, auth.ErrLockedOut) {
+				entry.Summary += "; blocked: too many wrong codes"
 			}
 			opts.audit.record(r, entry)
 			factorFailure(w, err)

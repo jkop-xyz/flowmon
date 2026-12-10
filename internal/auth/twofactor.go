@@ -272,6 +272,9 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 	method, err = m.CheckSecondFactor(ctx, user, code)
 	switch {
 	case wrongFactor(err):
+		if spent(m.IPLimiter, ip, now) || spent(m.TwoFactorLimiter, user.ID, now) {
+			err = fmt.Errorf("%w; %w", err, ErrLockedOut)
+		}
 		return user, method, err
 	case err != nil:
 		m.refundPending(challenge)
