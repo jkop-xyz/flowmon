@@ -15,14 +15,6 @@ func (s *Store) FillDomains(context.Context, time.Time, func(local, remote netip
 	return 0, notYet(231, "Domain Attribution of stored Flows (an in-place update of raw Flows)")
 }
 
-func (s *Store) Flows(context.Context, flowdata.FlowQuery) (flowdata.FlowPage, error) {
-	return flowdata.FlowPage{}, notYet(229, "Flows")
-}
-
-func (s *Store) Flow(context.Context, string) (flowdata.FlowDetail, error) {
-	return flowdata.FlowDetail{}, notYet(229, "Flow")
-}
-
 func (s *Store) HostAddresses(context.Context, flowdata.HostQuery) ([]string, error) {
 	return nil, notYet(232, "HostAddresses")
 }

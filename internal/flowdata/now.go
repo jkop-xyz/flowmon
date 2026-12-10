@@ -125,7 +125,13 @@ func (res *NowResult) Rank(sums []NowSum, groups []netip.Prefix, limit int) {
 	}
 	sort.Slice(res.Devices, func(i, j int) bool {
 		a, b := res.Devices[i], res.Devices[j]
-		return a.InBps+a.OutBps > b.InBps+b.OutBps || a.InBps+a.OutBps == b.InBps+b.OutBps && a.Host < b.Host
+		if at, bt := a.InBps+a.OutBps, b.InBps+b.OutBps; at != bt {
+			return at > bt
+		}
+		if a.Host != b.Host {
+			return a.Host < b.Host
+		}
+		return a.MAC < b.MAC
 	})
 	for name, b := range doms {
 		top, best := "", -1.0

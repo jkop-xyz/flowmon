@@ -28,6 +28,7 @@ func HostKey(addr string, groups []netip.Prefix) (string, bool) {
 	return best.String(), true
 }
 
+// LongestGroup is the group with the most bits that contains a, and false when none does.
 func LongestGroup(a netip.Addr, groups []netip.Prefix) (netip.Prefix, bool) {
 	best := -1
 	for i, g := range groups {

@@ -86,6 +86,8 @@ func (s *Store) Bandwidth(ctx context.Context, q flowdata.BandwidthQuery) (flowd
 		exporter = ` AND exporter = ?`
 		args = append(args, q.Exporter.String())
 	}
+	// Flows are filed by end time, so the end bound prunes partitions: a Flow counts if it
+	// ended in range or within the day after an hour past the range, as in the DuckDB engine.
 	// A Flow becomes one row per bucket it overlaps, with the share of its bytes that
 	// falls in that bucket. A Flow with no duration puts all its bytes in its end bucket.
 	rows, err := s.read.Query(s.rctx(ctx), fmt.Sprintf(`
@@ -97,12 +99,13 @@ FROM (
 		SELECT direction, bytes, sampling_rate > 1 AS sampled, toUnixTimestamp64Micro(start_ts) AS s, toUnixTimestamp64Micro(end_ts) AS e,
 			%[2]s AS b0, %[3]s AS bl, toUInt64(if(bl >= b0, intDiv(bl - b0, %[1]d) + 1, 0)) AS nb
 		FROM %[4]s
-		WHERE end_ts >= %[5]s AND start_ts < %[6]s AND direction IN (1, 2, 3)%[7]s
+		WHERE end_ts >= %[5]s AND end_ts < %[8]s AND start_ts < %[6]s AND direction IN (1, 2, 3)%[7]s
 	)
 )
-GROUP BY bk, direction`, step,
+GROUP BY bk, direction
+SETTINGS max_block_size = 4096`, step,
 		floor(fmt.Sprintf(`greatest(s, %d)`, from)), floor(fmt.Sprintf(`least(e, %d)`, to-1)),
-		s.table(specByTable[flowdata.TableFlows]), at(res.From), at(res.To), exporter), args...)
+		s.table(specByTable[flowdata.TableFlows]), at(res.From), at(res.To), exporter, at(dayStart(res.To.Add(time.Hour)).Add(24*time.Hour))), args...)
 	if err != nil {
 		return flowdata.BandwidthResult{}, fmt.Errorf("bandwidth query: %w", err)
 	}
@@ -301,20 +304,18 @@ func (s *Store) topDevices(ctx context.Context, q flowdata.TopQuery, g flowdata.
 	if len(q.HostGroups) > 0 {
 		limit = ""
 	}
-	// h is each address's traffic per MAC, small next to the Rollup; the rest works on it.
+	// h is each address's traffic per MAC, small next to the Rollup, and the one place that
+	// reads it; the rest works on h.
 	rows, err := s.read.Query(s.rctx(ctx), fmt.Sprintf(`
 WITH h AS (
 	SELECT local_host, %[1]s AS mac, max(local_is_exporter_host) AS eh, sum(bytes_rx) AS rx, sum(bytes_tx) AS tx,
 		sum(estimated_rx + estimated_tx) AS est, max(bucket) AS seen
 	FROM %[2]s WHERE %[3]s GROUP BY local_host, mac
 ),
-one AS (
-	SELECT local_host, groupUniqArrayIf(mac, mac != '') AS macs FROM h GROUP BY local_host
-),
 k AS (
-	SELECT h.local_host AS local_host, h.eh AS eh, h.rx AS rx, h.tx AS tx, h.est AS est, h.seen AS seen,
-		if(h.mac != '', h.mac, if(length(one.macs) = 1, one.macs[1], '')) AS dev
-	FROM h LEFT JOIN one ON h.local_host = one.local_host
+	SELECT local_host, eh, rx, tx, est, seen,
+		if(mac != '', mac, if(uniqExactIf(mac, mac != '') OVER (PARTITION BY local_host) = 1, anyIf(mac, mac != '') OVER (PARTITION BY local_host), '')) AS dev
+	FROM h
 ),
 g AS (
 	SELECT dev, argMax(local_host, (seen, local_host)) AS host, uniqExact(local_host) AS addrs, max(eh) AS eh,
