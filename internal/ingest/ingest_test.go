@@ -292,3 +292,21 @@ func TestNATEventsAreCountedAndTeachTheWANAddress(t *testing.T) {
 		t.Errorf("NAT events counted as Flows with estimated times: %+v", st)
 	}
 }
+
+func TestFlowsFromTheFutureAreDropped(t *testing.T) {
+	p := New(Options{Writer: &memWriter{}, Now: func() time.Time { return now }})
+	far := outboundRecord(now.Add(5000 * 24 * time.Hour))
+	// Export time 30 min ahead, end an hour after that: the end is 90 min ahead.
+	endAhead := outboundRecord(now.Add(30 * time.Minute))
+	endAhead.Fields[7].Raw = ipfixtest.U64(uint64(now.Add(90 * time.Minute).UnixMilli()))
+	p.Records(exporter, []ipfix.Record{far, endAhead})
+	if st := p.Stats(); st.Queued != 0 {
+		t.Errorf("queued %d Flows from the future", st.Queued)
+	}
+
+	// An Exporter whose clock is a little ahead still gets its Flows stored.
+	p.Records(exporter, []ipfix.Record{outboundRecord(now.Add(30 * time.Minute))})
+	if st := p.Stats(); st.Queued != 1 {
+		t.Errorf("queued %d, want the Flow 30 min ahead", st.Queued)
+	}
+}

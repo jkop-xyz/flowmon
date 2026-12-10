@@ -3,6 +3,7 @@ package flowstore
 import (
 	"math"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -295,5 +296,28 @@ func TestTopInternetIgnoresInternalTraffic(t *testing.T) {
 				t.Errorf("%s lists the Internal port: %+v", dim, it)
 			}
 		}
+	}
+}
+
+func TestRetentionDropsDaysAhead(t *testing.T) {
+	s := open(t)
+	ahead := t0.Add(30 * 24 * time.Hour) // the next month
+	tomorrow := t0.Add(20 * time.Hour)
+	if err := s.Write(ctx, []flow.Flow{
+		mkFlow(flow.DirectionOutbound, t0, t0, 1),
+		mkFlow(flow.DirectionOutbound, tomorrow, tomorrow, 1),
+		mkFlow(flow.DirectionOutbound, ahead, ahead, 1),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := s.ApplyRetention(ctx, DefaultRetention(), t0, 37*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"flows_20261218", "rollup_hour_202612", "rollup_minute_20261218"}; !slices.Equal(dropped, want) {
+		t.Errorf("dropped %v, want %v", dropped, want)
+	}
+	if days := s.RawDays(time.Time{}); len(days) != 2 {
+		t.Errorf("raw days left %v: today and tomorrow stay", days)
 	}
 }
