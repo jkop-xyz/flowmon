@@ -1028,13 +1028,19 @@ export type ChannelField = {
   placeholder?: string
   help?: string
   multiline?: boolean
+  /** Where the Channel connects. Changing it means entering its secrets again. */
+  endpoint?: boolean
 }
 
 export type ChannelKind = { kind: string; name: string; fields: ChannelField[] }
 
 export type ChannelTestResult = { at: string; ok: boolean; message: string }
 
-/** A configured Notification Channel: settings without their secrets, which secretsSet lists. */
+/**
+ * A configured Notification Channel: settings without their secrets, which secretsSet lists.
+ * Someone who can change neither Rules nor Channels gets only id, kind, kindName, name and
+ * enabled of a shared one.
+ */
 export type Channel = {
   id: string
   kind: string

@@ -95,7 +95,7 @@ var (
 )
 
 // Update is a change from the Settings page. A nil or empty ClientSecret keeps the
-// stored one.
+// stored one, as long as the Issuer stays the same.
 type Update struct {
 	Issuer, ClientID, ClientSecret *string
 	Scopes                         *[]string
@@ -153,6 +153,7 @@ func (m *Manager) Save(ctx context.Context, u Update) error {
 			*dst = strings.TrimSpace(*v)
 		}
 	}
+	storedIssuer := cfg.Issuer
 	trim(&cfg.Issuer, u.Issuer)
 	trim(&cfg.ClientID, u.ClientID)
 	trim(&cfg.GroupsClaim, u.GroupsClaim)
@@ -162,6 +163,9 @@ func (m *Manager) Save(ctx context.Context, u Update) error {
 	trim(&cfg.ButtonLabel, u.ButtonLabel)
 	if u.ClientSecret != nil && *u.ClientSecret != "" {
 		cfg.ClientSecret = *u.ClientSecret
+	} else if cfg.Issuer != storedIssuer && cfg.Issuer != "" && cfg.ClientSecret != "" {
+		// The stored secret goes only to the provider it was entered for.
+		return fmt.Errorf("%w: the issuer changed, so enter the client secret again", ErrInvalid)
 	}
 	if u.CreateUsers != nil {
 		cfg.CreateUsers = *u.CreateUsers

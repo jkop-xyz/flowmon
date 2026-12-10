@@ -61,7 +61,7 @@ Upload is `value_json.wan.now.outBps`.
 
 A token holds the permissions you ticked, and a request needs both the token and its owner's current role to allow it. Lower someone's role and their tokens lose that permission on their next request. Disable them and their tokens stop with a `401`. Deleting a user deletes their tokens.
 
-A token can't create tokens. Do that signed in.
+A token can't create tokens, change two-factor settings, change your email address, or add or change a personal notification Channel. Do that signed in.
 
 An admin's password reset doesn't end a user's tokens, because a token is a separate credential. Revoke them on the Users page if you want them gone.
 

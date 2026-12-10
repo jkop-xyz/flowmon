@@ -27,9 +27,9 @@ import (
 var emailSpec = KindSpec{
 	Name: "Email",
 	Fields: []Field{
-		{Key: "host", Label: "SMTP server", Type: FieldText, Required: true, Placeholder: "smtp.example.com"},
-		{Key: "port", Label: "Port", Type: FieldNumber, Required: true, Default: "587", Help: "Usually 587 with STARTTLS, 465 with TLS, or 25 with None."},
-		{Key: "security", Label: "Security", Type: FieldSelect, Default: "starttls", Options: []Option{
+		{Key: "host", Label: "SMTP server", Type: FieldText, Required: true, Endpoint: true, Placeholder: "smtp.example.com"},
+		{Key: "port", Label: "Port", Type: FieldNumber, Required: true, Endpoint: true, Default: "587", Help: "Usually 587 with STARTTLS, 465 with TLS, or 25 with None."},
+		{Key: "security", Label: "Security", Type: FieldSelect, Endpoint: true, Default: "starttls", Options: []Option{
 			{"starttls", "STARTTLS"}, {"tls", "TLS"}, {"none", "None (private network only)"}},
 			Help: "None sends the login and the message in the clear, so it only works for a server on a private or loopback address."},
 		{Key: "username", Label: "Username", Type: FieldText},
@@ -37,7 +37,7 @@ var emailSpec = KindSpec{
 		{Key: "fromAddress", Label: "From address", Type: FieldText, Required: true, Placeholder: "flowmon@example.com"},
 		{Key: "fromName", Label: "From name", Type: FieldText, Default: "Flowmon"},
 		{Key: "to", Label: "To", Type: FieldList, Required: true, Placeholder: "you@example.com", Help: "One or more addresses, one per line or separated by commas."},
-		{Key: "certificate", Label: "Server certificate", Type: FieldSelect, Default: "check", Options: []Option{
+		{Key: "certificate", Label: "Server certificate", Type: FieldSelect, Endpoint: true, Default: "check", Options: []Option{
 			{"check", "Check it"}, {"skip", "Skip the certificate check"}},
 			Help: "Only skip the check for a server with a self-signed certificate on your own network. Anyone on the path could read the login and the messages."},
 	},

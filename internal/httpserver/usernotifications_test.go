@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -38,7 +39,8 @@ func newNotifyServer(t *testing.T) *notifyServer {
 		t.Fatal(err)
 	}
 	ns := &notifyServer{}
-	ns.chans = notify.New(notify.Options{Store: store, Box: box, Version: "test"})
+	// Personal Channels here reach the tests' local receivers.
+	ns.chans = notify.New(notify.Options{Store: store, Box: box, Version: "test", PersonalClient: notify.NewClient()})
 	ns.engine = notify.NewEngine(notify.EngineOptions{Store: store, Channels: ns.chans})
 	ns.usersServer = newUsersServer(t, func(o *Options) {
 		ns.users = notify.NewUsers(notify.UsersOptions{Store: store, Channels: ns.chans, Accounts: func(ctx context.Context) ([]notify.Account, error) {
@@ -251,5 +253,95 @@ func TestUserTurnsARuleOffForThemselvesThroughTheAPI(t *testing.T) {
 	}
 	if w := alice.do("GET", "/api/me/notifications", ""); !strings.Contains(w.Body.String(), `"address":"alice@example.org"`) {
 		t.Errorf("the copy lacks the new address: %s", w.Body)
+	}
+}
+
+// Someone who can change neither Rules nor Channels sees which shared Channels there are,
+// not where they send or what the far end answered.
+func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
+	s := newNotifyServer(t)
+	far, _ := hook(t)
+	w := s.admin.do("POST", "/api/notifications/channels", channelBody("Ops", far+"/hooks/path-token"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("add: %d %s", w.Code, w.Body)
+	}
+	id := idOf(t, w.Body.String())
+	w = s.admin.do("POST", "/api/notifications/channels", `{"kind":"ntfy","name":"Phones","enabled":true,"settings":{"server":"`+far+`"},"secrets":{"topic":"private-topic"}}`)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "private-topic") || !strings.Contains(w.Body.String(), `"secretsSet":["topic"]`) {
+		t.Fatalf("add ntfy with its topic sealed: %d %s", w.Code, w.Body)
+	}
+	s.admin.do("POST", "/api/notifications/channels/"+id+"/test", "")
+
+	keys := func(c *client, headers ...string) []string {
+		t.Helper()
+		var list []map[string]any
+		w := c.do("GET", "/api/notifications/channels", "", headers...)
+		if err := json.Unmarshal(w.Body.Bytes(), &list); w.Code != http.StatusOK || err != nil || len(list) != 2 {
+			t.Fatalf("list: %d %s", w.Code, w.Body)
+		}
+		if strings.Contains(w.Body.String(), "private-topic") {
+			t.Errorf("the list carries the ntfy topic: %s", w.Body)
+		}
+		var out []string
+		for k := range list[0] {
+			out = append(out, k)
+		}
+		slices.Sort(out)
+		return out
+	}
+	viewer, _ := s.signedIn("vera", "viewer")
+	if got := strings.Join(keys(viewer), " "); got != "enabled id kind kindName name" {
+		t.Errorf("a viewer sees %s", got)
+	}
+	readOnly, _ := issue(t, s.admin, "read only", "30d", "read")
+	if got := strings.Join(keys(&client{t: t, h: s.h}, "Authorization", "Bearer "+readOnly), " "); got != "enabled id kind kindName name" {
+		t.Errorf("a read-only token sees %s", got)
+	}
+	op, _ := s.signedIn("olga", "operator")
+	for name, c := range map[string]*client{"operator": op, "admin": s.admin} {
+		if got := keys(c); !slices.Contains(got, "settings") || !slices.Contains(got, "lastTest") {
+			t.Errorf("%s sees %v", name, got)
+		}
+	}
+}
+
+// Where a user's messages go is changed only from a signed-in session, never with an API
+// token, as with two-factor settings.
+func TestTokensCantChangeWhereMessagesGo(t *testing.T) {
+	s := newNotifyServer(t)
+	url, got := hook(t)
+	vera, veraID := s.signedIn("vera", "viewer")
+	w := vera.do("POST", "/api/me/notifications/channels", channelBody("Mine", url))
+	if w.Code != http.StatusOK {
+		t.Fatalf("a session adding a personal Channel: %d %s", w.Code, w.Body)
+	}
+	own := idOf(t, w.Body.String())
+	prefs, _ := issue(t, vera, "prefs", "30d", "read", "preferences:write")
+	admin, _ := issue(t, s.admin, "admin", "30d", "read", "users:admin")
+	for _, call := range []struct{ token, method, path, body string }{
+		{prefs, "POST", "/api/me/notifications/channels", channelBody("Elsewhere", url)},
+		{prefs, "PUT", "/api/me/notifications/channels/" + own, channelBody("Elsewhere", url+"/x")},
+		{prefs, "PUT", "/api/me", `{"email":"someone@example.org"}`},
+		{admin, "POST", "/api/users/" + veraID + "/notifications/channels", channelBody("Elsewhere", url)},
+		{admin, "PUT", "/api/users/" + veraID + "/notifications/channels/" + own, channelBody("Elsewhere", url+"/x")},
+	} {
+		if code := s.withToken(call.token, call.method, call.path, call.body); code != http.StatusForbidden {
+			t.Errorf("%s %s with a token: %d, want 403", call.method, call.path, code)
+		}
+	}
+	w = vera.do("GET", "/api/me/notifications", "")
+	if strings.Contains(w.Body.String(), "Elsewhere") || strings.Contains(w.Body.String(), "someone@example.org") {
+		t.Errorf("a token changed the settings: %s", w.Body)
+	}
+	// Reading, muting and testing still work with a token.
+	if code := s.withToken(prefs, "GET", "/api/me/notifications", ""); code != http.StatusOK {
+		t.Errorf("reading with a token: %d", code)
+	}
+	if code := s.withToken(prefs, "POST", "/api/me/notifications/channels/"+own+"/test", ""); code != http.StatusOK || got.Load() != 1 {
+		t.Errorf("testing with a token: %d, %d sent", code, got.Load())
+	}
+	// A session still changes them.
+	if w := vera.do("PUT", "/api/me", `{"email":"vera@example.org"}`); w.Code != http.StatusOK {
+		t.Errorf("a session changing the email: %d %s", w.Code, w.Body)
 	}
 }

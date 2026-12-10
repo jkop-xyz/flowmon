@@ -11,9 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -86,18 +90,82 @@ type Env struct {
 	UserAgent string
 	// PublicURL is where Flowmon is reached; empty when unset.
 	PublicURL string
-	// HideReplyBody leaves the far end's answer out of errors, keeping only its status.
-	// A personal Channel is set up by any user, to an address of their choosing, and
-	// its errors are shown to them: with the body, Flowmon would read them pages from
-	// the network they can't reach themselves.
-	HideReplyBody bool
+	// Personal marks a Channel a user set up for themselves, to an address of their
+	// choosing, whose errors are shown to them. They say only that delivery failed: the
+	// far end's status and answer, or why a connection failed, would tell the user about
+	// places they can't reach themselves.
+	Personal bool
 }
 
 // ClientTimeout is how long a send may take.
 const ClientTimeout = 10 * time.Second
 
-// NewClient returns the HTTP client Channels share.
+// NewClient returns the HTTP client shared Channels use. An admin sets those up, and may
+// point them at services on the local network.
 func NewClient() *http.Client { return &http.Client{Timeout: ClientTimeout} }
+
+// newPersonalClient returns the HTTP client personal Channels use. It connects only to
+// public addresses, checked on the address it dials after DNS has answered, so no name
+// can point it inward. It uses no proxy, which would hide where it connects, and follows
+// no redirect, which would send a request somewhere else.
+func newPersonalClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	t.DialContext = (&net.Dialer{Timeout: ClientTimeout, Control: refuseInternal}).DialContext
+	return &http.Client{Timeout: ClientTimeout, Transport: t,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+var errInternalAddress = errors.New("the address is not a public one")
+
+func refuseInternal(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil || internal(ap.Addr()) {
+		return errInternalAddress
+	}
+	return nil
+}
+
+var (
+	// nonPublic are the IPv4 ranges netip has no method for: "this network", shared
+	// address space (carrier-grade NAT) and reserved, broadcast included.
+	nonPublic = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("240.0.0.0/4")}
+	// nat64 holds IPv4 addresses inside IPv6 ones, for a network that translates them.
+	nat64 = netip.MustParsePrefix("64:ff9b::/96")
+)
+
+// internal says whether a is on Flowmon's own host or network rather than the internet:
+// loopback, private (unique local in IPv6), link-local, multicast, unspecified, shared
+// or reserved, also as an IPv4 address written in IPv6.
+func internal(a netip.Addr) bool {
+	a = a.WithZone("").Unmap()
+	if nat64.Contains(a) {
+		b := a.As16()
+		a = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	return !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsMulticast() || a.IsUnspecified() ||
+		slices.ContainsFunc(nonPublic, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+// deliveryFailed is a personal Channel's error, as its owner sees it.
+type deliveryFailed struct {
+	what string
+	err  error
+}
+
+func (e *deliveryFailed) Error() string {
+	return e.what + ": the message couldn't be delivered. Check the address and the login; a personal Channel can only reach addresses on the internet."
+}
+
+func (e *deliveryFailed) Unwrap() error { return e.err }
+
+// hide replaces a personal Channel's error with one that says only that delivery failed.
+func (e Env) hide(what string, err error) error {
+	if err == nil || !e.Personal {
+		return err
+	}
+	return &deliveryFailed{what: what, err: err}
+}
 
 // reply is the far end's answer to a request.
 type reply struct {
@@ -110,13 +178,9 @@ type reply struct {
 func (r reply) ok() bool { return r.status/100 == 2 }
 
 // replyErr is the error for a reply that isn't 2xx, such as
-// `ntfy: 401 Unauthorized: {"code":40101}`, without the body when e.HideReplyBody.
-func (e Env) replyErr(r reply, what string) error {
-	body := trimmedBody(r.body)
-	if e.HideReplyBody {
-		body = ""
-	}
-	return fmt.Errorf("%s: %d %s%s", what, r.status, http.StatusText(r.status), body)
+// `ntfy: 401 Unauthorized: {"code":40101}`.
+func replyErr(r reply, what string) error {
+	return fmt.Errorf("%s: %d %s%s", what, r.status, http.StatusText(r.status), trimmedBody(r.body))
 }
 
 // exchange sends req and reads the answer.
@@ -145,13 +209,10 @@ func (e Env) exchange(req *http.Request, what string) (reply, error) {
 // what names the kind.
 func (e Env) do(req *http.Request, what string) error {
 	r, err := e.exchange(req, what)
-	if err != nil {
-		return err
+	if err == nil && !r.ok() {
+		err = replyErr(r, what)
 	}
-	if !r.ok() {
-		return e.replyErr(r, what)
-	}
-	return nil
+	return e.hide(what, err)
 }
 
 // maxRetryWait caps how long a rate limited send waits before its one retry.
@@ -161,6 +222,10 @@ var maxRetryWait = 30 * time.Second
 // from the answer) it waits that long, capped at maxRetryWait and cut short by ctx, and
 // sends once more. req needs a GetBody, which http.NewRequest sets for a bytes.Reader.
 func (e Env) doRetrying(ctx context.Context, req *http.Request, what string, retryAfter func(reply) time.Duration) error {
+	return e.hide(what, e.retrying(ctx, req, what, retryAfter))
+}
+
+func (e Env) retrying(ctx context.Context, req *http.Request, what string, retryAfter func(reply) time.Duration) error {
 	again := req.Clone(ctx)
 	if req.GetBody != nil {
 		body, err := req.GetBody()
@@ -181,7 +246,7 @@ func (e Env) doRetrying(ctx context.Context, req *http.Request, what string, ret
 		wait = min(retryAfter(r), maxRetryWait)
 	}
 	if wait <= 0 {
-		return e.replyErr(r, what)
+		return replyErr(r, what)
 	}
 	t := time.NewTimer(wait)
 	defer t.Stop()
@@ -195,7 +260,7 @@ func (e Env) doRetrying(ctx context.Context, req *http.Request, what string, ret
 		return err
 	}
 	if !r.ok() {
-		return e.replyErr(r, what)
+		return replyErr(r, what)
 	}
 	return nil
 }

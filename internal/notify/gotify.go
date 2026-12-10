@@ -11,7 +11,7 @@ import (
 var gotifySpec = KindSpec{
 	Name: "Gotify",
 	Fields: []Field{
-		{Key: "server", Label: "Server", Type: FieldURL, Required: true, Placeholder: "https://gotify.example.net", Help: "Where your Gotify server is reached."},
+		{Key: "server", Label: "Server", Type: FieldURL, Required: true, Endpoint: true, Placeholder: "https://gotify.example.net", Help: "Where your Gotify server is reached."},
 		{Key: "token", Label: "App token", Type: FieldSecret, Required: true, Help: "From the server: Apps, Create Application, then its token."},
 	},
 	New: func(settings, secrets map[string]string, env Env) (Channel, error) {

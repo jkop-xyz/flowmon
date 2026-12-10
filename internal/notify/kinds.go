@@ -56,6 +56,10 @@ type Field struct {
 	// When shows the field only while another one has one of some values, such as
 	// "subject=device,host". Rule Templates use it; a hidden field is not required.
 	When string `json:"when,omitempty"`
+	// Endpoint marks where or how the Channel connects, such as a URL or whether it checks
+	// certificates. An edit that changes it has to enter the secrets again, so that
+	// stored ones aren't sent elsewhere.
+	Endpoint bool `json:"endpoint,omitempty"`
 }
 
 // KindSpec is everything Flowmon knows about a kind of Channel.
@@ -189,6 +193,23 @@ func (s KindSpec) prepare(settings, secrets map[string]string) (map[string]strin
 		}
 	}
 	return outSettings, outSecrets, nil
+}
+
+// moved is the first Endpoint field whose value in settings differs from prev, nil when
+// the Channel still connects where it did.
+func (s KindSpec) moved(settings, prev map[string]string) *Field {
+	norm := func(f Field, v string) string {
+		if f.Type == FieldURL {
+			return strings.TrimRight(v, "/")
+		}
+		return v
+	}
+	for _, f := range s.Fields {
+		if f.Endpoint && norm(f, settings[f.Key]) != norm(f, prev[f.Key]) {
+			return &f
+		}
+	}
+	return nil
 }
 
 func (s KindSpec) field(key string) Field {

@@ -47,7 +47,7 @@ func channel(t *testing.T, kind Kind, settings, secrets map[string]string) Chann
 
 func TestNtfyRequest(t *testing.T) {
 	srv, got := receiver(t, 200, `{"id":"x"}`)
-	ch := channel(t, "ntfy", map[string]string{"server": srv.URL, "topic": "flowmon-home"}, map[string]string{"token": "tk_secret"})
+	ch := channel(t, "ntfy", map[string]string{"server": srv.URL}, map[string]string{"topic": "flowmon-home", "token": "tk_secret"})
 	err := ch.Send(context.Background(), Message{Title: "Phone is chatty", Body: "**4 GB** in 1 hour", Priority: Urgent,
 		Link: "https://flowmon.example.net/devices/1", Tags: []string{"warning", "wifi"}})
 	if err != nil {
@@ -85,7 +85,7 @@ func jsonEqual(a, b any) bool {
 func TestNtfyPriorityAndOptionalFields(t *testing.T) {
 	for p, want := range map[Priority]float64{Low: 2, Normal: 3, High: 4, Urgent: 5} {
 		srv, got := receiver(t, 200, "")
-		ch := channel(t, "ntfy", map[string]string{"server": srv.URL, "topic": "t"}, nil)
+		ch := channel(t, "ntfy", map[string]string{"server": srv.URL}, map[string]string{"topic": "t"})
 		if err := ch.Send(context.Background(), Message{Title: "x", Priority: p}); err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +105,7 @@ func TestNtfyPriorityAndOptionalFields(t *testing.T) {
 
 func TestNtfyBasicAuthAndServerPath(t *testing.T) {
 	srv, got := receiver(t, 200, "")
-	ch := channel(t, "ntfy", map[string]string{"server": srv.URL + "/ntfy", "topic": "t", "username": "pat"}, map[string]string{"password": "pw"})
+	ch := channel(t, "ntfy", map[string]string{"server": srv.URL + "/ntfy", "username": "pat"}, map[string]string{"topic": "t", "password": "pw"})
 	if err := ch.Send(context.Background(), Message{Title: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestNtfyBasicAuthAndServerPath(t *testing.T) {
 }
 
 func TestNtfyDefaultsToNtfySh(t *testing.T) {
-	s, _, err := kinds["ntfy"].prepare(map[string]string{"topic": "t"}, nil)
+	s, _, err := kinds["ntfy"].prepare(nil, map[string]string{"topic": "t"})
 	if err != nil || s["server"] != "https://ntfy.sh" {
 		t.Errorf("server = %q, err = %v", s["server"], err)
 	}
@@ -127,7 +127,7 @@ func TestNtfyDefaultsToNtfySh(t *testing.T) {
 
 func TestNtfyFarEndError(t *testing.T) {
 	srv, _ := receiver(t, 401, "{\"code\":40101,\n \"http\":401,\"error\":\"unauthorized\"}\n")
-	ch := channel(t, "ntfy", map[string]string{"server": srv.URL, "topic": "t"}, map[string]string{"token": "wrong"})
+	ch := channel(t, "ntfy", map[string]string{"server": srv.URL}, map[string]string{"topic": "t", "token": "wrong"})
 	err := ch.Send(context.Background(), Message{Title: "x"})
 	if err == nil || err.Error() != `ntfy: 401 Unauthorized: {"code":40101, "http":401,"error":"unauthorized"}` {
 		t.Errorf("err = %v", err)
@@ -162,13 +162,13 @@ func TestNtfyValidation(t *testing.T) {
 		field             string
 	}{
 		"no topic":          {map[string]string{}, nil, "topic"},
-		"bad topic":         {map[string]string{"topic": "a/b"}, nil, "topic"},
-		"bad server":        {map[string]string{"topic": "t", "server": "ntfy.sh"}, nil, "server"},
-		"token and login":   {map[string]string{"topic": "t", "username": "u"}, map[string]string{"token": "a", "password": "b"}, "token"},
-		"username only":     {map[string]string{"topic": "t", "username": "u"}, nil, "password"},
-		"password only":     {map[string]string{"topic": "t"}, map[string]string{"password": "b"}, "username"},
-		"unknown setting":   {map[string]string{"topic": "t", "colour": "red"}, nil, "colour"},
-		"secret as setting": {map[string]string{"topic": "t", "token": "a"}, nil, "token"},
+		"bad topic":         {nil, map[string]string{"topic": "a/b"}, "topic"},
+		"bad server":        {map[string]string{"server": "ntfy.sh"}, map[string]string{"topic": "t"}, "server"},
+		"token and login":   {map[string]string{"username": "u"}, map[string]string{"topic": "t", "token": "a", "password": "b"}, "token"},
+		"username only":     {map[string]string{"username": "u"}, map[string]string{"topic": "t"}, "password"},
+		"password only":     {nil, map[string]string{"topic": "t", "password": "b"}, "username"},
+		"unknown setting":   {map[string]string{"colour": "red"}, map[string]string{"topic": "t"}, "colour"},
+		"secret as setting": {map[string]string{"token": "a"}, map[string]string{"topic": "t"}, "token"},
 	} {
 		_, _, err := kinds["ntfy"].prepare(c.settings, c.secrets)
 		var inv *InvalidError
