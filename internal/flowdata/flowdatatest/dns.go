@@ -18,6 +18,7 @@ var dnsCases = []testCase{
 	{"DNSSummaryTiesAreOrderedByName", testDNSSummaryTies},
 	{"DNSSummaryChartCountsEveryQuery", testDNSChart},
 	{"DNSSummaryChartKeepsLateLookupsInTheirPoint", testDNSChartLate},
+	{"DNSSummaryOfARangeWithoutQueriesHasNoPoints", testDNSSummaryNoDays},
 }
 
 func sameQuery(t *testing.T, i int, got, want flowdata.DNSQuery) {
@@ -247,5 +248,16 @@ func testDNSChartLate(t *testing.T, newEngine NewEngine) {
 	last := res.Points[len(res.Points)-1]
 	if res.StepSeconds != 60 || last.Queries != 1 || !last.T.Equal(t0.Add(-time.Minute)) {
 		t.Errorf("last point %+v (step %ds); want the lookup in the 11:59 point", last, res.StepSeconds)
+	}
+}
+
+// A range that no day of queries touches has no chart, though other days have queries.
+func testDNSSummaryNoDays(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	must(t, s.WriteDNS(ctx, []flowdata.DNSQuery{query(t0, "192.168.88.44", "www.bbc.co.uk")}))
+	res, err := s.DNSSummary(ctx, flowdata.DNSFilter{From: t0.Add(-72 * time.Hour), To: t0.Add(-48 * time.Hour)})
+	must(t, err)
+	if len(res.Points) != 0 || res.Points == nil || res.Queries != 0 || res.Since == nil {
+		t.Errorf("points %v (nil %v), queries %d, since %v; want an empty chart of no queries that still says since when queries are kept", res.Points, res.Points == nil, res.Queries, res.Since)
 	}
 }

@@ -60,6 +60,8 @@ type Store struct {
 	stageMu sync.Mutex
 	// domainMu keeps the Domain Rollup builder and a rebuild after reprocessing apart.
 	domainMu sync.Mutex
+	// fillMu serialises FillDomains, whose calls share one scratch table.
+	fillMu sync.Mutex
 
 	mu       sync.Mutex
 	dayLocks map[dayKey]*semaphore.Weighted
@@ -120,6 +122,10 @@ func (s *Store) init(ctx context.Context) error {
 		return err
 	}
 	if err := s.migrate(ctx); err != nil {
+		return err
+	}
+	// A previous run may have died with a fill mutation queued; its scratch table goes next.
+	if err := s.killFillMutations(ctx); err != nil {
 		return err
 	}
 	if err := s.dropStaging(ctx); err != nil {
