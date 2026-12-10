@@ -11,22 +11,6 @@ import (
 // The reads. Each is added by the ticket named in its error, together with the test cases
 // of flowdatatest that need it.
 
-func (s *Store) Bandwidth(context.Context, flowdata.BandwidthQuery) (flowdata.BandwidthResult, error) {
-	return flowdata.BandwidthResult{}, notYet(230, "Bandwidth")
-}
-
-func (s *Store) Top(context.Context, flowdata.TopQuery) (flowdata.TopResult, error) {
-	return flowdata.TopResult{}, notYet(230, "Top")
-}
-
-func (s *Store) UsageNow(context.Context, time.Time, time.Time, []netip.Prefix, int, flowdata.Devices) (flowdata.NowResult, error) {
-	return flowdata.NowResult{}, notYet(230, "UsageNow")
-}
-
-func (s *Store) MinuteTraffic(context.Context, flowdata.TrafficKind, time.Time, time.Time, bool, string, flowdata.Devices) ([]flowdata.TrafficRow, error) {
-	return nil, notYet(230, "MinuteTraffic")
-}
-
 func (s *Store) HostAddresses(context.Context, flowdata.HostQuery) ([]string, error) {
 	return nil, notYet(232, "HostAddresses")
 }

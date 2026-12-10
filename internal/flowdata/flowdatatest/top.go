@@ -23,6 +23,8 @@ var topCases = []testCase{
 	{"TopExporterFilter", testTopExporter},
 	{"ASNOwnerNamesFollowTheLatestFlow", testASNNames},
 	{"MinuteTraffic", testMinuteTraffic},
+	{"UsageNow", testUsageNow},
+	{"UsageNowGroupsMACLessTrafficByPrefix", testUsageNowGroups},
 }
 
 var from, to = t0.Add(-time.Hour), t0

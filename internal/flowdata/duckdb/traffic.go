@@ -47,7 +47,7 @@ func (s *Store) MinuteTraffic(ctx context.Context, kind flowdata.TrafficKind, fr
 	query := fmt.Sprintf(`
 WITH r AS (%s),
 t AS (SELECT %s AS subject, r.bucket AS bucket, %s, r.bytes_rx AS rx, r.bytes_tx AS tx FROM r)
-SELECT subject, bucket, country, asn, sum(rx), sum(tx) FROM t WHERE true%s GROUP BY subject, bucket, country, asn ORDER BY subject, bucket`,
+SELECT subject, bucket, country, asn, sum(rx), sum(tx) FROM t WHERE true%s GROUP BY subject, bucket, country, asn ORDER BY subject, bucket, country, asn`,
 		strings.Join(parts, "\nUNION ALL\n"), subject, peer, filter)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
