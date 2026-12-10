@@ -57,6 +57,10 @@ const (
 	WatermarkCap    = 35 * time.Minute
 	WatermarkMargin = 2 * time.Minute
 	LateLimit       = 2 * time.Hour
+	// FutureLimit is how far ahead of its arrival a Flow's export or end time may be.
+	// Normalize already lets a Flow end up to flow.MaxClockSkew after its export time;
+	// a Flow further ahead can't be real, and storing it would create days ahead of now.
+	FutureLimit     = flow.MaxClockSkew + 5*time.Minute
 	durationSamples = 4096
 )
 
@@ -78,6 +82,7 @@ type Pipeline struct {
 	lastWrite    atomic.Int64 // Unix nanoseconds of the last successful write
 	batched      atomic.Int64 // Flows in the batch being filled
 	late         atomic.Uint64
+	future       atomic.Uint64
 	writeErrors  atomic.Uint64
 	noAddresses  atomic.Uint64
 	optionsCount atomic.Uint64
@@ -156,8 +161,12 @@ func (p *Pipeline) accept(exporter netip.Addr, f flow.Flow, now time.Time) {
 	p.opts.Classifier.Classify(&f, now)
 	p.countDirection(exporter, &f)
 	p.countInterfaces(exporter, &f)
-	if p.observe(exporter, &f, now) {
+	switch p.observe(exporter, &f, now) {
+	case arrivedLate:
 		p.late.Add(1)
+		return
+	case arrivedAhead:
+		p.future.Add(1)
 		return
 	}
 	select {
@@ -228,8 +237,10 @@ func (p *Pipeline) Run(ctx context.Context) {
 type Stats struct {
 	Written uint64 `json:"written"`
 	// Dropped Flows didn't fit in the write queue.
-	Dropped     uint64 `json:"dropped"`
-	Late        uint64 `json:"late"`
+	Dropped uint64 `json:"dropped"`
+	Late    uint64 `json:"late"`
+	// Future Flows were dated more than FutureLimit ahead of their arrival.
+	Future      uint64 `json:"future"`
 	WriteErrors uint64 `json:"writeErrors"`
 	NoAddresses uint64 `json:"noAddresses"`
 	Options     uint64 `json:"optionsRecords"`
@@ -248,6 +259,7 @@ func (p *Pipeline) Stats() Stats {
 		Written:       p.written.Load(),
 		Dropped:       p.dropped.Load(),
 		Late:          p.late.Load(),
+		Future:        p.future.Load(),
 		WriteErrors:   p.writeErrors.Load(),
 		NoAddresses:   p.noAddresses.Load(),
 		Options:       p.optionsCount.Load(),
@@ -272,6 +284,7 @@ type timing struct {
 	flows       uint64
 	estimated   uint64
 	late        uint64
+	future      uint64
 
 	durations []sample // recent Flow durations, for the Watermark
 	nextDur   int
@@ -282,8 +295,18 @@ type sample struct {
 	dur time.Duration
 }
 
-// observe records timing for f and reports whether f is too late to keep.
-func (p *Pipeline) observe(exporter netip.Addr, f *flow.Flow, now time.Time) (late bool) {
+// arrival says whether a Flow arrived in time to be kept.
+type arrival uint8
+
+const (
+	arrivedOnTime arrival = iota
+	arrivedLate
+	// arrivedAhead Flows are dated more than FutureLimit ahead of their arrival.
+	arrivedAhead
+)
+
+// observe records timing for f and says whether it arrived in time to be kept.
+func (p *Pipeline) observe(exporter netip.Addr, f *flow.Flow, now time.Time) arrival {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	t := p.timing[exporter]
@@ -291,9 +314,13 @@ func (p *Pipeline) observe(exporter netip.Addr, f *flow.Flow, now time.Time) (la
 		t = &timing{}
 		p.timing[exporter] = t
 	}
+	if limit := now.Add(FutureLimit); f.End.After(limit) || f.ExportTime.After(limit) {
+		t.future++
+		return arrivedAhead
+	}
 	if f.End.Before(now.Add(-p.watermarkLocked(t, now) - LateLimit)) {
 		t.late++
-		return true
+		return arrivedLate
 	}
 	d := sample{at: now, dur: f.End.Sub(f.Start)}
 	if len(t.durations) < durationSamples {
@@ -315,7 +342,7 @@ func (p *Pipeline) observe(exporter netip.Addr, f *flow.Flow, now time.Time) (la
 		t.endLag[t.next] = lag
 		t.next = (t.next + 1) % timingSamples
 	}
-	return false
+	return arrivedOnTime
 }
 
 func (p *Pipeline) watermarkLocked(t *timing, now time.Time) time.Duration {
@@ -472,6 +499,7 @@ func (p *Pipeline) Timing(exporter netip.Addr) *collector.TimingStatus {
 	st := &collector.TimingStatus{
 		WatermarkSeconds:   p.watermarkLocked(t, p.opts.Now()).Seconds(),
 		LateFlows:          t.late,
+		FutureFlows:        t.future,
 		Samples:            len(t.exportDelay),
 		ClockOffsetSeconds: delay.Seconds(),
 		ExportLagSeconds:   lag.Seconds(),
@@ -490,6 +518,10 @@ func (p *Pipeline) Timing(exporter netip.Addr) *collector.TimingStatus {
 	if t.late > 0 {
 		st.Findings = append(st.Findings, collector.Finding{Severity: collector.SeverityWarning, Code: "late_flows",
 			Message: "Some Flows arrived more than 2 hours after their Watermark and were dropped. Check the exporter's clock and timeouts."})
+	}
+	if t.future > 0 {
+		st.Findings = append(st.Findings, collector.Finding{Severity: collector.SeverityWarning, Code: "future_flows",
+			Message: "Some Flows were dated more than an hour ahead of Flowmon's clock and were dropped. Check NTP on the router."})
 	}
 	if t.estimated > 0 {
 		st.Findings = append(st.Findings, collector.Finding{Severity: collector.SeverityInfo, Code: "estimated_times",

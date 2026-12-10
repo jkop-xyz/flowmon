@@ -93,6 +93,8 @@ export type TimingStatus = {
   /** How long after a bucket ends this Exporter's data may still change. */
   watermarkSeconds: number
   lateFlows: number
+  /** Flows dropped for being dated more than an hour ahead of Flowmon's clock. */
+  futureFlows: number
   flows: number
   estimatedTimeFlows: number
   findings: Finding[]
@@ -163,6 +165,8 @@ export type PipelineStats = {
   /** Flows that didn't fit in the write queue. */
   dropped: number
   late: number
+  /** Flows dated more than an hour ahead of when they arrived. */
+  future: number
   writeErrors: number
   noAddresses: number
   optionsRecords: number

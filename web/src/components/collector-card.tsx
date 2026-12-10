@@ -110,6 +110,12 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
               title="Flows that arrived more than 2 hours past their Watermark. Check the Exporter's clock."
             />
             <Counter
+              label="Dropped: dated ahead"
+              value={formatNumber(pipeline.future)}
+              bad={pipeline.future > 0}
+              title="Flows dated more than an hour ahead of when they arrived. Check the Exporter's clock."
+            />
+            <Counter
               label="Failed writes"
               value={formatNumber(pipeline.writeErrors)}
               bad={pipeline.writeErrors > 0}

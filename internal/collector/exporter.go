@@ -169,7 +169,9 @@ type TimingStatus struct {
 	// WatermarkSeconds is how long after a bucket ends this Exporter's data may still change.
 	WatermarkSeconds float64 `json:"watermarkSeconds"`
 	// LateFlows were dropped for arriving more than 2 h past the Watermark.
-	LateFlows          uint64    `json:"lateFlows"`
+	LateFlows uint64 `json:"lateFlows"`
+	// FutureFlows were dropped for being dated more than an hour ahead of Flowmon's clock.
+	FutureFlows        uint64    `json:"futureFlows"`
 	Flows              uint64    `json:"flows"`
 	EstimatedTimeFlows uint64    `json:"estimatedTimeFlows"`
 	Findings           []Finding `json:"findings"`

@@ -192,7 +192,7 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 		for _, d := range []struct {
 			reason string
 			n      uint64
-		}{{"queue_full", ps.Dropped}, {"late", ps.Late}, {"no_addresses", ps.NoAddresses}} {
+		}{{"queue_full", ps.Dropped}, {"late", ps.Late}, {"future", ps.Future}, {"no_addresses", ps.NoAddresses}} {
 			m.Counter("flowmon_ingest_flows_dropped_total", "Flows not stored, by reason.", float64(d.n), "reason", d.reason)
 		}
 		m.Counter("flowmon_ingest_options_records_total", "Options Template records (metadata, not Flows).", float64(ps.Options))

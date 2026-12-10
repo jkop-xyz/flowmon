@@ -241,15 +241,18 @@ func DefaultRetention() Retention {
 // Rollups are written in the same batch as raw Flows, so a raw day table never holds
 // Flows that haven't been rolled up; it is still kept until its day is more than
 // safeAfter in the past (the largest Watermark), so late Flows aren't dropped with it.
+// Tables of Flows whose period starts more than a day ahead of now are dropped too:
+// Flows dated that far ahead are refused, but earlier versions stored them.
 func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, safeAfter time.Duration) ([]string, error) {
 	type victim struct{ name, catalog string }
 	var victims []victim
+	ahead := func(start time.Time) bool { return start.After(now.Add(24 * time.Hour)) }
 
 	s.mu.Lock()
 	for name := range s.days {
 		if day, ok := rawDay(name); ok {
 			end := day.Add(24 * time.Hour)
-			if end.Before(now.Add(-r.Raw)) && end.Before(now.Add(-safeAfter)) {
+			if (end.Before(now.Add(-r.Raw)) && end.Before(now.Add(-safeAfter))) || ahead(day) {
 				victims = append(victims, victim{name, "flow_days"})
 			}
 		}
@@ -260,7 +263,7 @@ func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, 
 		if g == Hour {
 			keep = r.Hour
 		}
-		if ok && g.periodEnd(p).Before(now.Add(-keep)) {
+		if ok && (g.periodEnd(p).Before(now.Add(-keep)) || ahead(p)) {
 			victims = append(victims, victim{name, "domain_rollup_partitions"})
 		}
 	}
@@ -292,7 +295,7 @@ func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, 
 		if g == Hour {
 			keep = r.Hour
 		}
-		if g.periodEnd(p).Before(now.Add(-keep)) {
+		if g.periodEnd(p).Before(now.Add(-keep)) || ahead(p) {
 			victims = append(victims, victim{name, "rollup_partitions"})
 		}
 	}
@@ -303,7 +306,7 @@ func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, 
 		if v.catalog != "flow_days" {
 			continue
 		}
-		if day, ok := rawDay(v.name); ok {
+		if day, ok := rawDay(v.name); ok && !ahead(day) {
 			if err := s.buildDayTopBeforeDrop(ctx, day); err != nil {
 				return nil, err
 			}
