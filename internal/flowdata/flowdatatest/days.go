@@ -286,20 +286,25 @@ func testSums(t *testing.T, newEngine NewEngine) {
 	seen, err := s.SumSet(ctx, flowdata.SetFirstSeen)
 	must(t, err)
 	eq(t, "first-seen times", seen, []float64{float64(t0.Unix()), float64(t0.Unix())})
+	built, err := s.DomainRollupsBuilt(ctx)
+	must(t, err)
+	marks, err := s.SumSet(ctx, flowdata.SetMarkers)
+	must(t, err)
+	eq(t, "marker times", marks, []float64{float64(built.Unix())})
 }
 
 func testTopState(t *testing.T, newEngine NewEngine) {
 	from, to := newEngine(t), newEngine(t)
 	filled(t, from)
 	day := t0.Truncate(24 * time.Hour)
-	states, err := from.TopRemoteState(ctx, day)
+	states, err := from.TopRemoteState(ctx, day, day.Add(24*time.Hour))
 	must(t, err)
 	if len(states) == 0 {
 		t.Fatal("no Top Remote IPs period is built, so the case proves nothing")
 	}
 	states[0].Dirty = true
-	must(t, to.SetTopRemoteState(ctx, day, states))
-	got, err := to.TopRemoteState(ctx, day)
+	must(t, to.SetTopRemoteState(ctx, day, day.Add(24*time.Hour), states))
+	got, err := to.TopRemoteState(ctx, day, day.Add(24*time.Hour))
 	must(t, err)
 	sort := func(l []flowdata.TopState) {
 		slices.SortFunc(l, func(a, b flowdata.TopState) int {
@@ -312,8 +317,8 @@ func testTopState(t *testing.T, newEngine NewEngine) {
 	sort(got)
 	sort(states)
 	eq(t, "built periods and which are stale", got, states)
-	must(t, to.SetTopRemoteState(ctx, day, nil))
-	got, err = to.TopRemoteState(ctx, day)
+	must(t, to.SetTopRemoteState(ctx, day, day.Add(24*time.Hour), nil))
+	got, err = to.TopRemoteState(ctx, day, day.Add(24*time.Hour))
 	must(t, err)
 	eq(t, "periods after setting none", len(got), 0)
 }

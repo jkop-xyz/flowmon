@@ -600,6 +600,7 @@ func (m *Mover) run(ctx context.Context, to Side) {
 		}
 	}
 	m.o.Subject.BeginDual(to, m.gate)
+	differs := 0
 	for ctx.Err() == nil {
 		if !m.waitWhilePaused(ctx) {
 			break
@@ -612,7 +613,14 @@ func (m *Mover) run(ctx context.Context, to Side) {
 			m.o.Logger.Warn("the move waits", "store", m.name, "err", err)
 			m.setWaiting(err.Error())
 			// A failure leaves the move idle for a while; days that differ are copied at once.
-			failed := !errors.Is(err, errDiffer)
+			if errors.Is(err, errDiffer) {
+				differs++
+			} else {
+				differs = 0
+			}
+			// Days that differ are copied at once, but not back to back for ever: after a few
+			// rounds the move rests as it does after a failure, which lets builders run.
+			failed := !errors.Is(err, errDiffer) || differs >= 3
 			if failed {
 				m.quiet(true)
 			}

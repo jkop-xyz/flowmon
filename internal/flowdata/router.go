@@ -94,6 +94,8 @@ var (
 	// those of writes not applied to it yet. More than that waiting fails the copy, which
 	// then starts again.
 	maxKept = 300_000
+	// guardLimit is how long a raw day is kept for builders that are behind.
+	guardLimit = 48 * time.Hour
 	// tailRows is how many kept rows are left for the last round of a copy, which is
 	// applied while writes wait.
 	tailRows = 10_000
@@ -515,14 +517,25 @@ func (r *Router) FillDomains(ctx context.Context, since time.Time, name func(loc
 		return n, nil
 	}
 	if time.Now().UnixNano() < r.down.Load() {
+		r.taintSince(since)
 		return n, nil
 	}
 	tctx, cancel := context.WithTimeout(context.Background(), 4*targetTimeout)
 	defer cancel()
 	if _, terr := target.Store.FillDomains(tctx, since, name); terr != nil {
+		r.taintSince(since)
 		r.warn(terr, 0)
 	}
 	return n, nil
+}
+
+// taintSince marks the days from since to now stale, for Flows the new engine wasn't named.
+func (r *Router) taintSince(since time.Time) {
+	var days []time.Time
+	for d := storemove.Day(since); !d.After(time.Now()); d = d.AddDate(0, 0, 1) {
+		days = append(days, d)
+	}
+	r.taint(days...)
 }
 
 // fillAgain names the Flows of the windows FillDomains skipped on the new engine during a copy.
@@ -554,9 +567,14 @@ func (r *Router) DropDay(ctx context.Context, t Table, day time.Time) (bool, err
 	// During a move the builders may be behind, so a raw day Domain Rollups haven't counted
 	// yet is kept until they have.
 	if t == TableFlows {
+		// The wait is bounded: builders that have been behind for longer than guardLimit
+		// are not coming back soon, and a Flow Store at its cap can't wait for them.
 		built, err := active.Store.DomainRollupsBuilt(ctx)
 		if err == nil && !built.IsZero() && built.Before(storemove.Day(day).Add(24*time.Hour)) {
-			return false, nil
+			if time.Since(built) <= guardLimit {
+				return false, nil
+			}
+			r.logger.Warn("dropping a raw day that Domain Rollups haven't counted: the builders have been behind for too long", "day", day.Format("2006-01-02"), "counted_through", built)
 		}
 	}
 	dropped, err := active.Store.DropDay(ctx, t, day)
@@ -664,11 +682,11 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n 
 	// A copied list is as built, and as stale, as the one it was copied from. This reads the
 	// old engine after the kept writes were applied to both, so a Flow that landed between
 	// the cut and the list is stale on both.
-	states, err := from.Store.TopRemoteState(ctx, day)
+	states, err := from.Store.TopRemoteState(ctx, day, day.Add(24*time.Hour))
 	if err != nil {
 		return 0, err
 	}
-	if err := to.Store.SetTopRemoteState(ctx, day, states); err != nil {
+	if err := to.Store.SetTopRemoteState(ctx, day, day.Add(24*time.Hour), states); err != nil {
 		return 0, err
 	}
 	r.fillAgain(ctx, to)

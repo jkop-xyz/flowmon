@@ -62,6 +62,8 @@ type Store struct {
 
 	// beforeInsert, set by tests, fails an insert into a table before it is sent.
 	beforeInsert func(table string) error
+	// beforeStateApply, set by tests, runs between writing Top Remote IPs state and applying it.
+	beforeStateApply func()
 
 	topBuilt map[period]bool
 	topDirty map[period]bool

@@ -3,6 +3,7 @@ package flowdata_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -171,5 +172,93 @@ func TestAMoveWontStartFromAnEngineThatIsDown(t *testing.T) {
 	defer m.Close()
 	if err := m.Start(ctx, "other"); !errors.Is(err, storemove.ErrSourceDown) {
 		t.Errorf("Start from an engine that is down: %v", err)
+	}
+}
+
+// holdFirstCopy restarts the rig's mover so that it stops at its first copy of a day, which
+// is when the new engine is open and the Router is moving, and returns what ends it.
+func holdFirstCopy(t *testing.T, r *rig) (release func()) {
+	t.Helper()
+	started, rel := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.mover.Close()
+	r.router = flowdata.NewRouter(r.router.Active(), nil)
+	r.mover = storemove.New("flows", storemove.Options{
+		Subject: flowdata.MoveSubject{Router: r.router, Opener: func(ctx context.Context, id string) (*flowdata.Side, error) {
+			s, err := r.open(ctx, id)
+			if err != nil || id == storemove.Builtin {
+				return s, err
+			}
+			return &flowdata.Side{Store: holdReplace{Store: s.Store, started: started, release: rel, once: &once}, Closer: s.Closer}, nil
+		}},
+		Ledger: r.ledger, Label: "Flow Store", Retry: 20 * time.Millisecond, CloseDelay: time.Millisecond,
+	})
+	if err := r.mover.Start(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	return func() { close(rel) }
+}
+
+// The disk cap during a move whose Domain Rollups are behind the oldest raw day neither
+// spins on a day the Flow Store holds back nor lists it as dropped, and says it waits.
+func TestTheCapGoesPastARawDayTheMoveHoldsBack(t *testing.T) {
+	r := newRig(t)
+	// Domain Rollups counted through the start of today, three days of raw Flows before it.
+	if _, err := r.router.BuildDomainRollups(ctx, today.Add(-time.Hour+flowdata.DomainRollupDelay)); err != nil {
+		t.Fatal(err)
+	}
+	for d := 3; d >= 1; d-- {
+		if err := r.router.Write(ctx, aBatch(d, today.AddDate(0, 0, -d).Add(6*time.Hour), 50).flows); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release := holdFirstCopy(t, r)
+	defer release()
+	var c flowdata.Cap
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	dropped, err := c.Enforce(cctx, r.router, 1, time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Yesterday ended after the counted time: it stays, and is never listed as dropped.
+	held := "flows_" + today.AddDate(0, 0, -1).Format("20060102")
+	if slices.Contains(dropped, held) {
+		t.Errorf("the cap says it dropped %s, which the Flow Store held back", held)
+	}
+	if !slices.Contains(dropped, "flows_"+today.AddDate(0, 0, -2).Format("20060102")) {
+		t.Errorf("the cap dropped %v, not the day Domain Rollups have counted", dropped)
+	}
+	if st := c.Status(); !st.Waiting || !st.Over {
+		t.Errorf("status %+v: the cap should say it waits for the move and is over", st)
+	}
+	if days, _ := r.router.Days(ctx, flowdata.TableFlows); len(days) != 1 || !days[0].Equal(today.AddDate(0, 0, -1)) {
+		t.Errorf("raw days left: %v", days)
+	}
+}
+
+// Builders that have been behind for longer than the guard waits don't hold a raw day back.
+func TestARawDayIsDroppedOnceTheBuildersHaveBeenBehindForLong(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.router.BuildDomainRollups(ctx, today.AddDate(0, 0, -6)); err != nil {
+		t.Fatal(err)
+	}
+	for d := 3; d >= 1; d-- {
+		if err := r.router.Write(ctx, aBatch(d, today.AddDate(0, 0, -d).Add(6*time.Hour), 50).flows); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release := holdFirstCopy(t, r)
+	defer release()
+	var c flowdata.Cap
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	dropped, err := c.Enforce(cctx, r.router, 1, time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dropped) == 0 {
+		t.Error("the cap dropped nothing, though the builders were days behind")
 	}
 }

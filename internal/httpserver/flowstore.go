@@ -54,6 +54,8 @@ type capJSON struct {
 	Over     bool       `json:"over"`
 	LastDrop *time.Time `json:"lastDrop,omitempty"`
 	Dropped  []string   `json:"dropped"`
+	// Waiting says the cap is held back by a move of Flow Data.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 type flowStoreJSON struct {
@@ -159,7 +161,7 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 			MemoryBytes: m.Used, MemoryLimit: m.Limit, Threads: m.Threads, BackupToken: fo.BackupToken != ""}
 		if fo.MaxBytes > 0 {
 			c := fo.Cap.Status()
-			out.Cap = &capJSON{Checked: optionalTime(c.Checked), Over: c.Over, LastDrop: optionalTime(c.LastDrop), Dropped: c.Dropped}
+			out.Cap = &capJSON{Checked: optionalTime(c.Checked), Over: c.Over, Waiting: c.Waiting, LastDrop: optionalTime(c.LastDrop), Dropped: c.Dropped}
 			if out.Cap.Dropped == nil {
 				out.Cap.Dropped = []string{}
 			}

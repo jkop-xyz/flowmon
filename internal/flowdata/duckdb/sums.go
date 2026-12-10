@@ -43,6 +43,9 @@ func (s *Store) SumSet(ctx context.Context, set flowdata.Set) ([]float64, error)
 		q = `SELECT coalesce(sum(epoch(first_seen)), 0)::DOUBLE, coalesce(sum(epoch(last_seen)), 0)::DOUBLE FROM first_seen`
 	case flowdata.SetASNOwners:
 		q = `SELECT coalesce(sum(asn), 0)::DOUBLE FROM asn_names`
+	case flowdata.SetMarkers:
+		// Markers are times: a restart must not switch with one behind the data copied.
+		q = `SELECT coalesce(sum(epoch(try_cast(value AS TIMESTAMPTZ))), 0)::DOUBLE FROM flowdata_markers`
 	default:
 		return nil, nil
 	}
@@ -65,52 +68,88 @@ func (s *Store) SumSet(ctx context.Context, set flowdata.Set) ([]float64, error)
 	return out, rows.Err()
 }
 
-// TopRemoteState lists the built Top Remote IPs periods from from on.
-func (s *Store) TopRemoteState(_ context.Context, from time.Time) ([]flowdata.TopState, error) {
+// TopRemoteState lists the built Top Remote IPs periods that start in [from, to).
+func (s *Store) TopRemoteState(_ context.Context, from, to time.Time) ([]flowdata.TopState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []flowdata.TopState
 	for p := range s.topBuilt {
-		if !p.start().Before(from) {
-			out = append(out, flowdata.TopState{Granularity: p.gran, Period: p.start(), Dirty: s.topDirty[p]})
+		if st := p.start(); !st.Before(from) && st.Before(to) {
+			out = append(out, flowdata.TopState{Granularity: p.gran, Period: st, Dirty: s.topDirty[p]})
 		}
 	}
 	return out, nil
 }
 
-// SetTopRemoteState makes the built periods from from on exactly states. A stale period is
-// noted as built before its start, so a restart finds the Flows that arrived after and marks
-// it stale again.
-func (s *Store) SetTopRemoteState(ctx context.Context, from time.Time, states []flowdata.TopState) error {
-	s.file.Lock()
-	defer s.file.Unlock()
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM top_remote_built WHERE period >= ?`, from.UTC()); err != nil {
-		return fmt.Errorf("noting built Top Remote IPs: %w", err)
+// SetTopRemoteState makes the built periods in [from, to) exactly states, with one delete
+// and one insert. A stale period is noted as built before its start, so a restart finds the
+// Flows that arrived after and marks it stale again. Periods that Flows made stale while
+// this ran stay stale.
+func (s *Store) SetTopRemoteState(ctx context.Context, from, to time.Time, states []flowdata.TopState) error {
+	s.mu.Lock()
+	before := map[period]bool{}
+	for p, d := range s.topDirty {
+		if d {
+			before[p] = true
+		}
+	}
+	s.mu.Unlock()
+	if err := s.writeTopBuilt(ctx, from, to, states); err != nil {
+		return err
+	}
+	if s.beforeStateApply != nil {
+		s.beforeStateApply()
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	during := map[period]bool{}
+	for p, d := range s.topDirty {
+		if d && !before[p] {
+			during[p] = true
+		}
+	}
 	for p := range s.topBuilt {
-		if !p.start().Before(from) {
+		if st := p.start(); !st.Before(from) && st.Before(to) {
 			delete(s.topBuilt, p)
 			delete(s.topDirty, p)
 		}
 	}
-	s.mu.Unlock()
 	for _, st := range states {
+		k := period{st.Granularity, st.Period.Unix()}
+		s.topBuilt[k] = true
+		if st.Dirty || during[k] {
+			s.topDirty[k] = true
+		}
+	}
+	return nil
+}
+
+func (s *Store) writeTopBuilt(ctx context.Context, from, to time.Time, states []flowdata.TopState) error {
+	s.file.Lock()
+	defer s.file.Unlock()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM top_remote_built WHERE period >= ? AND period < ?`, from.UTC(), to.UTC()); err != nil {
+		return fmt.Errorf("noting built Top Remote IPs: %w", err)
+	}
+	if len(states) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	var args []any
+	b.WriteString(`INSERT INTO top_remote_built VALUES `)
+	for i, st := range states {
 		at := time.Now().UTC()
 		if st.Dirty {
 			at = st.Period.Add(-time.Hour)
 		}
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO top_remote_built VALUES (?, ?, ?)
-			ON CONFLICT (granularity, period) DO UPDATE SET built_at = excluded.built_at`, st.Granularity, st.Period.UTC(), at); err != nil {
-			return fmt.Errorf("noting built Top Remote IPs: %w", err)
+		if i > 0 {
+			b.WriteString(", ")
 		}
-		k := period{st.Granularity, st.Period.Unix()}
-		s.mu.Lock()
-		s.topBuilt[k] = true
-		if st.Dirty {
-			s.topDirty[k] = true
-		}
-		s.mu.Unlock()
+		b.WriteString("(?, ?, ?)")
+		args = append(args, st.Granularity, st.Period.UTC(), at)
+	}
+	b.WriteString(` ON CONFLICT (granularity, period) DO UPDATE SET built_at = excluded.built_at`)
+	if _, err := s.db.ExecContext(ctx, b.String(), args...); err != nil {
+		return fmt.Errorf("noting built Top Remote IPs: %w", err)
 	}
 	return nil
 }

@@ -160,8 +160,8 @@ func (r *Router) SeenRemote(ctx context.Context, ip netip.Addr) (RemoteSighting,
 	return r.read().SeenRemote(ctx, ip)
 }
 
-func (r *Router) SetTopRemoteState(ctx context.Context, from time.Time, states []TopState) error {
-	return r.read().SetTopRemoteState(ctx, from, states)
+func (r *Router) SetTopRemoteState(ctx context.Context, from time.Time, to time.Time, states []TopState) error {
+	return r.read().SetTopRemoteState(ctx, from, to, states)
 }
 
 func (r *Router) Size(ctx context.Context) (int64, error) {
@@ -188,8 +188,8 @@ func (r *Router) TopRemoteIPs(ctx context.Context, q RemoteQuery) (RemoteResult,
 	return r.read().TopRemoteIPs(ctx, q)
 }
 
-func (r *Router) TopRemoteState(ctx context.Context, from time.Time) ([]TopState, error) {
-	return r.read().TopRemoteState(ctx, from)
+func (r *Router) TopRemoteState(ctx context.Context, from time.Time, to time.Time) ([]TopState, error) {
+	return r.read().TopRemoteState(ctx, from, to)
 }
 
 func (r *Router) UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time) (unseen []Seen, known map[string]bool, err error) {

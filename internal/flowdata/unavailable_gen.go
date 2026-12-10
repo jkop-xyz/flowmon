@@ -199,7 +199,7 @@ func (u Unavailable) SeenRemote(_ context.Context, _ netip.Addr) (r0 RemoteSight
 	return
 }
 
-func (u Unavailable) SetTopRemoteState(_ context.Context, _ time.Time, _ []TopState) (err error) {
+func (u Unavailable) SetTopRemoteState(_ context.Context, _ time.Time, _ time.Time, _ []TopState) (err error) {
 	return
 }
 
@@ -227,7 +227,7 @@ func (u Unavailable) TopRemoteIPs(_ context.Context, _ RemoteQuery) (r0 RemoteRe
 	return
 }
 
-func (u Unavailable) TopRemoteState(_ context.Context, _ time.Time) (r0 []TopState, err error) {
+func (u Unavailable) TopRemoteState(_ context.Context, _ time.Time, _ time.Time) (r0 []TopState, err error) {
 	return
 }
 

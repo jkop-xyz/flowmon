@@ -48,6 +48,9 @@ type Store struct {
 	topBuilt map[period]bool // Top Remote IPs periods built
 	topDirty map[period]bool // built periods that Flows were added to since
 
+	// beforeStateApply, set by tests, runs between writing Top Remote IPs state and applying it.
+	beforeStateApply func()
+
 	capMu sync.Mutex
 }
 

@@ -16,6 +16,9 @@ type CapStatus struct {
 	// Over is set when the Flow Store was still above Max after dropping everything the
 	// cap may drop.
 	Over bool
+	// Waiting is set when the cap found days it may drop that the Flow Store would not drop
+	// yet, because Flow Data is moving between engines and Domain Rollups are behind them.
+	Waiting bool
 	// LastDrop is when the cap last dropped data, and Dropped the partitions it dropped then.
 	LastDrop time.Time
 	Dropped  []string
@@ -49,7 +52,8 @@ const capKeepMinute = 24 * time.Hour
 // hold the long history and take little space. When that isn't enough, Status says so.
 func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, safeAfter time.Duration) ([]string, error) {
 	var dropped []string
-	over := false
+	over, waiting := false, false
+	skip := map[dayOf]bool{}
 	err := func() error {
 		for {
 			size, err := st.Size(ctx)
@@ -59,7 +63,7 @@ func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, s
 			if size <= max {
 				return nil
 			}
-			t, day, ok, err := capVictim(ctx, st, now, safeAfter)
+			t, day, ok, err := capVictim(ctx, st, now, safeAfter, skip)
 			if err != nil {
 				return err
 			}
@@ -67,8 +71,15 @@ func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, s
 				over = true
 				return nil
 			}
-			if _, err := st.DropDay(ctx, t, day); err != nil {
+			did, err := st.DropDay(ctx, t, day)
+			if err != nil {
 				return err
+			}
+			if !did {
+				// The Flow Store held the day back: go on to the next, and never call it dropped.
+				skip[dayOf{t, day}] = true
+				waiting = true
+				continue
 			}
 			dropped = append(dropped, PartitionName(t, day))
 		}
@@ -76,7 +87,7 @@ func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, s
 	c.mu.Lock()
 	c.status.Max = max
 	if err == nil {
-		c.status.Checked, c.status.Over = now, over
+		c.status.Checked, c.status.Over, c.status.Waiting = now, over, waiting
 	}
 	if len(dropped) > 0 {
 		c.status.LastDrop, c.status.Dropped = now, dropped
@@ -88,7 +99,13 @@ func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, s
 // capVictim picks the next day the cap drops: days of DNS Queries, then raw days, then
 // minute days oldest first. A day's minute Domain Rollups and Interface Counters go
 // with, or before, that day's minute Rollups.
-func capVictim(ctx context.Context, st Store, now time.Time, safeAfter time.Duration) (Table, time.Time, bool, error) {
+// dayOf is a day of a Table.
+type dayOf struct {
+	t   Table
+	day time.Time
+}
+
+func capVictim(ctx context.Context, st Store, now time.Time, safeAfter time.Duration, skip map[dayOf]bool) (Table, time.Time, bool, error) {
 	settled := func(t Table) ([]time.Time, error) {
 		days, err := st.Days(ctx, t)
 		if err != nil {
@@ -96,7 +113,7 @@ func capVictim(ctx context.Context, st Store, now time.Time, safeAfter time.Dura
 		}
 		var out []time.Time
 		for _, d := range days {
-			if d.Add(24 * time.Hour).Before(now.Add(-safeAfter)) {
+			if d.Add(24*time.Hour).Before(now.Add(-safeAfter)) && !skip[dayOf{t, d}] {
 				out = append(out, d)
 			}
 		}
@@ -123,7 +140,7 @@ func capVictim(ctx context.Context, st Store, now time.Time, safeAfter time.Dura
 			return "", time.Time{}, false, err
 		}
 		for _, d := range days {
-			if Minute.PeriodEnd(d).Before(now.Add(-capKeepMinute - safeAfter)) {
+			if Minute.PeriodEnd(d).Before(now.Add(-capKeepMinute-safeAfter)) && !skip[dayOf{t, d}] {
 				// The extras go before the Rollups of their day.
 				rank := 0
 				if t == TableRollupMinute {
