@@ -112,7 +112,8 @@ type Options struct {
 
 // New returns the root handler: the API under /api/ and the single-page UI everywhere
 // else. Everything under /api/ except health, setup and login needs a session. Unsafe
-// cross-origin browser requests are rejected (CSRF protection).
+// cross-origin browser requests are rejected (CSRF protection), and every response
+// carries the security headers.
 func New(opts Options) http.Handler {
 	h, _ := build(opts)
 	return h
@@ -233,7 +234,20 @@ func build(opts Options) (http.Handler, *router) {
 	})
 	public.Handle("/api/", requireSession(rt.mux, opts))
 	public.Handle("/", spaHandler(opts.UI, opts.Logger))
-	return http.NewCrossOriginProtection().Handler(public), rt
+	return securityHeaders(http.NewCrossOriginProtection().Handler(public)), rt
+}
+
+// securityHeaders keeps other sites from showing Flowmon in a frame, browsers from
+// guessing content types, and page addresses from leaving with links to other sites.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // NewServer wraps the handler with timeouts suitable for a small self-hosted dashboard.

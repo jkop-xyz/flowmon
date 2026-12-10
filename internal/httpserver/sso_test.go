@@ -300,7 +300,9 @@ func wantRedirect(t *testing.T, got, want string) {
 	}
 }
 
-func ssoError(msg string) string { return testPublicURL + "/login?sso_error=" + url.QueryEscape(msg) }
+// ssoError is where a failed sign-in sends the browser: back to the login page with
+// the code of what went wrong, never a sentence.
+func ssoError(code string) string { return testPublicURL + "/login?sso_error=" + code }
 
 func TestSSOCreatesAndSignsInUsers(t *testing.T) {
 	e := newSSOEnv(t, func(c *sso.Config) { c.CreateUsers = true })
@@ -343,7 +345,7 @@ func TestSSOUnknownSubjectWithCreateOff(t *testing.T) {
 	e := newSSOEnv(t, func(c *sso.Config) {})
 	b := e.browser()
 	loc := e.signIn(b, map[string]any{"sub": "stranger", "preferred_username": "eve"})
-	wantRedirect(t, loc, ssoError("Ask an admin to add you."))
+	wantRedirect(t, loc, ssoError("not_added"))
 	if e.hasUser("eve") {
 		t.Error("a user was created")
 	}
@@ -388,7 +390,7 @@ func TestSSOGroupsMapToRoles(t *testing.T) {
 		b := e.browser()
 		loc := e.signIn(b, claims)
 		if tc.role == "" {
-			wantRedirect(t, loc, ssoError("Your account isn't in a group that may use Flowmon."))
+			wantRedirect(t, loc, ssoError("no_group"))
 			if e.hasUser(tc.name) {
 				t.Errorf("%s: a user was created for a refused sign-in", tc.name)
 			}
@@ -461,7 +463,7 @@ func TestSSORefusesDemotingTheLastAdmin(t *testing.T) {
 	}
 	b := e.browser()
 	loc := e.signIn(b, map[string]any{"sub": "sub-last", "groups": []string{"v"}})
-	wantRedirect(t, loc, ssoError("Signing you in would demote the last admin. Ask another admin to change the groups first."))
+	wantRedirect(t, loc, ssoError("last_admin"))
 	if e.roleOf("last") != "admin" {
 		t.Errorf("role became %q", e.roleOf("last"))
 	}
@@ -479,7 +481,7 @@ func TestSSORefusesDisabledUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := e.browser()
-	wantRedirect(t, e.signIn(b, map[string]any{"sub": "sub-frank"}), ssoError("This account is disabled."))
+	wantRedirect(t, e.signIn(b, map[string]any{"sub": "sub-frank"}), ssoError("disabled"))
 	if name, _ := e.sessionOf(b); name != "" {
 		t.Errorf("signed in as %q", name)
 	}
@@ -495,7 +497,7 @@ func TestSSONeverMatchesByEmailOrUsername(t *testing.T) {
 	claims := map[string]any{"sub": "sub-mallory", "preferred_username": "grace", "email": "grace@example.com", "email_verified": true}
 
 	b := e.browser()
-	wantRedirect(t, e.signIn(b, claims), ssoError("Ask an admin to add you."))
+	wantRedirect(t, e.signIn(b, claims), ssoError("not_added"))
 	if name, _ := e.sessionOf(b); name != "" {
 		t.Fatalf("signed in as %q", name)
 	}
@@ -537,7 +539,7 @@ func TestSSOChecksTheIDToken(t *testing.T) {
 			e := newSSOEnv(t, func(c *sso.Config) { c.CreateUsers = true })
 			e.idp.tweak = tweak
 			b := e.browser()
-			wantRedirect(t, e.signIn(b, map[string]any{"sub": "s", "preferred_username": "mallory"}), ssoError("The sign-in didn't work. Try again."))
+			wantRedirect(t, e.signIn(b, map[string]any{"sub": "s", "preferred_username": "mallory"}), ssoError("failed"))
 			if e.hasUser("mallory") {
 				t.Error("a user was created from a bad token")
 			}
@@ -555,7 +557,7 @@ func TestSSOChecksState(t *testing.T) {
 		w := b.do("GET", "/api/auth/oidc/start", "")
 		return e.idp.authorize(w.Header().Get("Location"), claims)
 	}
-	fail := ssoError("The sign-in didn't work. Try again.")
+	fail := ssoError("failed")
 
 	// A callback with a state that isn't ours.
 	b := e.browser()
@@ -612,7 +614,7 @@ func TestSSOProviderErrorShowsAShortSentence(t *testing.T) {
 	b := e.browser()
 	b.do("GET", "/api/auth/oidc/start", "")
 	w := b.do("GET", "/api/auth/oidc/callback?error=access_denied&error_description=secret+details&state=x", "")
-	wantRedirect(t, w.Header().Get("Location"), ssoError("The sign-in didn't work. Try again."))
+	wantRedirect(t, w.Header().Get("Location"), ssoError("failed"))
 }
 
 func TestSSOLinkFromProfile(t *testing.T) {
@@ -656,7 +658,7 @@ func TestSSOLinkFromProfile(t *testing.T) {
 	if w := b.do("DELETE", "/api/me/sso", ""); w.Code != http.StatusOK {
 		t.Fatalf("unlink: %d %s", w.Code, w.Body.String())
 	}
-	wantRedirect(t, e.signIn(e.browser(), map[string]any{"sub": "sub-henry"}), ssoError("Ask an admin to add you."))
+	wantRedirect(t, e.signIn(e.browser(), map[string]any{"sub": "sub-henry"}), ssoError("not_added"))
 	e.browser().login("henry")
 }
 
@@ -672,7 +674,7 @@ func TestSSOLinkRefusals(t *testing.T) {
 	var started struct{ URL string }
 	_ = json.Unmarshal(b.do("POST", "/api/me/sso/link", "{}").Body.Bytes(), &started)
 	wantRedirect(t, b.do("GET", e.idp.authorize(started.URL, map[string]any{"sub": "sub-shared"}), "").Header().Get("Location"),
-		testPublicURL+"/profile?sso_error="+url.QueryEscape("That single sign-on account is already linked to another user."))
+		testPublicURL+"/profile?sso_error=already_taken")
 
 	// A link flow only completes for the user who started it.
 	b = e.browser()
@@ -740,7 +742,7 @@ func TestSSOMethods(t *testing.T) {
 	if body := off.browser().do("GET", "/api/auth/methods", "").Body.String(); !strings.Contains(body, `"enabled":false`) {
 		t.Errorf("off: %s", body)
 	}
-	if w := off.browser().do("GET", "/api/auth/oidc/start", ""); w.Header().Get("Location") != ssoError("Single sign-on isn't set up.") {
+	if w := off.browser().do("GET", "/api/auth/oidc/start", ""); w.Header().Get("Location") != ssoError("not_configured") {
 		t.Errorf("start while off: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	on := newSSOEnv(t, func(c *sso.Config) { c.ButtonLabel = "Sign in with Pocket ID" })

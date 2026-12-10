@@ -5,7 +5,7 @@ import { FormError } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { fetchMySSO, startLink, unlinkSSO } from "@/lib/sso"
+import { fetchMySSO, ssoErrorMessage, startLink, unlinkSSO } from "@/lib/sso"
 
 /** Profile → Single sign-on: link this account to the identity provider, or unlink it. Hidden while SSO is off. */
 export function SSOCard() {
@@ -23,7 +23,7 @@ export function SSOCard() {
   })
   const sso = query.data
   if (!sso?.enabled) return null
-  const linkError = params.get("sso_error")
+  const linkError = ssoErrorMessage(params.get("sso_error"))
 
   return (
     <Card>
