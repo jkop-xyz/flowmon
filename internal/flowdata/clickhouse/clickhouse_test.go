@@ -55,7 +55,7 @@ func TestOneOwnerAndMigrations(t *testing.T) {
 	if _, err := Open(ctx, v); !errors.Is(err, ErrInUse) {
 		t.Fatalf("a second Open: %v", err)
 	}
-	if n, err := a.SchemaVersion(ctx); err != nil || n != 1 {
+	if n, err := a.SchemaVersion(ctx); err != nil || n != 2 {
 		t.Fatalf("version %d %v", n, err)
 	}
 	a.Close()
@@ -220,14 +220,6 @@ func TestRebuildDomainRollups(t *testing.T) {
 	}
 	if after := export(t, s, flowdata.TableDomainHour); !reflect.DeepEqual(before, after) {
 		t.Errorf("after the rebuild %v, before %v", after, before)
-	}
-}
-
-func TestReadsSayWhichTicketAddsThem(t *testing.T) {
-	s := open(t, clickhousetest.NewDatabase(t))
-	_, err := s.LatestHealth(ctx, "a1")
-	if !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("LatestHealth: %v", err)
 	}
 }
 

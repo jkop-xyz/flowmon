@@ -17,6 +17,7 @@ var interfaceCases = []testCase{
 	{"InterfaceSampleBucketIsTheIntervalMiddle", testInterfaceBucket},
 	{"InterfacesNow", testInterfacesNow},
 	{"InterfacePeaks", testInterfacePeaks},
+	{"InterfacePeaksCountTheFirstBucketFromItsStart", testInterfacePeaksFirstBucket},
 	{"SNMPHoursAddUp", testSNMPHours},
 	{"ReconciliationHours", testReconciliation},
 	{"FlowBytesByInterface", testFlowBytesByInterface},
@@ -224,4 +225,22 @@ func testFlowBytesByInterface(t *testing.T, newEngine NewEngine) {
 	none, err := s.FlowBytesByInterface(ctx, exporter2, 1, t0, t0.Add(3*time.Hour))
 	must(t, err)
 	eq(t, "another exporter", len(none), 0)
+}
+
+// A step bucket that starts before from counts its minutes from its start, even when that
+// is on an earlier day than from.
+func testInterfacePeaksFirstBucket(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	step := 7 * 24 * time.Hour
+	from := t0 // a Wednesday: the week's bucket began on the Monday before
+	before := from.Add(-30 * time.Hour)
+	must(t, s.WriteInterfaceSamples(ctx, []series.InterfaceSample{
+		{Source: "sw1", IfIndex: 1, At: before, Seconds: 60, InOctets: 7_500_000},
+		{Source: "sw1", IfIndex: 1, At: from.Add(time.Hour), Seconds: 60, InOctets: 3_750_000},
+	}))
+	got, err := s.InterfacePeaks(ctx, []flowdata.InterfaceRef{{Source: "sw1", IfIndex: 1}}, from, from.Add(24*time.Hour), step)
+	must(t, err)
+	if len(got) != 1 || got[0].InBps != 1_000_000 || got[0].T.Weekday() != time.Monday {
+		t.Errorf("peaks %+v; want the Monday bucket's 1 Mbit/s from the earlier day", got)
+	}
 }

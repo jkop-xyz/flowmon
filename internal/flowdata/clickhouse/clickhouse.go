@@ -2,8 +2,7 @@
 // This ticket's part is the write path: batched inserts of raw Flows and their Rollups,
 // Domain Rollups, Top Remote IPs, DNS Queries, Interface Counters, Device Health, SNMP
 // hours and first-seen records, the day operations that retention, the disk cap and
-// reprocessing use, and the Sets. The read operations are not here yet and return
-// ErrNotImplemented, each naming the ticket that adds it.
+// reprocessing use, the Sets, and every read.
 //
 // Every table is partitioned by UTC day. One Flowmon writes to a database: it keeps the
 // Top Remote IPs build state and the ASN Owner names in memory, so a second one would
@@ -39,13 +38,6 @@ var ErrInUse = errors.New("flowdata: another Flowmon is using this ClickHouse da
 // slow to keep its claim, so this engine stopped writing.
 var ErrLostOwnership = errors.New("flowdata: another Flowmon took over this ClickHouse database")
 
-// ErrNotImplemented is returned by the reads that later tickets add.
-var ErrNotImplemented = errors.New("flowdata: not implemented on ClickHouse yet")
-
-func notYet(ticket int, what string) error {
-	return fmt.Errorf("%w (#%d): %s", ErrNotImplemented, ticket, what)
-}
-
 // Store is the ClickHouse Flow Data engine. It is safe for concurrent use.
 type Store struct {
 	// read serves queries; write serves inserts, drops and replaces. Separate pools, so a
@@ -67,6 +59,9 @@ type Store struct {
 	dayLocks map[dayKey]*semaphore.Weighted
 	asns     map[uint32]string
 	dirty    map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
+
+	// beforeInsert, set by tests, fails an insert into a table before it is sent.
+	beforeInsert func(table string) error
 
 	topBuilt map[period]bool
 	topDirty map[period]bool
@@ -188,7 +183,13 @@ func (s *Store) migrations() [][]string {
 		`CREATE TABLE IF NOT EXISTS `+s.qual(tblBuilt)+` (granularity LowCardinality(String), period DateTime64(6, 'UTC'), built_at DateTime64(6, 'UTC'))
 			ENGINE = ReplacingMergeTree(built_at) ORDER BY (granularity, period)`,
 	)
-	return [][]string{one}
+	// Migration 2 lets the inserts of Interface Counters and Device Health carry a
+	// deduplication token, so a retry after a lost answer adds nothing.
+	var two []string
+	for _, t := range []string{"iface_minute", "iface_hour", "health_minute", "health_hour"} {
+		two = append(two, `ALTER TABLE `+s.qual(t)+` MODIFY SETTING `+dedup)
+	}
+	return [][]string{one, two}
 }
 
 func (s *Store) migrate(ctx context.Context) error {

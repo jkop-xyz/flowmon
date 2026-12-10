@@ -100,38 +100,64 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 		return err
 	}
 	defer conn.Close()
-	return conn.Raw(func(dc any) error {
-		for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
-			byTable := map[string][]series.InterfaceSample{}
-			for _, smp := range samples {
-				name, err := s.ensureIfaceTable(ctx, g, g.Period(sampleBucket(smp, g)))
-				if err != nil {
-					return err
-				}
-				byTable[name] = append(byTable[name], smp)
+	// The tables are made first, outside the transaction that fills both granularities:
+	// a write that fails leaves neither the minutes nor the hours behind.
+	type batch struct {
+		name string
+		rows []series.InterfaceSample
+		g    flowdata.Granularity
+	}
+	var batches []*batch
+	for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
+		byTable := map[string]*batch{}
+		for _, smp := range samples {
+			name, err := s.ensureIfaceTable(ctx, g, g.Period(sampleBucket(smp, g)))
+			if err != nil {
+				return err
 			}
-			for name, rows := range byTable {
-				app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", name)
-				if err != nil {
-					return fmt.Errorf("appender for %s: %w", name, err)
+			if byTable[name] == nil {
+				byTable[name] = &batch{name: name, g: g}
+				batches = append(batches, byTable[name])
+			}
+			byTable[name].rows = append(byTable[name].rows, smp)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, `BEGIN TRANSACTION`); err != nil {
+		return err
+	}
+	err = conn.Raw(func(dc any) error {
+		for _, b := range batches {
+			app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", b.name)
+			if err != nil {
+				return fmt.Errorf("appender for %s: %w", b.name, err)
+			}
+			for _, smp := range b.rows {
+				if err := app.AppendRow(sampleBucket(smp, b.g), smp.Source, smp.IfIndex, smp.InOctets, smp.OutOctets,
+					smp.InPackets, smp.OutPackets, smp.InErrors, smp.OutErrors, smp.InDiscards, smp.OutDiscards, smp.Seconds); err != nil {
+					_ = app.Close()
+					return fmt.Errorf("appending to %s: %w", b.name, err)
 				}
-				for _, smp := range rows {
-					if err := app.AppendRow(sampleBucket(smp, g), smp.Source, smp.IfIndex, smp.InOctets, smp.OutOctets,
-						smp.InPackets, smp.OutPackets, smp.InErrors, smp.OutErrors, smp.InDiscards, smp.OutDiscards, smp.Seconds); err != nil {
-						_ = app.Close()
-						return fmt.Errorf("appending to %s: %w", name, err)
-					}
-				}
-				if err := app.Close(); err != nil {
-					return fmt.Errorf("flushing %s: %w", name, err)
-				}
-				s.mu.Lock()
-				s.dirty[name] = true
-				s.mu.Unlock()
+			}
+			if err := app.Close(); err != nil {
+				return fmt.Errorf("flushing %s: %w", b.name, err)
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+		return err
+	}
+	s.mu.Lock()
+	for _, b := range batches {
+		s.dirty[b.name] = true
+	}
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Store) compactIfaceTable(ctx context.Context, name string) error {
@@ -310,10 +336,12 @@ func (s *Store) InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceR
 	if !to.After(from) || to.Sub(from) > flowdata.MaxRange || step <= flowdata.Minute.Bucket() {
 		return nil, flowdata.ErrInvalidRange
 	}
+	// The first step bucket starts before from, and counts its minutes from there.
+	first := from.UTC().Truncate(step)
 	s.mu.Lock()
 	var parts []string
 	for name := range s.ifaceTables {
-		if tg, p, ok := parseIfaceTable(name); ok && tg == flowdata.Minute && p.Before(to) && flowdata.Minute.PeriodEnd(p).After(from) {
+		if tg, p, ok := parseIfaceTable(name); ok && tg == flowdata.Minute && p.Before(to) && flowdata.Minute.PeriodEnd(p).After(first) {
 			parts = append(parts, `SELECT * FROM `+name)
 		}
 	}
@@ -329,7 +357,7 @@ func (s *Store) InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceR
 		pairs[i] = `(?, ?)`
 		args = append(args, r.Source, r.IfIndex)
 	}
-	args = append(args, from.UTC().Truncate(step), to.UTC(), int64(step/time.Second))
+	args = append(args, first, to.UTC(), int64(step/time.Second))
 	rows, err := s.db.QueryContext(ctx, `WITH m AS (
 			SELECT bucket, sum(in_octets) AS i, sum(out_octets) AS o, sum(seconds) AS secs
 			FROM (`+strings.Join(parts, ` UNION ALL `)+`) WHERE (source, if_index) IN (`+strings.Join(pairs, `, `)+`) AND bucket >= ? AND bucket < ?
