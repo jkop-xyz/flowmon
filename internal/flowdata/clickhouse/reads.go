@@ -152,38 +152,6 @@ func (s *Store) BusyMACs(context.Context, time.Time, time.Time) ([]string, error
 	return nil, notYet(232, "BusyMACs")
 }
 
-func (s *Store) InterfaceSeries(context.Context, string, uint32, time.Time, time.Time) ([]flowdata.InterfacePoint, error) {
-	return nil, notYet(233, "InterfaceSeries")
-}
-
-func (s *Store) ReconciliationHours(context.Context, string, netip.Addr, string, []uint32, time.Time, time.Time) ([]flowdata.SNMPHour, error) {
-	return nil, notYet(233, "ReconciliationHours")
-}
-
-func (s *Store) InterfacesNow(context.Context, string, time.Time) (map[uint32]flowdata.InterfaceNow, error) {
-	return nil, notYet(233, "InterfacesNow")
-}
-
-func (s *Store) InterfacePeaks(context.Context, []flowdata.InterfaceRef, time.Time, time.Time, time.Duration) ([]flowdata.InterfacePeak, error) {
-	return nil, notYet(233, "InterfacePeaks")
-}
-
-func (s *Store) LatestHealth(context.Context, string) (map[string]flowdata.HealthNow, error) {
-	return nil, notYet(233, "LatestHealth")
-}
-
-func (s *Store) HealthSeries(context.Context, string, time.Time, time.Time) ([]flowdata.HealthPoint, error) {
-	return nil, notYet(233, "HealthSeries")
-}
-
-func (s *Store) SNMPHours(context.Context, netip.Addr, string, time.Time, time.Time) ([]flowdata.SNMPHour, error) {
-	return nil, notYet(233, "SNMPHours")
-}
-
-func (s *Store) FlowBytesByInterface(context.Context, netip.Addr, uint32, time.Time, time.Time) (map[time.Time]flowdata.InterfaceHour, error) {
-	return nil, notYet(233, "FlowBytesByInterface")
-}
-
 func (s *Store) ObserveSeen(context.Context, flowdata.SeenSource, flowdata.Granularity, time.Time, time.Time, flowdata.Devices) ([]flowdata.Seen, error) {
 	return nil, notYet(234, "ObserveSeen")
 }
