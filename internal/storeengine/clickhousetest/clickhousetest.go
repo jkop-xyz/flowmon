@@ -38,6 +38,10 @@ func ServerAt(t testing.TB, env string) storeengine.Values {
 	t.Helper()
 	addr := os.Getenv(env)
 	if addr == "" {
+		// CI runs a ClickHouse service, so a missing address there is a broken job, not a skip.
+		if env == EnvAddr && os.Getenv("CI") != "" {
+			t.Fatal(env + " not set in CI: the ClickHouse run is required")
+		}
 		t.Skip(env + " not set")
 	}
 	host, port, err := net.SplitHostPort(addr)

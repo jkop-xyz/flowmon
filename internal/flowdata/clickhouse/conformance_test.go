@@ -38,8 +38,6 @@ func TestConformance(t *testing.T) {
 		"dns/DNSSummaryChartKeepsLateLookupsInTheirPoint": "needs DNSSummary (#231)",
 		"interfaces": "needs the Interface Counter and SNMP reads (#233)",
 		"health":     "needs the Device Health reads (#233)",
-		"seen":       "needs the first-seen reads (#234)",
-		"search":     "needs the search reads (#234)",
 
 		"days/DaysMoveBetweenEngines":                       "compares what every screen answers (#229-#234)",
 		"days/MoveCarriesOwnersFirstSeenSNMPHoursAndMarker": "reads first-seen records and SNMP hours (#233, #234)",
