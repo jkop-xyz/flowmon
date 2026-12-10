@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -143,5 +144,51 @@ func TestLogTailEndsAtItsMaximumAge(t *testing.T) {
 	case <-ended:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the stream outlived its maximum age")
+	}
+}
+
+// A token that read Flowmon's own lines on the Logs tail through system:logs stops
+// receiving them when its owner loses that permission, even though logs:read remains.
+func TestLogsTailEndsWhenSystemLogsIsLost(t *testing.T) {
+	s := newSystemLogsServer(t)
+	s.seed()
+	c, id := s.signedIn("sam", "admin")
+	secret, _ := issue(t, c, "tail", "30d", "read", "logs:read", "system:logs")
+	events, ended := openTail(t, s.logServer, "/api/logs/tail?backlog=0", "Authorization", "Bearer "+secret)
+	s.append(logstore.LogLine{Time: s.now, Source: logstore.FlowmonSource, App: "collector", Message: "own-before"})
+	select {
+	case ls := <-events:
+		if got := messages(ls); !slices.Equal(got, []string{"own-before"}) {
+			t.Fatalf("first event %v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no event while access was held")
+	}
+	if w := s.admin.do("PUT", "/api/users/"+id, `{"role":"operator"}`); w.Code != http.StatusOK {
+		t.Fatalf("demote: %d", w.Code)
+	}
+	s.now = s.now.Add(time.Second)
+	s.append(logstore.LogLine{Time: s.now, Source: logstore.FlowmonSource, App: "collector", Message: "own-after"})
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream is still open after system:logs was lost")
+	}
+}
+
+func TestRefusalAppliesTheSessionGates(t *testing.T) {
+	admin := auth.Principal{Role: auth.RoleAdmin}
+	if why := refusal(admin, true, auth.LogsRead, routeGate{}); why != "" {
+		t.Errorf("admin refused: %q", why)
+	}
+	mc, tf := admin, admin
+	mc.MustChangePassword, tf.MustSetUpTwoFactor = true, true
+	for name, p := range map[string]auth.Principal{"password": mc, "two-factor": tf} {
+		if why := refusal(p, true, auth.LogsRead, routeGate{}); why == "" {
+			t.Errorf("%s: not refused", name)
+		}
+	}
+	if why := refusal(admin, false, auth.LogsRead, routeGate{}); why == "" {
+		t.Error("no principal: not refused")
 	}
 }

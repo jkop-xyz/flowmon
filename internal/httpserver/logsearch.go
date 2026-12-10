@@ -507,12 +507,16 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 		return
 	}
 
+	// The query already leaves out Flowmon's own lines for a caller without system:logs, so
+	// the stream ends if that changes either way.
+	opener, _ := auth.PrincipalFrom(ctx)
+	sawSystem := opener.Can(auth.SystemLogs)
 	stillAllowed := func() bool {
 		if opts.Auth == nil {
 			return true
 		}
 		p, err := authenticateRequest(r, opts)
-		return err == nil && p.Can(lr.perm)
+		return err == nil && refusal(p, true, lr.perm, routeGate{}) == "" && p.Can(auth.SystemLogs) == sawSystem
 	}
 	expired := time.NewTimer(lim.TailMaxAge)
 	defer expired.Stop()
