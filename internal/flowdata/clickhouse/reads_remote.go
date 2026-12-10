@@ -15,15 +15,6 @@ import (
 // raw Flows, exactly. A longer one reads the built lists (top_remote_hour or _day) up to
 // the newest period built, and raw Flows for the rest, and says it is approximate.
 
-// args collects the positional parameters of a query in the order its text names them.
-type args []any
-
-// add returns the placeholder for v.
-func (a *args) add(v any) string {
-	*a = append(*a, v)
-	return "?"
-}
-
 // remoteFilter narrows the rows that answer a Remote IPs query.
 type remoteFilter struct {
 	exporter, remote netip.Addr

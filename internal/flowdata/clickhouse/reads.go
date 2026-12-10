@@ -31,14 +31,6 @@ func (s *Store) MinuteTraffic(context.Context, flowdata.TrafficKind, time.Time, 
 	return nil, notYet(230, "MinuteTraffic")
 }
 
-func (s *Store) Flows(context.Context, flowdata.FlowQuery) (flowdata.FlowPage, error) {
-	return flowdata.FlowPage{}, notYet(229, "Flows")
-}
-
-func (s *Store) Flow(context.Context, string) (flowdata.FlowDetail, error) {
-	return flowdata.FlowDetail{}, notYet(229, "Flow")
-}
-
 func (s *Store) TopDomains(context.Context, flowdata.DomainQuery) (flowdata.DomainResult, error) {
 	return flowdata.DomainResult{}, notYet(231, "TopDomains")
 }
