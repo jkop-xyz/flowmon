@@ -331,3 +331,28 @@ func TestIdleUnapprovedExportersMakeRoom(t *testing.T) {
 		t.Errorf("exporters %v, want %v", got, want)
 	}
 }
+
+func TestStatusAlongsideDecoding(t *testing.T) {
+	c := New(Options{Now: (&clock{now: t0}).Now})
+	src := netip.MustParseAddrPort("192.0.2.12:40000")
+	short := ipfixtest.MikroTikLikeTemplate(256)
+	short.Fields = short.Fields[:5]
+	redefine := [][]byte{
+		ipfixtest.NewMessage(0, 0, t0).TemplateSet(ipfixtest.MikroTikLikeTemplate(256)).Bytes(),
+		ipfixtest.NewMessage(0, 0, t0).TemplateSet(short).Bytes(),
+	}
+	c.HandleDatagram(src, local, redefine[0])
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			c.HandleDatagram(src, local, redefine[i%2])
+		}
+	}()
+	for range 50 {
+		if n := len(c.Status().Exporters[0].Templates[0].Fields); n != 5 && n != 13 {
+			t.Fatalf("a Template with %d fields", n)
+		}
+	}
+	<-done
+}
