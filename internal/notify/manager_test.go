@@ -37,7 +37,8 @@ func newEnv(t *testing.T, dir string) *env {
 		t.Fatal(err)
 	}
 	e := &env{dir: dir, store: store, box: box}
-	e.m = New(Options{Store: store, Box: box, Version: "test", PublicURL: func() string { return e.pub }})
+	// Personal Channels here reach the tests' local receivers.
+	e.m = New(Options{Store: store, Box: box, Version: "test", PublicURL: func() string { return e.pub }, PersonalClient: NewClient()})
 	if err := e.m.Load(ctx); err != nil {
 		t.Fatal(err)
 	}

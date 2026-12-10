@@ -38,7 +38,8 @@ func newNotifyServer(t *testing.T) *notifyServer {
 		t.Fatal(err)
 	}
 	ns := &notifyServer{}
-	ns.chans = notify.New(notify.Options{Store: store, Box: box, Version: "test"})
+	// Personal Channels here reach the tests' local receivers.
+	ns.chans = notify.New(notify.Options{Store: store, Box: box, Version: "test", PersonalClient: notify.NewClient()})
 	ns.engine = notify.NewEngine(notify.EngineOptions{Store: store, Channels: ns.chans})
 	ns.usersServer = newUsersServer(t, func(o *Options) {
 		ns.users = notify.NewUsers(notify.UsersOptions{Store: store, Channels: ns.chans, Accounts: func(ctx context.Context) ([]notify.Account, error) {

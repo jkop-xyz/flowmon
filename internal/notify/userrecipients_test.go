@@ -403,7 +403,7 @@ func TestReportsSendToUsers(t *testing.T) {
 }
 
 // A personal Channel points wherever its owner likes, and its errors are shown to them,
-// so they carry only the far end's status, never its page.
+// so they say only that delivery failed, never the far end's status or page.
 func TestPersonalChannelErrorsLeaveOutTheReply(t *testing.T) {
 	ctx := context.Background()
 	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -429,7 +429,7 @@ func TestPersonalChannelErrorsLeaveOutTheReply(t *testing.T) {
 		"test input": r.m.TestInputFor(ctx, "user-1", mine.ID, in),
 		"send":       r.m.SendMessage(ctx, mine.ID, Message{Title: "t", Body: "b"}),
 	} {
-		if err == nil || !strings.Contains(err.Error(), "403") || strings.Contains(err.Error(), "router admin page") {
+		if err == nil || strings.Contains(err.Error(), "403") || strings.Contains(err.Error(), "router admin page") {
 			t.Errorf("personal Channel %s: %v", name, err)
 		}
 	}

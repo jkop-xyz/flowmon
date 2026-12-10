@@ -37,10 +37,14 @@ type Options struct {
 	Version string
 	// PublicURL returns the Public URL in effect, "" when unset.
 	PublicURL func() string
-	// Client sends every message; nil gets a client with a 10 second timeout.
+	// Client sends the messages of shared Channels; nil gets a client with a 10 second
+	// timeout.
 	Client *http.Client
-	Logger *slog.Logger
-	Now    func() time.Time
+	// PersonalClient sends the messages of personal Channels; nil gets one that reaches
+	// only public addresses.
+	PersonalClient *http.Client
+	Logger         *slog.Logger
+	Now            func() time.Time
 }
 
 // Input is a Channel as the user edits it.
@@ -100,6 +104,7 @@ type Manager struct {
 	logger    *slog.Logger
 	now       func() time.Time
 	client    *http.Client
+	personal  *http.Client
 	userAgent string
 	publicURL func() string
 
@@ -110,7 +115,7 @@ type Manager struct {
 
 // New returns a Manager with no Channels; Load reads the stored ones.
 func New(opts Options) *Manager {
-	m := &Manager{store: opts.Store, box: opts.Box, logger: opts.Logger, now: opts.Now, client: opts.Client,
+	m := &Manager{store: opts.Store, box: opts.Box, logger: opts.Logger, now: opts.Now, client: opts.Client, personal: opts.PersonalClient,
 		publicURL: opts.PublicURL, userAgent: "flowmon/" + opts.Version, entries: map[string]*entry{}}
 	if m.logger == nil {
 		m.logger = slog.Default()
@@ -120,6 +125,9 @@ func New(opts Options) *Manager {
 	}
 	if m.client == nil {
 		m.client = NewClient()
+	}
+	if m.personal == nil {
+		m.personal = newPersonalClient()
 	}
 	if m.publicURL == nil {
 		m.publicURL = func() string { return "" }
@@ -344,7 +352,7 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 // send sends the test message. owner is the Channel's owner, "" for a shared one.
 func (m *Manager) send(ctx context.Context, owner string, kind Kind, settings, secrets map[string]string) error {
 	pub := m.publicURL()
-	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub, HideReplyBody: owner != ""})
+	ch, err := m.channel(owner, kind, settings, secrets, pub)
 	if err != nil {
 		return err
 	}
@@ -353,6 +361,16 @@ func (m *Manager) send(ctx context.Context, owner string, kind Kind, settings, s
 		msg.Link = pub + "/notifications"
 	}
 	return ch.Send(ctx, msg)
+}
+
+// channel builds a Channel of owner, "" for a shared one. A personal Channel sends through
+// the client that reaches only public addresses, and its errors say only that it failed.
+func (m *Manager) channel(owner string, kind Kind, settings, secrets map[string]string, pub string) (Channel, error) {
+	env := Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub}
+	if owner != "" {
+		env.Client, env.Personal = m.personal, true
+	}
+	return kinds[kind].New(settings, secrets, env)
 }
 
 // checkInput validates in against its kind and merges its secrets over stored ones.
