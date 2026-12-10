@@ -16,6 +16,8 @@ var dayCases = []testCase{
 	{"DaysMoveBetweenEngines", testDaysMove},
 	{"MoveCarriesOwnersFirstSeenSNMPHoursAndMarker", testMoveCarries},
 	{"ImportSetMergesAndIsRepeatable", testImportSetMerges},
+	{"ImportSetKeepsTheLaterMarker", testMarkerLaterWins},
+	{"DropSetsClearsEverySet", testDropSets},
 	{"FlowRowsRoundTrip", testFlowRows},
 	{"DaysAreUTCDays", testDayBoundaries},
 	{"ImportDayAdds", testImportDay},
@@ -215,6 +217,52 @@ func testImportSetMerges(t *testing.T, newEngine NewEngine) {
 	hs, err := to.SNMPHours(ctx, exporter, "ether1", snmpHour.Hour, snmpHour.Hour.Add(time.Hour))
 	must(t, err)
 	eq(t, "SNMP hours", hs, []flowdata.SNMPHour{snmpHour})
+}
+
+// A copy of an engine that built further moves the marker on, and a stale marker of an old
+// copy never holds the newer one back.
+func testMarkerLaterWins(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	marker := func(v string) flowdata.Rows {
+		return stream([]flowdata.Row{{"domain_rollups_built", v}})
+	}
+	at := func(h int) time.Time { return time.Date(2026, 11, 18, h, 0, 0, 0, time.UTC) }
+	for _, step := range []struct {
+		imported time.Time
+		want     time.Time
+	}{{at(11), at(11)}, {at(10), at(11)}, {at(12), at(12)}, {at(12), at(12)}} {
+		must(t, s.ImportSet(ctx, flowdata.SetMarkers, marker(step.imported.Format(time.RFC3339Nano))))
+		got, err := s.DomainRollupsBuilt(ctx)
+		must(t, err)
+		sameTime(t, "Domain Rollups counted through after importing "+step.imported.Format("15:04"), got, step.want)
+	}
+}
+
+func testDropSets(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	filled(t, s)
+	for _, set := range flowdata.AllSets {
+		if n, err := s.CountSet(ctx, set); err != nil || n == 0 {
+			t.Fatalf("%s holds %d rows (%v) before the drop, so the case proves nothing", set, n, err)
+		}
+	}
+	must(t, s.DropSets(ctx))
+	for _, set := range flowdata.AllSets {
+		n, err := s.CountSet(ctx, set)
+		must(t, err)
+		eq(t, string(set)+" after the drop", n, int64(0))
+	}
+	eq(t, "ASN Owner after the drop", s.ASNName(64496), "")
+	built, err := s.DomainRollupsBuilt(ctx)
+	must(t, err)
+	if !built.IsZero() {
+		t.Errorf("Domain Rollups are counted through %v after the drop", built)
+	}
+	// What was dropped can be written again.
+	must(t, s.RecordSeen(ctx, []flowdata.Seen{seenASN}))
+	n, err := s.CountSet(ctx, flowdata.SetFirstSeen)
+	must(t, err)
+	eq(t, "first-seen records after writing again", n, int64(1))
 }
 
 func testFlowRows(t *testing.T, newEngine NewEngine) {

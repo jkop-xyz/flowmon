@@ -2,7 +2,6 @@ package duckdb
 
 import (
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/duckdb/duckdb-go/v2"
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
@@ -97,7 +97,7 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 	defer conn.Close()
 	return conn.Raw(func(dc any) error {
 		for name, rows := range byDay {
-			app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", name)
+			app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
 			if err != nil {
 				return fmt.Errorf("appender for %s: %w", name, err)
 			}

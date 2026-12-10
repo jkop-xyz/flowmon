@@ -75,7 +75,7 @@ func Open(ctx context.Context, path string, opts Options) (*File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening flow store: %w", err)
 	}
-	f := &File{path: path, db: sql.OpenDB(connector), connector: connector, logger: opts.Logger}
+	f := &File{path: path, db: sql.OpenDB(Settle(connector)), connector: connector, logger: opts.Logger}
 	if _, err := f.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+legacyTable+` (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL)`); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("flow store migrations: %w", err)

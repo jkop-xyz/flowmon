@@ -41,6 +41,28 @@ type Side interface {
 	Close() error
 }
 
+// Counter is a Side that can count many days at once, which is cheaper than asking day by
+// day when a day is the sum of many tables (Flow Data). The mover uses it when it has it.
+type Counter interface {
+	CountDays(ctx context.Context, days []time.Time) (map[time.Time]int64, error)
+}
+
+// countDays counts every day of the list on a side.
+func countDays(ctx context.Context, s Side, days []time.Time) (map[time.Time]int64, error) {
+	if c, ok := s.(Counter); ok {
+		return c.CountDays(ctx, days)
+	}
+	out := make(map[time.Time]int64, len(days))
+	for _, d := range days {
+		n, err := s.CountDay(ctx, d)
+		if err != nil {
+			return nil, err
+		}
+		out[d] = n
+	}
+	return out, nil
+}
+
 // Subject adapts one kind of store, such as the Log Store, to the mover.
 type Subject interface {
 	// Open connects to the engine with id (Builtin or a connection's ID).
@@ -631,13 +653,15 @@ func (m *Mover) plan(ctx context.Context, from, to Side) ([]time.Time, map[time.
 	m.mu.Unlock()
 	var todo []time.Time
 	var total, remaining int64
-	counts := map[time.Time]int64{}
+	every := make([]time.Time, 0, len(all))
 	for d := range all {
-		n, err := from.CountDay(ctx, d)
-		if err != nil {
-			return nil, nil, fmt.Errorf("counting a day of the old engine: %w", err)
-		}
-		counts[d] = n
+		every = append(every, d)
+	}
+	counts, err := countDays(ctx, from, every)
+	if err != nil {
+		return nil, nil, fmt.Errorf("counting the days of the old engine: %w", err)
+	}
+	for d, n := range counts {
 		total += n
 		if _, done := copied[d]; !done {
 			todo = append(todo, d)
@@ -709,16 +733,20 @@ func (m *Mover) trySwitch(ctx context.Context, from, to Side) (switched bool, ac
 		days[Day(d)] = true
 	}
 	var differ []time.Time
+	every := make([]time.Time, 0, len(days))
 	for d := range days {
-		a, err := from.CountDay(ctx, d)
-		if err != nil {
-			return false, "", "", err
-		}
-		b, err := to.CountDay(ctx, d)
-		if err != nil {
-			return false, "", "", err
-		}
-		if a != b {
+		every = append(every, d)
+	}
+	a, err := countDays(ctx, from, every)
+	if err != nil {
+		return false, "", "", err
+	}
+	b, err := countDays(ctx, to, every)
+	if err != nil {
+		return false, "", "", err
+	}
+	for _, d := range every {
+		if a[d] != b[d] {
 			differ = append(differ, d)
 		}
 	}

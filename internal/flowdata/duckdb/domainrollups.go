@@ -2,7 +2,6 @@ package duckdb
 
 import (
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -12,6 +11,7 @@ import (
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
 	"github.com/jkop-xyz/flowmon/internal/domains"
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/rollup"
@@ -237,7 +237,7 @@ func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow, minB
 				byTable[name] = append(byTable[name], k)
 			}
 			for name, keys := range byTable {
-				app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", name)
+				app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
 				if err != nil {
 					return fmt.Errorf("appender for %s: %w", name, err)
 				}

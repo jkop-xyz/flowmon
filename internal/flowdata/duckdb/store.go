@@ -222,7 +222,7 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	defer conn.Close()
 	return conn.Raw(func(dc any) error {
 		for _, name := range order {
-			app, err := duckdb.NewAppenderFromConn(dc.(driver.Conn), "", name)
+			app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
 			if err != nil {
 				return fmt.Errorf("appender for %s: %w", name, err)
 			}
@@ -236,7 +236,7 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 				return fmt.Errorf("flushing %s: %w", name, err)
 			}
 		}
-		if err := s.writeRollups(ctx, dc.(driver.Conn), flows, time.Time{}); err != nil {
+		if err := s.writeRollups(ctx, duckfile.Native(dc), flows, time.Time{}); err != nil {
 			return err
 		}
 		s.markTopDirty(remoteSpans(flows))

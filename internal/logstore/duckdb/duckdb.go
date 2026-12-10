@@ -18,6 +18,7 @@ import (
 
 	duck "github.com/duckdb/duckdb-go/v2"
 
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -75,7 +76,7 @@ func Open(ctx context.Context, path string, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening log store: %w", err)
 	}
-	e := &Engine{path: path, db: sql.OpenDB(settleConnector{connector}), connector: connector, logger: opts.Logger,
+	e := &Engine{path: path, db: sql.OpenDB(duckfile.Settle(connector)), connector: connector, logger: opts.Logger,
 		days: map[time.Time]string{}, maxID: map[string]uint64{}}
 	if err := e.migrate(ctx); err != nil {
 		e.Close()
@@ -321,7 +322,7 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	defer conn.Close()
 	err = conn.Raw(func(dc any) error {
 		for name, lines := range tables {
-			if err := appendTo(native(dc), name, lines); err != nil {
+			if err := appendTo(duckfile.Native(dc), name, lines); err != nil {
 				return err
 			}
 		}
