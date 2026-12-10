@@ -53,7 +53,7 @@ export function StorageEnginesCard() {
         </CardTitle>
         <CardDescription>
           The Flow Store and the Log Store keep their data in the built-in DuckDB until a store is moved. Connect an
-          external engine here, then move the Log Store to it and back. Connecting doesn't move anything.
+          external engine here, then move a store to it and back. Connecting doesn't move anything.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">

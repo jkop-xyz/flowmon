@@ -101,3 +101,38 @@ type Days interface {
 	// Size is the bytes the Flow Data takes, after space freed by dropped days is reusable.
 	Size(ctx context.Context) (int64, error)
 }
+
+// TopRemoteGranularity is "hour" or "day" for the two Top Remote IPs Tables, "" for the rest.
+func TopRemoteGranularity(t Table) string {
+	switch t {
+	case TableTopRemoteHour:
+		return "hour"
+	case TableTopRemoteDay:
+		return "day"
+	}
+	return ""
+}
+
+// TrackPeriods returns rows that also records the distinct values of Top Remote IPs rows'
+// period column, for an engine that must note which periods an import brought: a copied
+// list is a built list, and the engine must read it as one, not rebuild it from Flows.
+func TrackPeriods(rows Rows) (Rows, func() []time.Time) {
+	seen := map[time.Time]bool{}
+	tracked := func(yield func([]Row) error) error {
+		return rows(func(batch []Row) error {
+			for _, r := range batch {
+				if p, ok := r[1].(time.Time); ok {
+					seen[p.UTC()] = true
+				}
+			}
+			return yield(batch)
+		})
+	}
+	return tracked, func() []time.Time {
+		out := make([]time.Time, 0, len(seen))
+		for p := range seen {
+			out = append(out, p)
+		}
+		return out
+	}
+}

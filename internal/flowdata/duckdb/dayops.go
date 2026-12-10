@@ -356,10 +356,36 @@ func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 	if err != nil {
 		return err
 	}
+	rows, periods := trackTop(t, rows)
 	if err := s.appendRows(ctx, name, rows); err != nil {
 		return err
 	}
 	s.afterImport(t, name, day)
+	return s.noteBuilt(ctx, t, periods)
+}
+
+func trackTop(t flowdata.Table, rows flowdata.Rows) (flowdata.Rows, func() []time.Time) {
+	if flowdata.TopRemoteGranularity(t) == "" {
+		return rows, func() []time.Time { return nil }
+	}
+	return flowdata.TrackPeriods(rows)
+}
+
+// noteBuilt records the Top Remote IPs periods that imported rows hold as built: a copied
+// list is a built one. The file lock is held.
+func (s *Store) noteBuilt(ctx context.Context, t flowdata.Table, periods func() []time.Time) error {
+	gran := flowdata.TopRemoteGranularity(t)
+	for _, p := range periods() {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO top_remote_built VALUES (?, ?, ?)
+			ON CONFLICT (granularity, period) DO UPDATE SET built_at = excluded.built_at`, gran, p, time.Now().UTC()); err != nil {
+			return fmt.Errorf("noting built Top Remote IPs: %w", err)
+		}
+		k := period{gran, p.Unix()}
+		s.mu.Lock()
+		s.topBuilt[k] = true
+		delete(s.topDirty, k)
+		s.mu.Unlock()
+	}
 	return nil
 }
 
@@ -368,6 +394,7 @@ func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
 	s.file.Lock()
 	defer s.file.Unlock()
+	rows, periods := trackTop(t, rows)
 	name, err := s.create(ctx, t, day)
 	if err != nil {
 		return err
@@ -435,7 +462,7 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 		return err
 	}
 	s.afterImport(t, name, day)
-	return nil
+	return s.noteBuilt(ctx, t, periods)
 }
 
 // DropDay drops day. A raw day's daily Top Remote IPs list is built first.

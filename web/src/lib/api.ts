@@ -884,7 +884,14 @@ export type CollectionStatus = {
 }
 
 /** The Flow Store's engine, and (with FLOWMON_FLOW_STORE_MAX_GB) its cap. */
-export type FlowStoreCapStatus = { engine: string; usedBytes: number; maxBytes: number; overCap: boolean }
+export type FlowStoreCapStatus = {
+  engine: string
+  usedBytes: number
+  maxBytes: number
+  overCap: boolean
+  /** The engine Flow Data is being moved to, while it is. */
+  movingTo?: string
+}
 
 /** The Log Store's engine and disk budget (FLOWMON_LOG_STORE_MAX_GB; maxBytes is 0 without one). */
 export type LogStoreStatus = {
@@ -908,7 +915,11 @@ export function fetchStatus(signal?: AbortSignal) {
 }
 
 export type FlowStoreInfo = {
-  /** The Flow Store's file, which a backup replaces to restore. */
+  /** The engine Flow Data is in: "duckdb" until it is moved. */
+  engine: string
+  /** Where Flow Data is when it isn't in the Flow Store's file: the connection's name. */
+  location?: string
+  /** The Flow Store's file, which holds the settings and state whatever the engine, and a backup replaces to restore. */
   path: string
   /** What the data takes; space freed by drops is reused before the file grows. */
   usedBytes: number

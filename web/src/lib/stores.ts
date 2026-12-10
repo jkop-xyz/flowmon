@@ -9,10 +9,11 @@ export const engineName = (engine: string) => engineNames[engine] ?? engine
 /** The Flow Store and the Log Store with their engines, in the order the footer lists them. */
 export function engineStores(status: Status | undefined): { name: string; engine: string }[] {
   const out: { name: string; engine: string }[] = []
-  if (status?.flowStore?.engine) out.push({ name: "Flow Store", engine: engineName(status.flowStore.engine) })
-  if (status?.logStore?.engine) {
-    const ls = status.logStore
-    out.push({ name: "Log Store", engine: ls.movingTo ? `moving to ${engineName(ls.movingTo)}` : engineName(ls.engine) })
+  for (const [name, store] of [
+    ["Flow Store", status?.flowStore],
+    ["Log Store", status?.logStore],
+  ] as const) {
+    if (store?.engine) out.push({ name, engine: store.movingTo ? `moving to ${engineName(store.movingTo)}` : engineName(store.engine) })
   }
   return out
 }

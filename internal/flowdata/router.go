@@ -494,27 +494,35 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (in
 	}
 	defer r.copy.CompareAndSwap(c, nil)
 
+	// The Tables are replaced together, except the Top Remote IPs, which go last: replacing
+	// raw Flows marks the periods built so far as stale, and replacing their lists marks
+	// them built, so the lists must come after.
 	var exported atomic.Int64
-	g, gctx := errgroup.WithContext(cctx)
-	for _, f := range feeds {
-		g.Go(func() error {
-			err := to.Store.ReplaceDay(gctx, f.table, day, func(yield func([]Row) error) error {
-				for b := range f.rows {
-					exported.Add(int64(len(b)))
-					if err := yield(b); err != nil {
-						return err
-					}
-				}
-				return f.err()
-			})
-			if err != nil {
-				return fmt.Errorf("copying %s of %s: %w", f.table, day.Format("2006-01-02"), err)
+	for _, top := range []bool{false, true} {
+		g, gctx := errgroup.WithContext(cctx)
+		for _, f := range feeds {
+			if (TopRemoteGranularity(f.table) != "") != top {
+				continue
 			}
-			return nil
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return 0, err
+			g.Go(func() error {
+				err := to.Store.ReplaceDay(gctx, f.table, day, func(yield func([]Row) error) error {
+					for b := range f.rows {
+						exported.Add(int64(len(b)))
+						if err := yield(b); err != nil {
+							return err
+						}
+					}
+					return f.err()
+				})
+				if err != nil {
+					return fmt.Errorf("copying %s of %s: %w", f.table, day.Format("2006-01-02"), err)
+				}
+				return nil
+			})
+		}
+		if err := g.Wait(); err != nil {
+			return 0, err
+		}
 	}
 	if err := r.replay(ctx, to, c); err != nil {
 		return 0, err

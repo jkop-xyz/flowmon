@@ -183,6 +183,8 @@ Logs have their own store, `/data/logs.duckdb`, so a burst of log lines never sl
 
 ## Backups
 
+For Flow Data and logs in ClickHouse instead of DuckDB, see [Running Flowmon with ClickHouse](clickhouse.md).
+
 Back up the `/data` volume as a whole. It holds:
 
 | File | What it is |
@@ -193,6 +195,8 @@ Back up the `/data` volume as a whole. It holds:
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
 | `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's. Without it, they have to be entered again |
 | `geoip-downloads/` | downloaded GeoIP databases. No need to back them up; they are downloaded again |
+
+If Flow Data lives in ClickHouse (see [Running Flowmon with ClickHouse](clickhouse.md)), backups cover both places: `flows.duckdb` still holds the settings, Exporters, Devices and Interfaces, and its download doesn't include the raw Flows and Rollups in ClickHouse. Back those up with ClickHouse's `BACKUP`, next to the `/data` backup, and restore both from the same time.
 
 If you chose **PostgreSQL** for the App Store, accounts, sessions, Host Labels, Device names and Service Names live there. Back them up with your Postgres backups. The two stores are backed up separately; restoring one without the other is safe, but accounts or Flows from after the older backup are missing.
 
