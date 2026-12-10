@@ -31,8 +31,6 @@ func TestConformance(t *testing.T) {
 		"hosts/HostAddressesByPrefixAndDevice":               "needs the Host reads (#232)",
 		"hosts/HostOfADeviceCoversItsAddressesAndMergedMACs": "needs the Host reads (#232)",
 		"hosts/HostRangeErrors":                              "needs the Host reads (#232)",
-		"hosts/UsageNow":                                     "needs the Host reads (#232)",
-		"hosts/UsageNowGroupsMACLessTrafficByPrefix":         "needs the Host reads (#232)",
 		"hosts/BusyMACs":                                     "needs the Host reads (#232)",
 		"interfaces":                                         "needs the Interface Counter and SNMP reads (#233)",
 		"health":                                             "needs the Device Health reads (#233)",
