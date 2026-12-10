@@ -223,14 +223,6 @@ func TestRebuildDomainRollups(t *testing.T) {
 	}
 }
 
-func TestReadsSayWhichTicketAddsThem(t *testing.T) {
-	s := open(t, clickhousetest.NewDatabase(t))
-	_, err := s.BusyMACs(ctx, time.Now().Add(-time.Hour), time.Now())
-	if !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("BusyMACs: %v", err)
-	}
-}
-
 // Migration 1 is frozen: a change to a table in specs must be a new migration, or fresh and
 // upgraded databases would differ.
 func TestMigrationOneIsFrozen(t *testing.T) {

@@ -67,7 +67,7 @@ func (s *Store) hostAddresses(ctx context.Context, tables []string, from, to tim
 		return nil, fmt.Errorf("local host addresses: %w", err)
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var h string
 		if err := rows.Scan(&h); err != nil {

@@ -2,6 +2,7 @@ package flowdatatest
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"testing"
@@ -16,6 +17,7 @@ var hostCases = []testCase{
 	{"HostAddressesByPrefixAndDevice", testHostAddresses},
 	{"HostOfADeviceCoversItsAddressesAndMergedMACs", testHostByDevice},
 	{"HostRangeErrors", testHostRange},
+	{"HostGroupOfThousandsOfAddresses", testHostMany},
 	{"DNSServersAndUses", testDNSFlows},
 	{"BusyMACs", testBusyMACs},
 }
@@ -118,6 +120,13 @@ func testHostAddresses(t *testing.T, newEngine NewEngine) {
 	got, err = s.HostAddresses(ctx, q)
 	must(t, err)
 	eq(t, "a prefix with no traffic", len(got), 0)
+	// An empty list is not "no filter": Top Remote IPs of a Local Host with no traffic is empty, not every Remote IP.
+	if got == nil {
+		t.Fatal("a prefix with no traffic answers nil, which callers read as no filter")
+	}
+	res, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: t0.Add(-time.Hour), To: t0, Now: t0, LocalHosts: got})
+	must(t, err)
+	eq(t, "Remote IPs of a prefix with no traffic", [2]any{len(res.Items), res.TotalBytes}, [2]any{0, 0.0})
 }
 
 func testHostByDevice(t *testing.T, newEngine NewEngine) {
@@ -319,4 +328,41 @@ func testBusyMACs(t *testing.T, newEngine NewEngine) {
 	eq(t, "the afternoon", busy(t0, t0.Add(3*time.Hour)), []string{laptop})
 	eq(t, "both", busy(t0.Add(-2*time.Hour), t0.Add(3*time.Hour)), []string{phone, laptop})
 	eq(t, "a day without Flows", len(busy(t0.Add(48*time.Hour), t0.Add(72*time.Hour))), 0)
+}
+
+// A Host Label on a big prefix makes thousands of addresses one Local Host (rotating IPv6
+// temporary addresses do). Every read that takes the list of addresses must cope.
+func testHostMany(t *testing.T, newEngine NewEngine) {
+	const n = 8000
+	peer := "198.51.100.8"
+	fs := make([]flow.Flow, n)
+	for i := range fs {
+		local := fmt.Sprintf("2001:db8:0:1:%x:%x:%x:%x", i*7919%65536, i*104729%65536, i%65536, i*31%65536)
+		fs[i] = instant(flow.DirectionOutbound, local, peer, 443, t0.Add(-3*time.Hour+time.Duration(i)*time.Second), 100)
+	}
+	s := load(t, newEngine, fs...)
+	group := prefix("2001:db8:0:1::/64")
+	q := flowdata.HostQuery{Host: group, HostGroups: []netip.Prefix{group}, From: t0.Add(-6 * time.Hour), To: t0}
+	addrs, err := s.HostAddresses(ctx, q)
+	must(t, err)
+	eq(t, "addresses", len(addrs), n)
+	d, err := s.HostDetail(ctx, q)
+	must(t, err)
+	eq(t, "detail", [2]float64{d.SentBytes, d.Flows}, [2]float64{n * 100, n})
+	eq(t, "detail addresses", len(d.Addresses), n)
+	tr, err := s.HostTraffic(ctx, q)
+	must(t, err)
+	var sent float64
+	for _, p := range tr.Points {
+		sent += p.SentBps * tr.StepS / 8
+	}
+	if !near(sent, n*100) {
+		t.Errorf("traffic adds up to %v bytes, want %d", sent, n*100)
+	}
+	top, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: q.From, To: q.To, Now: t0, LocalHosts: addrs})
+	must(t, err)
+	eq(t, "top Remote IPs", [2]any{len(top.Items), top.TotalBytes}, [2]any{1, float64(n * 100)})
+	page, err := s.Flows(ctx, flowdata.FlowQuery{LocalHosts: addrs, From: q.From, To: q.To, Limit: 5})
+	must(t, err)
+	eq(t, "Flows", [2]int{len(page.Items), int(page.Total)}, [2]int{5, n})
 }

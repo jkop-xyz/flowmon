@@ -2,8 +2,7 @@
 // This ticket's part is the write path: batched inserts of raw Flows and their Rollups,
 // Domain Rollups, Top Remote IPs, DNS Queries, Interface Counters, Device Health, SNMP
 // hours and first-seen records, the day operations that retention, the disk cap and
-// reprocessing use, and the Sets. The read operations are not here yet and return
-// ErrNotImplemented, each naming the ticket that adds it.
+// reprocessing use, the Sets, and every read.
 //
 // Every table is partitioned by UTC day. One Flowmon writes to a database: it keeps the
 // Top Remote IPs build state and the ASN Owner names in memory, so a second one would
@@ -38,13 +37,6 @@ var ErrInUse = errors.New("flowdata: another Flowmon is using this ClickHouse da
 // ErrLostOwnership means another Flowmon took the database over while this one was too
 // slow to keep its claim, so this engine stopped writing.
 var ErrLostOwnership = errors.New("flowdata: another Flowmon took over this ClickHouse database")
-
-// ErrNotImplemented is returned by the reads that later tickets add.
-var ErrNotImplemented = errors.New("flowdata: not implemented on ClickHouse yet")
-
-func notYet(ticket int, what string) error {
-	return fmt.Errorf("%w (#%d): %s", ErrNotImplemented, ticket, what)
-}
 
 // Store is the ClickHouse Flow Data engine. It is safe for concurrent use.
 type Store struct {
@@ -211,9 +203,14 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	return int(v), err
 }
 
-// rctx adds the server-side time limit every read gets.
+// maxQuerySize is how long a read's text may be, in bytes. The driver writes bound values
+// into the text, and a read may carry every address of a Host Label's prefix (thousands of
+// rotating IPv6 addresses is over the server's default of 256 KiB).
+const maxQuerySize = 64 << 20
+
+// rctx adds the server-side limits every read gets.
 func (s *Store) rctx(ctx context.Context) context.Context {
-	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit}))
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit, "max_query_size": maxQuerySize}))
 }
 
 func bulk(ctx context.Context) context.Context {

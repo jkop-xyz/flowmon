@@ -22,24 +22,7 @@ func open(t testing.TB, v storeengine.Values) *Store {
 	return s
 }
 
-// ClickHouse passes the suite every Flow Data engine must pass, except the cases that need
-// reads, which later tickets add. Each of their lines goes when its ticket lands.
+// ClickHouse passes the whole suite every Flow Data engine must pass.
 func TestConformance(t *testing.T) {
-	flowdatatest.RunWith(t, func(t *testing.T) flowdata.Store { return open(t, clickhousetest.NewDatabase(t)) }, flowdatatest.Skips{
-		"remote":                                             "needs the Remote IP reads (#232)",
-		"hosts/HostDetailAndTraffic":                         "needs the Host reads (#232)",
-		"hosts/HostAddressesByPrefixAndDevice":               "needs the Host reads (#232)",
-		"hosts/HostOfADeviceCoversItsAddressesAndMergedMACs": "needs the Host reads (#232)",
-		"hosts/HostRangeErrors":                              "needs the Host reads (#232)",
-		"hosts/BusyMACs":                                     "needs the Host reads (#232)",
-
-		"days/DaysMoveBetweenEngines":                       "compares what every screen answers (#229-#234)",
-		"days/MoveCarriesOwnersFirstSeenSNMPHoursAndMarker": "reads first-seen records and SNMP hours (#233, #234)",
-		"days/ImportSetMergesAndIsRepeatable":               "reads first-seen records and SNMP hours (#233, #234)",
-		"days/DropDay":                                      "reads Flows and Top (#229, #230)",
-		"days/DropDayOfRawFlowsKeepsTheTopRemoteIPs":        "reads Top Remote IPs (#232)",
-		"edge/AnEmptyEngineAnswersEmpty":                    "every read (#229-#234)",
-		"edge/PortsAndProtocolsAtTheirLimits":               "reads Top and Flows (#229, #230)",
-		"edge/TimesInOtherZonesAreTheSameInstants":          "reads Flows and Top (#229, #230)",
-	})
+	flowdatatest.Run(t, func(t *testing.T) flowdata.Store { return open(t, clickhousetest.NewDatabase(t)) })
 }
