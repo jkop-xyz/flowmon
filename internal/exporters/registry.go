@@ -86,9 +86,27 @@ type Options struct {
 
 // Registry is safe for concurrent use.
 type Registry struct {
-	opts    Options
-	mu      sync.RWMutex
-	configs map[netip.Addr]Config
+	opts     Options
+	mu       sync.RWMutex
+	configs  map[netip.Addr]Config
+	onChange func(netip.Addr)
+}
+
+// OnChange sets fn to be called with an Exporter's address after a decision about it is
+// saved or forgotten.
+func (r *Registry) OnChange(fn func(netip.Addr)) {
+	r.mu.Lock()
+	r.onChange = fn
+	r.mu.Unlock()
+}
+
+func (r *Registry) changed(addr netip.Addr) {
+	r.mu.RLock()
+	fn := r.onChange
+	r.mu.RUnlock()
+	if fn != nil {
+		fn(addr)
+	}
 }
 
 // Load returns a Registry with the stored decisions.
@@ -355,6 +373,7 @@ func (r *Registry) Forget(ctx context.Context, addr netip.Addr) error {
 	r.mu.Lock()
 	delete(r.configs, addr)
 	r.mu.Unlock()
+	r.changed(addr)
 	return nil
 }
 
@@ -368,6 +387,7 @@ func (r *Registry) decide(ctx context.Context, c Config) (Config, error) {
 	r.mu.Lock()
 	r.configs[c.Address] = c
 	r.mu.Unlock()
+	r.changed(c.Address)
 	return c, nil
 }
 

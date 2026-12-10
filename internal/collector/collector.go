@@ -246,7 +246,7 @@ func (c *Collector) HandleDatagram(src, local netip.AddrPort, data []byte) {
 		c.mu.Unlock()
 		return
 	}
-	exp.admission = admission
+	c.admitLocked(exp, admission)
 	exp.lastSeen = now
 	exp.datagrams++
 	exp.bytes += uint64(len(data))
@@ -283,6 +283,7 @@ func (c *Collector) exporterLocked(addr netip.Addr, admission Admission, now tim
 	if exp, ok := c.exporters[addr]; ok {
 		return exp, true
 	}
+	c.forgetIdleLocked(now)
 	if len(c.exporters) >= c.opts.MaxExporters {
 		c.overLimit++
 		return nil, false
@@ -314,10 +315,77 @@ func (c *Collector) exporterLocked(addr netip.Addr, admission Admission, now tim
 	return exp, true
 }
 
+// unapprovedIdle is how long an Exporter that isn't approved may stay silent before the
+// collector forgets it, so sources that stopped sending don't keep its slots. It comes
+// back if it sends again.
+const unapprovedIdle = 5 * time.Minute
+
+func (c *Collector) forgetIdleLocked(now time.Time) {
+	for a, e := range c.exporters {
+		if e.admission != AdmitAccept && now.Sub(e.lastSeen) > unapprovedIdle {
+			delete(c.exporters, a)
+		}
+	}
+}
+
+// Decided applies a changed decision about an Exporter at once, instead of at its next
+// datagram. An Exporter that is pending again, because its entry was deleted, is
+// forgotten, so it no longer holds a pending slot.
+func (c *Collector) Decided(addr netip.Addr) {
+	addr = addr.Unmap()
+	admission := c.opts.Gate.Admission(addr)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	exp, ok := c.exporters[addr]
+	switch {
+	case !ok:
+	case admission == AdmitPending:
+		delete(c.exporters, addr)
+	default:
+		c.admitLocked(exp, admission)
+	}
+}
+
+// Anyone who can reach the collector port can make an Exporter that isn't approved, so
+// those keep far less Template state than approved ones. A real Exporter that is
+// waiting for approval still keeps the Templates it uses.
+const (
+	unapprovedMaxTemplates = 32
+	unapprovedMaxSessions  = 2
+)
+
+// sessionLimits are what each of exp's sessions may keep, and how many sessions it may have.
+func (c *Collector) sessionLimits(exp *exporter) (ipfix.Limits, int) {
+	limits, sessions := c.opts.Limits, c.opts.MaxSessionsPerExporter
+	if exp.admission != AdmitAccept {
+		limits.MaxTemplates = min(limits.MaxTemplates, unapprovedMaxTemplates)
+		sessions = min(sessions, unapprovedMaxSessions)
+	}
+	return limits, sessions
+}
+
+// admitLocked records exp's admission. An Exporter that is approved keeps what its
+// sessions hold, now under the full limits; one that is no longer approved starts over.
+func (c *Collector) admitLocked(exp *exporter, a Admission) {
+	if exp.admission == a {
+		return
+	}
+	exp.admission = a
+	if a != AdmitAccept {
+		clear(exp.sessions)
+		return
+	}
+	limits, _ := c.sessionLimits(exp)
+	for _, s := range exp.sessions {
+		s.s.SetLimits(limits)
+	}
+}
+
 // decodeLocked decodes an IPFIX message or NetFlow v9 or v5 packet, recovering from any panic so one bad packet
 // can't stop collection.
 func (c *Collector) decodeLocked(exp *exporter, src, local netip.AddrPort, data []byte, now time.Time) (records []ipfix.Record) {
-	sess := exp.session(sessionKey{remote: src, local: local}, now, c.opts.Limits, c.opts.MaxSessionsPerExporter)
+	limits, maxSessions := c.sessionLimits(exp)
+	sess := exp.session(sessionKey{remote: src, local: local}, now, limits, maxSessions)
 	h := &decodeHandler{exp: exp, now: now}
 
 	defer func() {
@@ -386,11 +454,18 @@ type Status struct {
 	Exporters              []ExporterStatus `json:"exporters"`
 }
 
-// Status returns the current state of every Exporter, ordered by address.
-func (c *Collector) Status() Status {
+// Status returns the current state of every Exporter, ordered by address, with the
+// Templates each lists.
+func (c *Collector) Status() Status { return c.status(true) }
+
+// Summary is Status without the Templates' contents: each Exporter's TemplateCount is
+// set and its Templates list is empty.
+func (c *Collector) Summary() Status { return c.status(false) }
+
+func (c *Collector) status(withTemplates bool) Status {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := c.opts.Now()
+	c.forgetIdleLocked(now)
 	st := Status{
 		Listeners:                make([]ListenerStatus, len(c.listeners)),
 		Started:                  c.started,
@@ -408,8 +483,19 @@ func (c *Collector) Status() Status {
 		t := c.lastAccepted
 		st.LastAccepted, st.LastAcceptedFrom = &t, c.lastAcceptedFrom.String()
 	}
+	templates := make([][]ipfix.TemplateInfo, 0, len(c.exporters))
 	for _, exp := range c.exporters {
-		st.Exporters = append(st.Exporters, exp.status(now))
+		es, ts := exp.status(now)
+		st.Exporters = append(st.Exporters, es)
+		templates = append(templates, ts)
+	}
+	c.mu.Unlock()
+
+	// Formatting Templates is the slow part, so it happens after the lock is released.
+	if withTemplates {
+		for i := range st.Exporters {
+			listTemplates(&st.Exporters[i], templates[i])
+		}
 	}
 	sort.Slice(st.Exporters, func(i, j int) bool { return st.Exporters[i].Address < st.Exporters[j].Address })
 	return st

@@ -193,6 +193,8 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
               {" · "}from <span className="font-mono">{exporter.lastSource}</span>
               {domains.length > 0 && <> · Observation Domain {domains.join(", ")}</>}
             </>
+          ) : exporter.approval === "ignored" ? (
+            "Not heard from recently"
           ) : (
             "Not heard from since Flowmon started"
           )}
@@ -238,6 +240,11 @@ function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number
             <p className="text-sm text-muted-foreground">No Templates received yet.</p>
           ) : (
             exporter.templates.map((t) => <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />)
+          )}
+          {exporter.templateCount > exporter.templates.length && (
+            <p className="text-sm text-muted-foreground">
+              Showing {formatNumber(exporter.templates.length)} of {formatNumber(exporter.templateCount)} Templates.
+            </p>
           )}
         </Section>
       </CardContent>

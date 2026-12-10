@@ -56,7 +56,7 @@ sudo sysctl --system
 
 Alternatively, give the container the `NET_ADMIN` capability (`cap_add: [NET_ADMIN]` in Compose, `AddCapability=NET_ADMIN` in a Quadlet). With it, Flowmon forces the buffer size past `rmem_max`.
 
-The Exporters page shows the buffer each socket got and how many datagrams the kernel dropped because it was full. Flowmon's own losses are shown next to them: a full write queue, Flows that arrived too late, and failed writes.
+The Exporters page shows the buffer each socket got and how many datagrams the kernel dropped because it was full. Flowmon's own losses are shown next to them: a full write queue, Flows that arrived too late, Flows dated more than an hour ahead of their arrival, and failed writes. Retention also drops any Flow Store day that starts more than a day ahead of now.
 
 ## Collection health and Prometheus
 
