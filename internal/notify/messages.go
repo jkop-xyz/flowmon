@@ -14,7 +14,8 @@ import (
 
 // Message Templates are written by users, so they are untrusted input. A template runs
 // with a fixed set of functions, no sub-templates, a limit on the size of what it writes
-// and a limit on how long it runs. It sees only the Event kind's data value.
+// and of the strings it makes, and a limit on how long it runs. It sees only the Event
+// kind's data value.
 const (
 	// MaxTitleSource and MaxBodySource cap what a user can save.
 	MaxTitleSource = 500
@@ -22,6 +23,9 @@ const (
 	// maxTitleOutput and maxBodyOutput cap what a template may write.
 	maxTitleOutput = 1000
 	maxBodyOutput  = 8000
+	// madePerOutput is how many times its output limit the strings a template's
+	// functions make may add up to, written or not.
+	madePerOutput = 4
 	// renderTimeout is how long a template may run.
 	renderTimeout = 250 * time.Millisecond
 )
@@ -36,8 +40,8 @@ type MessageOverride struct {
 func (o MessageOverride) empty() bool { return o.Title == "" && o.Body == "" }
 
 // messageFuncs is every function a Message Template can call, besides the language's own
-// and, as text/template lets Funcs replace them, the safe versions of printf and call.
-// link writes the Flowmon address of a path, "" when there is no Public URL.
+// and, as text/template lets Funcs replace them, a safe version of call and the
+// stringFuncs. link writes the Flowmon address of a path, "" when there is no Public URL.
 func messageFuncs(link func(path string) string) template.FuncMap {
 	if link == nil {
 		link = func(string) string { return "" }
@@ -75,13 +79,61 @@ func messageFuncs(link func(path string) string) template.FuncMap {
 		},
 		"link": func(path string) string { return link(path) },
 		"call": func(...any) (string, error) { return "", errors.New("call is not available") },
+	}
+}
+
+// budget is how many bytes the string functions of one run of a template may still make.
+// A variable can hold what one made and pass it to the next, doubling it each time; and
+// a running template can't be stopped. So they all draw on one budget.
+type budget struct{ left int }
+
+func (b *budget) take(n int) error {
+	if n > b.left {
+		b.left = 0
+		return errTooLong
+	}
+	b.left -= n
+	return nil
+}
+
+// stringFuncs are the language's functions that make strings, each charging what it
+// makes to b. One whose string arguments alone are more than is left is refused before
+// it runs.
+func stringFuncs(b *budget) template.FuncMap {
+	charge := func(args []any, make func() string) (string, error) {
+		if argLen(args) > b.left {
+			return "", errTooLong
+		}
+		s := make()
+		return s, b.take(len(s))
+	}
+	charged := func(f func(...any) string) func(...any) (string, error) {
+		return func(args ...any) (string, error) { return charge(args, func() string { return f(args...) }) }
+	}
+	return template.FuncMap{
+		"print":    charged(fmt.Sprint),
+		"println":  charged(fmt.Sprintln),
+		"html":     charged(template.HTMLEscaper),
+		"js":       charged(template.JSEscaper),
+		"urlquery": charged(template.URLQueryEscaper),
 		"printf": func(format string, args ...any) (string, error) {
 			if unsafeFormat.MatchString(format) {
 				return "", errors.New("printf: a width or precision above 99 isn't allowed")
 			}
-			return fmt.Sprintf(format, args...), nil
+			return charge(append([]any{format}, args...), func() string { return fmt.Sprintf(format, args...) })
 		},
 	}
+}
+
+// argLen is the length of the strings among args.
+func argLen(args []any) int {
+	n := 0
+	for _, a := range args {
+		if s, ok := a.(string); ok {
+			n += len(s)
+		}
+	}
+	return n
 }
 
 var unsafeFormat = regexp.MustCompile(`%[-+# 0\d.]*(\d{3,}|[*\[])`)
@@ -239,7 +291,8 @@ func fieldType(dot reflect.Type, p *parse.PipeNode) reflect.Type {
 
 // execute fills in one part of a message. name is "title" or "body", for the error.
 func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error) {
-	t, err := template.New(name).Option("missingkey=error").Funcs(funcs).Parse(text)
+	b := &budget{left: madePerOutput * maxOut}
+	t, err := template.New(name).Option("missingkey=error").Funcs(funcs).Funcs(stringFuncs(b)).Parse(text)
 	if err != nil {
 		return "", fmt.Errorf("the %s: %s", name, strings.TrimPrefix(err.Error(), "template: "))
 	}

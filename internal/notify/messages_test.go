@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -163,5 +164,47 @@ func TestPlaceholdersCoverTheSample(t *testing.T) {
 		if !slices.Contains(names, want) {
 			t.Errorf("%s missing from %v", want, names)
 		}
+	}
+}
+
+// Templates are untrusted: whatever they build in variables or through string functions
+// stays within the limit on what they may write, even when none of it is written.
+func TestTemplatesCantBuildBeyondTheOutputLimit(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "")
+	// 20 doublings of 8 bytes is 8 MB: enough to tell, small enough to run unfixed.
+	double := func(step string) string {
+		return `{{$a := "abcdefgh"}}` + strings.Repeat(step, 20) + "x"
+	}
+	for name, body := range map[string]string{
+		"reassigned": double(`{{$a = print $a $a}}`),
+		"printf":     double(`{{$a = printf "%s%s" $a $a}}`),
+		"println":    double(`{{$a = println $a $a}}`),
+		"html":       `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = html $a $a}}`, 10) + "x",
+		"js":         `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = js $a $a}}`, 8) + "x",
+		"urlquery":   `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = urlquery $a $a}}`, 10) + "x",
+		"new names": func() string {
+			s := `{{$a0 := "abcdefgh"}}`
+			for i := 1; i <= 20; i++ {
+				s += "{{$a" + strconv.Itoa(i) + " := print $a" + strconv.Itoa(i-1) + " $a" + strconv.Itoa(i-1) + "}}"
+			}
+			return s + "x"
+		}(),
+	} {
+		msgs := map[string]MessageOverride{KindNewDevice: {Body: body}}
+		_, err := r.eng.UpdateRule(ctx, string(TemplateNewDevice), RuleUpdate{Messages: &msgs})
+		var inv *InvalidError
+		if !errors.As(err, &inv) || !strings.Contains(inv.Msg, "is too long") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		p, err := r.eng.PreviewMessage(ctx, string(TemplateNewDevice), MessagePreviewInput{Kind: KindNewDevice, Body: body})
+		if err != nil || !strings.Contains(p.Error, "is too long") {
+			t.Errorf("%s preview: %+v, %v", name, p, err)
+		}
+	}
+	// What a template usually does with them still works.
+	msgs := map[string]MessageOverride{KindNewDevice: {Body: `{{printf "%-12s" .Device.Label}} {{html "<b>"}} {{print .Device.Name "!" | urlquery}}`}}
+	if _, err := r.eng.UpdateRule(ctx, string(TemplateNewDevice), RuleUpdate{Messages: &msgs}); err != nil {
+		t.Errorf("an ordinary template: %v", err)
 	}
 }
