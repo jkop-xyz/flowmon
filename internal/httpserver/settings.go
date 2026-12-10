@@ -82,12 +82,17 @@ func registerSettings(rt *router, opts Options) {
 			if !h.Since.IsZero() {
 				st["since"] = h.Since
 			}
-			if h.Error != "" {
+			// Where the App Store is, and the errors that name it, are for admins.
+			p, _ := auth.PrincipalFrom(r.Context())
+			admin := p.Can(auth.SettingsWrite)
+			if h.Error != "" && admin {
 				st["error"] = h.Error
 			}
 			if s := opts.AppStore.Get(); s != nil {
 				st["driver"] = s.Driver()
-				st["location"] = s.Location()
+				if admin {
+					st["location"] = s.Location()
+				}
 			}
 			out["appStore"] = st
 		}
