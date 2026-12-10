@@ -26,18 +26,12 @@ func open(t testing.TB, v storeengine.Values) *Store {
 // reads, which later tickets add. Each of their lines goes when its ticket lands.
 func TestConformance(t *testing.T) {
 	flowdatatest.RunWith(t, func(t *testing.T) flowdata.Store { return open(t, clickhousetest.NewDatabase(t)) }, flowdatatest.Skips{
-		"bandwidth":                            "needs Bandwidth (#230)",
-		"top":                                  "needs Top (#230)",
-		"remote":                               "needs the Remote IP reads (#232)",
-		"hosts/HostDetailAndTraffic":           "needs the Host reads (#232)",
-		"hosts/HostAddressesByPrefixAndDevice": "needs the Host reads (#232)",
+		"remote":                                             "needs the Remote IP reads (#232)",
+		"hosts/HostDetailAndTraffic":                         "needs the Host reads (#232)",
+		"hosts/HostAddressesByPrefixAndDevice":               "needs the Host reads (#232)",
 		"hosts/HostOfADeviceCoversItsAddressesAndMergedMACs": "needs the Host reads (#232)",
 		"hosts/HostRangeErrors":                              "needs the Host reads (#232)",
-		"hosts/UsageNow":                                     "needs the Host reads (#232)",
-		"hosts/UsageNowGroupsMACLessTrafficByPrefix":         "needs the Host reads (#232)",
 		"hosts/BusyMACs":                                     "needs the Host reads (#232)",
-		"seen":                                               "needs the first-seen reads (#234)",
-		"search":                                             "needs the search reads (#234)",
 
 		"days/DaysMoveBetweenEngines":                       "compares what every screen answers (#229-#234)",
 		"days/MoveCarriesOwnersFirstSeenSNMPHoursAndMarker": "reads first-seen records and SNMP hours (#233, #234)",

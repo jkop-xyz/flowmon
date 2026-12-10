@@ -1,7 +1,7 @@
 // Package clickhousetest gives a test its own ClickHouse database on a real server. It
 // reads the server from FLOWMON_TEST_CLICKHOUSE_ADDR (host:port, native protocol),
-// FLOWMON_TEST_CLICKHOUSE_USER and FLOWMON_TEST_CLICKHOUSE_PASSWORD, and skips the test
-// when the address is not set. CI runs a ClickHouse service container (.github/workflows/ci.yml); ADR 0010 says how to
+// FLOWMON_TEST_CLICKHOUSE_USER and FLOWMON_TEST_CLICKHOUSE_PASSWORD, and skips the test, or fails it when
+// CI is set, when the address is not set. CI runs a ClickHouse service container (.github/workflows/ci.yml); ADR 0010 says how to
 // run one locally.
 //
 // The user needs rights to create databases and users (access_management).
@@ -32,12 +32,16 @@ const (
 	EnvOldAddr = "FLOWMON_TEST_CLICKHOUSE_OLD_ADDR"
 )
 
-// ServerAt returns the settings for the server at the address in env, skipping the test
-// if it isn't set. No database is chosen.
+// ServerAt returns the settings for the server at the address in env, skipping the test, or failing it
+// when CI is set, if it isn't set. No database is chosen.
 func ServerAt(t testing.TB, env string) storeengine.Values {
 	t.Helper()
 	addr := os.Getenv(env)
 	if addr == "" {
+		// CI runs a ClickHouse service, so a missing address there is a broken job, not a skip.
+		if env == EnvAddr && os.Getenv("CI") != "" {
+			t.Fatal(env + " not set in CI: the ClickHouse run is required")
+		}
 		t.Skip(env + " not set")
 	}
 	host, port, err := net.SplitHostPort(addr)

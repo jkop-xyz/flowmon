@@ -225,9 +225,9 @@ func TestRebuildDomainRollups(t *testing.T) {
 
 func TestReadsSayWhichTicketAddsThem(t *testing.T) {
 	s := open(t, clickhousetest.NewDatabase(t))
-	_, err := s.Top(ctx, flowdata.TopQuery{})
+	_, err := s.BusyMACs(ctx, time.Now().Add(-time.Hour), time.Now())
 	if !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("Top: %v", err)
+		t.Fatalf("BusyMACs: %v", err)
 	}
 }
 
