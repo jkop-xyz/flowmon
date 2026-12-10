@@ -38,7 +38,7 @@ func TestPersonalChannelsReachOnlyPublicAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotify := Input{Kind: "gotify", Name: "Gotify", Enabled: true, Settings: map[string]string{"server": local.URL}, Secrets: map[string]string{"token": "gotify-app-token"}}
-	ntfy := Input{Kind: "ntfy", Name: "ntfy", Enabled: true, Settings: map[string]string{"server": local.URL, "topic": "alerts"}}
+	ntfy := Input{Kind: "ntfy", Name: "ntfy", Enabled: true, Settings: map[string]string{"server": local.URL}, Secrets: map[string]string{"topic": "alerts"}}
 	closed := Input{Kind: "webhook", Name: "Closed", Enabled: true, Settings: map[string]string{"url": "http://127.0.0.1:1/"}}
 	for name, err := range map[string]error{
 		"test":        m.TestFor(ctx, "user-1", mine.ID),

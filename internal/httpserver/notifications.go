@@ -37,6 +37,16 @@ type channelJSON struct {
 	Secrets  map[string]string `json:"secrets"`
 }
 
+// channelSummary is a shared Channel as someone who can change neither Rules nor
+// Channels sees it: which Channel it is, not where it sends.
+type channelSummary struct {
+	ID       string      `json:"id"`
+	Kind     notify.Kind `json:"kind"`
+	KindName string      `json:"kindName"`
+	Name     string      `json:"name"`
+	Enabled  bool        `json:"enabled"`
+}
+
 func (c channelJSON) input() notify.Input {
 	return notify.Input{Kind: c.Kind, Name: c.Name, Enabled: c.Enabled, Settings: c.Settings, Secrets: c.Secrets}
 }
@@ -87,11 +97,22 @@ func registerNotifications(rt *router, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, opts.Notifications.Kinds())
 	})
-	rt.handle(auth.Read, "GET /api/notifications/channels", func(w http.ResponseWriter, _ *http.Request) {
+	rt.handle(auth.Read, "GET /api/notifications/channels", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
-		writeJSON(w, http.StatusOK, opts.Notifications.ListFor(""))
+		list := opts.Notifications.ListFor("")
+		// Where a Channel sends, and what the far end answered its test, is for those
+		// who set up Channels or Rules.
+		if p, _ := auth.PrincipalFrom(r.Context()); !p.Can(auth.ChannelsWrite) && !p.Can(auth.RulesWrite) {
+			out := make([]channelSummary, len(list))
+			for i, c := range list {
+				out[i] = channelSummary{ID: c.ID, Kind: c.Kind, KindName: c.KindName, Name: c.Name, Enabled: c.Enabled}
+			}
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
 	})
 	rt.handle(auth.ChannelsWrite, "POST /api/notifications/channels", func(w http.ResponseWriter, r *http.Request) {
 		var req channelJSON

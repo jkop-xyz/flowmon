@@ -14,13 +14,14 @@ var ntfySpec = KindSpec{
 	Name: "ntfy",
 	Fields: []Field{
 		{Key: "server", Label: "Server", Type: FieldURL, Required: true, Endpoint: true, Default: "https://ntfy.sh", Help: "Your own ntfy server, or ntfy.sh."},
-		{Key: "topic", Label: "Topic", Type: FieldText, Required: true, Placeholder: "flowmon-home", Help: "Anyone who knows the topic of a public server can read it. Pick a long one, or use an access token."},
+		{Key: "topic", Label: "Topic", Type: FieldSecret, Required: true, Placeholder: "flowmon-home",
+			Help: "Anyone who knows the topic of a public server can read it, so it is stored sealed. Pick a long one, or use an access token."},
 		{Key: "token", Label: "Access token", Type: FieldSecret, Help: "For a topic that needs a login. Use this or a username and password."},
 		{Key: "username", Label: "Username", Type: FieldText},
 		{Key: "password", Label: "Password", Type: FieldSecret},
 	},
 	Validate: func(settings, secrets map[string]string) error {
-		if !ntfyTopic.MatchString(settings["topic"]) {
+		if !ntfyTopic.MatchString(secrets["topic"]) {
 			return invalid("topic", "a topic is 1 to 64 letters, digits, - or _")
 		}
 		switch {
@@ -69,7 +70,7 @@ func (n ntfy) Send(ctx context.Context, m Message) error {
 		Tags     []string `json:"tags,omitempty"`
 		Click    string   `json:"click,omitempty"`
 		Markdown bool     `json:"markdown"`
-	}{n.settings["topic"], m.Title, m.Body, ntfyPriority(m.Priority), m.Tags, m.Link, true}
+	}{n.secrets["topic"], m.Title, m.Body, ntfyPriority(m.Priority), m.Tags, m.Link, true}
 	b, err := json.Marshal(body)
 	if err != nil {
 		return err

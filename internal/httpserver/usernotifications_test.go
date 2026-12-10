@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -252,5 +253,54 @@ func TestUserTurnsARuleOffForThemselvesThroughTheAPI(t *testing.T) {
 	}
 	if w := alice.do("GET", "/api/me/notifications", ""); !strings.Contains(w.Body.String(), `"address":"alice@example.org"`) {
 		t.Errorf("the copy lacks the new address: %s", w.Body)
+	}
+}
+
+// Someone who can change neither Rules nor Channels sees which shared Channels there are,
+// not where they send or what the far end answered.
+func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
+	s := newNotifyServer(t)
+	far, _ := hook(t)
+	w := s.admin.do("POST", "/api/notifications/channels", channelBody("Ops", far+"/hooks/path-token"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("add: %d %s", w.Code, w.Body)
+	}
+	id := idOf(t, w.Body.String())
+	w = s.admin.do("POST", "/api/notifications/channels", `{"kind":"ntfy","name":"Phones","enabled":true,"settings":{"server":"`+far+`"},"secrets":{"topic":"private-topic"}}`)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "private-topic") || !strings.Contains(w.Body.String(), `"secretsSet":["topic"]`) {
+		t.Fatalf("add ntfy with its topic sealed: %d %s", w.Code, w.Body)
+	}
+	s.admin.do("POST", "/api/notifications/channels/"+id+"/test", "")
+
+	keys := func(c *client, headers ...string) []string {
+		t.Helper()
+		var list []map[string]any
+		w := c.do("GET", "/api/notifications/channels", "", headers...)
+		if err := json.Unmarshal(w.Body.Bytes(), &list); w.Code != http.StatusOK || err != nil || len(list) != 2 {
+			t.Fatalf("list: %d %s", w.Code, w.Body)
+		}
+		if strings.Contains(w.Body.String(), "private-topic") {
+			t.Errorf("the list carries the ntfy topic: %s", w.Body)
+		}
+		var out []string
+		for k := range list[0] {
+			out = append(out, k)
+		}
+		slices.Sort(out)
+		return out
+	}
+	viewer, _ := s.signedIn("vera", "viewer")
+	if got := strings.Join(keys(viewer), " "); got != "enabled id kind kindName name" {
+		t.Errorf("a viewer sees %s", got)
+	}
+	readOnly, _ := issue(t, s.admin, "read only", "30d", "read")
+	if got := strings.Join(keys(&client{t: t, h: s.h}, "Authorization", "Bearer "+readOnly), " "); got != "enabled id kind kindName name" {
+		t.Errorf("a read-only token sees %s", got)
+	}
+	op, _ := s.signedIn("olga", "operator")
+	for name, c := range map[string]*client{"operator": op, "admin": s.admin} {
+		if got := keys(c); !slices.Contains(got, "settings") || !slices.Contains(got, "lastTest") {
+			t.Errorf("%s sees %v", name, got)
+		}
 	}
 }

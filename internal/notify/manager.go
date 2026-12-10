@@ -137,13 +137,14 @@ func New(opts Options) *Manager {
 
 // Load reads the stored Channels. A Channel whose secrets can't be decrypted (secret.key
 // was replaced) or of a kind this version doesn't know is kept, disabled, with a problem.
+// A setting that has since become a secret, such as the ntfy topic, is sealed.
 func (m *Manager) Load(ctx context.Context) error {
 	stored, err := m.store.NotificationChannels(ctx)
 	if err != nil {
 		return err
 	}
+	var resealed []*entry
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, c := range stored {
 		e := &entry{id: c.ID, name: c.Name, owner: c.Owner, kind: Kind(c.Kind), enabled: c.Enabled, created: c.Created, updated: c.Updated}
 		if _, known := kinds[e.kind]; !known {
@@ -158,9 +159,35 @@ func (m *Manager) Load(ctx context.Context) error {
 			e.secrets = nil
 			m.logger.Error("notification channel secrets can't be decrypted; it is off until they are entered again", "channel", c.ID, "err", err)
 		}
+		if e.secrets != nil && e.moveSecretSettings() {
+			resealed = append(resealed, e)
+		}
 		m.entries[c.ID] = e
 	}
+	m.mu.Unlock()
+	for _, e := range resealed {
+		if _, err := m.save(ctx, e); err != nil {
+			m.logger.Error("sealing a notification channel setting that is now a secret", "channel", e.id, "err", err)
+		}
+	}
 	return nil
+}
+
+// moveSecretSettings moves the settings that are secrets of e's kind to its secrets, and
+// says whether there were any. A secret already set wins.
+func (e *entry) moveSecretSettings() bool {
+	spec, moved := kinds[e.kind], false
+	for k, v := range e.settings {
+		if spec.field(k).Type != FieldSecret {
+			continue
+		}
+		if _, ok := e.secrets[k]; !ok {
+			e.secrets[k] = v
+		}
+		delete(e.settings, k)
+		moved = true
+	}
+	return moved
 }
 
 // Kinds describes the kinds a Channel can be.

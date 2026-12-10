@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -28,9 +29,15 @@ import { inputOf, target } from "@/lib/channels"
 
 const channelsKey = ["notification-channels"]
 
-/** The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one. */
+/**
+ * The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one.
+ * Someone who can change neither Rules nor Channels sees only which Channels there are.
+ */
 export function ChannelsTab() {
   const queryClient = useQueryClient()
+  const canChannels = useCan("channels:write")
+  const canRules = useCan("rules:write")
+  const full = canChannels || canRules
   const channels = useQuery({ queryKey: channelsKey, queryFn: ({ signal }) => sharedChannels.list(signal) })
   const kinds = useQuery({ queryKey: ["notification-kinds"], queryFn: ({ signal }) => fetchChannelKinds(signal), staleTime: Infinity })
   const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
@@ -83,6 +90,16 @@ export function ChannelsTab() {
         >
           <p>Add an ntfy topic or a webhook, then send it a test message.</p>
         </EmptyState>
+      ) : !full ? (
+        <ul className="flex flex-col gap-3">
+          {channels.data.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-4 text-card-foreground">
+              <span className="font-medium">{c.name}</span>
+              <Badge variant="secondary">{c.kindName}</Badge>
+              {!c.enabled && <Badge variant="outline">Off</Badge>}
+            </li>
+          ))}
+        </ul>
       ) : (
         <ul className="flex flex-col gap-3">
           {channels.data.map((c) => (

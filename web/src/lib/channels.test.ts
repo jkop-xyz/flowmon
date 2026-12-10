@@ -17,8 +17,8 @@ describe("userNote", () => {
 
 describe("target", () => {
   const channel = (settings: Record<string, string>) => ({ settings }) as Channel
-  it("joins an ntfy server and topic without doubling the slash", () => {
-    expect(target(channel({ server: "http://192.0.2.5:8080/", topic: "alerts" }))).toBe("http://192.0.2.5:8080/alerts")
+  it("shows an ntfy server without its trailing slash", () => {
+    expect(target(channel({ server: "http://192.0.2.5:8080/" }))).toBe("http://192.0.2.5:8080")
   })
   it("shows a webhook's URL", () => {
     expect(target(channel({ url: "http://192.0.2.5/hook" }))).toBe("http://192.0.2.5/hook")

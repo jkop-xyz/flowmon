@@ -7,8 +7,10 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
@@ -57,11 +59,11 @@ func TestSecretsAreSealedAndSurviveReopen(t *testing.T) {
 	box, _ := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
 	m := New(Options{Store: store, Box: box, Version: "1.2.3"})
 	st, err := m.Create(ctx, Input{Kind: "ntfy", Name: "Phone", Enabled: true,
-		Settings: map[string]string{"server": srv.URL, "topic": "t"}, Secrets: map[string]string{"token": "tk_very_secret"}})
+		Settings: map[string]string{"server": srv.URL}, Secrets: map[string]string{"topic": "t", "token": "tk_very_secret"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := json.Marshal(st); strings.Contains(string(b), "tk_very_secret") || len(st.SecretsSet) != 1 || st.SecretsSet[0] != "token" {
+	if b, _ := json.Marshal(st); strings.Contains(string(b), "tk_very_secret") || strings.Join(st.SecretsSet, ",") != "token,topic" {
 		t.Errorf("status = %s", b)
 	}
 
@@ -303,5 +305,33 @@ func TestStoredSecretsStayWithTheirEndpoint(t *testing.T) {
 	moved.Secrets = map[string]string{"headers": "Authorization: Bearer new", "signingSecret": ""}
 	if _, err := e.m.Update(ctx, st.ID, moved); err != nil {
 		t.Errorf("moving with the secrets entered again: %v", err)
+	}
+}
+
+// An ntfy Channel saved when its topic was a plain setting has the topic sealed on load,
+// and keeps sending to it.
+func TestStoredNtfyTopicIsSealedOnLoad(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := e.store.PutNotificationChannel(ctx, flowstore.NotificationChannel{ID: "old", Kind: "ntfy", Name: "Phones", Enabled: true,
+		Settings: `{"server":"` + srv.URL + `","topic":"old-topic"}`, Secrets: `{}`, Created: at, Updated: at}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Options{Store: e.store, Box: e.box, Version: "test"})
+	if err := m.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := m.List()[0]
+	if _, ok := st.Settings["topic"]; ok || !slices.Contains(st.SecretsSet, "topic") {
+		t.Errorf("status = %+v", st)
+	}
+	rows, err := e.store.NotificationChannels(ctx)
+	if err != nil || len(rows) != 1 || strings.Contains(rows[0].Settings+rows[0].Secrets, "old-topic") {
+		t.Errorf("stored = %+v, %v", rows, err)
+	}
+	if err := m.Test(ctx, "old"); err != nil || !strings.Contains(string(got.Body), `"topic":"old-topic"`) {
+		t.Errorf("test: %v, sent %s", err, got.Body)
 	}
 }
