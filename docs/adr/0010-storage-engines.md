@@ -198,3 +198,10 @@ Reprocessing also exposed a limit of the engine: a stream that yields a whole da
 - **Delete the old copy** drops every day on the old engine. A dropped DuckDB day frees its space at once, because each `DropDay` checkpoints, so the file shrinks to its empty size. Nothing else deletes an old copy, and a connection that holds one, or that a move uses, can't be removed.
 - **DuckDB connections settle before they close.** A query cancelled by its context is interrupted inside DuckDB; closing the connection straight after leaves the instance cache spinning forever on the next open of the same file in the same process, which a move away and back does. Running one plain query before the close clears it (`settleConn`).
 
+
+## Flow Data on ClickHouse: Overview, Top and bandwidth reads (#230)
+
+- **Reads only sum.** Rollup tables hold one row per key per write batch until the server merges them, so `Top`, `Bandwidth` and `MinuteTraffic` use `sum`/`sumIf`/`max` over the rows and never `FINAL`. The answer is the same before and after a merge (a test checks both).
+- **Raw Bandwidth** spreads each Flow over the buckets it spans with `arrayJoin(range(n))` and integer microsecond arithmetic, so it needs no DuckDB `generate_series`. Rollup Bandwidth buckets with `toStartOfInterval` in milliseconds, which keeps a `DateTime64` (a second-based interval returns a 32-bit `DateTime`).
+- **Top Devices** groups the Rollup by address and MAC first (a few thousand rows), decides which addresses had exactly one MAC on that small set, then ranks. Ties for a Device's current address go to the greatest address on both engines (`argMax` over `(bucket, address)`); UsageNow sorts its sums before ranking, so a Device's address no longer depends on row order.
+- **Shared logic moved to `flowdata`**: host groups (`HostKey`, `GroupTopHosts`), the Bandwidth plan and `Add`, the Top normalisation, and the UsageNow ranking, so the two engines differ only in the SQL that reads rows.

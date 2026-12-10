@@ -68,3 +68,57 @@ func StepFor(rng time.Duration, maxPoints int) time.Duration {
 	}
 	return niceSteps[len(niceSteps)-1]
 }
+
+// NewBandwidth validates q and lays out the answer: the step, the store it comes from and
+// one empty point per bucket. An engine adds what it reads with Add.
+func NewBandwidth(q BandwidthQuery) (BandwidthResult, error) {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > MaxRange {
+		return BandwidthResult{}, ErrInvalidRange
+	}
+	if q.MaxPoints <= 0 {
+		q.MaxPoints = 300
+	}
+	step := StepFor(q.To.Sub(q.From), q.MaxPoints)
+	source := sourceForStep(step)
+	if source == SourceRaw && q.To.Sub(q.From) > MaxRawRange {
+		source = SourceMinute
+		step = time.Minute
+	}
+	from := q.From.UTC().Truncate(step)
+	to := q.To.UTC()
+	res := BandwidthResult{From: from, To: to, Step: step, StepS: step.Seconds(), Source: source}
+	for t := from; t.Before(to); t = t.Add(step) {
+		res.Points = append(res.Points, BandwidthPoint{Time: t})
+	}
+	return res, nil
+}
+
+// sourceForStep picks the coarsest store whose buckets are no larger than step.
+func sourceForStep(step time.Duration) Source {
+	switch {
+	case step < time.Minute:
+		return SourceRaw
+	case step < time.Hour:
+		return SourceMinute
+	}
+	return SourceHour
+}
+
+// Add counts bytes into the bucket that starts at bucket, as bits per second over the
+// step, and adds estimated (the part scaled up from sampled Flows) to the estimates.
+// Bytes of a bucket outside the range are dropped.
+func (r *BandwidthResult) Add(bucket time.Time, inbound, outbound, internal, estimated float64) {
+	d := bucket.Sub(r.From)
+	if d < 0 || d%r.Step != 0 || int(d/r.Step) >= len(r.Points) {
+		return
+	}
+	secs := r.Step.Seconds()
+	p := &r.Points[d/r.Step]
+	p.InboundBps += inbound * 8 / secs
+	p.OutboundBps += outbound * 8 / secs
+	p.InternalBps += internal * 8 / secs
+	if estimated > 0 {
+		p.EstimatedBps += estimated * 8 / secs
+		r.EstimatedBytes += estimated
+	}
+}

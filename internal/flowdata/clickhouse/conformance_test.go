@@ -27,8 +27,6 @@ func open(t testing.TB, v storeengine.Values) *Store {
 func TestConformance(t *testing.T) {
 	flowdatatest.RunWith(t, func(t *testing.T) flowdata.Store { return open(t, clickhousetest.NewDatabase(t)) }, flowdatatest.Skips{
 		"flows":                               "needs the Flow reads (#229)",
-		"bandwidth":                           "needs Bandwidth (#230)",
-		"top":                                 "needs Top (#230)",
 		"hosts":                               "needs the Host reads (#232)",
 		"remote":                              "needs the Remote IP reads (#232)",
 		"domains":                             "needs the Domain reads and Domain Attribution (#231)",
@@ -37,6 +35,9 @@ func TestConformance(t *testing.T) {
 		"dns/DNSSummaryTiesAreOrderedByName":  "needs DNSSummary (#231)",
 		"dns/DNSSummaryChartCountsEveryQuery": "needs DNSSummary (#231)",
 		"dns/DNSSummaryChartKeepsLateLookupsInTheirPoint": "needs DNSSummary (#231)",
+
+		"top/ASNOwnerNamesFollowTheLatestFlow": "reads Flows (#229)",
+
 		"interfaces": "needs the Interface Counter and SNMP reads (#233)",
 		"health":     "needs the Device Health reads (#233)",
 		"seen":       "needs the first-seen reads (#234)",

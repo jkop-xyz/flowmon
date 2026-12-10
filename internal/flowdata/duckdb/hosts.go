@@ -11,86 +11,6 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-// Local Hosts are stored by address. A Host Label on a prefix makes its addresses one
-// Local Host, identified by the prefix; queries take every Host Label's prefix as "host
-// groups" and leave naming to the caller. An address counts towards the longest group
-// that contains it, so an address with a label of its own stays a Local Host of its own.
-
-// hostKey is the Local Host an address counts towards: the longest group that contains
-// it, unless that is the address alone; then, or without a group, the address itself.
-func hostKey(addr string, groups []netip.Prefix) (string, bool) {
-	if len(groups) == 0 {
-		return addr, false
-	}
-	a, err := netip.ParseAddr(addr)
-	if err != nil {
-		return addr, false
-	}
-	best, ok := longestGroup(a, groups)
-	if !ok || best.IsSingleIP() {
-		return addr, false
-	}
-	return best.String(), true
-}
-
-func longestGroup(a netip.Addr, groups []netip.Prefix) (netip.Prefix, bool) {
-	best := -1
-	for i, g := range groups {
-		if g.Contains(a) && (best < 0 || g.Bits() > groups[best].Bits()) {
-			best = i
-		}
-	}
-	if best < 0 {
-		return netip.Prefix{}, false
-	}
-	return groups[best], true
-}
-
-// groupTopHosts merges Local Hosts in the same group, sums them, ranks them by total
-// and keeps limit. A Device (an item with a MAC) is already one Local Host and is kept
-// as it is.
-func groupTopHosts(items []flowdata.TopItem, groups []netip.Prefix, limit int) []flowdata.TopItem {
-	byKey := map[string]int{}
-	out := []flowdata.TopItem{}
-	for _, it := range items {
-		if it.Mac != "" {
-			out = append(out, it)
-			continue
-		}
-		key, grouped := hostKey(it.Host, groups)
-		i, ok := byKey[key]
-		if !ok {
-			i = len(out)
-			byKey[key] = i
-			out = append(out, flowdata.TopItem{Host: key})
-		}
-		g := &out[i]
-		if grouped {
-			g.Addresses++
-		}
-		g.LocalIsExporterHost = g.LocalIsExporterHost || it.LocalIsExporterHost
-		g.ReceivedBytes += it.ReceivedBytes
-		g.SentBytes += it.SentBytes
-		g.InternalBytes += it.InternalBytes
-		g.TotalBytes += it.TotalBytes
-		g.Flows += it.Flows
-		g.EstimatedBytes += it.EstimatedBytes
-		if it.LastSeen != nil && (g.LastSeen == nil || it.LastSeen.After(*g.LastSeen)) {
-			g.LastSeen = it.LastSeen
-		}
-	}
-	slices.SortStableFunc(out, func(a, b flowdata.TopItem) int {
-		switch {
-		case a.TotalBytes > b.TotalBytes:
-			return -1
-		case a.TotalBytes < b.TotalBytes:
-			return 1
-		}
-		return strings.Compare(a.Host, b.Host)
-	})
-	return out[:min(limit, len(out))]
-}
-
 func validHostQuery(q flowdata.HostQuery) error {
 	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
 		return flowdata.ErrInvalidRange
@@ -158,7 +78,7 @@ func (s *Store) hostAddresses(ctx context.Context, tables []string, from, to tim
 			continue
 		}
 		if isGroup {
-			if g, _ := longestGroup(a, q.HostGroups); g != q.Host {
+			if g, _ := flowdata.LongestGroup(a, q.HostGroups); g != q.Host {
 				continue
 			}
 		}
@@ -311,7 +231,7 @@ GROUP BY GROUPING SETS ((local_host), (protocol, service_port), (peer_kind, peer
 	if err := rows.Err(); err != nil {
 		return flowdata.HostSummary{}, err
 	}
-	for _, p := range groupTopHosts(peers, q.HostGroups, q.Limit) {
+	for _, p := range flowdata.GroupTopHosts(peers, q.HostGroups, q.Limit) {
 		res.LocalPeers = append(res.LocalPeers, flowdata.HostItem{Host: p.Host, Addresses: p.Addresses,
 			ReceivedBytes: p.ReceivedBytes, SentBytes: p.SentBytes, TotalBytes: p.TotalBytes, Flows: p.Flows, EstimatedBytes: p.EstimatedBytes})
 	}

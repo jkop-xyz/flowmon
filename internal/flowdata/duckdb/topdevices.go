@@ -4,12 +4,10 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"net"
 	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
-	"github.com/jkop-xyz/flowmon/internal/oui"
 )
 
 // topDevices ranks Local Hosts by Device (TopDevices). A MAC later found to be a router
@@ -44,7 +42,7 @@ WITH r AS (%s),
 m AS (SELECT r.* EXCLUDE (local_mac), %s AS mac FROM r),
 one AS (SELECT local_host, any_value(mac) AS only_mac FROM m WHERE mac <> '' GROUP BY local_host HAVING count(DISTINCT mac) = 1),
 k AS (SELECT m.*, CASE WHEN mac <> '' THEN mac ELSE coalesce(one.only_mac, '') END AS dev FROM m LEFT JOIN one USING (local_host)),
-g AS (SELECT dev, arg_max(local_host, bucket) AS host, count(DISTINCT local_host) AS addrs, bool_or(local_is_exporter_host) AS eh,
+g AS (SELECT dev, arg_max(local_host, (bucket, local_host)) AS host, count(DISTINCT local_host) AS addrs, bool_or(local_is_exporter_host) AS eh,
 		sum(bytes_rx) AS rx, sum(bytes_tx) AS tx, sum(estimated_rx + estimated_tx) AS est, max(bucket) AS last
 	FROM k GROUP BY dev, CASE WHEN dev = '' THEN local_host ELSE '' END)
 SELECT dev, host, addrs, eh, rx, tx, est, last, rx + tx AS total, sum(rx + tx) OVER (), sum(est) OVER (), count(*) OVER ()
@@ -64,21 +62,14 @@ FROM g ORDER BY total DESC, host %s`, strings.Join(parts, "\nUNION ALL\n"), devi
 		}
 		last = last.UTC()
 		it.LastSeen = &last
-		if it.Mac != "" {
-			if addrs > 1 {
-				it.Addresses = addrs
-			}
-			if hw, err := net.ParseMAC(it.Mac); err == nil {
-				it.Vendor, it.PrivateMac = oui.Vendor(hw), oui.Private(hw)
-			}
-		}
+		it.SetDevice(addrs)
 		res.Items = append(res.Items, it)
 	}
 	if err := rows.Err(); err != nil {
 		return flowdata.TopResult{}, err
 	}
 	if len(q.HostGroups) > 0 {
-		all := groupTopHosts(res.Items, q.HostGroups, math.MaxInt)
+		all := flowdata.GroupTopHosts(res.Items, q.HostGroups, math.MaxInt)
 		res.Count = len(all)
 		res.Items = all[:min(q.Limit, len(all))]
 	}
