@@ -129,19 +129,21 @@ func refuseInternal(_, address string, _ syscall.RawConn) error {
 var (
 	// nonPublic are the ranges netip has no method for: "this network", shared address
 	// space (carrier-grade NAT), IETF protocol assignments, benchmarking and reserved,
-	// broadcast included; and IPv6 site-local and Teredo, which hides an IPv4 address.
+	// broadcast included; and IPv6 site-local, and the ranges that hide an IPv4 address
+	// where it can't be read back for sure: Teredo, local-use NAT64, whose prefix may be
+	// anything from /48 to /96, and IPv4-translated (SIIT).
 	nonPublic = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
 		netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("fec0::/10"), netip.MustParsePrefix("2001::/32")}
+		netip.MustParsePrefix("fec0::/10"), netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("64:ff9b:1::/48"),
+		netip.MustParsePrefix("::ffff:0:0:0/96")}
 	// embedsIPv4 are the IPv6 ranges that hold an IPv4 address, with the byte it starts
-	// at: IPv4-compatible, NAT64 (well-known, and local-use read as a /96) and 6to4.
+	// at: IPv4-compatible, well-known NAT64 and 6to4.
 	embedsIPv4 = []struct {
 		prefix netip.Prefix
 		at     int
 	}{
 		{netip.MustParsePrefix("::/96"), 12},
 		{netip.MustParsePrefix("64:ff9b::/96"), 12},
-		{netip.MustParsePrefix("64:ff9b:1::/48"), 12},
 		{netip.MustParsePrefix("2002::/16"), 2},
 	}
 )

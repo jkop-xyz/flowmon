@@ -75,8 +75,11 @@ func TestInternalAddresses(t *testing.T) {
 	for _, a := range []string{"127.0.0.1", "127.8.9.10", "10.1.2.3", "172.16.0.1", "192.168.88.1", "169.254.169.254", "100.64.0.1",
 		"0.0.0.0", "0.1.2.3", "224.0.0.1", "239.1.1.1", "255.255.255.255", "240.0.0.1", "::", "::1", "fe80::1", "fd00::1", "fc00::1",
 		"ff02::1", "::ffff:127.0.0.1", "::ffff:192.168.88.1", "64:ff9b::7f00:1", "64:ff9b::a00:1",
-		// IPv4 inside IPv6: IPv4-compatible, local-use NAT64 and 6to4.
-		"::7f00:1", "::c0a8:5801", "64:ff9b:1::7f00:1", "64:ff9b:1::a00:1", "2002:7f00:1::1", "2002:c0a8:5801::1",
+		// IPv4 inside IPv6: IPv4-compatible and 6to4.
+		"::7f00:1", "::c0a8:5801", "2002:7f00:1::1", "2002:c0a8:5801::1",
+		// Local-use NAT64, whatever its prefix length, and IPv4-translated (SIIT).
+		"64:ff9b:1::7f00:1", "64:ff9b:1::a00:1", "64:ff9b:1::c000:20a", "64:ff9b:1:c0a8:1:100:808:808", "64:ff9b:1:ffff::1",
+		"::ffff:0:7f00:1", "::ffff:0:c000:20a", "::ffff:0:808:808",
 		// Site-local, Teredo, benchmarking and IETF protocol assignments.
 		"fec0::1", "2001::1", "2001:0:c000:20a::1", "198.18.0.1", "198.19.255.254", "192.0.0.8", "192.0.0.170"} {
 		if !internal(netip.MustParseAddr(a)) {
@@ -84,7 +87,7 @@ func TestInternalAddresses(t *testing.T) {
 		}
 	}
 	for _, a := range []string{"192.0.2.10", "198.51.100.7", "203.0.113.9", "2001:db8::1", "64:ff9b::c000:20a", "100.128.0.1",
-		"::c000:20a", "64:ff9b:1::c000:20a", "2002:c000:20a::1", "198.20.0.1", "192.0.1.1"} {
+		"::c000:20a", "2002:c000:20a::1", "198.20.0.1", "192.0.1.1", "2001:4860:4860::8888", "::ffff:203.0.113.9"} {
 		if internal(netip.MustParseAddr(a)) {
 			t.Errorf("%s counts as internal", a)
 		}
