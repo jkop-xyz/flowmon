@@ -53,9 +53,9 @@ func TestReverseSwapsEndsNATAndInterfaces(t *testing.T) {
 	if !ok {
 		t.Fatal("no reverse Flow")
 	}
-	// Forward: 192.168.10.44:50000 → 1.1.1.1:443, translated to 203.0.113.7:61000.
+	// Forward: 192.168.88.44:50000 → 1.1.1.1:443, translated to 203.0.113.7:61000.
 	// The replies arrive from 1.1.1.1:443 at 203.0.113.7:61000 and go on to the LAN host.
-	wan, lan, remote := netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("192.168.10.44"), netip.MustParseAddr("1.1.1.1")
+	wan, lan, remote := netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("192.168.88.44"), netip.MustParseAddr("1.1.1.1")
 	if r.Src != remote || r.SrcPort != 443 || r.Dst != wan || r.DstPort != 61000 {
 		t.Errorf("pre-NAT %v:%d → %v:%d", r.Src, r.SrcPort, r.Dst, r.DstPort)
 	}

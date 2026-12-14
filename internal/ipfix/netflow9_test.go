@@ -14,7 +14,7 @@ var boot = t0.Add(-72 * time.Hour)
 
 func v9Record(srcPort uint16, start, end time.Time, b time.Time) [][]byte {
 	return [][]byte{
-		ipv4(192, 168, 10, 44), ipv4(1, 1, 1, 1),
+		ipv4(192, 168, 88, 44), ipv4(1, 1, 1, 1),
 		ipfixtest.U16(srcPort), ipfixtest.U16(443), ipfixtest.U8(6),
 		ipfixtest.U16(2), ipfixtest.U16(1),
 		ipfixtest.U32(1500), ipfixtest.U32(3),

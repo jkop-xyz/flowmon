@@ -82,10 +82,10 @@ func TestProxies(t *testing.T) {
 	cases := []struct {
 		remote, xff, want string
 	}{
-		{"192.168.10.44:5000", "", "192.168.10.44"},
-		{"192.168.10.44:5000", "1.2.3.4", "192.168.10.44"},  // untrusted sender: header ignored
-		{"10.0.0.5:5000", "192.168.10.44", "192.168.10.44"}, // through the proxy
-		{"10.0.0.5:5000", "6.6.6.6, 192.168.10.44, 10.0.0.9", "192.168.10.44"},
+		{"192.168.88.44:5000", "", "192.168.88.44"},
+		{"192.168.88.44:5000", "1.2.3.4", "192.168.88.44"},  // untrusted sender: header ignored
+		{"10.0.0.5:5000", "192.168.88.44", "192.168.88.44"}, // through the proxy
+		{"10.0.0.5:5000", "6.6.6.6, 192.168.88.44, 10.0.0.9", "192.168.88.44"},
 		{"10.0.0.5:5000", "garbage", "10.0.0.5"},
 	}
 	for _, c := range cases {
@@ -96,7 +96,7 @@ func TestProxies(t *testing.T) {
 	if !p.IsHTTPS(req("10.0.0.5:1", map[string]string{"X-Forwarded-Proto": "https"})) {
 		t.Error("trusted proxy saying https")
 	}
-	if p.IsHTTPS(req("192.168.10.44:1", map[string]string{"X-Forwarded-Proto": "https"})) {
+	if p.IsHTTPS(req("192.168.88.44:1", map[string]string{"X-Forwarded-Proto": "https"})) {
 		t.Error("an untrusted client can't claim https")
 	}
 }
@@ -119,12 +119,12 @@ func setup(t *testing.T) (*Manager, *appstore.Store, *time.Time) {
 
 func login(m *Manager, user, pass string) (*httptest.ResponseRecorder, error) {
 	w := httptest.NewRecorder()
-	_, err := m.Login(context.Background(), w, req("192.168.10.44:5000", nil), user, pass)
+	_, err := m.Login(context.Background(), w, req("192.168.88.44:5000", nil), user, pass)
 	return w, err
 }
 
 func withCookie(w *httptest.ResponseRecorder) *http.Request {
-	r := req("192.168.10.44:5000", nil)
+	r := req("192.168.88.44:5000", nil)
 	for _, c := range w.Result().Cookies() {
 		r.AddCookie(c)
 	}
@@ -226,7 +226,7 @@ func TestSecureCookieBehindTrustedProxy(t *testing.T) {
 	m, _, _ := setup(t)
 	m.opts.Proxies = Proxies{Trusted: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}}
 	w := httptest.NewRecorder()
-	r := req("10.0.0.5:1", map[string]string{"X-Forwarded-Proto": "https", "X-Forwarded-For": "192.168.10.44"})
+	r := req("10.0.0.5:1", map[string]string{"X-Forwarded-Proto": "https", "X-Forwarded-For": "192.168.88.44"})
 	if _, err := m.Login(context.Background(), w, r, "admin", "correct horse battery"); err != nil {
 		t.Fatal(err)
 	}

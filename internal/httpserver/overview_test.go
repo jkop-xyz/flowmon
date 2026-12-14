@@ -17,20 +17,20 @@ type fakeUsage struct{ from, to time.Time }
 
 func (f *fakeUsage) UsageNow(_ context.Context, from, to time.Time, _ []netip.Prefix, _ int, _ flowdata.Devices) (flowdata.NowResult, error) {
 	f.from, f.to = from, to
-	return flowdata.NowResult{Devices: []flowdata.NowDevice{{MAC: "3c:5a:b4:00:00:44", Host: "192.168.10.44", InBps: 2e6}}, Domains: []flowdata.NowDomain{}}, nil
+	return flowdata.NowResult{Devices: []flowdata.NowDevice{{MAC: "3c:5a:b4:00:00:44", Host: "192.168.88.44", InBps: 2e6}}, Domains: []flowdata.NowDomain{}}, nil
 }
 
 func TestOverviewEndpoints(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	sources := fakeSourceList{
-		{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": "192.168.10.1"}},
+		{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": "192.168.88.1"}},
 			Health: datasource.Health{State: datasource.StateOK}},
 		{Source: datasource.Source{ID: "ag", Kind: "adguard", Name: "AdGuard", Enabled: true}},
 	}
 	usage := &fakeUsage{}
 	h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: fakeInterfaces{now}, Usage: usage,
 		SNMP: &SNMPOptions{WAN: func(a netip.Addr) map[string]uint32 {
-			if a == netip.MustParseAddr("192.168.10.1") {
+			if a == netip.MustParseAddr("192.168.88.1") {
 				return map[string]uint32{"ether1": 1}
 			}
 			return nil
@@ -74,7 +74,7 @@ func (f seriesInterfaces) InterfaceSeries(context.Context, string, uint32, time.
 
 func TestWANLoadTotals(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	sources := fakeSourceList{{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": "192.168.10.1"}}}}
+	sources := fakeSourceList{{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": "192.168.88.1"}}}}
 	h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: seriesInterfaces{fakeInterfaces{now}},
 		SNMP: &SNMPOptions{WAN: func(netip.Addr) map[string]uint32 { return map[string]uint32{"ether1": 1} }}})
 	body := get(t, h, "/api/overview/network?from=2026-11-25T11:00:00Z&to=2026-11-25T12:00:00Z").Body.String()

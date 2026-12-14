@@ -23,7 +23,7 @@ func TestDNSRetentionAndCapGoFirst(t *testing.T) {
 	today := t0.Truncate(24 * time.Hour)
 	var qs []flowdata.DNSQuery
 	for d := 4; d >= 0; d-- {
-		qs = append(qs, dnsQuery(today.AddDate(0, 0, -d).Add(time.Hour), "192.168.10.44", "example.com"))
+		qs = append(qs, dnsQuery(today.AddDate(0, 0, -d).Add(time.Hour), "192.168.88.44", "example.com"))
 	}
 	if err := s.WriteDNS(ctx, qs); err != nil {
 		t.Fatal(err)

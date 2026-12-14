@@ -16,7 +16,7 @@ import (
 
 var (
 	ctx = context.Background()
-	exp = netip.MustParseAddr("192.168.10.1")
+	exp = netip.MustParseAddr("192.168.88.1")
 	t0  = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 )
 
@@ -43,8 +43,8 @@ func TestReconcile(t *testing.T) {
 			flowBytes = gb / 2 // from hour 2 on, half the traffic is missing (e.g. hardware offload)
 		}
 		f := flow.Flow{Exporter: exp, Start: hour.Add(time.Minute), End: hour.Add(time.Minute), Received: hour, ExportTime: hour,
-			Src: netip.MustParseAddr("1.1.1.1"), Dst: netip.MustParseAddr("192.168.10.44"), Bytes: flowBytes,
-			IngressInterface: 1, EgressInterface: 2, Direction: flow.DirectionInbound, Local: netip.MustParseAddr("192.168.10.44"), Fields: []byte{0}}
+			Src: netip.MustParseAddr("1.1.1.1"), Dst: netip.MustParseAddr("192.168.88.44"), Bytes: flowBytes,
+			IngressInterface: 1, EgressInterface: 2, Direction: flow.DirectionInbound, Local: netip.MustParseAddr("192.168.88.44"), Fields: []byte{0}}
 		if err := store.Write(ctx, []flow.Flow{f}); err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +86,7 @@ func TestConfigValidationAndSecrets(t *testing.T) {
 			t.Errorf("%+v should be invalid", bad)
 		}
 	}
-	good := Config{Enabled: true, Version: "v3", User: "flowmon", AuthProtocol: "SHA256", AuthPassword: "authpass1", PrivProtocol: "AES", PrivPassword: "privpass1", Overhead: "pppoe", Target: "192.168.10.1:1161"}
+	good := Config{Enabled: true, Version: "v3", User: "flowmon", AuthProtocol: "SHA256", AuthPassword: "authpass1", PrivProtocol: "AES", PrivPassword: "privpass1", Overhead: "pppoe", Target: "192.168.88.1:1161"}
 	if err := good.Validate(); err != nil || good.OverheadPerPacket() != 22 {
 		t.Fatalf("%v %d", err, good.OverheadPerPacket())
 	}
@@ -99,7 +99,7 @@ func TestConfigValidationAndSecrets(t *testing.T) {
 	if a, ok := ExporterOf(SettingsOf(good, exp)); !ok || a != exp {
 		t.Errorf("the moved source's Exporter: %v %v", a, ok)
 	}
-	if a, ok := ExporterOf(map[string]string{"address": "192.168.10.1:1161"}); !ok || a != exp {
+	if a, ok := ExporterOf(map[string]string{"address": "192.168.88.1:1161"}); !ok || a != exp {
 		t.Errorf("the Exporter from an address with a port: %v %v", a, ok)
 	}
 	if _, ok := ExporterOf(map[string]string{"address": "router.lan"}); ok {

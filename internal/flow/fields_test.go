@@ -8,7 +8,7 @@ import (
 
 func TestDescribeFields(t *testing.T) {
 	enc := EncodeFields([]ipfix.Field{
-		{Spec: ipfix.FieldSpec{ID: 8, Length: 4}, Raw: []byte{192, 168, 10, 44}},
+		{Spec: ipfix.FieldSpec{ID: 8, Length: 4}, Raw: []byte{192, 168, 88, 44}},
 		{Spec: ipfix.FieldSpec{ID: 1, Length: 4}, Raw: []byte{0, 0, 1, 0}},
 		{Spec: ipfix.FieldSpec{ID: 8, Length: 3}, Raw: []byte{1, 2, 3}},
 		{Spec: ipfix.FieldSpec{Enterprise: 14988, ID: 1, Length: 2}, Raw: []byte{0xab, 0xcd}},
@@ -18,7 +18,7 @@ func TestDescribeFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []FieldView{
-		{ID: 8, Name: "sourceIPv4Address", Known: true, Type: "ipv4Address", Value: "192.168.10.44", Raw: "c0a80a2c"},
+		{ID: 8, Name: "sourceIPv4Address", Known: true, Type: "ipv4Address", Value: "192.168.88.44", Raw: "c0a8582c"},
 		{ID: 1, Name: "octetDeltaCount", Known: true, Type: "unsigned64", Value: "256", Raw: "00000100"},
 		{ID: 8, Name: "sourceIPv4Address", Known: true, Type: "ipv4Address", Value: "010203", Raw: "010203"},
 		{Enterprise: 14988, ID: 1, Name: "enterprise14988.ie1", Value: "abcd", Raw: "abcd"},

@@ -16,18 +16,18 @@ func TestReadNeighborsIPNetToPhysical(t *testing.T) {
 		m.set(oidIPNetToPhysicalState+"."+idx, gosnmp.Integer, state)
 	}
 	phone := []byte{0x3c, 0x5a, 0xb4, 0, 0, 0x44}
-	entry("2.1.4.192.168.10.44", phone, 3, 1) // dynamic, reachable
+	entry("2.1.4.192.168.88.44", phone, 3, 1) // dynamic, reachable
 	// The same phone over IPv6 on ifIndex 2.
 	entry("2.2.16.32.1.13.184.0.16.0.0.0.0.0.0.0.0.0.68", phone, 3, 2)
-	entry("2.1.4.192.168.10.1", []byte{0x48, 0xa9, 0x8a, 0, 0, 1}, 5, 1)     // the router's own address
-	entry("2.1.4.192.168.10.99", []byte{0, 0, 0, 0, 0, 0}, 3, 7)             // incomplete
-	entry("2.1.4.192.168.10.98", []byte{0xb8, 0x27, 0xeb, 0, 0, 0x45}, 2, 1) // invalidated
+	entry("2.1.4.192.168.88.1", []byte{0x48, 0xa9, 0x8a, 0, 0, 1}, 5, 1)     // the router's own address
+	entry("2.1.4.192.168.88.99", []byte{0, 0, 0, 0, 0, 0}, 3, 7)             // incomplete
+	entry("2.1.4.192.168.88.98", []byte{0xb8, 0x27, 0xeb, 0, 0, 0x45}, 2, 1) // invalidated
 	ns, err := ReadNeighbors(m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(ns, func(i, j int) bool { return ns[i].Address.Less(ns[j].Address) })
-	if len(ns) != 2 || ns[0].Address != netip.MustParseAddr("192.168.10.44") || ns[0].IfIndex != 2 || ns[0].MAC.String() != "3c:5a:b4:00:00:44" ||
+	if len(ns) != 2 || ns[0].Address != netip.MustParseAddr("192.168.88.44") || ns[0].IfIndex != 2 || ns[0].MAC.String() != "3c:5a:b4:00:00:44" ||
 		ns[1].Address != netip.MustParseAddr("2001:db8:10::44") {
 		t.Errorf("neighbors %+v", ns)
 	}

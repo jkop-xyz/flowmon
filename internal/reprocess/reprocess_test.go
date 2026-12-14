@@ -35,7 +35,7 @@ func (f fakeStore) Days(_ context.Context, tb flowdata.Table) ([]time.Time, erro
 
 func (f fakeStore) ExportDay(_ context.Context, _ flowdata.Table, _ time.Time, yield func([]flowdata.Row) error) error {
 	<-f.release
-	fl := flow.Flow{Exporter: netip.MustParseAddr("192.168.10.1")}
+	fl := flow.Flow{Exporter: netip.MustParseAddr("192.168.88.1")}
 	return yield([]flowdata.Row{flowdata.FlowRow(&fl)})
 }
 
@@ -50,7 +50,7 @@ func TestRunner(t *testing.T) {
 	release := make(chan struct{})
 	classified := 0
 	r := New(fakeStore{release: release}, nil, func(*flow.Flow) { classified++ }, nil)
-	exp := netip.MustParseAddr("192.168.10.1")
+	exp := netip.MustParseAddr("192.168.88.1")
 	from := time.Date(2026, 11, 11, 15, 0, 0, 0, time.UTC)
 	if err := r.Start(exp, from); err != nil {
 		t.Fatal(err)

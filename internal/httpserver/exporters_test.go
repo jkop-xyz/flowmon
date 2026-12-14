@@ -23,7 +23,7 @@ func TestExporterApprovalEndpoints(t *testing.T) {
 		}
 		return collector.AdmitPending
 	})})
-	coll.HandleDatagram(netip.MustParseAddrPort("192.168.10.1:5000"), netip.MustParseAddrPort("0.0.0.0:4739"), []byte{0, 10, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	coll.HandleDatagram(netip.MustParseAddrPort("192.168.88.1:5000"), netip.MustParseAddrPort("0.0.0.0:4739"), []byte{0, 10, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
 	c := &client{t: t, h: New(Options{UI: builtUI, Collector: coll, Exporters: reg})}
 
 	status := func() collector.ExporterStatus {
@@ -34,13 +34,13 @@ func TestExporterApprovalEndpoints(t *testing.T) {
 	if e := status(); e.Approval != "pending" {
 		t.Fatalf("%+v", e)
 	}
-	if w := c.do("POST", "/api/exporters/192.168.10.1/approve", `{"role":"internal"}`); w.Code != http.StatusBadRequest {
+	if w := c.do("POST", "/api/exporters/192.168.88.1/approve", `{"role":"internal"}`); w.Code != http.StatusBadRequest {
 		t.Errorf("internal role: %d %s", w.Code, w.Body.String())
 	}
 	if w := c.do("POST", "/api/exporters/not-an-ip/approve", `{}`); w.Code != http.StatusBadRequest {
 		t.Errorf("bad address: %d", w.Code)
 	}
-	if w := c.do("POST", "/api/exporters/192.168.10.1/approve", `{"name":"MikroTik","role":"edge","classificationMode":"address"}`); w.Code != http.StatusOK {
+	if w := c.do("POST", "/api/exporters/192.168.88.1/approve", `{"name":"MikroTik","role":"edge","classificationMode":"address"}`); w.Code != http.StatusOK {
 		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
 	}
 	if w := c.do("GET", "/api/exporters/options", ""); !strings.Contains(w.Body.String(), `"name":"MikroTik"`) {
@@ -60,19 +60,19 @@ func TestExporterApprovalEndpoints(t *testing.T) {
 		t.Errorf("unseen: %+v", st.Exporters)
 	}
 
-	if w := c.do("POST", "/api/exporters/192.168.10.1/ignore", ""); w.Code != http.StatusOK {
+	if w := c.do("POST", "/api/exporters/192.168.88.1/ignore", ""); w.Code != http.StatusOK {
 		t.Errorf("ignore: %d", w.Code)
 	}
 	if e := status(); e.Approval != "ignored" {
 		t.Errorf("after ignore: %+v", e)
 	}
-	if w := c.do("DELETE", "/api/exporters/192.168.10.1", ""); w.Code != http.StatusOK {
+	if w := c.do("DELETE", "/api/exporters/192.168.88.1", ""); w.Code != http.StatusOK {
 		t.Errorf("forget: %d", w.Code)
 	}
 	if e := status(); e.Approval != "pending" {
 		t.Errorf("after forget: %+v", e)
 	}
-	if s := reg.Status(netip.MustParseAddr("192.168.10.1")); s != exporters.StatusPending {
+	if s := reg.Status(netip.MustParseAddr("192.168.88.1")); s != exporters.StatusPending {
 		t.Errorf("after forget: %s", s)
 	}
 }

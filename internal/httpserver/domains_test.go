@@ -19,7 +19,7 @@ func (f *fakeDomains) TopDomains(_ context.Context, q flowdata.DomainQuery) (flo
 }
 
 func (f *fakeDomains) HostAddresses(context.Context, flowdata.HostQuery) ([]string, error) {
-	return []string{"192.168.10.44", "192.168.10.77"}, nil
+	return []string{"192.168.88.44", "192.168.88.77"}, nil
 }
 
 func (f *fakeDomains) DNSSummary(_ context.Context, q flowdata.DNSFilter) (flowdata.DNSSummary, error) {
@@ -27,7 +27,7 @@ func (f *fakeDomains) DNSSummary(_ context.Context, q flowdata.DNSFilter) (flowd
 }
 
 func (f *fakeDomains) DNSServers(context.Context, []string, time.Time, time.Time) ([]flowdata.DNSServer, error) {
-	return []flowdata.DNSServer{{Server: "192.168.10.2", Port: 53}, {Server: "192.168.10.1", Port: 53}, {Server: "8.8.8.8", Port: 853}}, nil
+	return []flowdata.DNSServer{{Server: "192.168.88.2", Port: 53}, {Server: "192.168.88.1", Port: 53}, {Server: "8.8.8.8", Port: 853}}, nil
 }
 
 func (f *fakeDomains) RemoteNames(_ context.Context, ip netip.Addr, _, _ time.Time, _ int) ([]flowdata.RemoteName, error) {
@@ -38,10 +38,10 @@ func TestDomainEndpoints(t *testing.T) {
 	fd := &fakeDomains{}
 	h := New(Options{UI: builtUI, Domains: &DomainOptions{Store: fd, DNSSources: func() int { return 2 },
 		DNSServerAddrs: func(context.Context) map[netip.Addr]bool {
-			return map[netip.Addr]bool{netip.MustParseAddr("192.168.10.2"): true}
+			return map[netip.Addr]bool{netip.MustParseAddr("192.168.88.2"): true}
 		},
-		IsExporter: func(a netip.Addr) bool { return a == netip.MustParseAddr("192.168.10.1") }}})
-	rec := get(t, h, "/api/domains?preset=1h&host=192.168.10.44&limit=5")
+		IsExporter: func(a netip.Addr) bool { return a == netip.MustParseAddr("192.168.88.1") }}})
+	rec := get(t, h, "/api/domains?preset=1h&host=192.168.88.44&limit=5")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"registrable":"bbc.co.uk"`) || !strings.Contains(rec.Body.String(), `"dnsSources":2`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -60,7 +60,7 @@ func TestDomainEndpoints(t *testing.T) {
 		t.Errorf("dns for a domain: %d %s", rec.Code, rec.Body)
 	}
 	rec = get(t, h, "/api/dns-servers?preset=1h&host=device:3c:5a:b4:00:00:44")
-	for _, want := range []string{`"server":"192.168.10.2"`, `"kind":"source"`, `"kind":"exporter"`, `"server":"8.8.8.8"`, `"kind":"other"`, `"dnsSources":1`} {
+	for _, want := range []string{`"server":"192.168.88.2"`, `"kind":"source"`, `"kind":"exporter"`, `"server":"8.8.8.8"`, `"kind":"other"`, `"dnsSources":1`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("dns servers lack %s: %s", want, rec.Body)
 		}
