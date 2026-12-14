@@ -342,9 +342,11 @@ or for all containers in `/etc/docker/daemon.json`, then restart Docker:
 - **UDP** lines over the limit are dropped and counted. UDP has nothing to slow down.
 - **TCP and TLS** are read more slowly, so the sender's own buffer holds the rest. The same happens while the Log Store's write queue is full: Flowmon stops reading until it has room, and the row says that senders are being slowed down. A sender that keeps a buffer loses nothing.
 - If the queue is full (or the Log Store is unavailable) a UDP line is refused and counted, since it can't wait.
-- Flowmon holds at most 256 connections open per Data Source and 16 per sender address, and closes a connection that has sent nothing for 30 minutes.
+- A new TCP or TLS connection has 15 seconds to send its first valid line; it is closed if it doesn't.
+- Flowmon holds at most 256 connections open per Data Source, 32 per network (a /24 for IPv4, a /64 for IPv6) and 16 per sender address, and closes a connection that has sent nothing for 30 minutes.
+- At the per-address limit, a new connection from that sender closes the sender's own longest-idle connection. At the per-network and per-Source limits, Flowmon first closes the oldest connection that has not sent a valid line. If every connection has, it closes the longest-idle connection of a sender holding more connections there than the new sender would; the most recently connected such sender gives one up. If no sender holds more, the new connection is refused. A sender's established connections are not closed for senders that hold no more than it does. A sender whose closed connections are still ending has its new connections refused for a moment.
 
-The Sources page shows each count as a warning on the row, since the Source last started: lines outside the allowlist (datagrams and connections), UDP lines over the limit, UDP lines refused, and connections turned away.
+The Sources page shows each count as a warning on the row, since the Source last started: lines outside the allowlist (datagrams and connections), UDP lines over the limit, UDP lines refused, and connections closed to make room.
 
 ### Check it works
 

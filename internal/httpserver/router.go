@@ -62,21 +62,29 @@ func (rt *router) handleQuery(perm auth.Permission, pattern string, h http.Handl
 	rt.mux.Handle(pattern, requirePermission(perm, routeGate{}, h))
 }
 
-// requirePermission answers 403 unless the request's Principal holds perm. A request
-// with no Principal is refused too. A Principal that must change its password, or set
-// up two-factor sign-in, is refused everywhere but on the routes that do it.
+// refusal says why p may not use a route that needs perm, or "" when it may. A Principal
+// that must change its password, or set up two-factor sign-in, is refused everywhere but on
+// the routes that do it. ok is false for a request with no Principal.
+func refusal(p auth.Principal, ok bool, perm auth.Permission, gate routeGate) string {
+	switch {
+	case !ok || !p.Can(perm):
+		return "forbidden"
+	case p.MustChangePassword && !gate.password:
+		return "password change required"
+	case p.MustSetUpTwoFactor && !gate.twoFactor:
+		return "two-factor setup required"
+	}
+	return ""
+}
+
+// requirePermission answers 403 unless refusal lets the request's Principal through.
 func requirePermission(perm auth.Permission, gate routeGate, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := auth.PrincipalFrom(r.Context())
-		switch {
-		case !ok || !p.Can(perm):
-			errorJSON(w, http.StatusForbidden, "forbidden")
-		case p.MustChangePassword && !gate.password:
-			errorJSON(w, http.StatusForbidden, "password change required")
-		case p.MustSetUpTwoFactor && !gate.twoFactor:
-			errorJSON(w, http.StatusForbidden, "two-factor setup required")
-		default:
-			next.ServeHTTP(w, r)
+		if why := refusal(p, ok, perm, gate); why != "" {
+			errorJSON(w, http.StatusForbidden, why)
+			return
 		}
+		next.ServeHTTP(w, r)
 	})
 }
