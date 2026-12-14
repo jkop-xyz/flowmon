@@ -692,6 +692,26 @@ func TestSSOLinkRefusals(t *testing.T) {
 	}
 }
 
+func TestSSOLinkAndUnlinkRefuseTokens(t *testing.T) {
+	e := newSSOEnv(t, func(c *sso.Config) {})
+	e.link(e.addUser("henry", "operator"), "sub-henry")
+	b := e.browser()
+	b.login("henry")
+	var token struct{ Secret string }
+	_ = json.Unmarshal(b.do("POST", "/api/me/tokens", `{"name":"x","expiry":"30d","permissions":["read","preferences:write"]}`).Body.Bytes(), &token)
+	for _, route := range [][2]string{{"POST", "/api/me/sso/link"}, {"DELETE", "/api/me/sso"}} {
+		r := httptest.NewRequest(route[0], route[1], strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+token.Secret)
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+			t.Errorf("%s %s with a token: %d %s", route[0], route[1], w.Code, w.Body.String())
+		}
+	}
+	wantRedirect(t, e.signIn(e.browser(), map[string]any{"sub": "sub-henry"}), testPublicURL+"/")
+}
+
 func TestSSOUnlinkRefusedWithoutPassword(t *testing.T) {
 	e := newSSOEnv(t, func(c *sso.Config) { c.CreateUsers = true })
 	b := e.browser()

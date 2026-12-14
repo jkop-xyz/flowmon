@@ -270,6 +270,91 @@ func TestTokensKeepWorkingAfterAnAdminResetsThePassword(t *testing.T) {
 	}
 }
 
+func TestTokensLeaveSessionsAndPasswordsAlone(t *testing.T) {
+	s := newUsersServer(t)
+	vi, id := s.signedIn("vi", "viewer")
+	other, _ := s.login("vi", "my own long password")
+	secret, _ := issue(t, vi, "mine", "30d", "read", "preferences:write")
+	w := (&client{t: t, h: s.h}).do("GET", "/api/me/sessions", "", "Authorization", "Bearer "+secret)
+	session := between(w.Body.String(), `"id":"`, `"`)
+	if session == "" {
+		t.Fatalf("sessions: %d %s", w.Code, w.Body.String())
+	}
+	if code := s.withToken(secret, "DELETE", "/api/me/sessions", ""); code != http.StatusForbidden {
+		t.Errorf("ending every other session with a token: %d", code)
+	}
+	if code := s.withToken(secret, "DELETE", "/api/me/sessions/"+session, ""); code != http.StatusForbidden {
+		t.Errorf("ending a session with a token: %d", code)
+	}
+	for _, b := range []*client{vi, other} {
+		if w := b.do("GET", "/api/me", ""); w.Code != http.StatusOK {
+			t.Errorf("a session ended: %d", w.Code)
+		}
+	}
+
+	// The password route starts a session; a token mustn't get one, even with the password.
+	c := &client{t: t, h: s.h}
+	w = c.do("POST", "/api/me/password", `{"currentPassword":"my own long password","newPassword":"a token chose this one"}`, "Authorization", "Bearer "+secret)
+	if w.Code != http.StatusForbidden || len(c.cookies) != 0 {
+		t.Errorf("password change with a token: %d, %d cookies", w.Code, len(c.cookies))
+	}
+
+	// An admin's token can't reset someone's password or two-factor sign-in either.
+	admin, _ := issue(t, s.admin, "admin", "30d", "read", "users:admin")
+	if code := s.withToken(admin, "POST", "/api/users/"+id+"/password", `{"password":"a token chose this one"}`); code != http.StatusForbidden {
+		t.Errorf("password reset with a token: %d", code)
+	}
+	if code := s.withToken(admin, "DELETE", "/api/users/"+id+"/2fa", ""); code != http.StatusForbidden {
+		t.Errorf("two-factor reset with a token: %d", code)
+	}
+	if _, code := s.login("vi", "my own long password"); code != http.StatusOK {
+		t.Errorf("the password changed: %d", code)
+	}
+}
+
+// Every session-only route refuses a token that holds every permission, before its
+// handler runs, and still serves the browser session.
+func TestEverySessionOnlyRouteRefusesTokens(t *testing.T) {
+	s := newUsersServer(t)
+	var all []string
+	for _, p := range auth.RoleAdmin.Permissions() {
+		all = append(all, string(p))
+	}
+	secret, _ := issue(t, s.admin, "everything", "30d", all...)
+	stub := newRouter(s.rt.audit)
+	registered := map[string]bool{}
+	for _, route := range s.rt.routes {
+		registered[route.Pattern] = true
+		ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+		if route.Query {
+			stub.handleQuery(route.Permission, route.Pattern, ok)
+		} else {
+			stub.handle(route.Permission, route.Pattern, ok)
+		}
+	}
+	for pattern := range sessionOnlyPatterns {
+		if !registered[pattern] {
+			t.Errorf("%s is session-only but not a route", pattern)
+		}
+	}
+	h := requireSession(stub.mux, s.opts)
+	for _, route := range s.rt.routes {
+		what, sessionOnly := sessionOnlyPatterns[route.Pattern]
+		if !sessionOnly {
+			continue
+		}
+		method, path, _ := strings.Cut(route.Pattern, " ")
+		path = strings.NewReplacer("{id}", "7", "{channel}", "8").Replace(path)
+		w := (&client{t: t, h: h}).do(method, path, "", "Authorization", "Bearer "+secret)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), what+" can't be changed with an API token") {
+			t.Errorf("%s with a token: %d %s", route.Pattern, w.Code, w.Body.String())
+		}
+		if w := (&client{t: t, h: h, cookies: s.admin.cookies}).do(method, path, ""); w.Code != http.StatusNoContent {
+			t.Errorf("%s signed in: %d %s", route.Pattern, w.Code, w.Body.String())
+		}
+	}
+}
+
 // operatorPermissions is "same as my role" for an Operator, as the API takes it.
 func operatorPermissions() []string {
 	var out []string

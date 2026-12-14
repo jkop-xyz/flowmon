@@ -113,10 +113,6 @@ func registerTokens(rt *router, opts Options) {
 
 	rt.handle(auth.PreferencesWrite, "POST /api/me/tokens", func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.PrincipalFrom(r.Context())
-		if p.Token != nil {
-			errorJSON(w, http.StatusForbidden, "a token can't create tokens; sign in to Flowmon to make one")
-			return
-		}
 		var req struct {
 			Name        string   `json:"name"`
 			Expiry      string   `json:"expiry"`

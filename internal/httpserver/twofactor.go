@@ -127,14 +127,9 @@ func registerTwoFactor(rt *router, opts Options) {
 		opts.Logger.Error("two-factor", "err", err)
 		errorJSON(w, http.StatusInternalServerError, "that failed; see Flowmon's logs")
 	}
-	// own loads the session's user; it also refuses API tokens, which must not be able
-	// to change how an account signs in.
-	own := func(w http.ResponseWriter, r *http.Request, mutates bool) (*appstore.Store, appstore.User, bool) {
+	// own loads the session's user.
+	own := func(w http.ResponseWriter, r *http.Request) (*appstore.Store, appstore.User, bool) {
 		p, _ := auth.PrincipalFrom(r.Context())
-		if mutates && p.Token != nil {
-			errorJSON(w, http.StatusForbidden, "two-factor settings can't be changed with an API token")
-			return nil, appstore.User{}, false
-		}
 		st := appStoreFor(w, opts, "two-factor sign-in")
 		if st == nil {
 			return nil, appstore.User{}, false
@@ -176,7 +171,7 @@ func registerTwoFactor(rt *router, opts Options) {
 	}
 
 	rt.handle(auth.Read, "GET /api/me/2fa", func(w http.ResponseWriter, r *http.Request) {
-		st, u, ok := own(w, r, false)
+		st, u, ok := own(w, r)
 		if !ok {
 			return
 		}
@@ -194,7 +189,7 @@ func registerTwoFactor(rt *router, opts Options) {
 	})
 
 	rt.handle(auth.PreferencesWrite, "POST /api/me/2fa/setup", func(w http.ResponseWriter, r *http.Request) {
-		_, u, ok := own(w, r, true)
+		_, u, ok := own(w, r)
 		if !ok {
 			return
 		}
@@ -211,7 +206,7 @@ func registerTwoFactor(rt *router, opts Options) {
 	})
 
 	rt.handle(auth.PreferencesWrite, "POST /api/me/2fa/enable", func(w http.ResponseWriter, r *http.Request) {
-		_, u, ok := own(w, r, true)
+		_, u, ok := own(w, r)
 		if !ok {
 			return
 		}
@@ -233,7 +228,7 @@ func registerTwoFactor(rt *router, opts Options) {
 	})
 
 	rt.handle(auth.PreferencesWrite, "POST /api/me/2fa/disable", func(w http.ResponseWriter, r *http.Request) {
-		_, u, ok := own(w, r, true)
+		_, u, ok := own(w, r)
 		if !ok {
 			return
 		}
@@ -274,7 +269,7 @@ func registerTwoFactor(rt *router, opts Options) {
 	})
 
 	rt.handle(auth.PreferencesWrite, "POST /api/me/2fa/recovery-codes", func(w http.ResponseWriter, r *http.Request) {
-		_, u, ok := own(w, r, true)
+		_, u, ok := own(w, r)
 		if !ok {
 			return
 		}
