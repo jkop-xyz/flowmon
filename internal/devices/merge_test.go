@@ -11,7 +11,7 @@ import (
 func TestAutoMerges(t *testing.T) {
 	oldPhone, newPhone := mustMAC("da:a1:19:00:00:01"), mustMAC("6e:00:00:00:00:02")
 	otherOld, laptop := mustMAC("de:ad:be:ef:00:03"), mustMAC("b8:27:eb:00:00:45") // laptop: a vendor MAC
-	a1, a2, a3, a4 := ip("192.168.10.60"), ip("192.168.10.61"), ip("192.168.10.62"), ip("192.168.10.63")
+	a1, a2, a3, a4 := ip("192.168.88.60"), ip("192.168.88.61"), ip("192.168.88.62"), ip("192.168.88.63")
 	names := map[netip.Addr]string{a1: "pixel.lan", a2: "pixel.lan", a3: "tv.lan", a4: "pixel.lan"}
 	day := 24 * time.Hour
 	base := []Seen{

@@ -63,14 +63,14 @@ func TestExportersWithoutCollector(t *testing.T) {
 
 func TestExportersFromCollector(t *testing.T) {
 	c := collector.New(collector.Options{})
-	c.HandleDatagram(netip.MustParseAddrPort("192.168.10.1:5000"), netip.MustParseAddrPort("0.0.0.0:4739"), []byte{0, 9, 0, 0})
+	c.HandleDatagram(netip.MustParseAddrPort("192.168.88.1:5000"), netip.MustParseAddrPort("0.0.0.0:4739"), []byte{0, 9, 0, 0})
 	h := New(Options{Version: "1", UI: builtUI, Collector: c})
 	rec := get(t, h, "/api/exporters")
 	var st collector.Status
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if len(st.Exporters) != 1 || st.Exporters[0].Address != "192.168.10.1" {
+	if len(st.Exporters) != 1 || st.Exporters[0].Address != "192.168.88.1" {
 		t.Errorf("status %+v", st)
 	}
 }
@@ -93,7 +93,7 @@ func (f *fakeFlows) Top(_ context.Context, q flowstore.TopQuery) (flowstore.TopR
 	if q.Dimension != flowstore.TopLocalHosts {
 		return flowstore.TopResult{}, flowstore.ErrUnknownDimension
 	}
-	return flowstore.TopResult{Items: []flowstore.TopItem{{Host: "192.168.10.44", TotalBytes: 5}}, TotalBytes: 5}, nil
+	return flowstore.TopResult{Items: []flowstore.TopItem{{Host: "192.168.88.44", TotalBytes: 5}}, TotalBytes: 5}, nil
 }
 
 type fixedWatermark time.Duration
@@ -105,7 +105,7 @@ func TestTopEndpointAndIncomplete(t *testing.T) {
 	flows := &fakeFlows{}
 	h := New(Options{UI: builtUI, Flows: flows, Watermark: fixedWatermark(5 * time.Minute), Now: func() time.Time { return now }})
 	rec := get(t, h, "/api/overview/top?dimension=hosts")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"host":"192.168.10.44"`) ||
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"host":"192.168.88.44"`) ||
 		!strings.Contains(rec.Body.String(), `"incompleteFrom":"2026-11-18T11:55:00Z"`) {
 		t.Errorf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -178,8 +178,8 @@ func TestBandwidthEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK || !flows.got.From.Equal(now.Add(-time.Hour)) || !flows.got.To.Equal(now) {
 		t.Errorf("default range: %d %+v", rec.Code, flows.got)
 	}
-	rec = get(t, h, "/api/overview/bandwidth?from=2026-11-18T11:00:00Z&to=2026-11-18T11:30:00Z&exporter=192.168.10.1")
-	if rec.Code != http.StatusOK || flows.got.Exporter != netip.MustParseAddr("192.168.10.1") || !strings.Contains(rec.Body.String(), `"inboundBps":8`) || !strings.Contains(rec.Body.String(), `"incompleteFrom"`) {
+	rec = get(t, h, "/api/overview/bandwidth?from=2026-11-18T11:00:00Z&to=2026-11-18T11:30:00Z&exporter=192.168.88.1")
+	if rec.Code != http.StatusOK || flows.got.Exporter != netip.MustParseAddr("192.168.88.1") || !strings.Contains(rec.Body.String(), `"inboundBps":8`) || !strings.Contains(rec.Body.String(), `"incompleteFrom"`) {
 		t.Errorf("explicit: %d %+v %s", rec.Code, flows.got, rec.Body.String())
 	}
 	for _, bad := range []string{"?from=yesterday", "?exporter=router", "?from=2020-01-01T00:00:00Z"} {

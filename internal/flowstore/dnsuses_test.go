@@ -9,7 +9,7 @@ import (
 )
 
 func dnsFlow(mac flow.MAC, server string, port uint16, at time.Time) flow.Flow {
-	f := withDevice(mkFlow(flow.DirectionOutbound, at, at, 90), "192.168.10.44", mac)
+	f := withDevice(mkFlow(flow.DirectionOutbound, at, at, 90), "192.168.88.44", mac)
 	f.Peer, f.Dst, f.PeerPort, f.DstPort = netip.MustParseAddr(server), netip.MustParseAddr(server), port, port
 	return f
 }

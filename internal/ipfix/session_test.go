@@ -58,7 +58,7 @@ func ipv4(a, b, c, d byte) []byte { return []byte{a, b, c, d} }
 
 func mikrotikRecord(srcPort uint16, octets uint32) [][]byte {
 	return [][]byte{
-		ipv4(192, 168, 10, 44), ipv4(1, 1, 1, 1),
+		ipv4(192, 168, 88, 44), ipv4(1, 1, 1, 1),
 		ipfixtest.U16(srcPort), ipfixtest.U16(443), ipfixtest.U8(6),
 		ipfixtest.U32(3), ipfixtest.U32(1),
 		ipfixtest.U32(octets), ipfixtest.U32(10),
@@ -104,7 +104,7 @@ func TestRecordsOwnTheirBytes(t *testing.T) {
 	for i := range msg {
 		msg[i] = 0xEE // the collector reuses its read buffer
 	}
-	if got := r.records[0].Fields[0].Raw; !bytes.Equal(got, ipv4(192, 168, 10, 44)) {
+	if got := r.records[0].Fields[0].Raw; !bytes.Equal(got, ipv4(192, 168, 88, 44)) {
 		t.Errorf("record bytes changed with the input buffer: %x", got)
 	}
 }

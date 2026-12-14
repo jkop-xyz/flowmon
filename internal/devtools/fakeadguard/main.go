@@ -39,7 +39,7 @@ var sites = []site{
 	{name: "telemetry.example-tv.com", blocked: true},
 }
 
-var clients = []string{"192.168.10.44", "192.168.10.50", "10.0.20.14", "10.0.20.15"}
+var clients = []string{"192.168.88.44", "192.168.88.50", "10.0.20.14", "10.0.20.15"}
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:3001", "address to listen on")

@@ -21,8 +21,8 @@ func TestDNSQueriesRoundTrip(t *testing.T) {
 	s := open(t)
 	late := t0.Add(-13 * time.Hour) // the day before t0
 	in := []DNSQuery{
-		dnsQuery(late, "192.168.10.44", "example.com", "93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c"),
-		dnsQuery(t0, "192.168.10.45", "www.example.org", "1.2.3.4"),
+		dnsQuery(late, "192.168.88.44", "example.com", "93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c"),
+		dnsQuery(t0, "192.168.88.45", "www.example.org", "1.2.3.4"),
 	}
 	in[1].CNAMEs = []string{"cdn.example.net"}
 	in[1].Blocked, in[1].Reason, in[1].Rule = true, "FilteredBlackList", "||example.org^"
@@ -58,14 +58,14 @@ func TestLatestDNSIsPerSourceWithTies(t *testing.T) {
 	if at, qs, err := s.LatestDNS(ctx, "a1", time.Minute); err != nil || !at.IsZero() || qs != nil {
 		t.Fatalf("empty store: %v %v %v", at, qs, err)
 	}
-	other := dnsQuery(t0.Add(time.Minute), "192.168.10.9", "other.example")
+	other := dnsQuery(t0.Add(time.Minute), "192.168.88.9", "other.example")
 	other.Source = "b2"
 	if err := s.WriteDNS(ctx, []DNSQuery{
-		dnsQuery(t0.Add(-time.Hour), "192.168.10.44", "old.example"),
+		dnsQuery(t0.Add(-time.Hour), "192.168.88.44", "old.example"),
 		// The day before, within the minute asked for.
-		dnsQuery(t0.Truncate(24*time.Hour).Add(-30*time.Second), "192.168.10.46", "late.example"),
-		dnsQuery(t0, "192.168.10.44", "a.example"),
-		dnsQuery(t0, "192.168.10.45", "b.example"),
+		dnsQuery(t0.Truncate(24*time.Hour).Add(-30*time.Second), "192.168.88.46", "late.example"),
+		dnsQuery(t0, "192.168.88.44", "a.example"),
+		dnsQuery(t0, "192.168.88.45", "b.example"),
 		other,
 	}); err != nil {
 		t.Fatal(err)
@@ -75,9 +75,9 @@ func TestLatestDNSIsPerSourceWithTies(t *testing.T) {
 		t.Errorf("latest of a1: %v %+v %v; want both queries at t0, not b2's later one", at, qs, err)
 	}
 	// A minute before a newest query just after midnight reaches into the day before.
-	midnight := dnsQuery(t0.Truncate(24*time.Hour).Add(10*time.Second), "192.168.10.47", "midnight.example")
+	midnight := dnsQuery(t0.Truncate(24*time.Hour).Add(10*time.Second), "192.168.88.47", "midnight.example")
 	midnight.Source = "c3"
-	late := dnsQuery(t0.Truncate(24*time.Hour).Add(-30*time.Second), "192.168.10.46", "late.example")
+	late := dnsQuery(t0.Truncate(24*time.Hour).Add(-30*time.Second), "192.168.88.46", "late.example")
 	late.Source = "c3"
 	if err := s.WriteDNS(ctx, []DNSQuery{midnight, late}); err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestDNSRetentionAndCapGoFirst(t *testing.T) {
 	today := t0.Truncate(24 * time.Hour)
 	var qs []DNSQuery
 	for d := 4; d >= 0; d-- {
-		qs = append(qs, dnsQuery(today.AddDate(0, 0, -d).Add(time.Hour), "192.168.10.44", "example.com"))
+		qs = append(qs, dnsQuery(today.AddDate(0, 0, -d).Add(time.Hour), "192.168.88.44", "example.com"))
 	}
 	if err := s.WriteDNS(ctx, qs); err != nil {
 		t.Fatal(err)
@@ -124,13 +124,13 @@ func TestDNSRetentionAndCapGoFirst(t *testing.T) {
 
 func TestDNSSummary(t *testing.T) {
 	s := open(t)
-	blocked := dnsQuery(t0.Add(2*time.Minute), "192.168.10.45", "ads.tracker.example")
+	blocked := dnsQuery(t0.Add(2*time.Minute), "192.168.88.45", "ads.tracker.example")
 	blocked.Registrable, blocked.Blocked, blocked.Upstream = "tracker.example", true, ""
-	cached := dnsQuery(t0.Add(3*time.Minute), "192.168.10.44", "www.bbc.co.uk", "151.101.0.81")
+	cached := dnsQuery(t0.Add(3*time.Minute), "192.168.88.44", "www.bbc.co.uk", "151.101.0.81")
 	cached.Registrable, cached.Cached = "bbc.co.uk", true
-	www := dnsQuery(t0, "192.168.10.44", "www.bbc.co.uk", "151.101.0.81")
+	www := dnsQuery(t0, "192.168.88.44", "www.bbc.co.uk", "151.101.0.81")
 	www.Registrable = "bbc.co.uk"
-	news := dnsQuery(t0.Add(time.Minute), "192.168.10.45", "news.bbc.co.uk", "151.101.64.81")
+	news := dnsQuery(t0.Add(time.Minute), "192.168.88.45", "news.bbc.co.uk", "151.101.64.81")
 	news.Registrable, news.Elapsed = "bbc.co.uk", 40*time.Millisecond
 	if err := s.WriteDNS(ctx, []DNSQuery{www, news, blocked, cached}); err != nil {
 		t.Fatal(err)
@@ -151,14 +151,14 @@ func TestDNSSummary(t *testing.T) {
 	if len(all.Upstreams) != 1 || all.Upstreams[0].Queries != 2 || all.Upstreams[0].AvgMs < 26 || all.Upstreams[0].AvgMs > 27 {
 		t.Errorf("upstreams %+v; want the 2 uncached, unblocked lookups averaging 26.25 ms", all.Upstreams)
 	}
-	if all.TopClients[0].Client != "192.168.10.44" || all.TopClients[0].Queries != 2 {
+	if all.TopClients[0].Client != "192.168.88.44" || all.TopClients[0].Queries != 2 {
 		t.Errorf("top clients %+v", all.TopClients)
 	}
 	if all.Since == nil {
 		t.Error("no Since")
 	}
 
-	host, err := s.DNSSummary(ctx, DNSFilter{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Clients: []string{"192.168.10.45"}})
+	host, err := s.DNSSummary(ctx, DNSFilter{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Clients: []string{"192.168.88.45"}})
 	if err != nil || host.Queries != 2 || host.Blocked != 1 {
 		t.Errorf("one host: %+v %v", host, err)
 	}
@@ -174,7 +174,7 @@ func TestDNSSummaryChartCountsEveryQuery(t *testing.T) {
 	s := open(t)
 	var qs []DNSQuery
 	for i := range 5 {
-		qs = append(qs, dnsQuery(t0.Add(-time.Duration(i)*7*time.Minute), "192.168.10.44", "www.bbc.co.uk"))
+		qs = append(qs, dnsQuery(t0.Add(-time.Duration(i)*7*time.Minute), "192.168.88.44", "www.bbc.co.uk"))
 	}
 	if err := s.WriteDNS(ctx, qs); err != nil {
 		t.Fatal(err)
@@ -197,7 +197,7 @@ func TestDNSSummaryChartCountsEveryQuery(t *testing.T) {
 // A lookup late in a point's step counts in that point, not the next.
 func TestDNSSummaryChartKeepsLateLookupsInTheirPoint(t *testing.T) {
 	s := open(t)
-	if err := s.WriteDNS(ctx, []DNSQuery{dnsQuery(t0.Add(-300*time.Millisecond), "192.168.10.44", "www.bbc.co.uk")}); err != nil {
+	if err := s.WriteDNS(ctx, []DNSQuery{dnsQuery(t0.Add(-300*time.Millisecond), "192.168.88.44", "www.bbc.co.uk")}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := s.DNSSummary(ctx, DNSFilter{From: t0.Add(-time.Hour), To: t0})
