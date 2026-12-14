@@ -364,16 +364,20 @@ func (c *Collector) sessionLimits(exp *exporter) (ipfix.Limits, int) {
 	return limits, sessions
 }
 
-// admitLocked records exp's admission. An Exporter that is approved keeps what its
-// sessions hold, now under the full limits; one that is no longer approved starts over.
+// admitLocked records exp's admission. An ignored Exporter keeps no Templates; otherwise
+// its sessions keep what they hold under the limits of the new admission. On approval,
+// the Template limit deviations counted under the smaller limits are cleared.
 func (c *Collector) admitLocked(exp *exporter, a Admission) {
 	if exp.admission == a {
 		return
 	}
 	exp.admission = a
-	if a != AdmitAccept {
+	if a == AdmitIgnore {
 		clear(exp.sessions)
 		return
+	}
+	if a == AdmitAccept {
+		delete(exp.deviations, ipfix.DevTooManyTemplates)
 	}
 	limits, _ := c.sessionLimits(exp)
 	for _, s := range exp.sessions {
@@ -410,7 +414,6 @@ type decodeHandler struct {
 }
 
 func (h *decodeHandler) Template(od uint32, t *ipfix.Template, ev ipfix.TemplateEvent) {
-	h.exp.observationDomains[od] = struct{}{}
 	if ev == ipfix.TemplateRedefined {
 		h.exp.templateRedefinitions++
 	}
@@ -485,7 +488,7 @@ func (c *Collector) status(withTemplates bool) Status {
 	}
 	templates := make([][]ipfix.TemplateInfo, 0, len(c.exporters))
 	for _, exp := range c.exporters {
-		es, ts := exp.status(now)
+		es, ts := exp.status(now, withTemplates)
 		st.Exporters = append(st.Exporters, es)
 		templates = append(templates, ts)
 	}
