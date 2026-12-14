@@ -37,10 +37,14 @@ type Options struct {
 	Version string
 	// PublicURL returns the Public URL in effect, "" when unset.
 	PublicURL func() string
-	// Client sends every message; nil gets a client with a 10 second timeout.
+	// Client sends the messages of shared Channels; nil gets a client with a 10 second
+	// timeout.
 	Client *http.Client
-	Logger *slog.Logger
-	Now    func() time.Time
+	// PersonalClient sends the messages of personal Channels; nil gets one that reaches
+	// only public addresses.
+	PersonalClient *http.Client
+	Logger         *slog.Logger
+	Now            func() time.Time
 }
 
 // Input is a Channel as the user edits it.
@@ -100,6 +104,7 @@ type Manager struct {
 	logger    *slog.Logger
 	now       func() time.Time
 	client    *http.Client
+	personal  *http.Client
 	userAgent string
 	publicURL func() string
 
@@ -110,7 +115,7 @@ type Manager struct {
 
 // New returns a Manager with no Channels; Load reads the stored ones.
 func New(opts Options) *Manager {
-	m := &Manager{store: opts.Store, box: opts.Box, logger: opts.Logger, now: opts.Now, client: opts.Client,
+	m := &Manager{store: opts.Store, box: opts.Box, logger: opts.Logger, now: opts.Now, client: opts.Client, personal: opts.PersonalClient,
 		publicURL: opts.PublicURL, userAgent: "flowmon/" + opts.Version, entries: map[string]*entry{}}
 	if m.logger == nil {
 		m.logger = slog.Default()
@@ -121,6 +126,9 @@ func New(opts Options) *Manager {
 	if m.client == nil {
 		m.client = NewClient()
 	}
+	if m.personal == nil {
+		m.personal = newPersonalClient()
+	}
 	if m.publicURL == nil {
 		m.publicURL = func() string { return "" }
 	}
@@ -129,13 +137,14 @@ func New(opts Options) *Manager {
 
 // Load reads the stored Channels. A Channel whose secrets can't be decrypted (secret.key
 // was replaced) or of a kind this version doesn't know is kept, disabled, with a problem.
+// A setting that has since become a secret, such as the ntfy topic, is sealed.
 func (m *Manager) Load(ctx context.Context) error {
 	stored, err := m.store.NotificationChannels(ctx)
 	if err != nil {
 		return err
 	}
+	var resealed []*entry
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, c := range stored {
 		e := &entry{id: c.ID, name: c.Name, owner: c.Owner, kind: Kind(c.Kind), enabled: c.Enabled, created: c.Created, updated: c.Updated}
 		if _, known := kinds[e.kind]; !known {
@@ -150,9 +159,35 @@ func (m *Manager) Load(ctx context.Context) error {
 			e.secrets = nil
 			m.logger.Error("notification channel secrets can't be decrypted; it is off until they are entered again", "channel", c.ID, "err", err)
 		}
+		if e.secrets != nil && e.moveSecretSettings() {
+			resealed = append(resealed, e)
+		}
 		m.entries[c.ID] = e
 	}
+	m.mu.Unlock()
+	for _, e := range resealed {
+		if _, err := m.save(ctx, e); err != nil {
+			m.logger.Error("sealing a notification channel setting that is now a secret", "channel", e.id, "err", err)
+		}
+	}
 	return nil
+}
+
+// moveSecretSettings moves the settings that are secrets of e's kind to its secrets, and
+// says whether there were any. A secret already set wins.
+func (e *entry) moveSecretSettings() bool {
+	spec, moved := kinds[e.kind], false
+	for k, v := range e.settings {
+		if spec.field(k).Type != FieldSecret {
+			continue
+		}
+		if _, ok := e.secrets[k]; !ok {
+			e.secrets[k] = v
+		}
+		delete(e.settings, k)
+		moved = true
+	}
+	return moved
 }
 
 // Kinds describes the kinds a Channel can be.
@@ -204,7 +239,7 @@ func (m *Manager) CreateFor(ctx context.Context, owner string, in Input) (Status
 	if owner != "" && in.Kind == KindEmail {
 		return Status{}, invalid("kind", "your email address is set on your profile; add a Channel of another kind")
 	}
-	settings, secrets, err := checkInput(in, nil)
+	settings, secrets, err := checkInput(in, nil, nil)
 	if err != nil {
 		return Status{}, err
 	}
@@ -239,14 +274,14 @@ func (m *Manager) UpdateFor(ctx context.Context, owner, id string, in Input) (St
 		m.mu.Unlock()
 		return Status{}, ErrNotFound
 	}
-	stored := old.secrets
+	storedSettings, stored := old.settings, old.secrets
 	kind, created := old.kind, old.created
 	m.mu.Unlock()
 	if in.Kind != "" && in.Kind != kind {
 		return Status{}, invalid("kind", "the kind of a channel can't change; add a new one")
 	}
 	in.Kind = kind
-	settings, secrets, err := checkInput(in, stored)
+	settings, secrets, err := checkInput(in, storedSettings, stored)
 	if err != nil {
 		return Status{}, err
 	}
@@ -308,7 +343,7 @@ func (m *Manager) TestFor(ctx context.Context, owner, id string) error {
 }
 
 // TestInput sends the test through settings that aren't saved. With an id, secrets that
-// are absent from in come from that Channel.
+// are absent from in come from that Channel, if it still connects to the same place.
 func (m *Manager) TestInput(ctx context.Context, id string, in Input) error {
 	return m.TestInputFor(ctx, "", id, in)
 }
@@ -318,23 +353,25 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 	if owner != "" && in.Kind == KindEmail {
 		return invalid("kind", "your email address is set on your profile; add a Channel of another kind")
 	}
-	var stored map[string]string
+	var storedSettings, stored map[string]string
 	if id != "" {
 		m.mu.Lock()
 		e, ok := m.entries[id]
 		ok = ok && e.owner == owner
+		var kind Kind
 		if ok {
-			stored = e.secrets
-			if in.Kind == "" {
-				in.Kind = e.kind
-			}
+			storedSettings, stored, kind = e.settings, e.secrets, e.kind
 		}
 		m.mu.Unlock()
 		if !ok {
 			return ErrNotFound
 		}
+		if in.Kind != "" && in.Kind != kind {
+			return invalid("kind", "the kind of a channel can't change; add a new one")
+		}
+		in.Kind = kind
 	}
-	settings, secrets, err := checkInput(in, stored)
+	settings, secrets, err := checkInput(in, storedSettings, stored)
 	if err != nil {
 		return err
 	}
@@ -344,7 +381,7 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 // send sends the test message. owner is the Channel's owner, "" for a shared one.
 func (m *Manager) send(ctx context.Context, owner string, kind Kind, settings, secrets map[string]string) error {
 	pub := m.publicURL()
-	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub, HideReplyBody: owner != ""})
+	ch, err := m.channel(owner, kind, settings, secrets, pub)
 	if err != nil {
 		return err
 	}
@@ -355,8 +392,21 @@ func (m *Manager) send(ctx context.Context, owner string, kind Kind, settings, s
 	return ch.Send(ctx, msg)
 }
 
-// checkInput validates in against its kind and merges its secrets over stored ones.
-func checkInput(in Input, stored map[string]string) (map[string]string, map[string]string, error) {
+// channel builds a Channel of owner, "" for a shared one. A personal Channel sends through
+// the client that reaches only public addresses, and its errors say only that it failed.
+func (m *Manager) channel(owner string, kind Kind, settings, secrets map[string]string, pub string) (Channel, error) {
+	env := Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub}
+	if owner != "" {
+		env.Client, env.Personal = m.personal, true
+	}
+	return kinds[kind].New(settings, secrets, env)
+}
+
+// checkInput validates in against its kind and merges its secrets over stored ones, the
+// secrets of a Channel whose settings were storedSettings. A stored secret is kept only
+// while the Channel connects where it did; when it moves, each has to be entered again
+// or cleared.
+func checkInput(in Input, storedSettings, stored map[string]string) (map[string]string, map[string]string, error) {
 	spec, ok := kinds[in.Kind]
 	if !ok {
 		return nil, nil, invalid("kind", "unknown kind %q", in.Kind)
@@ -368,6 +418,7 @@ func checkInput(in Input, stored map[string]string) (map[string]string, map[stri
 	if len([]rune(name)) > 80 {
 		return nil, nil, invalid("name", "the name is at most 80 characters")
 	}
+	in = formerSettingsAsSecrets(in, spec)
 	for k := range in.Secrets {
 		if spec.field(k).Type != FieldSecret {
 			return nil, nil, invalid(k, "%s has no secret %q", spec.Name, k)
@@ -390,7 +441,41 @@ func checkInput(in Input, stored map[string]string) (map[string]string, map[stri
 			delete(merged, k)
 		}
 	}
-	return spec.prepare(in.Settings, merged)
+	settings, secrets, err := spec.prepare(in.Settings, merged)
+	if err != nil {
+		return nil, nil, err
+	}
+	if moved := spec.moved(settings, storedSettings); moved != nil {
+		for _, f := range spec.Fields {
+			if _, entered := in.Secrets[f.Key]; f.Type == FieldSecret && stored[f.Key] != "" && !entered {
+				return nil, nil, invalid(f.Key, "%s changed, so enter %s again", moved.Label, f.Label)
+			}
+		}
+	}
+	return settings, secrets, nil
+}
+
+// formerSettings are fields that used to be settings and are now secrets.
+var formerSettings = []string{"topic"}
+
+// formerSettingsAsSecrets moves each of formerSettings that in sends as a setting, and not
+// also as a secret, to its secrets, as if entered there. Deprecated: it keeps scripts
+// written before 2.6.1 working, and goes in a later release.
+func formerSettingsAsSecrets(in Input, spec KindSpec) Input {
+	for _, k := range formerSettings {
+		v, inSettings := in.Settings[k]
+		_, inSecrets := in.Secrets[k]
+		if !inSettings || inSecrets || spec.field(k).Type != FieldSecret {
+			continue
+		}
+		in.Settings, in.Secrets = maps.Clone(in.Settings), maps.Clone(in.Secrets)
+		if in.Secrets == nil {
+			in.Secrets = map[string]string{}
+		}
+		in.Secrets[k] = v
+		delete(in.Settings, k)
+	}
+	return in
 }
 
 // save stores e, sealing its secrets, and makes it current.
@@ -449,11 +534,15 @@ func (e *entry) status() Status {
 	if spec, ok := kinds[e.kind]; ok {
 		name = spec.Name
 	}
-	st := Status{ID: e.id, Owner: e.owner, Kind: e.kind, KindName: name, Name: e.name, Enabled: e.enabled, Settings: maps.Clone(e.settings),
-		SecretsSet: set, Problem: e.problem, Created: e.created, Updated: e.updated}
-	if st.Settings == nil {
-		st.Settings = map[string]string{}
+	// A setting that is now a secret is still among the settings of a Channel whose
+	// secrets couldn't be decrypted, so it wasn't sealed on load. It isn't shown.
+	settings := maps.Clone(e.settings)
+	if settings == nil {
+		settings = map[string]string{}
 	}
+	maps.DeleteFunc(settings, func(k, _ string) bool { return kinds[e.kind].field(k).Type == FieldSecret })
+	st := Status{ID: e.id, Owner: e.owner, Kind: e.kind, KindName: name, Name: e.name, Enabled: e.enabled, Settings: settings,
+		SecretsSet: set, Problem: e.problem, Created: e.created, Updated: e.updated}
 	if e.lastTest != nil {
 		t := *e.lastTest
 		st.LastTest = &t

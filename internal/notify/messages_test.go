@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -120,7 +122,7 @@ func TestHelpersAndLimits(t *testing.T) {
 	if err != nil || title != "1.5 GB 1 Mbit/s 1 hour https://flowmon.example/x" || body != "2026 2.2" {
 		t.Errorf("%q %q %v", title, body, err)
 	}
-	// A template that runs for long is cut off.
+	// A template that would run for long is refused or cut off.
 	start := time.Now()
 	_, _, err = MessageTemplate{Title: "x", Body: `{{range $i := $}}{{range $j := $}}{{range $k := $}}{{range $l := $}}{{end}}{{end}}{{end}}{{end}}`}.renderWith(f, make([]int, 2000))
 	if err == nil || time.Since(start) > 3*time.Second {
@@ -147,8 +149,102 @@ func TestRangeOnlyOverListFields(t *testing.T) {
 	} {
 		_, _, err := MessageTemplate{Title: "x", Body: body}.renderWith(messageFuncs(nil), data{Bytes: 1 << 40, Lines: []string{"a"}})
 		// Refused before it runs, not cut off by the time limit.
-		if (err == nil) != ok || (!ok && !strings.Contains(err.Error(), "range works only")) {
+		if (err == nil) != ok || (!ok && !strings.Contains(err.Error(), "range")) {
 			t.Errorf("%s: err = %v", body, err)
+		}
+	}
+	// A loop inside a loop multiplies what the outer one costs, so it's refused.
+	rows := struct{ Rows [][]string }{Rows: [][]string{{"a"}}}
+	_, _, err := MessageTemplate{Title: "x", Body: "{{range .Rows}}{{range .}}{{.}}{{end}}{{end}}"}.renderWith(messageFuncs(nil), rows)
+	if err == nil || !strings.Contains(err.Error(), "inside another range") {
+		t.Errorf("nested range: err = %v", err)
+	}
+	if _, _, err := (MessageTemplate{Title: "x", Body: "{{range .Rows}}{{len .}}{{end}}"}).renderWith(messageFuncs(nil), rows); err != nil {
+		t.Errorf("one range: %v", err)
+	}
+}
+
+// takeSlots holds n of the slots users' templates run in until the test ends or it
+// returns them.
+func takeSlots(t *testing.T, n int) (give func()) {
+	for range n {
+		executing <- struct{}{}
+	}
+	give = sync.OnceFunc(func() {
+		for range n {
+			<-executing
+		}
+	})
+	t.Cleanup(give)
+	return give
+}
+
+// Users' templates cut off by the time limit may run on, so at most two run at once: a
+// third waits for a slot, and is given up when none comes free.
+func TestUsersTemplatesRunTwoAtATime(t *testing.T) {
+	give := takeSlots(t, 2)
+	_, _, err := MessageTemplate{Title: "x", Body: "y"}.renderWith(messageFuncs(nil), nil)
+	if err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Errorf("with both slots taken: err = %v", err)
+	}
+	give()
+	if _, _, err := (MessageTemplate{Title: "x", Body: "y"}).renderWith(messageFuncs(nil), nil); err != nil {
+		t.Errorf("with a slot free: %v", err)
+	}
+}
+
+// Built-in messages never wait on users' templates: with every slot taken, a Rule whose
+// own template can't run still sends its Event, in the built-in words.
+func TestBuiltInMessagesDontWaitForUsersTemplates(t *testing.T) {
+	ctx := context.Background()
+	good := newSink(t, 200)
+	r := newRig(t, "", good)
+	msgs := map[string]MessageOverride{KindNewDevice: {Title: "Hello {{.Device.Label}}"}}
+	if _, err := r.eng.UpdateRule(ctx, string(TemplateNewDevice), RuleUpdate{Messages: &msgs}); err != nil {
+		t.Fatal(err)
+	}
+	give := takeSlots(t, 2)
+	err := r.eng.Emit(ctx, Event{Rule: string(TemplateNewDevice), Kind: KindNewDevice, Subject: "aa", Data: NewDeviceData{Device: DeviceRef{MAC: "aa", Name: "Phone"}, Seen: "now"}})
+	give()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eng.Deliver(ctx)
+	eq(t, good.titles(), []string{"New Device: Phone"})
+	if evs := r.events(t); len(evs) != 1 || !strings.Contains(evs[0].Note, "still running") {
+		t.Errorf("note = %+v", evs)
+	}
+}
+
+// The wait for a slot doesn't come out of the time a template has to run.
+func TestWaitingForASlotLeavesTheRunItsOwnTime(t *testing.T) {
+	give := takeSlots(t, 2)
+	const nap = 180 * time.Millisecond
+	time.AfterFunc(nap, give)
+	funcs := map[string]any{"nap": func() string { time.Sleep(nap); return "" }}
+	if out, err := execute("body", "{{nap}}done", nil, funcs, maxBodyOutput); err != nil || out != "done" {
+		t.Errorf("after waiting %s for a slot, a %s run: %q, %v", nap, nap, out, err)
+	}
+}
+
+// What a template costs grows with the lists it goes through, so its ranges may go
+// through maxRangeItems items in all, however long the Event's lists are.
+func TestRangesGoThroughBoundedItems(t *testing.T) {
+	type data struct{ A, B []int }
+	for _, c := range []struct {
+		body string
+		a, b int
+		ok   bool
+	}{
+		{"{{range .A}}{{end}}x", maxRangeItems, 0, true},
+		{"{{range .A}}{{end}}x", maxRangeItems + 1, 0, false},
+		{"{{range .A}}{{end}}{{range .B}}{{end}}x", maxRangeItems / 2, maxRangeItems / 2, true},
+		{"{{range .A}}{{end}}{{range .B}}{{end}}x", maxRangeItems / 2, maxRangeItems/2 + 1, false},
+		{"{{range $i, $v := .A}}{{end}}{{range .A}}{{else}}none{{end}}x", 0, 0, true},
+	} {
+		_, _, err := MessageTemplate{Title: "x", Body: c.body}.renderWith(messageFuncs(nil), data{A: make([]int, c.a), B: make([]int, c.b)})
+		if (err == nil) != c.ok || (!c.ok && !strings.Contains(err.Error(), "items")) {
+			t.Errorf("%s over %d and %d items: err = %v", c.body, c.a, c.b, err)
 		}
 	}
 }
@@ -163,5 +259,51 @@ func TestPlaceholdersCoverTheSample(t *testing.T) {
 		if !slices.Contains(names, want) {
 			t.Errorf("%s missing from %v", want, names)
 		}
+	}
+}
+
+// Templates are untrusted: whatever they build in variables or through string functions
+// stays within the limit on what they may write, even when none of it is written.
+func TestTemplatesCantBuildBeyondTheOutputLimit(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "")
+	// 20 doublings of 8 bytes is 8 MB: enough to tell, small enough to run unfixed.
+	double := func(step string) string {
+		return `{{$a := "abcdefgh"}}` + strings.Repeat(step, 20) + "x"
+	}
+	for name, body := range map[string]string{
+		"reassigned": double(`{{$a = print $a $a}}`),
+		"printf":     double(`{{$a = printf "%s%s" $a $a}}`),
+		"println":    double(`{{$a = println $a $a}}`),
+		"html":       `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = html $a $a}}`, 10) + "x",
+		"js":         `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = js $a $a}}`, 8) + "x",
+		"urlquery":   `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = urlquery $a $a}}`, 10) + "x",
+		// A layout writes more than itself, so time fed its own output grows each step.
+		"time": `{{$a := "1"}}` + strings.Repeat(`{{$a = time "2026-12-15T12:59:59Z" $a}}`, 24) + "x",
+		// link adds the Public URL each step: what it makes adds up even if it grows slowly.
+		"link": `{{$a := "abcdefgh"}}` + strings.Repeat(`{{$a = link $a}}`, 150) + "x",
+		"new names": func() string {
+			s := `{{$a0 := "abcdefgh"}}`
+			for i := 1; i <= 20; i++ {
+				s += "{{$a" + strconv.Itoa(i) + " := print $a" + strconv.Itoa(i-1) + " $a" + strconv.Itoa(i-1) + "}}"
+			}
+			return s + "x"
+		}(),
+	} {
+		msgs := map[string]MessageOverride{KindNewDevice: {Body: body}}
+		_, err := r.eng.UpdateRule(ctx, string(TemplateNewDevice), RuleUpdate{Messages: &msgs})
+		var inv *InvalidError
+		if !errors.As(err, &inv) || !strings.Contains(inv.Msg, "is too long") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		p, err := r.eng.PreviewMessage(ctx, string(TemplateNewDevice), MessagePreviewInput{Kind: KindNewDevice, Body: body})
+		if err != nil || !strings.Contains(p.Error, "is too long") {
+			t.Errorf("%s preview: %+v, %v", name, p, err)
+		}
+	}
+	// What a template usually does with them still works.
+	msgs := map[string]MessageOverride{KindNewDevice: {Body: `{{printf "%-12s" .Device.Label}} {{html "<b>"}} {{print .Device.Name "!" | urlquery}}`}}
+	if _, err := r.eng.UpdateRule(ctx, string(TemplateNewDevice), RuleUpdate{Messages: &msgs}); err != nil {
+		t.Errorf("an ordinary template: %v", err)
 	}
 }

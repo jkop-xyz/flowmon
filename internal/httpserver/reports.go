@@ -56,6 +56,15 @@ func registerReports(rt *router, opts Options) {
 		if fail(w, "reading reports", err) {
 			return
 		}
+		if !seesChannelDetails(r) {
+			for _, rep := range list {
+				if rep.LastRun != nil {
+					for i := range rep.LastRun.Items {
+						rep.LastRun.Items[i].Error = ""
+					}
+				}
+			}
+		}
 		writeJSON(w, http.StatusOK, list)
 	})
 	rt.handle(auth.RulesWrite, "POST /api/notifications/reports", func(w http.ResponseWriter, r *http.Request) {
