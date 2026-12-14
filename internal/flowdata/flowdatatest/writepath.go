@@ -26,6 +26,9 @@ var writeCases = []testCase{
 	{"TopRemoteListsKeepFiftyAndSumTheRest", testWriteTopRemoteKeep},
 	{"ReprocessRewritesOneExportersDays", testWriteReprocess},
 	{"RetentionDropsOldDaysOnly", testWriteRetention},
+	{"RetentionDropsDaysAhead", testWriteRetentionAhead},
+	{"RetentionKeepsDataWhenTheClockIsBehind", testWriteRetentionClockBehind},
+	{"RetentionKeepsDaysAheadWhenNoDayIsCurrent", testWriteRetentionNoDayCurrent},
 	{"DiskCapDropsTheOldestSettledRawDaysFirst", testWriteCap},
 	{"AFlowWrittenDuringReprocessIsKept", testWriteDuringReprocess},
 	{"InterfaceSamplesAreFiledInTheMiddleOfTheirInterval", testWriteInterfaceSamples},
@@ -319,6 +322,60 @@ func testWriteRetention(t *testing.T, newEngine NewEngine) {
 	dropped, err = flowdata.ApplyRetention(ctx, s, flowdata.DefaultRetention(), t0.Add(100*24*time.Hour), 37*time.Minute)
 	must(t, err)
 	eq(t, "a hundred days later", slices.Contains(dropped, "rollup_minute_20261118"), true)
+}
+
+// aheadFlow is a Flow dated at when that arrived at t0.
+func aheadFlow(when time.Time) flow.Flow {
+	f := instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, when, 1)
+	f.Received = t0
+	return f
+}
+
+func testWriteRetentionAhead(t *testing.T, newEngine NewEngine) {
+	// Today and tomorrow stay. Ten days ahead is in this month, so its day goes but the
+	// month's hour Rollups stay; a month ahead takes its month's hour Rollups with it.
+	tomorrow, later, nextMonth := t0.Add(20*time.Hour), t0.Add(10*24*time.Hour), t0.Add(30*24*time.Hour)
+	s := load(t, newEngine, aheadFlow(t0), aheadFlow(tomorrow), aheadFlow(later), aheadFlow(nextMonth))
+	dropped, err := flowdata.ApplyRetention(ctx, s, flowdata.DefaultRetention(), t0, 37*time.Minute)
+	must(t, err)
+	eq(t, "dropped", dropped, []string{"flows_20261128", "flows_20261218", "rollup_hour_202612", "rollup_minute_20261128", "rollup_minute_20261218"})
+	for tb, want := range map[flowdata.Table][]time.Time{
+		flowdata.TableFlows: {day0, day0.Add(24 * time.Hour)}, flowdata.TableRollupMinute: {day0, day0.Add(24 * time.Hour)},
+		flowdata.TableTopRemoteDay: nil,
+	} {
+		days, err := s.Days(ctx, tb)
+		must(t, err)
+		eq(t, string(tb)+" days", days, want)
+	}
+	days, err := s.Days(ctx, flowdata.TableRollupHour)
+	must(t, err)
+	eq(t, "hour Rollups of this month", len(days) > 0 && days[len(days)-1].Month() == time.November, true)
+}
+
+func testWriteRetentionClockBehind(t *testing.T, newEngine NewEngine) {
+	// The host clock is behind, e.g. after a boot before the time was synced. Three days
+	// behind, the older day still looks current, so only the stored arrivals show that
+	// today's data isn't ahead.
+	for _, behind := range []time.Duration{3 * 24 * time.Hour, 30 * 24 * time.Hour} {
+		s := load(t, newEngine, aheadFlow(t0), aheadFlow(t0.Add(-48*time.Hour)))
+		dropped, err := flowdata.ApplyRetention(ctx, s, flowdata.DefaultRetention(), t0.Add(-behind), 37*time.Minute)
+		must(t, err)
+		eq(t, fmt.Sprintf("%v behind: dropped", behind), len(dropped), 0)
+		days, err := s.Days(ctx, flowdata.TableFlows)
+		must(t, err)
+		eq(t, fmt.Sprintf("%v behind: raw days", behind), days, []time.Time{day0.Add(-48 * time.Hour), day0})
+	}
+}
+
+func testWriteRetentionNoDayCurrent(t *testing.T, newEngine NewEngine) {
+	// Every stored day is a month ahead: the clock and the data disagree, so keep it.
+	s := load(t, newEngine, aheadFlow(t0.Add(30*24*time.Hour)))
+	dropped, err := flowdata.ApplyRetention(ctx, s, flowdata.DefaultRetention(), t0, 37*time.Minute)
+	must(t, err)
+	eq(t, "dropped", len(dropped), 0)
+	days, err := s.Days(ctx, flowdata.TableFlows)
+	must(t, err)
+	eq(t, "raw days", days, []time.Time{day0.Add(30 * 24 * time.Hour)})
 }
 
 func testWriteCap(t *testing.T, newEngine NewEngine) {

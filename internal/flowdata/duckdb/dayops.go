@@ -2,6 +2,7 @@ package duckdb
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"sort"
@@ -169,6 +170,27 @@ func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
 	return out, nil
+}
+
+// NewestReceived is the latest arrival time in any raw day table.
+func (s *Store) NewestReceived(ctx context.Context) (time.Time, error) {
+	s.mu.Lock()
+	var parts []string
+	for name := range s.days {
+		if _, ok := rawDay(name); ok {
+			parts = append(parts, `SELECT max(received) AS r FROM `+name)
+		}
+	}
+	s.mu.Unlock()
+	if len(parts) == 0 {
+		return time.Time{}, nil
+	}
+	var newest sql.NullTime
+	q := `SELECT max(r) FROM (` + strings.Join(parts, ` UNION ALL `) + `)`
+	if err := s.db.QueryRowContext(ctx, q).Scan(&newest); err != nil {
+		return time.Time{}, fmt.Errorf("finding the newest stored arrival: %w", err)
+	}
+	return newest.Time.UTC(), nil
 }
 
 func parseRollupTable(name string) (flowdata.Granularity, time.Time, bool) {

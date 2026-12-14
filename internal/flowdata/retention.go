@@ -2,6 +2,8 @@ package flowdata
 
 import (
 	"context"
+	"log/slog"
+	"slices"
 	"sort"
 	"time"
 )
@@ -43,10 +45,16 @@ func (r Retention) of(t Table) time.Duration {
 // PartitionName names a dropped day of t as the Flow Store card shows it: raw Flows of a
 // day are flows_20261201.
 func PartitionName(t Table, day time.Time) string {
-	if t == TableRollupHour || t == TableDomainHour || t == TableIfaceHour {
+	if monthly(t) {
 		return string(t) + "_" + day.UTC().Format("200601")
 	}
 	return string(t) + "_" + day.UTC().Format("20060102")
+}
+
+// monthly says whether a partition of t holds a month: the hour tables do, and go with the
+// last day of their month.
+func monthly(t Table) bool {
+	return t == TableRollupHour || t == TableDomainHour || t == TableIfaceHour
 }
 
 // ApplyRetention drops every day older than its Table's retention, using only the day
@@ -55,37 +63,80 @@ func PartitionName(t Table, day time.Time) string {
 // batch. Neither engine wraps a batch in one transaction (DuckDB's Write appends the raw
 // Flows and then each Rollup table with separate appenders; ClickHouse has none), so the
 // gap exists on both. Reprocess repairs it, and retention does not wait for it. A raw day
-// is kept until its day is more than safeAfter in the past (the largest Watermark), so late Flows aren't dropped with it. It
-// returns the names of the partitions it dropped.
+// is kept until its day is more than safeAfter in the past (the largest Watermark), so
+// late Flows aren't dropped with it.
+//
+// Days whose partition starts more than a day ahead are dropped too, of every Table: Flows
+// dated that far ahead are refused, but earlier versions stored them. "Ahead" is judged
+// against the later of now and the newest stored arrival, so a host clock that is behind
+// its own data doesn't make that data look ahead. Nothing is dropped for being ahead
+// unless some raw day is current, so the clock and the stored data agree. It returns the
+// names of the partitions it dropped.
 func ApplyRetention(ctx context.Context, st Store, r Retention, now time.Time, safeAfter time.Duration) ([]string, error) {
+	ahead, err := aheadOf(ctx, st, now)
+	if err != nil {
+		return nil, err
+	}
 	var dropped []string
 	// Top Remote IPs first: dropping a raw day builds the day's list, which the day lists'
 	// own retention then judges.
 	order := []Table{TableFlows, TableDNS, TableRollupMinute, TableRollupHour, TableDomainMinute, TableDomainHour,
-		TableIfaceMinute, TableIfaceHour, TableTopRemoteHour, TableTopRemoteDay, TableHealthMinute, TableHealthHour}
+		TableIfaceMinute, TableIfaceHour, TableTopRemoteHour, TableTopRemoteDay, TableHealthMinute, TableHealthHour, TableSNMPHour}
 	for _, t := range order {
 		keep := r.of(t)
-		if keep <= 0 {
-			continue
-		}
 		days, err := st.Days(ctx, t)
 		if err != nil {
 			return dropped, err
 		}
 		for _, day := range days {
 			end := day.Add(24 * time.Hour)
-			if !end.Before(now.Add(-keep)) || (t == TableFlows && !end.Before(now.Add(-safeAfter))) {
+			old := keep > 0 && end.Before(now.Add(-keep)) && (t != TableFlows || end.Before(now.Add(-safeAfter)))
+			if !old && !ahead(t, day) {
 				continue
 			}
 			ok, err := st.DropDay(ctx, t, day)
 			if err != nil {
 				return dropped, err
 			}
-			if ok && t != TableTopRemoteHour && t != TableTopRemoteDay && t != TableHealthMinute && t != TableHealthHour {
+			if ok && t != TableTopRemoteHour && t != TableTopRemoteDay && t != TableHealthMinute && t != TableHealthHour && t != TableSNMPHour {
 				dropped = append(dropped, PartitionName(t, day))
 			}
 		}
 	}
 	sort.Strings(dropped)
 	return dropped, nil
+}
+
+// aheadOf returns whether a day of a Table is in a partition that starts more than a day
+// ahead of the later of now and the newest stored arrival. It says no for every day
+// unless some raw day is current, and warns when the clock and the stored data disagree.
+func aheadOf(ctx context.Context, st Store, now time.Time) (func(Table, time.Time) bool, error) {
+	ref, err := st.NewestReceived(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ref.After(now) {
+		slog.Warn("the host clock is behind the newest stored Flow; check the time on the Flowmon host",
+			"now", now.UTC(), "newestReceived", ref)
+	} else {
+		ref = now
+	}
+	limit := ref.Add(24 * time.Hour)
+	raw, err := st.Days(ctx, TableFlows)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(raw, func(day time.Time) bool { return !day.After(limit) }) {
+		if len(raw) > 0 {
+			slog.Warn("every Flow Store day is more than a day ahead of the clock; keeping them",
+				"now", now.UTC(), "newestReceived", ref)
+		}
+		return func(Table, time.Time) bool { return false }, nil
+	}
+	return func(t Table, day time.Time) bool {
+		if monthly(t) {
+			day = Hour.Period(day)
+		}
+		return day.After(limit)
+	}, nil
 }

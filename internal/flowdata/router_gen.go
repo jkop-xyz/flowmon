@@ -120,6 +120,10 @@ func (r *Router) MinuteTraffic(ctx context.Context, kind TrafficKind, from time.
 	return r.read().MinuteTraffic(ctx, kind, from, to, byPeer, only, devs)
 }
 
+func (r *Router) NewestReceived(ctx context.Context) (time.Time, error) {
+	return r.read().NewestReceived(ctx)
+}
+
 func (r *Router) ObserveSeen(ctx context.Context, src SeenSource, g Granularity, from time.Time, to time.Time, devs Devices) ([]Seen, error) {
 	return r.read().ObserveSeen(ctx, src, g, from, to, devs)
 }

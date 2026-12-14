@@ -27,8 +27,7 @@ func (m *Manager) SendMessage(ctx context.Context, id string, msg Message) error
 	if !enabled {
 		return fmt.Errorf("%w: it is switched off", ErrChannelUnusable)
 	}
-	pub := m.publicURL()
-	ch, err := kinds[kind].New(settings, secrets, Env{Client: m.client, UserAgent: m.userAgent, PublicURL: pub, HideReplyBody: owner != ""})
+	ch, err := m.channel(owner, kind, settings, secrets, m.publicURL())
 	if err != nil {
 		return err
 	}

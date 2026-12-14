@@ -101,6 +101,9 @@ type Days interface {
 	// SumDay adds up the SumColumns of t for day, in their order: the values a count of rows
 	// can't see. A Table with no such columns, or no rows, gives zeros.
 	SumDay(ctx context.Context, t Table, day time.Time) ([]float64, error)
+	// NewestReceived is the latest arrival time of any stored raw Flow, or the zero time
+	// when there is none. Retention judges which days are ahead of the clock by it.
+	NewestReceived(ctx context.Context) (time.Time, error)
 	// Size is the bytes the Flow Data takes, after space freed by dropped days is reusable.
 	Size(ctx context.Context) (int64, error)
 }

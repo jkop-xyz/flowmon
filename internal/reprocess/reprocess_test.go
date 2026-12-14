@@ -22,6 +22,9 @@ func (fakeStore) SumDay(context.Context, flowdata.Table, time.Time) ([]float64, 
 	return nil, nil
 }
 func (fakeStore) Size(context.Context) (int64, error) { return 0, nil }
+func (fakeStore) NewestReceived(context.Context) (time.Time, error) {
+	return time.Time{}, nil
+}
 
 func (f fakeStore) Days(_ context.Context, tb flowdata.Table) ([]time.Time, error) {
 	if tb != flowdata.TableFlows {

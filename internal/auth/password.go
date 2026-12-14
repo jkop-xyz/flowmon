@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -22,6 +23,15 @@ const (
 	argonKeyLen  = 32
 	saltLen      = 16
 )
+
+// hashSlots bounds how many passwords are hashed at once: each hash holds argonMemory.
+var hashSlots = make(chan struct{}, 4)
+
+// hashWait is how long a password check waits for a free slot before giving up.
+var hashWait = 2 * time.Second
+
+// ErrBusy means too many passwords were being checked at once; the check wasn't made.
+var ErrBusy = errors.New("auth: too many password checks at once")
 
 // MinPasswordLength is enforced when passwords are set.
 const MinPasswordLength = 10
@@ -52,7 +62,9 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
+	hashSlots <- struct{}{}
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	<-hashSlots
 	b64 := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
 		b64.EncodeToString(salt), b64.EncodeToString(key)), nil
@@ -62,7 +74,8 @@ var errBadHash = errors.New("auth: unrecognised password hash")
 
 // VerifyPassword reports whether password matches a hash made by HashPassword. The
 // parameters stored in the hash are used, so older hashes keep working if the
-// defaults change.
+// defaults change. When others hold every hashing slot for longer than hashWait, it
+// returns ErrBusy without checking.
 func VerifyPassword(hash, password string) (bool, error) {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
@@ -89,7 +102,13 @@ func VerifyPassword(hash, password string) (bool, error) {
 	if err != nil || len(want) == 0 {
 		return false, errBadHash
 	}
+	select {
+	case hashSlots <- struct{}{}:
+	case <-time.After(hashWait):
+		return false, ErrBusy
+	}
 	got := argon2.IDKey([]byte(password), salt, iterations, memory, threads, uint32(len(want)))
+	<-hashSlots
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 

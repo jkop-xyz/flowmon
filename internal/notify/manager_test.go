@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
@@ -37,7 +41,8 @@ func newEnv(t *testing.T, dir string) *env {
 		t.Fatal(err)
 	}
 	e := &env{dir: dir, store: store, box: box}
-	e.m = New(Options{Store: store, Box: box, Version: "test", PublicURL: func() string { return e.pub }})
+	// Personal Channels here reach the tests' local receivers.
+	e.m = New(Options{Store: store, Box: box, Version: "test", PublicURL: func() string { return e.pub }, PersonalClient: NewClient()})
 	if err := e.m.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -55,11 +60,11 @@ func TestSecretsAreSealedAndSurviveReopen(t *testing.T) {
 	box, _ := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
 	m := New(Options{Store: store, Box: box, Version: "1.2.3"})
 	st, err := m.Create(ctx, Input{Kind: "ntfy", Name: "Phone", Enabled: true,
-		Settings: map[string]string{"server": srv.URL, "topic": "t"}, Secrets: map[string]string{"token": "tk_very_secret"}})
+		Settings: map[string]string{"server": srv.URL}, Secrets: map[string]string{"topic": "t", "token": "tk_very_secret"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := json.Marshal(st); strings.Contains(string(b), "tk_very_secret") || len(st.SecretsSet) != 1 || st.SecretsSet[0] != "token" {
+	if b, _ := json.Marshal(st); strings.Contains(string(b), "tk_very_secret") || strings.Join(st.SecretsSet, ",") != "token,topic" {
 		t.Errorf("status = %s", b)
 	}
 
@@ -138,11 +143,11 @@ func TestUpdateKeepsOrClearsSecrets(t *testing.T) {
 	}
 	// Omitted: kept. Empty: cleared.
 	st, err = e.m.Update(ctx, st.ID, Input{Name: "Hook 2", Enabled: false,
-		Settings: map[string]string{"url": "http://b.example"}, Secrets: map[string]string{"headers": ""}})
+		Settings: map[string]string{"url": "http://a.example/"}, Secrets: map[string]string{"headers": ""}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(st.SecretsSet) != 1 || st.SecretsSet[0] != "signingSecret" || st.Name != "Hook 2" || st.Enabled || st.Settings["url"] != "http://b.example" {
+	if len(st.SecretsSet) != 1 || st.SecretsSet[0] != "signingSecret" || st.Name != "Hook 2" || st.Enabled || st.Settings["url"] != "http://a.example/" {
 		t.Errorf("status = %+v", st)
 	}
 	if _, err := e.m.Update(ctx, st.ID, Input{Kind: "ntfy", Name: "x", Settings: map[string]string{"topic": "t"}}); err == nil {
@@ -196,11 +201,11 @@ func TestTestInputUsesStoredSecretsForAnId(t *testing.T) {
 	srv, got := receiver(t, 200, "")
 	e := newEnv(t, "")
 	st, _ := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "abc"}})
-	if err := e.m.TestInput(ctx, st.ID, Input{Name: "Hook", Settings: map[string]string{"url": srv.URL + "/new"}}); err != nil {
+	if err := e.m.TestInput(ctx, st.ID, Input{Name: "Renamed", Settings: map[string]string{"url": srv.URL}}); err != nil {
 		t.Fatal(err)
 	}
-	if got.Path != "/new" || got.Header.Get(SignatureHeader) != Sign("abc", got.Body) {
-		t.Errorf("path = %s, signature = %q", got.Path, got.Header.Get(SignatureHeader))
+	if got.Header.Get(SignatureHeader) != Sign("abc", got.Body) {
+		t.Errorf("signature = %q", got.Header.Get(SignatureHeader))
 	}
 	if err := e.m.TestInput(ctx, "", Input{Kind: "webhook", Name: "x", Settings: map[string]string{"url": srv.URL}}); err != nil {
 		t.Fatal(err)
@@ -238,5 +243,171 @@ func TestUnknownSecretIsRefused(t *testing.T) {
 	var inv *InvalidError
 	if !errors.As(err, &inv) || inv.Field != "signingsecret" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A stored secret goes only where it was entered for: a change to where a Channel connects
+// needs its secrets entered again, for a test as for a save.
+func TestStoredSecretsStayWithTheirEndpoint(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	elsewhere, got := counter(t, nil)
+	hook := Input{Kind: "webhook", Name: "Hook", Enabled: true, Settings: map[string]string{"url": "https://hooks.example.net/a"},
+		Secrets: map[string]string{"headers": "Authorization: Bearer stored", "signingSecret": "stored"}}
+	mail := Input{Kind: "email", Name: "Mail", Enabled: true,
+		Settings: map[string]string{"host": "smtp.example.net", "port": "587", "username": "me", "fromAddress": "flowmon@example.net", "to": "me@example.net"},
+		Secrets:  map[string]string{"password": "stored"}}
+	for _, owner := range []string{"", "user-1"} {
+		for _, in := range []Input{hook, mail} {
+			if owner != "" && in.Kind == KindEmail {
+				continue
+			}
+			st, err := e.m.CreateFor(ctx, owner, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			moves := map[string]map[string]string{"url": {"url": elsewhere.URL}}
+			if in.Kind == KindEmail {
+				moves = map[string]map[string]string{
+					"host": {"host": "127.0.0.1"}, "port": {"port": "25"}, "security": {"security": "tls"}, "certificate": {"certificate": "skip"},
+				}
+			}
+			for field, change := range moves {
+				moved := in
+				moved.Secrets = nil
+				moved.Settings = maps.Clone(in.Settings)
+				maps.Copy(moved.Settings, change)
+				var inv *InvalidError
+				if _, err := e.m.UpdateFor(ctx, owner, st.ID, moved); !errors.As(err, &inv) || !strings.Contains(inv.Msg, "again") {
+					t.Errorf("%s %q: saving a new %s with the stored secrets: %v", in.Kind, owner, field, err)
+				}
+				if err := e.m.TestInputFor(ctx, owner, st.ID, moved); !errors.As(err, &inv) || !strings.Contains(inv.Msg, "again") {
+					t.Errorf("%s %q: testing a new %s with the stored secrets: %v", in.Kind, owner, field, err)
+				}
+			}
+			// The same endpoint keeps them.
+			same := in
+			same.Name, same.Secrets = "Renamed", nil
+			if after, err := e.m.UpdateFor(ctx, owner, st.ID, same); err != nil || len(after.SecretsSet) != len(in.Secrets) {
+				t.Errorf("%s %q: renaming: %+v, %v", in.Kind, owner, after, err)
+			}
+		}
+	}
+	if got.Load() != 0 {
+		t.Errorf("the new endpoint got %d requests", got.Load())
+	}
+	// Entering them again, or clearing them, moves the Channel.
+	st, err := e.m.Create(ctx, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := hook
+	moved.Settings = map[string]string{"url": elsewhere.URL}
+	moved.Secrets = map[string]string{"headers": "Authorization: Bearer new", "signingSecret": ""}
+	if _, err := e.m.Update(ctx, st.ID, moved); err != nil {
+		t.Errorf("moving with the secrets entered again: %v", err)
+	}
+}
+
+// An ntfy Channel saved when its topic was a plain setting has the topic sealed on load,
+// and keeps sending to it.
+func TestStoredNtfyTopicIsSealedOnLoad(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := e.store.PutNotificationChannel(ctx, flowstore.NotificationChannel{ID: "old", Kind: "ntfy", Name: "Phones", Enabled: true,
+		Settings: `{"server":"` + srv.URL + `","topic":"old-topic"}`, Secrets: `{}`, Created: at, Updated: at}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Options{Store: e.store, Box: e.box, Version: "test"})
+	if err := m.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := m.List()[0]
+	if _, ok := st.Settings["topic"]; ok || !slices.Contains(st.SecretsSet, "topic") {
+		t.Errorf("status = %+v", st)
+	}
+	rows, err := e.store.NotificationChannels(ctx)
+	if err != nil || len(rows) != 1 || strings.Contains(rows[0].Settings+rows[0].Secrets, "old-topic") {
+		t.Errorf("stored = %+v, %v", rows, err)
+	}
+	if err := m.Test(ctx, "old"); err != nil || !strings.Contains(string(got.Body), `"topic":"old-topic"`) {
+		t.Errorf("test: %v, sent %s", err, got.Body)
+	}
+}
+
+// Scripts written when the ntfy topic was a setting still work: a topic sent in settings
+// is taken as the secret, and counts as entered when the server changes.
+func TestNtfyTopicInSettingsIsTakenAsTheSecret(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	st, err := e.m.Create(ctx, Input{Kind: "ntfy", Name: "Phones", Enabled: true, Settings: map[string]string{"server": srv.URL, "topic": "first"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.Settings["topic"]; ok || !slices.Contains(st.SecretsSet, "topic") {
+		t.Errorf("status = %+v", st)
+	}
+	if err := e.m.Test(ctx, st.ID); err != nil || !strings.Contains(string(got.Body), `"topic":"first"`) {
+		t.Errorf("test: %v, sent %s", err, got.Body)
+	}
+	other, got2 := receiver(t, 200, "")
+	if _, err := e.m.Update(ctx, st.ID, Input{Name: "Phones", Enabled: true, Settings: map[string]string{"server": other.URL, "topic": "second"}}); err != nil {
+		t.Fatalf("moving with the topic in settings: %v", err)
+	}
+	if err := e.m.Test(ctx, st.ID); err != nil || !strings.Contains(string(got2.Body), `"topic":"second"`) {
+		t.Errorf("test after the move: %v, sent %s", err, got2.Body)
+	}
+	// Sent both ways, it stays a mistake.
+	_, err = e.m.Update(ctx, st.ID, Input{Name: "Phones", Settings: map[string]string{"server": other.URL, "topic": "a"}, Secrets: map[string]string{"topic": "b"}})
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "topic" {
+		t.Errorf("topic in both: %v", err)
+	}
+}
+
+// A Channel whose secrets can't be decrypted, saved when its topic was a setting, doesn't
+// show the topic among its settings.
+func TestUndecryptableChannelHidesItsOldTopicSetting(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	otherKey, err := secret.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := otherKey.Seal("tk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := e.store.PutNotificationChannel(ctx, flowstore.NotificationChannel{ID: "old", Kind: "ntfy", Name: "Phones", Enabled: true,
+		Settings: `{"server":"https://ntfy.example","topic":"old-topic"}`, Secrets: `{"token":"` + sealed + `"}`, Created: at, Updated: at}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Options{Store: e.store, Box: e.box, Version: "test"})
+	if err := m.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := m.List()[0]
+	if b, _ := json.Marshal(st); st.Problem == "" || strings.Contains(string(b), "old-topic") || st.Settings["server"] != "https://ntfy.example" {
+		t.Errorf("status = %s", b)
+	}
+}
+
+// Testing unsaved settings against a stored Channel keeps that Channel's kind.
+func TestTestInputKeepsTheStoredKind(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	st, err := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Enabled: true, Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "s"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = e.m.TestInput(ctx, st.ID, Input{Kind: "ntfy", Name: "Hook", Settings: map[string]string{"server": srv.URL}, Secrets: map[string]string{"topic": "t"}})
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "kind" || got.Body != nil {
+		t.Errorf("err = %v, sent %s", err, got.Body)
 	}
 }

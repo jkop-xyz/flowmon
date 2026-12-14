@@ -1,10 +1,9 @@
 import type { Channel, ChannelInput, NotificationUser } from "@/lib/api"
 
-/** Where a Channel sends to, for its row: the URL, or the server and topic. */
+/** Where a Channel sends to, for its row: the URL, or the server. An ntfy topic is a secret, so it isn't shown. */
 export function target(c: Channel) {
   const s = c.settings
-  if (s.server && s.topic) return `${s.server.replace(/\/+$/, "")}/${s.topic}`
-  return s.url ?? ""
+  return s.url ?? s.server?.replace(/\/+$/, "") ?? ""
 }
 
 export function inputOf(c: Channel, enabled = c.enabled): ChannelInput {

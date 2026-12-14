@@ -448,6 +448,20 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 	return true, s.dropPartition(ctx, sp, partitionID(day))
 }
 
+// NewestReceived is the latest arrival time of any stored raw Flow.
+func (s *Store) NewestReceived(ctx context.Context) (time.Time, error) {
+	var newest time.Time
+	var n uint64
+	err := s.read.QueryRow(s.rctx(ctx), `SELECT count(), max(received) FROM `+s.table(specByTable[flowdata.TableFlows])).Scan(&n, &newest)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("finding the newest stored arrival: %w", err)
+	}
+	if n == 0 {
+		return time.Time{}, nil
+	}
+	return newest.UTC(), nil
+}
+
 // Size is the bytes the Flow Data's active parts take. Parts of a dropped day leave the
 // count at once.
 func (s *Store) Size(ctx context.Context) (int64, error) {

@@ -98,6 +98,17 @@ func registerUserNotifications(rt *router, opts Options) {
 	})
 }
 
+// refuseToken answers 403 to a request made with an API token, for a change to where a
+// user's messages go. A token, like a two-factor setting, mustn't be able to send them
+// somewhere else.
+func refuseToken(w http.ResponseWriter, r *http.Request, what string) bool {
+	if p, _ := auth.PrincipalFrom(r.Context()); p.Token != nil {
+		errorJSON(w, http.StatusForbidden, what+" can't be changed with an API token")
+		return true
+	}
+	return false
+}
+
 func mountUserNotifications(rt *router, opts Options, available func(http.ResponseWriter) bool, sc userScope) {
 	// known answers 404 for a user that isn't in the Flow Store's copy. A user can be
 	// missing from it for a moment after being created, so it asks for a refresh once.
@@ -149,7 +160,7 @@ func mountUserNotifications(rt *router, opts Options, available func(http.Respon
 	})
 	rt.handle(sc.write, "POST "+sc.prefix+"/channels", func(w http.ResponseWriter, r *http.Request) {
 		var req channelJSON
-		if !readJSON(w, r, &req) {
+		if refuseToken(w, r, "personal Channels") || !readJSON(w, r, &req) {
 			return
 		}
 		id, ok := known(w, r)
@@ -165,7 +176,7 @@ func mountUserNotifications(rt *router, opts Options, available func(http.Respon
 	})
 	rt.handle(sc.write, "PUT "+sc.prefix+"/channels/{channel}", func(w http.ResponseWriter, r *http.Request) {
 		var req channelJSON
-		if !readJSON(w, r, &req) {
+		if refuseToken(w, r, "personal Channels") || !readJSON(w, r, &req) {
 			return
 		}
 		id, ok := known(w, r)

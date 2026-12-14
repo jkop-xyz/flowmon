@@ -52,8 +52,10 @@ type Options struct {
 	Logger  *slog.Logger
 	Now     func() time.Time
 	// IdleTimeout closes a TCP or TLS connection that sent nothing for this long; 0 means
-	// 30 minutes. MaxConnsPerSender caps one sender address's connections; 0 means 16.
+	// 30 minutes. FirstLineTimeout is how long a new connection has to send a valid line; 0
+	// means 15 seconds. MaxConnsPerSender caps one sender address's connections; 0 means 16.
 	IdleTimeout       time.Duration
+	FirstLineTimeout  time.Duration
 	MaxConnsPerSender int
 
 	listen func(network, addr string) (net.Listener, error) // for tests

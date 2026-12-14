@@ -151,6 +151,10 @@ func (u Unavailable) MinuteTraffic(_ context.Context, _ TrafficKind, _ time.Time
 	return
 }
 
+func (u Unavailable) NewestReceived(_ context.Context) (r0 time.Time, err error) {
+	return
+}
+
 func (u Unavailable) ObserveSeen(_ context.Context, _ SeenSource, _ Granularity, _ time.Time, _ time.Time, _ Devices) (r0 []Seen, err error) {
 	return
 }

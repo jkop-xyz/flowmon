@@ -2,13 +2,16 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -63,10 +66,23 @@ type Manager struct {
 	policy   Policy
 	policyAt time.Time
 
-	// IPLimiter and UserLimiter limit failed logins per client address and per username.
-	IPLimiter   *Limiter
-	UserLimiter *Limiter
-	// TokenLimiter limits failed API token attempts per client address.
+	// IPLimiter limits failed logins per client source.
+	IPLimiter *Limiter
+	// AccountSourceLimiter limits wrong passwords per username and client source, so one
+	// source can't use up an account's budget alone. AccountLimiter limits them per
+	// username, wherever they come from. Both count a username the same way whether or
+	// not its account exists. A flood of made-up usernames can push per-source counts out
+	// of AccountSourceLimiter, but AccountLimiter never drops a count: see accountBucket.
+	AccountSourceLimiter *Limiter
+	AccountLimiter       *Limiter
+	// DeviceLimiter limits wrong passwords per device cookie. A request with a valid
+	// device cookie for the account is held to it instead of the two limits above.
+	// Like any Limiter it counts at most MaxKeys cookies: once full, counting a new
+	// cookie drops a random one, whose count then starts again.
+	DeviceLimiter *Limiter
+	// bucketKey keys the hash that picks a username's AccountLimiter bucket.
+	bucketKey []byte
+	// TokenLimiter limits failed API token attempts per client source.
 	TokenLimiter *Limiter
 	// TwoFactorLimiter limits wrong second factors per user ID, wherever they come from.
 	TwoFactorLimiter *Limiter
@@ -97,18 +113,56 @@ func NewManager(store func() *appstore.Store, opts Options) *Manager {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	bucketKey := make([]byte, 32)
+	_, _ = rand.Read(bucketKey)
 	return &Manager{
 		opts: opts, store: store, cache: map[string]cached{}, touched: map[string]time.Time{},
-		pending:          map[string]*pendingLogin{},
-		IPLimiter:        NewLimiter(10, 15*time.Minute),
-		UserLimiter:      NewLimiter(5, 15*time.Minute),
-		TokenLimiter:     NewLimiter(10, 15*time.Minute),
-		TwoFactorLimiter: NewLimiter(5, 15*time.Minute),
+		pending:              map[string]*pendingLogin{},
+		IPLimiter:            NewLimiter(10, 15*time.Minute),
+		AccountSourceLimiter: NewLimiter(5, 15*time.Minute),
+		AccountLimiter:       NewLimiter(50, 15*time.Minute),
+		DeviceLimiter:        NewLimiter(5, 15*time.Minute),
+		bucketKey:            bucketKey,
+		TokenLimiter:         NewLimiter(10, 15*time.Minute),
+		TwoFactorLimiter:     NewLimiter(5, 15*time.Minute),
 	}
 }
 
 // Proxies returns the trusted proxy configuration.
 func (m *Manager) Proxies() Proxies { return m.opts.Proxies }
+
+// Source is the key the request's client is limited under; see SourceKey.
+func (m *Manager) Source(r *http.Request) string { return SourceKey(m.opts.Proxies.ClientIP(r)) }
+
+// accountLimits are the limits a password for username is held to, tried from src.
+// They don't depend on whether the account exists, so a made-up username is refused
+// exactly when a real one would be.
+func (m *Manager) accountLimits(src, username string) []limit {
+	name := UsernameKey(username)
+	return []limit{{m.AccountSourceLimiter, name + "@" + src}, {m.AccountLimiter, m.accountBucket(name)}}
+}
+
+// accountBucket is the key name is counted under on AccountLimiter: one of its MaxKeys
+// buckets, picked by a hash keyed per process. The limiter never holds more keys than
+// that, so it never drops a count, and a name's count can't tell whether its account
+// exists. Names that share a bucket share a count.
+func (m *Manager) accountBucket(name string) string {
+	mac := hmac.New(sha256.New, m.bucketKey)
+	mac.Write([]byte(name))
+	n := binary.BigEndian.Uint64(mac.Sum(nil))
+	return strconv.FormatUint(n%uint64(m.AccountLimiter.MaxKeys), 10)
+}
+
+// reservePassword counts a password attempt for an account against its limits. A
+// request carrying the account's device cookie is counted on that cookie instead, so
+// wrong passwords from elsewhere can't lock out a browser the account signed in from
+// before. Once the cookie's tries are used up, it is counted like any other request.
+func (m *Manager) reservePassword(a *attempt, r *http.Request, src string, user appstore.User, username string) error {
+	if nonce, ok := m.deviceNonce(r, user, a.now); ok && a.tryReserve(limit{m.DeviceLimiter, nonce}) {
+		return nil
+	}
+	return a.reserve(m.accountLimits(src, username)...)
+}
 
 // Errors from Login and Authenticate.
 var (
@@ -118,6 +172,9 @@ var (
 	ErrNoSession      = errors.New("auth: not logged in")
 	// ErrUnavailable means the App Store is set up but not answering.
 	ErrUnavailable = errors.New("auth: the App Store is unavailable")
+	// ErrLockedOut is joined to a failure that used up the last attempt allowed, so the
+	// lockout can be recorded once rather than with every refusal that follows.
+	ErrLockedOut = errors.New("auth: no attempts left")
 )
 
 // RateLimitError says how long to wait.
@@ -135,46 +192,88 @@ func hashToken(token string) string {
 // user with two-factor sign-in gets no session: the error is SecondFactorRequired,
 // with the user, and CompleteLogin starts the session once the code is right.
 func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Request, username, password string) (appstore.User, error) {
-	now := m.opts.Now()
-	ip := m.opts.Proxies.ClientIP(r).String()
-	if ok, wait := m.IPLimiter.Allowed(ip, now); !ok {
-		return appstore.User{}, RateLimitError{wait}
+	a := attempt{now: m.opts.Now()}
+	src := m.Source(r)
+	if err := a.reserve(limit{m.IPLimiter, src}); err != nil {
+		return appstore.User{}, err
 	}
-	if ok, wait := m.UserLimiter.Allowed(username, now); !ok {
-		return appstore.User{}, RateLimitError{wait}
+	// An attempt that wasn't decided either way doesn't count.
+	undecided := func(err error) (appstore.User, error) {
+		a.refund()
+		return appstore.User{}, err
 	}
 	store := m.store()
 	if store == nil {
-		return appstore.User{}, ErrNoStore
+		return undecided(ErrNoStore)
 	}
 	if !m.opts.Available() {
-		return appstore.User{}, ErrUnavailable
+		return undecided(ErrUnavailable)
+	}
+	user, err := store.UserByUsername(ctx, username)
+	if err != nil && !errors.Is(err, appstore.ErrNotFound) {
+		return undecided(fmt.Errorf("%w: %w", ErrUnavailable, err))
+	}
+	known := err == nil
+	if err := m.reservePassword(&a, r, src, user, username); err != nil {
+		return appstore.User{}, err
 	}
 
-	user, err := store.UserByUsername(ctx, username)
 	hash := user.PasswordHash
-	if err != nil || hash == "" || user.Disabled {
+	if !known || hash == "" || user.Disabled {
 		hash = dummyHash // same work as a real check
 	}
 	match, verr := VerifyPassword(hash, password)
-	if err != nil && !errors.Is(err, appstore.ErrNotFound) {
-		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	if errors.Is(verr, ErrBusy) {
+		return undecided(ErrBusy)
 	}
-	if err != nil || verr != nil || !match || user.Disabled || user.PasswordHash == "" {
-		m.IPLimiter.Fail(ip, now)
-		m.UserLimiter.Fail(username, now)
+	if !known || verr != nil || !match || user.Disabled || user.PasswordHash == "" {
+		// The reservations stand as the failures.
+		if a.spent() {
+			return appstore.User{}, fmt.Errorf("%w; %w", ErrBadCredentials, ErrLockedOut)
+		}
 		return appstore.User{}, ErrBadCredentials
 	}
-	m.IPLimiter.Reset(ip)
-	m.UserLimiter.Reset(username)
+	a.succeeded()
 	if user.TwoFactor {
-		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID), ExpiresIn: PendingTTL}
+		// The device cookie waits for the second factor: see CompleteLogin.
+		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID, passwordStamp(user.PasswordHash)), ExpiresIn: PendingTTL}
 	}
-	if err := store.RecordLogin(ctx, user.ID, now); err != nil {
+	if err := store.RecordLogin(ctx, user.ID, a.now); err != nil {
 		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	user.LastLoginAt = now
-	return user, m.StartSession(ctx, w, r, user)
+	user.LastLoginAt = a.now
+	if err := m.StartSession(ctx, w, r, user); err != nil {
+		return user, err
+	}
+	m.rememberDevice(w, r, user.ID, passwordStamp(user.PasswordHash), a.now)
+	return user, nil
+}
+
+// CheckPassword checks the password of a signed-in user, such as before a change to
+// their account, against the same limits a login for that account is held to, device
+// cookie included. It returns nil, ErrBadCredentials, ErrBusy (not counted) or a
+// RateLimitError.
+func (m *Manager) CheckPassword(r *http.Request, user appstore.User, password string) error {
+	a := attempt{now: m.opts.Now()}
+	if err := m.reservePassword(&a, r, m.Source(r), user, user.Username); err != nil {
+		return err
+	}
+	match, err := VerifyPassword(user.PasswordHash, password)
+	switch {
+	case errors.Is(err, ErrBusy):
+		a.refund()
+		return ErrBusy
+	case err != nil || !match:
+		return ErrBadCredentials
+	}
+	a.succeeded()
+	return nil
+}
+
+// spent reports whether key has no attempts left on l.
+func spent(l *Limiter, key string, now time.Time) bool {
+	ok, _ := l.Allowed(key, now)
+	return !ok
 }
 
 // StartSession creates a session for user and sets its cookie.
