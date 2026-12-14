@@ -1,9 +1,11 @@
 package httpserver
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,12 +18,17 @@ type client struct {
 	t       *testing.T
 	h       http.Handler
 	cookies []*http.Cookie
+	// from is the client's address; empty means 192.0.2.44:5000.
+	from string
 }
 
 func (c *client) do(method, target, body string, headers ...string) *httptest.ResponseRecorder {
 	c.t.Helper()
 	r := httptest.NewRequest(method, target, strings.NewReader(body))
 	r.RemoteAddr = "192.0.2.44:5000"
+	if c.from != "" {
+		r.RemoteAddr = c.from
+	}
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -34,7 +41,10 @@ func (c *client) do(method, target, body string, headers ...string) *httptest.Re
 	w := httptest.NewRecorder()
 	c.h.ServeHTTP(w, r)
 	for _, ck := range w.Result().Cookies() {
-		c.cookies = []*http.Cookie{ck}
+		c.cookies = slices.DeleteFunc(c.cookies, func(old *http.Cookie) bool { return old.Name == ck.Name })
+		if ck.MaxAge >= 0 {
+			c.cookies = append(c.cookies, ck)
+		}
 	}
 	return w
 }
@@ -139,5 +149,39 @@ func TestCrossOriginPostsAreRejected(t *testing.T) {
 	w = c.do("POST", "/api/auth/login", `{"username":"admin","password":"x"}`, "Sec-Fetch-Site", "same-origin")
 	if w.Code == http.StatusForbidden {
 		t.Errorf("same-origin POST must pass CSRF protection: %d", w.Code)
+	}
+}
+
+func TestSetupTokenFloodAfterSetupLeavesLoginAlone(t *testing.T) {
+	srv := newUsersServer(t)
+	for i := range 10_000 {
+		guesser := &client{t: t, h: srv.h, from: fmt.Sprintf("[2001:db8:1::%x]:5000", i+1)}
+		if w := guesser.do("POST", "/api/setup/admin", `{"token":"guess","username":"x","password":"`+goodPassword+`"}`); w.Code != http.StatusConflict {
+			t.Fatalf("wrong setup token %d after setup: %d %s, want 409", i, w.Code, w.Body.String())
+		}
+	}
+	admin := &client{t: t, h: srv.h, from: "203.0.113.9:5000"}
+	if w := admin.do("POST", "/api/auth/login", `{"username":"admin","password":"`+goodPassword+`"}`); w.Code != http.StatusOK {
+		t.Errorf("admin login from a fresh address: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWrongCurrentPasswordsCountAsFailedLogins(t *testing.T) {
+	srv := newUsersServer(t)
+	body := `{"currentPassword":"wrong password!","newPassword":"another long password"}`
+	for i := range 5 {
+		if w := srv.admin.do("POST", "/api/me/password", body); w.Code != http.StatusForbidden {
+			t.Fatalf("wrong current password %d: %d %s", i, w.Code, w.Body.String())
+		}
+	}
+	if w := srv.admin.do("POST", "/api/me/password", body); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Errorf("sixth wrong current password: %d %v", w.Code, w.Header())
+	}
+	login := `{"username":"admin","password":"` + goodPassword + `"}`
+	if w := (&client{t: t, h: srv.h}).do("POST", "/api/auth/login", login); w.Code != http.StatusTooManyRequests {
+		t.Errorf("login from the same address: %d, want 429", w.Code)
+	}
+	if w := (&client{t: t, h: srv.h, from: "198.51.100.1:5000"}).do("POST", "/api/auth/login", login); w.Code != http.StatusOK {
+		t.Errorf("login from another address: %d %s", w.Code, w.Body.String())
 	}
 }

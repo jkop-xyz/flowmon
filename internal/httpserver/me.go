@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"net/mail"
-	"strconv"
 	"strings"
 	"time"
 
@@ -87,7 +86,7 @@ func registerMe(rt *router, opts Options) {
 		var req struct {
 			Email string `json:"email"`
 		}
-		if !readJSON(w, r, &req) {
+		if refuseToken(w, r, "the email address") || !readJSON(w, r, &req) {
 			return
 		}
 		email := strings.TrimSpace(req.Email)
@@ -121,19 +120,10 @@ func registerMe(rt *router, opts Options) {
 		if !ok {
 			return
 		}
-		now := opts.Now()
-		if allowed, wait := opts.Auth.UserLimiter.Allowed(u.Username, now); !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
+		if err := opts.Auth.CheckPassword(r, u, req.CurrentPassword); err != nil {
+			passwordRefused(w, err, "the current password is wrong")
 			return
 		}
-		match, err := auth.VerifyPassword(u.PasswordHash, req.CurrentPassword)
-		if err != nil || !match {
-			opts.Auth.UserLimiter.Fail(u.Username, now)
-			errorJSON(w, http.StatusForbidden, "the current password is wrong")
-			return
-		}
-		opts.Auth.UserLimiter.Reset(u.Username)
 		hash, err := auth.HashPassword(req.NewPassword)
 		if err != nil {
 			errorJSON(w, http.StatusBadRequest, err.Error())
@@ -151,6 +141,9 @@ func registerMe(rt *router, opts Options) {
 			serverError(w, err)
 			return
 		}
+		// The new password ended every device cookie, this browser's too; give it a new one.
+		u.PasswordHash = hash
+		opts.Auth.RememberDevice(w, r, u)
 		writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, u))
 	})
 

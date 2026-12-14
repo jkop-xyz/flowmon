@@ -456,6 +456,7 @@ func serve(stderr io.Writer) int {
 		Sink:          pipeline,
 		Gate:          gate,
 	})
+	registry.OnChange(coll.Decided)
 	for _, addr := range cfg.FlowUDPAddrs {
 		if err := coll.ListenUDP(ctx, addr); err != nil {
 			logger.Error("collector", "err", err)
@@ -608,7 +609,7 @@ func serve(stderr io.Writer) int {
 	go notify.RunDetectors(pipelineCtx, component("notify"), time.Minute, time.Now, notifyUsers)
 	go notify.RunDetectors(pipelineCtx, component("notify"), notify.DetectInterval, time.Now,
 		&notify.FlowsDetector{State: store, Emit: engine, WarnAfter: cfg.NoFlowsWarning,
-			Status: func() collector.Status { return httpserver.CollectionStatus(coll, registry) }},
+			Status: func() collector.Status { return httpserver.CollectionSummary(coll, registry) }},
 		&notify.DevicesDetector{State: store, Emit: engine, Devices: store, Name: nameDevice},
 		&notify.SourcesDetector{State: store, Emit: engine, Sources: sources.List, KindTitle: func(kind string) string {
 			for _, k := range sources.Kinds() {

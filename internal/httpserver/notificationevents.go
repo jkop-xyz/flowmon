@@ -121,6 +121,13 @@ func registerNotificationLog(rt *router, opts Options) {
 		if fail(w, "reading notification events", err) {
 			return
 		}
+		if !seesChannelDetails(r) {
+			for i := range page.Events {
+				for j := range page.Events[i].Deliveries {
+					page.Events[i].Deliveries[j].Error = ""
+				}
+			}
+		}
 		writeJSON(w, http.StatusOK, page)
 	})
 	rt.handle(auth.Read, "GET /api/notifications/rules", func(w http.ResponseWriter, r *http.Request) {

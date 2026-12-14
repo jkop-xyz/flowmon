@@ -93,6 +93,8 @@ export type TimingStatus = {
   /** How long after a bucket ends this Exporter's data may still change. */
   watermarkSeconds: number
   lateFlows: number
+  /** Flows dropped for being dated more than 14 hours ahead of Flowmon's clock. */
+  futureFlows: number
   flows: number
   estimatedTimeFlows: number
   findings: Finding[]
@@ -120,7 +122,9 @@ export type ExporterStatus = {
   records: number
   observationDomains: number[] | null
   deviations: DeviationStatus[]
+  /** Up to a limit, lowest Observation Domain and ID first; templateCount is how many it holds. */
   templates: TemplateStatus[]
+  templateCount: number
   findings: Finding[]
   timing: TimingStatus | null
   /** Whether its Flows are sampled; null before any arrived. */
@@ -161,6 +165,8 @@ export type PipelineStats = {
   /** Flows that didn't fit in the write queue. */
   dropped: number
   late: number
+  /** Flows dated more than 14 hours ahead of when they arrived. */
+  future: number
   writeErrors: number
   noAddresses: number
   optionsRecords: number
@@ -1087,13 +1093,19 @@ export type ChannelField = {
   placeholder?: string
   help?: string
   multiline?: boolean
+  /** Where the Channel connects. Changing it means entering its secrets again. */
+  endpoint?: boolean
 }
 
 export type ChannelKind = { kind: string; name: string; fields: ChannelField[] }
 
 export type ChannelTestResult = { at: string; ok: boolean; message: string }
 
-/** A configured Notification Channel: settings without their secrets, which secretsSet lists. */
+/**
+ * A configured Notification Channel: settings without their secrets, which secretsSet lists.
+ * Someone who can change neither Rules nor Channels gets only id, kind, kindName, name and
+ * enabled of a shared one.
+ */
 export type Channel = {
   id: string
   kind: string

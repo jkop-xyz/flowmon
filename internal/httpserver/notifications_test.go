@@ -44,7 +44,7 @@ func TestNotificationChannelEndpoints(t *testing.T) {
 		t.Fatalf("kinds: %d %s", rec.Code, rec.Body)
 	}
 
-	rec = c.do("POST", "/api/notifications/channels", `{"kind":"ntfy","name":"","enabled":true,"settings":{"topic":"t"}}`)
+	rec = c.do("POST", "/api/notifications/channels", `{"kind":"ntfy","name":"","enabled":true,"settings":{},"secrets":{"topic":"t"}}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"name"`) {
 		t.Errorf("no name: %d %s", rec.Code, rec.Body)
 	}
@@ -52,8 +52,8 @@ func TestNotificationChannelEndpoints(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"topic"`) {
 		t.Errorf("no topic: %d %s", rec.Code, rec.Body)
 	}
-	rec = c.do("POST", "/api/notifications/channels", `{"kind":"ntfy","name":"Phone","enabled":true,"settings":{"server":"`+far.URL+`","topic":"t"},"secrets":{"token":"wrong"}}`)
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "wrong") || !strings.Contains(rec.Body.String(), `"secretsSet":["token"]`) {
+	rec = c.do("POST", "/api/notifications/channels", `{"kind":"ntfy","name":"Phone","enabled":true,"settings":{"server":"`+far.URL+`"},"secrets":{"topic":"t","token":"wrong"}}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "wrong") || !strings.Contains(rec.Body.String(), `"secretsSet":["token","topic"]`) {
 		t.Fatalf("add: %d %s", rec.Code, rec.Body)
 	}
 	var st notify.Status
@@ -76,7 +76,7 @@ func TestNotificationChannelEndpoints(t *testing.T) {
 	}
 
 	// Editing without a secret keeps the stored one; typing one replaces it.
-	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 2","enabled":true,"settings":{"server":"`+far.URL+`","topic":"t"},"secrets":{"token":"right"}}`)
+	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 2","enabled":true,"settings":{"server":"`+far.URL+`"},"secrets":{"topic":"t","token":"right"}}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "right") {
 		t.Fatalf("edit: %d %s", rec.Code, rec.Body)
 	}
@@ -84,16 +84,16 @@ func TestNotificationChannelEndpoints(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"ok":true`) || lastAuth != "Bearer right" {
 		t.Errorf("test after replacing the token: %s (auth %q)", rec.Body, lastAuth)
 	}
-	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 3","enabled":false,"settings":{"server":"`+far.URL+`","topic":"t2"}}`)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"secretsSet":["token"]`) || !strings.Contains(rec.Body.String(), `"enabled":false`) {
+	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 3","enabled":false,"settings":{"server":"`+far.URL+`"},"secrets":{"topic":"t2"}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"secretsSet":["token","topic"]`) || !strings.Contains(rec.Body.String(), `"enabled":false`) {
 		t.Fatalf("edit without a secret: %d %s", rec.Code, rec.Body)
 	}
 	rec = c.do("POST", "/api/notifications/channels/"+st.ID+"/test", "")
 	if !strings.Contains(rec.Body.String(), `"ok":true`) || lastAuth != "Bearer right" {
 		t.Errorf("the omitted token was not kept: %s (auth %q)", rec.Body, lastAuth)
 	}
-	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 3","enabled":true,"settings":{"server":"`+far.URL+`","topic":"t2"},"secrets":{"token":""}}`)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"secretsSet":[]`) {
+	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 3","enabled":true,"settings":{"server":"`+far.URL+`"},"secrets":{"topic":"t2","token":""}}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"secretsSet":["topic"]`) {
 		t.Fatalf("clearing the token: %d %s", rec.Code, rec.Body)
 	}
 	rec = c.do("POST", "/api/notifications/channels/"+st.ID+"/test", "")
@@ -102,12 +102,12 @@ func TestNotificationChannelEndpoints(t *testing.T) {
 	}
 
 	// Testing unsaved settings, with the stored secrets when an id is given.
-	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 3","enabled":true,"settings":{"server":"`+far.URL+`","topic":"t2"},"secrets":{"token":"right"}}`)
-	rec = c.do("POST", "/api/notifications/channels/test", `{"id":"`+st.ID+`","kind":"ntfy","name":"x","settings":{"server":"`+far.URL+`","topic":"other"}}`)
+	rec = c.do("PUT", "/api/notifications/channels/"+st.ID, `{"name":"Phone 3","enabled":true,"settings":{"server":"`+far.URL+`"},"secrets":{"topic":"t2","token":"right"}}`)
+	rec = c.do("POST", "/api/notifications/channels/test", `{"id":"`+st.ID+`","kind":"ntfy","name":"x","settings":{"server":"`+far.URL+`"},"secrets":{"topic":"other"}}`)
 	if !strings.Contains(rec.Body.String(), `"ok":true`) {
 		t.Errorf("unsaved test with the stored token: %s", rec.Body)
 	}
-	rec = c.do("POST", "/api/notifications/channels/test", `{"kind":"ntfy","name":"x","settings":{"server":"`+far.URL+`","topic":"other"}}`)
+	rec = c.do("POST", "/api/notifications/channels/test", `{"kind":"ntfy","name":"x","settings":{"server":"`+far.URL+`"},"secrets":{"topic":"other"}}`)
 	if !strings.Contains(rec.Body.String(), `"ok":false`) || !strings.Contains(rec.Body.String(), "401") {
 		t.Errorf("unsaved test without a token: %s", rec.Body)
 	}

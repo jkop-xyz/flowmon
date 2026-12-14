@@ -129,6 +129,15 @@ func (c *Controller) Status(ctx context.Context) (Status, error) {
 	return st, nil
 }
 
+// Done reports whether setup is finished.
+func (c *Controller) Done(ctx context.Context) bool {
+	if c.done.Load() {
+		return true
+	}
+	st, err := c.Status(ctx)
+	return err == nil && st.Step == StepDone
+}
+
 // TestDatabase checks that a Postgres choice can connect.
 func (c *Controller) TestDatabase(ctx context.Context, token string, d Database) error {
 	if !c.CheckToken(token) {
