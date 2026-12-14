@@ -86,7 +86,7 @@ func registerMe(rt *router, opts Options) {
 		var req struct {
 			Email string `json:"email"`
 		}
-		if refuseToken(w, r, "the email address") || !readJSON(w, r, &req) {
+		if !readJSON(w, r, &req) {
 			return
 		}
 		email := strings.TrimSpace(req.Email)

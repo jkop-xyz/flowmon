@@ -34,7 +34,7 @@ curl -fsS -X PUT -H "Authorization: Bearer $FLOWMON_API_TOKEN" \
 | Answer | Meaning |
 |---|---|
 | `401` | The token is unknown, revoked or expired, or its owner is disabled. A client address with 10 failed attempts in 15 minutes gets `429` until the oldest ages out. |
-| `403` | The token, or its owner's role, lacks the permission the route needs. |
+| `403` | The token, or its owner's role, lacks the permission the route needs, or the route needs you signed in (see [What a token can do](#what-a-token-can-do)). |
 | `503` | The App Store is down, so tokens can't be checked. |
 
 A **backup** token downloads Flow Store backups from `/api/flow-store/backup`, the same as the Settings page does.
@@ -61,7 +61,15 @@ Upload is `value_json.wan.now.outBps`.
 
 A token holds the permissions you ticked, and a request needs both the token and its owner's current role to allow it. Lower someone's role and their tokens lose that permission on their next request. Disable them and their tokens stop with a `401`. Deleting a user deletes their tokens.
 
-A token can't create tokens, change two-factor settings, change your email address, or add or change a personal notification Channel. Do that signed in.
+A token can't change how an account signs in, end its sessions, or change where its messages go. Do these signed in; with a token, Flowmon answers `403`:
+
+- Create tokens. A token can still revoke one.
+- Change your password or email address.
+- Set up or turn off two-factor sign-in, or make new recovery codes.
+- Link or unlink single sign-on.
+- End your other sessions, or one of them.
+- Add or change a personal notification Channel.
+- With `users:admin`: reset another user's password or two-factor sign-in, or add or change their personal Channels.
 
 An admin's password reset doesn't end a user's tokens, because a token is a separate credential. Revoke them on the Users page if you want them gone.
 
