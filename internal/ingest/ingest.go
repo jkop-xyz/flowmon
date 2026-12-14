@@ -58,9 +58,10 @@ const (
 	WatermarkMargin = 2 * time.Minute
 	LateLimit       = 2 * time.Hour
 	// FutureLimit is how far ahead of its arrival a Flow's export or end time may be.
-	// Normalize already lets a Flow end up to flow.MaxClockSkew after its export time;
-	// a Flow further ahead can't be real, and storing it would create days ahead of now.
-	FutureLimit     = flow.MaxClockSkew + 5*time.Minute
+	// A router clock set to local time is at most 14 hours ahead of UTC; the rest is
+	// margin. Flows under this limit fall on the day of their arrival or the next, which
+	// retention never drops.
+	FutureLimit     = 14*time.Hour + 5*time.Minute
 	durationSamples = 4096
 )
 
@@ -521,7 +522,7 @@ func (p *Pipeline) Timing(exporter netip.Addr) *collector.TimingStatus {
 	}
 	if t.future > 0 {
 		st.Findings = append(st.Findings, collector.Finding{Severity: collector.SeverityWarning, Code: "future_flows",
-			Message: "Some Flows were dated more than an hour ahead of Flowmon's clock and were dropped. Check NTP on the router."})
+			Message: "Some Flows were dated more than 14 hours ahead of Flowmon's clock and were dropped. Check the time on the router and on the host Flowmon runs on."})
 	}
 	if t.estimated > 0 {
 		st.Findings = append(st.Findings, collector.Finding{Severity: collector.SeverityInfo, Code: "estimated_times",

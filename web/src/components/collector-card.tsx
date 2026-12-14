@@ -113,7 +113,7 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
               label="Dropped: dated ahead"
               value={formatNumber(pipeline.future)}
               bad={pipeline.future > 0}
-              title="Flows dated more than an hour ahead of when they arrived. Check the Exporter's clock."
+              title="Flows dated more than 14 hours ahead of when they arrived. Check the clocks on the Exporter and on the Flowmon host."
             />
             <Counter
               label="Failed writes"

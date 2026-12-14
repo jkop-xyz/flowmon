@@ -172,7 +172,7 @@ type TimingStatus struct {
 	WatermarkSeconds float64 `json:"watermarkSeconds"`
 	// LateFlows were dropped for arriving more than 2 h past the Watermark.
 	LateFlows uint64 `json:"lateFlows"`
-	// FutureFlows were dropped for being dated more than an hour ahead of Flowmon's clock.
+	// FutureFlows were dropped for being dated more than 14 hours ahead of Flowmon's clock.
 	FutureFlows        uint64    `json:"futureFlows"`
 	Flows              uint64    `json:"flows"`
 	EstimatedTimeFlows uint64    `json:"estimatedTimeFlows"`
