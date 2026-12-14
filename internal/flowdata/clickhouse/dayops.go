@@ -32,9 +32,10 @@ func (s *Store) spec(t flowdata.Table) (*spec, error) {
 	return sp, nil
 }
 
-// partitions lists the ids of the active partitions of table name, oldest first.
+// partitions lists the ids of the partitions of table name that hold rows, oldest first.
+// A dropped partition leaves empty active parts that the server removes later.
 func (s *Store) partitions(ctx context.Context, name string) ([]string, error) {
-	rows, err := s.read.Query(s.rctx(ctx), `SELECT DISTINCT partition FROM system.parts WHERE database = ? AND table = ? AND active ORDER BY partition`, s.db, name)
+	rows, err := s.read.Query(s.rctx(ctx), `SELECT DISTINCT partition FROM system.parts WHERE database = ? AND table = ? AND active AND rows > 0 ORDER BY partition`, s.db, name)
 	if err != nil {
 		return nil, err
 	}

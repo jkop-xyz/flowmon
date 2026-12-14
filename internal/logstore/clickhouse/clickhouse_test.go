@@ -245,3 +245,24 @@ func TestPre1970SubMicrosecond(t *testing.T) {
 		t.Errorf("got %v, want the time cut to the microsecond", p.Lines)
 	}
 }
+
+// A dropped day leaves Days at once. The server drops a partition by covering its parts with
+// empty ones and removes those in the background; with remove_empty_parts off it keeps them,
+// which a busy server does for a while too.
+func TestADroppedDayLeavesDaysAtOnce(t *testing.T) {
+	ctx := context.Background()
+	e := open(t, clickhousetest.NewDatabase(t))
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := e.Append(ctx, []logstore.LogLine{{Time: day.Add(12 * time.Hour), Message: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` MODIFY SETTING remove_empty_parts = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DropDay(ctx, day); err != nil {
+		t.Fatal(err)
+	}
+	if days, err := e.Days(ctx); err != nil || len(days) != 0 {
+		t.Errorf("%d days after the drop (%v)", len(days), err)
+	}
+}
