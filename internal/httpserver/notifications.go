@@ -102,9 +102,7 @@ func registerNotifications(rt *router, opts Options) {
 			return
 		}
 		list := opts.Notifications.ListFor("")
-		// Where a Channel sends, and what the far end answered its test, is for those
-		// who set up Channels or Rules.
-		if p, _ := auth.PrincipalFrom(r.Context()); !p.Can(auth.ChannelsWrite) && !p.Can(auth.RulesWrite) {
+		if !seesChannelDetails(r) {
 			out := make([]channelSummary, len(list))
 			for i, c := range list {
 				out[i] = channelSummary{ID: c.ID, Kind: c.Kind, KindName: c.KindName, Name: c.Name, Enabled: c.Enabled}
@@ -166,4 +164,11 @@ func registerNotifications(rt *router, opts Options) {
 		}
 		testOutcome(w, opts, "testing a notification channel", opts.Notifications.Test(r.Context(), r.PathValue("id")))
 	})
+}
+
+// seesChannelDetails says whether the request may see where shared Channels send and
+// what their far ends answered: it can change Channels or Rules.
+func seesChannelDetails(r *http.Request) bool {
+	p, _ := auth.PrincipalFrom(r.Context())
+	return p.Can(auth.ChannelsWrite) || p.Can(auth.RulesWrite)
 }

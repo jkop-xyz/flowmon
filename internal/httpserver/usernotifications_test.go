@@ -26,7 +26,7 @@ type notifyServer struct {
 	chans  *notify.Manager
 }
 
-func newNotifyServer(t *testing.T) *notifyServer {
+func newNotifyServer(t *testing.T, more ...func(*Options)) *notifyServer {
 	t.Helper()
 	ctx := context.Background()
 	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
@@ -56,6 +56,9 @@ func newNotifyServer(t *testing.T) *notifyServer {
 			return out, err
 		}})
 		o.Notifications, o.NotificationUsers = ns.chans, ns.users
+		for _, f := range more {
+			f(o)
+		}
 	})
 	return ns
 }
@@ -259,7 +262,11 @@ func TestUserTurnsARuleOffForThemselvesThroughTheAPI(t *testing.T) {
 // Someone who can change neither Rules nor Channels sees which shared Channels there are,
 // not where they send or what the far end answered.
 func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
-	s := newNotifyServer(t)
+	const reply = "far end reply: 403 token expired"
+	failed := []notify.DeliveryView{{Channel: "c1", ChannelName: "Ops", State: "failed", Error: reply}}
+	log := fakeLog{page: notify.EventPage{Events: []notify.EventView{{ID: "e1", Deliveries: failed}}, Total: 1}}
+	reports := fakeReports{list: []notify.ReportView{{ID: "r1", LastRun: &notify.RunView{Items: []notify.RunItem{{Channel: "c1", State: "failed", Error: reply}}}}}}
+	s := newNotifyServer(t, func(o *Options) { o.NotificationLog, o.Reports = log, reports })
 	far, _ := hook(t)
 	w := s.admin.do("POST", "/api/notifications/channels", channelBody("Ops", far+"/hooks/path-token"))
 	if w.Code != http.StatusOK {
@@ -303,6 +310,52 @@ func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
 			t.Errorf("%s sees %v", name, got)
 		}
 	}
+
+	// What a far end answered a delivery is shown to the same people; the rest see only
+	// that it failed.
+	for _, path := range []string{"/api/notifications/events", "/api/notifications/reports"} {
+		for name, c := range map[string]*client{"viewer": viewer, "operator": op, "admin": s.admin} {
+			w := c.do("GET", path, "")
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"state":"failed"`) {
+				t.Fatalf("%s as %s: %d %s", path, name, w.Code, w.Body)
+			}
+			if shown := strings.Contains(w.Body.String(), reply); shown != (c != viewer) {
+				t.Errorf("%s as %s shows the reply: %v", path, name, shown)
+			}
+		}
+	}
+}
+
+type fakeLog struct {
+	NotificationLog
+	page notify.EventPage
+}
+
+func (f fakeLog) Events(context.Context, notify.EventQuery) (notify.EventPage, error) {
+	// A copy, so a handler that changes the page changes no other request's.
+	p := f.page
+	p.Events = slices.Clone(p.Events)
+	for i := range p.Events {
+		p.Events[i].Deliveries = slices.Clone(p.Events[i].Deliveries)
+	}
+	return p, nil
+}
+
+type fakeReports struct {
+	NotificationReports
+	list []notify.ReportView
+}
+
+func (f fakeReports) List(context.Context) ([]notify.ReportView, error) {
+	out := slices.Clone(f.list)
+	for i := range out {
+		if out[i].LastRun != nil {
+			run := *out[i].LastRun
+			run.Items = slices.Clone(run.Items)
+			out[i].LastRun = &run
+		}
+	}
+	return out, nil
 }
 
 // Where a user's messages go is changed only from a signed-in session, never with an API
