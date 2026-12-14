@@ -127,11 +127,23 @@ func refuseInternal(_, address string, _ syscall.RawConn) error {
 }
 
 var (
-	// nonPublic are the IPv4 ranges netip has no method for: "this network", shared
-	// address space (carrier-grade NAT) and reserved, broadcast included.
-	nonPublic = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("240.0.0.0/4")}
-	// nat64 holds IPv4 addresses inside IPv6 ones, for a network that translates them.
-	nat64 = netip.MustParsePrefix("64:ff9b::/96")
+	// nonPublic are the ranges netip has no method for: "this network", shared address
+	// space (carrier-grade NAT), IETF protocol assignments, benchmarking and reserved,
+	// broadcast included; and IPv6 site-local and Teredo, which hides an IPv4 address.
+	nonPublic = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("fec0::/10"), netip.MustParsePrefix("2001::/32")}
+	// embedsIPv4 are the IPv6 ranges that hold an IPv4 address, with the byte it starts
+	// at: IPv4-compatible, NAT64 (well-known, and local-use read as a /96) and 6to4.
+	embedsIPv4 = []struct {
+		prefix netip.Prefix
+		at     int
+	}{
+		{netip.MustParsePrefix("::/96"), 12},
+		{netip.MustParsePrefix("64:ff9b::/96"), 12},
+		{netip.MustParsePrefix("64:ff9b:1::/48"), 12},
+		{netip.MustParsePrefix("2002::/16"), 2},
+	}
 )
 
 // internal says whether a is on Flowmon's own host or network rather than the internet:
@@ -139,9 +151,12 @@ var (
 // or reserved, also as an IPv4 address written in IPv6.
 func internal(a netip.Addr) bool {
 	a = a.WithZone("").Unmap()
-	if nat64.Contains(a) {
-		b := a.As16()
-		a = netip.AddrFrom4([4]byte(b[12:]))
+	for _, e := range embedsIPv4 {
+		if e.prefix.Contains(a) {
+			b := a.As16()
+			a = netip.AddrFrom4([4]byte(b[e.at : e.at+4]))
+			break
+		}
 	}
 	return !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsMulticast() || a.IsUnspecified() ||
 		slices.ContainsFunc(nonPublic, func(p netip.Prefix) bool { return p.Contains(a) })
