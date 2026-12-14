@@ -72,13 +72,15 @@ func registerTwoFactorLogin(mux *http.ServeMux, opts Options) {
 			}
 			writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, user))
 		case errors.As(err, &rl):
-			entry.Summary = "blocked: too many wrong codes"
-			opts.audit.record(r, entry)
+			// The wrong code that started the block was recorded; refusals during it aren't.
 			factorFailure(w, err)
 		case errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrCodeReused):
 			entry.Summary = "wrong " + codeKind(method)
 			if errors.Is(err, auth.ErrCodeReused) {
 				entry.Summary = "authenticator code already used"
+			}
+			if errors.Is(err, auth.ErrLockedOut) {
+				entry.Summary += "; further attempts refused for a while"
 			}
 			opts.audit.record(r, entry)
 			factorFailure(w, err)
@@ -250,19 +252,13 @@ func registerTwoFactor(rt *router, opts Options) {
 			errorJSON(w, http.StatusConflict, "an admin requires two-factor sign-in for your account")
 			return
 		}
-		now := opts.Now()
-		if allowed, wait := opts.Auth.UserLimiter.Allowed(u.Username, now); !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
+		if err := opts.Auth.CheckPassword(r, u, req.Password); err != nil {
+			if errors.Is(err, auth.ErrBadCredentials) {
+				failed(r, u, "wrong password while turning off two-factor sign-in")
+			}
+			passwordRefused(w, err, "the password is wrong")
 			return
 		}
-		if match, err := auth.VerifyPassword(u.PasswordHash, req.Password); err != nil || !match {
-			opts.Auth.UserLimiter.Fail(u.Username, now)
-			failed(r, u, "wrong password while turning off two-factor sign-in")
-			errorJSON(w, http.StatusForbidden, "the password is wrong")
-			return
-		}
-		opts.Auth.UserLimiter.Reset(u.Username)
 		_, err := opts.Auth.CheckSecondFactor(r.Context(), u, req.Code)
 		if errors.Is(err, auth.ErrBadCode) || errors.Is(err, auth.ErrCodeReused) {
 			failed(r, u, "wrong code while turning off two-factor sign-in")

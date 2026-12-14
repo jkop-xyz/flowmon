@@ -97,9 +97,11 @@ func New(opts Options) *Manager {
 	return &Manager{opts: opts}
 }
 
-// UserError is a failure the person signing in is told about, in one sentence. Cause
-// goes to the log only.
+// UserError is a failure the person signing in is told about. Code names it to the
+// browser, which shows its own fixed sentence for each code; Msg is that sentence, for
+// the audit log and API answers. Cause goes to the log only.
 type UserError struct {
+	Code  string
 	Msg   string
 	Cause error
 }
@@ -112,22 +114,42 @@ func (e *UserError) Error() string {
 }
 func (e *UserError) Unwrap() error { return e.Cause }
 
-func refuse(msg string, cause error) *UserError { return &UserError{msg, cause} }
+func refuse(code string, cause error) *UserError { return &UserError{code, messages[code], cause} }
 
-// Messages shown to people.
+// Reasons a sign-in is refused, as the codes the browser is sent.
 const (
-	msgNotConfigured = "Single sign-on isn't set up."
-	msgNoPublicURL   = "Single sign-on needs the Public URL to be set in Settings."
-	msgProvider      = "Couldn't reach the identity provider. Try again in a moment."
-	msgFailed        = "The sign-in didn't work. Try again."
-	msgNotAdded      = "Ask an admin to add you."
-	msgNoGroup       = "Your account isn't in a group that may use Flowmon."
-	msgDisabled      = "This account is disabled."
-	msgLastAdmin     = "Signing you in would demote the last admin. Ask another admin to change the groups first."
-	msgStore         = "Flowmon can't check accounts right now because the App Store isn't answering."
-	msgTaken         = "That single sign-on account is already linked to another user."
-	msgLinked        = "Your account is already linked to a single sign-on account. Unlink it first."
+	reasonNotConfigured   = "not_configured"
+	reasonNoPublicURL     = "no_public_url"
+	reasonProvider        = "provider_unreachable"
+	reasonProviderRefused = "provider_refused"
+	reasonFailed          = "failed"
+	reasonNotAdded        = "not_added"
+	reasonNoGroup         = "no_group"
+	reasonDisabled        = "disabled"
+	reasonLastAdmin       = "last_admin"
+	reasonStore           = "store_unavailable"
+	reasonTaken           = "already_taken"
+	reasonLinked          = "already_linked"
+	reasonSignInFirst     = "sign_in_first"
 )
+
+// messages are the sentences shown to people for each reason. web/src/lib/sso.ts
+// keeps the same ones.
+var messages = map[string]string{
+	reasonNotConfigured:   "Single sign-on isn't set up.",
+	reasonNoPublicURL:     "Single sign-on needs the Public URL to be set in Settings.",
+	reasonProvider:        "Couldn't reach the identity provider. Try again in a moment.",
+	reasonProviderRefused: "The identity provider didn't sign you in.",
+	reasonFailed:          "The sign-in didn't work. Try again.",
+	reasonNotAdded:        "Ask an admin to add you.",
+	reasonNoGroup:         "Your account isn't in a group that may use Flowmon.",
+	reasonDisabled:        "This account is disabled.",
+	reasonLastAdmin:       "Signing you in would demote the last admin. Ask another admin to change the groups first.",
+	reasonStore:           "Flowmon can't check accounts right now because the App Store isn't answering.",
+	reasonTaken:           "That single sign-on account is already linked to another user.",
+	reasonLinked:          "Your account is already linked to a single sign-on account. Unlink it first.",
+	reasonSignInFirst:     "Sign in to Flowmon first, then link your account from your profile.",
+}
 
 func (m *Manager) ctx(ctx context.Context) context.Context {
 	return oidc.ClientContext(ctx, m.opts.HTTPClient)
@@ -161,13 +183,13 @@ func (m *Manager) oauth(cfg Config, p *provided) *oauth2.Config {
 func (m *Manager) usable(ctx context.Context) (Config, *UserError) {
 	cfg, _, err := m.Config(ctx)
 	if err != nil {
-		return Config{}, refuse(msgStore, err)
+		return Config{}, refuse(reasonStore, err)
 	}
 	if !cfg.Configured() {
-		return Config{}, refuse(msgNotConfigured, nil)
+		return Config{}, refuse(reasonNotConfigured, nil)
 	}
 	if m.RedirectURL() == "" {
-		return Config{}, refuse(msgNoPublicURL, nil)
+		return Config{}, refuse(reasonNoPublicURL, nil)
 	}
 	return cfg, nil
 }
@@ -198,7 +220,7 @@ func (m *Manager) Begin(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	p, err := m.provider(ctx, cfg.Issuer)
 	if err != nil {
-		return "", refuse(msgProvider, err)
+		return "", refuse(reasonProvider, err)
 	}
 	st := flowState{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(), Intent: intent, UserID: userID,
 		Expires: m.opts.Now().Add(stateTTL).Unix()}
@@ -254,17 +276,17 @@ func (m *Manager) Complete(ctx context.Context, w http.ResponseWriter, r *http.R
 	m.clearState(w, r)
 	st, err := m.readState(r)
 	if err != nil {
-		return Outcome{}, refuse(msgFailed, fmt.Errorf("state cookie: %w", err))
+		return Outcome{}, refuse(reasonFailed, fmt.Errorf("state cookie: %w", err))
 	}
 	q := r.URL.Query()
 	if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(st.State)) != 1 {
-		return Outcome{}, refuse(msgFailed, errors.New("state does not match"))
+		return Outcome{}, refuse(reasonFailed, errors.New("state does not match"))
 	}
 	if e := q.Get("error"); e != "" {
-		return Outcome{}, refuse("The identity provider didn't sign you in.", fmt.Errorf("provider returned %q: %s", e, q.Get("error_description")))
+		return Outcome{}, refuse(reasonProviderRefused, fmt.Errorf("provider returned %q: %s", e, q.Get("error_description")))
 	}
 	if q.Get("code") == "" {
-		return Outcome{}, refuse(msgFailed, errors.New("no authorization code"))
+		return Outcome{}, refuse(reasonFailed, errors.New("no authorization code"))
 	}
 	cfg, uerr := m.usable(ctx)
 	if uerr != nil {
@@ -272,39 +294,39 @@ func (m *Manager) Complete(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	p, err := m.provider(ctx, cfg.Issuer)
 	if err != nil {
-		return Outcome{}, refuse(msgProvider, err)
+		return Outcome{}, refuse(reasonProvider, err)
 	}
 	tok, err := m.oauth(cfg, p).Exchange(m.ctx(ctx), q.Get("code"), oauth2.VerifierOption(st.Verifier))
 	if err != nil {
-		return Outcome{}, refuse(msgFailed, fmt.Errorf("exchanging the code: %w", err))
+		return Outcome{}, refuse(reasonFailed, fmt.Errorf("exchanging the code: %w", err))
 	}
 	rawID, _ := tok.Extra("id_token").(string)
 	if rawID == "" {
-		return Outcome{}, refuse(msgFailed, errors.New("the provider returned no ID token"))
+		return Outcome{}, refuse(reasonFailed, errors.New("the provider returned no ID token"))
 	}
 	idt, err := p.provider.Verifier(&oidc.Config{ClientID: cfg.ClientID, Now: m.opts.Now}).Verify(m.ctx(ctx), rawID)
 	if err != nil {
-		return Outcome{}, refuse(msgFailed, fmt.Errorf("verifying the ID token: %w", err))
+		return Outcome{}, refuse(reasonFailed, fmt.Errorf("verifying the ID token: %w", err))
 	}
 	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(st.Nonce)) != 1 {
-		return Outcome{}, refuse(msgFailed, errors.New("nonce does not match"))
+		return Outcome{}, refuse(reasonFailed, errors.New("nonce does not match"))
 	}
 	var claims map[string]any
 	if err := idt.Claims(&claims); err != nil {
-		return Outcome{}, refuse(msgFailed, err)
+		return Outcome{}, refuse(reasonFailed, err)
 	}
 	who := identity{subject: idt.Subject, claims: claims}
 	if who.subject == "" {
-		return Outcome{}, refuse(msgFailed, errors.New("the ID token has no subject"))
+		return Outcome{}, refuse(reasonFailed, errors.New("the ID token has no subject"))
 	}
 	store := m.opts.Store()
 	if store == nil {
-		return Outcome{}, refuse(msgStore, nil)
+		return Outcome{}, refuse(reasonStore, nil)
 	}
 	switch st.Intent {
 	case IntentLink:
 		if st.UserID == "" || st.UserID != currentUserID {
-			return Outcome{}, refuse("Sign in to Flowmon first, then link your account from your profile.", errors.New("link flow without the user's session"))
+			return Outcome{}, refuse(reasonSignInFirst, errors.New("link flow without the user's session"))
 		}
 		u, err := m.link(ctx, store, cfg, who, st.UserID)
 		return Outcome{User: u, Intent: IntentLink}, err
@@ -342,7 +364,7 @@ func (i identity) groups(claim string) []string {
 	return nil
 }
 
-func storeFailure(err error) *UserError { return refuse(msgStore, err) }
+func storeFailure(err error) *UserError { return refuse(reasonStore, err) }
 
 func (m *Manager) login(ctx context.Context, store *appstore.Store, cfg Config, who identity) (appstore.User, []string, error) {
 	now := m.opts.Now()
@@ -350,13 +372,13 @@ func (m *Manager) login(ctx context.Context, store *appstore.Store, cfg Config, 
 	u, err := store.UserByIdentity(ctx, cfg.Issuer, who.subject)
 	if errors.Is(err, appstore.ErrNotFound) {
 		if !cfg.CreateUsers {
-			return appstore.User{}, nil, refuse(msgNotAdded, nil)
+			return appstore.User{}, nil, refuse(reasonNotAdded, nil)
 		}
 		role := auth.RoleViewer
 		if cfg.mapsGroups() {
 			var ok bool
 			if role, ok = cfg.roleFor(who.groups(cfg.GroupsClaim)); !ok {
-				return appstore.User{}, nil, refuse(msgNoGroup, nil)
+				return appstore.User{}, nil, refuse(reasonNoGroup, nil)
 			}
 		}
 		if u, err = m.create(ctx, store, cfg, who, role); err != nil {
@@ -367,19 +389,19 @@ func (m *Manager) login(ctx context.Context, store *appstore.Store, cfg Config, 
 		return appstore.User{}, nil, storeFailure(err)
 	}
 	if u.Disabled {
-		return appstore.User{}, nil, refuse(msgDisabled, nil)
+		return appstore.User{}, nil, refuse(reasonDisabled, nil)
 	}
 	if cfg.mapsGroups() {
 		role, ok := cfg.roleFor(who.groups(cfg.GroupsClaim))
 		if !ok {
-			return appstore.User{}, nil, refuse(msgNoGroup, nil)
+			return appstore.User{}, nil, refuse(reasonNoGroup, nil)
 		}
 		if string(role) != u.Role {
 			r := string(role)
 			err := store.UpdateUser(ctx, u.ID, appstore.UserChange{Role: &r})
 			switch {
 			case errors.Is(err, appstore.ErrLastAdmin):
-				return appstore.User{}, nil, refuse(msgLastAdmin, err)
+				return appstore.User{}, nil, refuse(reasonLastAdmin, err)
 			case err != nil:
 				return appstore.User{}, nil, storeFailure(err)
 			}
@@ -415,7 +437,7 @@ func (m *Manager) create(ctx context.Context, store *appstore.Store, cfg Config,
 			return u, nil
 		}
 	}
-	return appstore.User{}, refuse(msgFailed, errors.New("no free username"))
+	return appstore.User{}, refuse(reasonFailed, errors.New("no free username"))
 }
 
 // usernameBase makes a valid username from the provider's preferred_username, else the
@@ -447,7 +469,7 @@ func usernameBase(preferred, email string) string {
 func (m *Manager) link(ctx context.Context, store *appstore.Store, cfg Config, who identity, userID string) (appstore.User, error) {
 	if cfg.mapsGroups() {
 		if _, ok := cfg.roleFor(who.groups(cfg.GroupsClaim)); !ok {
-			return appstore.User{}, refuse(msgNoGroup, nil)
+			return appstore.User{}, refuse(reasonNoGroup, nil)
 		}
 	}
 	u, err := store.UserByID(ctx, userID)
@@ -458,18 +480,18 @@ func (m *Manager) link(ctx context.Context, store *appstore.Store, cfg Config, w
 		if owner.ID == userID {
 			return u, nil
 		}
-		return appstore.User{}, refuse(msgTaken, nil)
+		return appstore.User{}, refuse(reasonTaken, nil)
 	} else if !errors.Is(err, appstore.ErrNotFound) {
 		return appstore.User{}, storeFailure(err)
 	}
 	if has, err := store.HasIdentity(ctx, userID, cfg.Issuer); err != nil {
 		return appstore.User{}, storeFailure(err)
 	} else if has {
-		return appstore.User{}, refuse(msgLinked, nil)
+		return appstore.User{}, refuse(reasonLinked, nil)
 	}
 	if err := store.AddIdentity(ctx, cfg.Issuer, who.subject, userID, m.opts.Now()); err != nil {
 		if errors.Is(err, appstore.ErrExists) {
-			return appstore.User{}, refuse(msgTaken, err)
+			return appstore.User{}, refuse(reasonTaken, err)
 		}
 		return appstore.User{}, storeFailure(err)
 	}
