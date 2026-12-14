@@ -26,8 +26,17 @@ const (
 	// madePerOutput is how many times its output limit the strings a template's
 	// functions make may add up to, written or not.
 	madePerOutput = 4
-	// renderTimeout is how long a template may run.
+	// renderTimeout is how long a user's template may run, and slotWait how long it may
+	// wait for a slot to run in before that.
 	renderTimeout = 250 * time.Millisecond
+	slotWait      = 250 * time.Millisecond
+	// maxRangeItems is how many items a template's ranges may go through in one run, all
+	// together. What one item costs is bounded by the template's size, so this bounds
+	// how long a run takes however much the Event holds.
+	maxRangeItems = 500
+	// rangeItemsFunc is the function check puts in front of each range's list, to charge
+	// its length to maxRangeItems.
+	rangeItemsFunc = "rangeItems"
 )
 
 // MessageOverride is a user's replacement for a kind's built-in title and body. An empty
@@ -233,7 +242,8 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 // assigned to variables, loops inside loops, and loops over anything but a list or map. A loop over a
 // number (`{{range .Bytes}}`) writes nothing, so the output limit doesn't stop it, and a
 // running template can't be interrupted. So range is allowed only over a field the data
-// type proves is a slice, array or map. dot is the type of the data the template runs on.
+// type proves is a slice, array or map, and check makes each such range charge its
+// list's length to the run's maxRangeItems. dot is the type of the data the template runs on.
 func check(t *template.Template, dot reflect.Type) error {
 	if len(t.Templates()) > 1 {
 		return errors.New("define is not available")
@@ -287,6 +297,8 @@ func check(t *template.Template, dot reflect.Type) error {
 			}
 			switch list.Kind() {
 			case reflect.Slice, reflect.Array, reflect.Map:
+				cmd := n.Pipe.Cmds[0]
+				cmd.Args = append([]parse.Node{parse.NewIdentifier(rangeItemsFunc).SetTree(t.Tree).SetPos(cmd.Pos)}, cmd.Args...)
 				walk(n.List, list.Elem(), true)
 			default:
 				fail(fmt.Errorf("range works only over a list, and this is a %s", list.Kind()))
@@ -342,12 +354,13 @@ func fieldType(dot reflect.Type, p *parse.PipeNode) reflect.Type {
 	return t
 }
 
-// executing holds a slot for each template running, so that runs cut off by the time
-// limit, which can't be stopped, can't pile up.
+// executing holds a slot for each user's template running, so that runs cut off by the
+// time limit, which can't be stopped, can't pile up. Built-in templates don't take one.
 var executing = make(chan struct{}, 2)
 
-// execute fills in one part of a message. name is "title" or "body", for the error.
-func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error) {
+// prepare parses one part of a message, name "title" or "body", with funcs charged to
+// the run's budgets, and checks it against data.
+func prepare(name, text string, data any, funcs template.FuncMap, maxOut int) (*template.Template, error) {
 	b := &budget{left: madePerOutput * maxOut}
 	all := template.FuncMap{}
 	for _, set := range []template.FuncMap{languageStringFuncs, funcs} {
@@ -355,57 +368,102 @@ func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (s
 			all[k] = charged(f, b)
 		}
 	}
+	items := maxRangeItems
+	all[rangeItemsFunc] = func(v reflect.Value) (reflect.Value, error) {
+		switch v.Kind() {
+		case reflect.Slice, reflect.Array, reflect.Map:
+			if v.Len() > items {
+				return v, fmt.Errorf("the lists ranged over hold more than %d items in all", maxRangeItems)
+			}
+			items -= v.Len()
+		}
+		return v, nil
+	}
 	t, err := template.New(name).Option("missingkey=error").Funcs(all).Parse(text)
 	if err != nil {
-		return "", fmt.Errorf("the %s: %s", name, strings.TrimPrefix(err.Error(), "template: "))
+		return nil, fmt.Errorf("the %s: %s", name, strings.TrimPrefix(err.Error(), "template: "))
 	}
 	if err := check(t, reflect.TypeOf(data)); err != nil {
-		return "", fmt.Errorf("the %s: %w", name, err)
+		return nil, fmt.Errorf("the %s: %w", name, err)
 	}
-	w := &limitedWriter{max: maxOut}
-	timeout := time.After(renderTimeout)
-	select {
-	case executing <- struct{}{}:
-	case <-timeout:
-		return "", fmt.Errorf("the %s: other templates are still running, try again later", name)
-	}
-	done := make(chan error, 1)
-	go func() {
-		defer func() { <-executing }()
-		defer func() {
-			if r := recover(); r != nil {
-				done <- fmt.Errorf("%v", r)
-			}
-		}()
-		done <- t.Execute(w, data)
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			return "", fmt.Errorf("the %s: %s", name, strings.TrimPrefix(err.Error(), "template: "))
+	return t, nil
+}
+
+// run executes t on data, with a panic returned as an error.
+func run(t *template.Template, data any, maxOut int) (out string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("the %s: %v", t.Name(), r)
 		}
-	case <-timeout:
-		return "", fmt.Errorf("the %s: took too long to run", name)
+	}()
+	w := &limitedWriter{max: maxOut}
+	if err := t.Execute(w, data); err != nil {
+		return "", fmt.Errorf("the %s: %s", t.Name(), strings.TrimPrefix(err.Error(), "template: "))
 	}
 	return w.b.String(), nil
 }
 
-// renderWith fills in a message template with funcs.
-func (m MessageTemplate) renderWith(funcs template.FuncMap, data any) (title, body string, err error) {
-	title, err = execute("title", m.Title, data, funcs, maxTitleOutput)
+// execute fills in one part of a message from a user's template. It waits up to
+// slotWait for a slot, then gives the template renderTimeout of its own to run.
+func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error) {
+	t, err := prepare(name, text, data, funcs, maxOut)
+	if err != nil {
+		return "", err
+	}
+	select {
+	case executing <- struct{}{}:
+	case <-time.After(slotWait):
+		return "", fmt.Errorf("the %s: other templates are still running, try again later", name)
+	}
+	type result struct {
+		out string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer func() { <-executing }()
+		out, err := run(t, data, maxOut)
+		done <- result{out, err}
+	}()
+	select {
+	case r := <-done:
+		return r.out, r.err
+	case <-time.After(renderTimeout):
+		return "", fmt.Errorf("the %s: took too long to run", name)
+	}
+}
+
+// executeBuiltin fills in one part of a message from a built-in template, which is
+// trusted to be short, so it runs at once and never waits on users' templates.
+func executeBuiltin(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error) {
+	t, err := prepare(name, text, data, funcs, maxOut)
+	if err != nil {
+		return "", err
+	}
+	return run(t, data, maxOut)
+}
+
+// fill fills in both parts of m with exec.
+func (m MessageTemplate) fill(exec func(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error), funcs template.FuncMap, data any) (title, body string, err error) {
+	title, err = exec("title", m.Title, data, funcs, maxTitleOutput)
 	if err != nil {
 		return "", "", err
 	}
-	body, err = execute("body", m.Body, data, funcs, maxBodyOutput)
+	body, err = exec("body", m.Body, data, funcs, maxBodyOutput)
 	if err != nil {
 		return "", "", err
 	}
 	return strings.TrimSpace(title), strings.TrimSpace(body), nil
 }
 
-// render fills in a message template, without a Public URL.
+// renderWith fills in a user's message template with funcs.
+func (m MessageTemplate) renderWith(funcs template.FuncMap, data any) (title, body string, err error) {
+	return m.fill(execute, funcs, data)
+}
+
+// render fills in a built-in message template, without a Public URL.
 func (m MessageTemplate) render(data any) (title, body string, err error) {
-	return m.renderWith(messageFuncs(nil), data)
+	return m.fill(executeBuiltin, messageFuncs(nil), data)
 }
 
 // with returns m with o's parts in place of its own.

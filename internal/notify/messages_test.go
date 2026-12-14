@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -163,20 +164,89 @@ func TestRangeOnlyOverListFields(t *testing.T) {
 	}
 }
 
-// Templates cut off by the time limit may run on, so at most two run at once: a third
-// waits for a slot rather than adding to them.
-func TestTemplatesRunTwoAtATime(t *testing.T) {
-	executing <- struct{}{}
-	executing <- struct{}{}
-	_, _, err := MessageTemplate{Title: "x", Body: "y"}.render(nil)
-	<-executing
+// takeSlots holds n of the slots users' templates run in until the test ends or it
+// returns them.
+func takeSlots(t *testing.T, n int) (give func()) {
+	for range n {
+		executing <- struct{}{}
+	}
+	give = sync.OnceFunc(func() {
+		for range n {
+			<-executing
+		}
+	})
+	t.Cleanup(give)
+	return give
+}
+
+// Users' templates cut off by the time limit may run on, so at most two run at once: a
+// third waits for a slot, and is given up when none comes free.
+func TestUsersTemplatesRunTwoAtATime(t *testing.T) {
+	give := takeSlots(t, 2)
+	_, _, err := MessageTemplate{Title: "x", Body: "y"}.renderWith(messageFuncs(nil), nil)
 	if err == nil || !strings.Contains(err.Error(), "still running") {
 		t.Errorf("with both slots taken: err = %v", err)
 	}
-	if _, _, err := (MessageTemplate{Title: "x", Body: "y"}).render(nil); err != nil {
+	give()
+	if _, _, err := (MessageTemplate{Title: "x", Body: "y"}).renderWith(messageFuncs(nil), nil); err != nil {
 		t.Errorf("with a slot free: %v", err)
 	}
-	<-executing
+}
+
+// Built-in messages never wait on users' templates: with every slot taken, a Rule whose
+// own template can't run still sends its Event, in the built-in words.
+func TestBuiltInMessagesDontWaitForUsersTemplates(t *testing.T) {
+	ctx := context.Background()
+	good := newSink(t, 200)
+	r := newRig(t, "", good)
+	msgs := map[string]MessageOverride{KindNewDevice: {Title: "Hello {{.Device.Label}}"}}
+	if _, err := r.eng.UpdateRule(ctx, string(TemplateNewDevice), RuleUpdate{Messages: &msgs}); err != nil {
+		t.Fatal(err)
+	}
+	give := takeSlots(t, 2)
+	err := r.eng.Emit(ctx, Event{Rule: string(TemplateNewDevice), Kind: KindNewDevice, Subject: "aa", Data: NewDeviceData{Device: DeviceRef{MAC: "aa", Name: "Phone"}, Seen: "now"}})
+	give()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eng.Deliver(ctx)
+	eq(t, good.titles(), []string{"New Device: Phone"})
+	if evs := r.events(t); len(evs) != 1 || !strings.Contains(evs[0].Note, "still running") {
+		t.Errorf("note = %+v", evs)
+	}
+}
+
+// The wait for a slot doesn't come out of the time a template has to run.
+func TestWaitingForASlotLeavesTheRunItsOwnTime(t *testing.T) {
+	give := takeSlots(t, 2)
+	const nap = 180 * time.Millisecond
+	time.AfterFunc(nap, give)
+	funcs := map[string]any{"nap": func() string { time.Sleep(nap); return "" }}
+	if out, err := execute("body", "{{nap}}done", nil, funcs, maxBodyOutput); err != nil || out != "done" {
+		t.Errorf("after waiting %s for a slot, a %s run: %q, %v", nap, nap, out, err)
+	}
+}
+
+// What a template costs grows with the lists it goes through, so its ranges may go
+// through maxRangeItems items in all, however long the Event's lists are.
+func TestRangesGoThroughBoundedItems(t *testing.T) {
+	type data struct{ A, B []int }
+	for _, c := range []struct {
+		body string
+		a, b int
+		ok   bool
+	}{
+		{"{{range .A}}{{end}}x", maxRangeItems, 0, true},
+		{"{{range .A}}{{end}}x", maxRangeItems + 1, 0, false},
+		{"{{range .A}}{{end}}{{range .B}}{{end}}x", maxRangeItems / 2, maxRangeItems / 2, true},
+		{"{{range .A}}{{end}}{{range .B}}{{end}}x", maxRangeItems / 2, maxRangeItems/2 + 1, false},
+		{"{{range $i, $v := .A}}{{end}}{{range .A}}{{else}}none{{end}}x", 0, 0, true},
+	} {
+		_, _, err := MessageTemplate{Title: "x", Body: c.body}.renderWith(messageFuncs(nil), data{A: make([]int, c.a), B: make([]int, c.b)})
+		if (err == nil) != c.ok || (!c.ok && !strings.Contains(err.Error(), "items")) {
+			t.Errorf("%s over %d and %d items: err = %v", c.body, c.a, c.b, err)
+		}
+	}
 }
 
 // Every placeholder of a kind is listed with an example, so the editor can show it.
