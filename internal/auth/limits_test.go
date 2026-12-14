@@ -171,12 +171,14 @@ func TestJunkUsernamesDontLockOutAFreshSource(t *testing.T) {
 func TestJunkUsernamesDontClearAnAccountsCount(t *testing.T) {
 	m, _, _ := setup(t)
 	m.AccountLimiter.MaxFailures = 3
+	// Shrink first: MaxKeys picks a username's bucket, so changing it later would move
+	// admin's count to another bucket.
+	shrinkLimiters(m, 10)
 	for i := range 3 {
 		if err := loginFrom(m, "192.0.2."+strconv.Itoa(i+1)+":5000", "admin", "wrong password!"); !errors.Is(err, ErrBadCredentials) {
 			t.Fatalf("wrong password %d: %v", i, err)
 		}
 	}
-	shrinkLimiters(m, 10)
 	junkLogins(t, m, 25)
 	var rl RateLimitError
 	if err := loginFrom(m, "203.0.113.9:5000", "admin", "correct horse battery"); !errors.As(err, &rl) {
