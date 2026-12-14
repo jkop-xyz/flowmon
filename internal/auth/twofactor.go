@@ -75,12 +75,15 @@ type SecondFactorRequired struct {
 func (SecondFactorRequired) Error() string { return "auth: a second factor is required" }
 
 type pendingLogin struct {
-	userID   string
+	userID string
+	// stamp is the passwordStamp of the password the login passed with, for the device
+	// cookie CompleteLogin sets.
+	stamp    string
 	expires  time.Time
 	attempts int
 }
 
-func (m *Manager) beginPending(userID string) string {
+func (m *Manager) beginPending(userID, stamp string) string {
 	raw := make([]byte, 24)
 	_, _ = rand.Read(raw)
 	token := base64.RawURLEncoding.EncodeToString(raw)
@@ -97,23 +100,24 @@ func (m *Manager) beginPending(userID string) string {
 	if len(m.pending) >= 1000 {
 		m.pending = map[string]*pendingLogin{}
 	}
-	m.pending[hashToken(token)] = &pendingLogin{userID: userID, expires: now.Add(PendingTTL)}
+	m.pending[hashToken(token)] = &pendingLogin{userID: userID, stamp: stamp, expires: now.Add(PendingTTL)}
 	return token
 }
 
-// reservePending returns the user a challenge belongs to and counts an attempt
-// against it before the code is checked, so attempts made at the same time can't all
-// get through. A challenge that has had its attempts is gone.
-func (m *Manager) reservePending(challenge string) (string, bool) {
+// reservePending returns the user a challenge belongs to, with the stamp of the
+// password it passed with, and counts an attempt against it before the code is
+// checked, so attempts made at the same time can't all get through. A challenge that
+// has had its attempts is gone.
+func (m *Manager) reservePending(challenge string) (userID, stamp string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.pending[hashToken(challenge)]
 	if p == nil || !m.opts.Now().Before(p.expires) || p.attempts >= maxPendingAttempts {
 		delete(m.pending, hashToken(challenge))
-		return "", false
+		return "", "", false
 	}
 	p.attempts++
-	return p.userID, true
+	return p.userID, p.stamp, true
 }
 
 // refundPending takes back an attempt whose code was never checked.
@@ -233,8 +237,8 @@ func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, cod
 }
 
 // CompleteLogin finishes a sign-in that Login answered with SecondFactorRequired: a
-// right code starts the session. The user is returned whenever the challenge named one,
-// so a failure can be recorded against them.
+// right code starts the session and sets the device cookie. The user is returned
+// whenever the challenge named one, so a failure can be recorded against them.
 func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *http.Request, challenge, code string) (user appstore.User, method FactorMethod, err error) {
 	now := m.opts.Now()
 	src := m.Source(r)
@@ -256,7 +260,7 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 	if !m.opts.Available() {
 		return appstore.User{}, "", ErrUnavailable
 	}
-	userID, ok := m.reservePending(challenge)
+	userID, stamp, ok := m.reservePending(challenge)
 	if !ok {
 		return appstore.User{}, "", ErrBadChallenge
 	}
@@ -285,7 +289,11 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 		return user, method, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	user.LastLoginAt = now
-	return user, method, m.StartSession(ctx, w, r, user)
+	if err := m.StartSession(ctx, w, r, user); err != nil {
+		return user, method, err
+	}
+	m.rememberDevice(w, r, user.ID, stamp, now)
+	return user, method, nil
 }
 
 // BeginSetup starts two-factor setup: it stores a new unconfirmed secret and returns

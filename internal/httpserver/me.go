@@ -141,6 +141,9 @@ func registerMe(rt *router, opts Options) {
 			serverError(w, err)
 			return
 		}
+		// The new password ended every device cookie, this browser's too; give it a new one.
+		u.PasswordHash = hash
+		opts.Auth.RememberDevice(w, r, u)
 		writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, u))
 	})
 

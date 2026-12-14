@@ -161,3 +161,29 @@ func TestDeviceCookieKeepsCheckPasswordWorkingWhileOthersLockTheAccount(t *testi
 		t.Errorf("with the device cookie: %v, want accepted", err)
 	}
 }
+
+func TestDeviceCookieEndsWhenThePasswordChanges(t *testing.T) {
+	m, s, _ := setup(t)
+	withDeviceCookies(t, m)
+	ctx := context.Background()
+	admin, err := s.UserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := deviceCookie(t, m, "admin", "correct horse battery")
+	hash, _ := HashPassword("a new password set by an admin")
+	if err := s.SetPassword(ctx, admin.ID, hash); err != nil {
+		t.Fatal(err)
+	}
+	lockAccount(t, m, "admin")
+	var rl RateLimitError
+	if err := loginWith(m, cookie, "203.0.113.9:5000", "admin", "a new password set by an admin"); !errors.As(err, &rl) {
+		t.Errorf("a device cookie from before the password change: %v, want refused", err)
+	}
+	admin.PasswordHash = hash
+	r := req("203.0.113.10:5000", nil)
+	r.AddCookie(cookie)
+	if err := m.CheckPassword(r, admin, "a new password set by an admin"); !errors.As(err, &rl) {
+		t.Errorf("checking the password with a device cookie from before the change: %v, want refused", err)
+	}
+}

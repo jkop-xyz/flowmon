@@ -77,6 +77,8 @@ type Manager struct {
 	AccountLimiter       *Limiter
 	// DeviceLimiter limits wrong passwords per device cookie. A request with a valid
 	// device cookie for the account is held to it instead of the two limits above.
+	// Like any Limiter it counts at most MaxKeys cookies: once full, counting a new
+	// cookie drops a random one, whose count then starts again.
 	DeviceLimiter *Limiter
 	// bucketKey keys the hash that picks a username's AccountLimiter bucket.
 	bucketKey []byte
@@ -155,8 +157,8 @@ func (m *Manager) accountBucket(name string) string {
 // request carrying the account's device cookie is counted on that cookie instead, so
 // wrong passwords from elsewhere can't lock out a browser the account signed in from
 // before. Once the cookie's tries are used up, it is counted like any other request.
-func (m *Manager) reservePassword(a *attempt, r *http.Request, src, userID, username string) error {
-	if nonce, ok := m.deviceNonce(r, userID, a.now); ok && a.tryReserve(limit{m.DeviceLimiter, nonce}) {
+func (m *Manager) reservePassword(a *attempt, r *http.Request, src string, user appstore.User, username string) error {
+	if nonce, ok := m.deviceNonce(r, user, a.now); ok && a.tryReserve(limit{m.DeviceLimiter, nonce}) {
 		return nil
 	}
 	return a.reserve(m.accountLimits(src, username)...)
@@ -212,7 +214,7 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return undecided(fmt.Errorf("%w: %w", ErrUnavailable, err))
 	}
 	known := err == nil
-	if err := m.reservePassword(&a, r, src, user.ID, username); err != nil {
+	if err := m.reservePassword(&a, r, src, user, username); err != nil {
 		return appstore.User{}, err
 	}
 
@@ -233,8 +235,8 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	a.succeeded()
 	if user.TwoFactor {
-		m.rememberDevice(w, r, user.ID, a.now)
-		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID), ExpiresIn: PendingTTL}
+		// The device cookie waits for the second factor: see CompleteLogin.
+		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID, passwordStamp(user.PasswordHash)), ExpiresIn: PendingTTL}
 	}
 	if err := store.RecordLogin(ctx, user.ID, a.now); err != nil {
 		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -243,7 +245,7 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err := m.StartSession(ctx, w, r, user); err != nil {
 		return user, err
 	}
-	m.rememberDevice(w, r, user.ID, a.now)
+	m.rememberDevice(w, r, user.ID, passwordStamp(user.PasswordHash), a.now)
 	return user, nil
 }
 
@@ -253,7 +255,7 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 // RateLimitError.
 func (m *Manager) CheckPassword(r *http.Request, user appstore.User, password string) error {
 	a := attempt{now: m.opts.Now()}
-	if err := m.reservePassword(&a, r, m.Source(r), user.ID, user.Username); err != nil {
+	if err := m.reservePassword(&a, r, m.Source(r), user, user.Username); err != nil {
 		return err
 	}
 	match, err := VerifyPassword(user.PasswordHash, password)
