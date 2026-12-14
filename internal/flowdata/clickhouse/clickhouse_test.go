@@ -388,3 +388,31 @@ func TestWriteWaitEndsWithTheContext(t *testing.T) {
 		t.Errorf("Write returned %v after %v", err, time.Since(start))
 	}
 }
+
+// A dropped day leaves Days at once. The server drops a partition by covering its parts with
+// empty ones and removes those in the background; with remove_empty_parts off it keeps them,
+// which a busy server does for a while too.
+func TestADroppedDayLeavesDaysAtOnce(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	if err := s.WriteInterfaceSamples(ctx, []series.InterfaceSample{{Source: "sw1", IfIndex: 1, At: t0, Seconds: 60, InOctets: 100}}); err != nil {
+		t.Fatal(err)
+	}
+	tables := []flowdata.Table{flowdata.TableIfaceMinute, flowdata.TableIfaceHour}
+	for _, tb := range tables {
+		if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(specByTable[tb])+` MODIFY SETTING remove_empty_parts = 0`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Hour tables go with the last day of their month.
+	monthEnd := time.Date(day.Year(), day.Month()+1, 0, 0, 0, 0, 0, time.UTC)
+	for _, tb := range tables {
+		for _, d := range []time.Time{day, monthEnd} {
+			if _, err := s.DropDay(ctx, tb, d); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if days, err := s.Days(ctx, tb); err != nil || len(days) != 0 {
+			t.Errorf("%s still lists %d days after the drop (%v)", tb, len(days), err)
+		}
+	}
+}
