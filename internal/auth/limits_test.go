@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -139,34 +140,20 @@ func TestWrongPasswordsFromOneSourceLeaveOthersAlone(t *testing.T) {
 	}
 }
 
-func TestWrongPasswordsFromManySourcesLockTheAccount(t *testing.T) {
-	m, _, _ := setup(t)
-	perSource := m.AccountSourceLimiter.MaxFailures
-	for i := range m.AccountLimiter.MaxFailures {
-		remote := "192.0.2." + strconv.Itoa(i/perSource+1) + ":5000"
-		if err := loginFrom(m, remote, "admin", "wrong password!"); !errors.Is(err, ErrBadCredentials) {
-			t.Fatalf("wrong password %d from %s: %v", i, remote, err)
-		}
-	}
-	var rl RateLimitError
-	if err := loginFrom(m, "203.0.113.9:5000", "admin", "correct horse battery"); !errors.As(err, &rl) {
-		t.Errorf("a fresh source once the account used up its tries: %v, want refused", err)
-	}
-}
-
 // shrinkLimiters makes every login limiter count at most n keys, so a flood fills them cheaply.
 func shrinkLimiters(m *Manager, n int) {
-	for _, l := range []*Limiter{m.IPLimiter, m.AccountSourceLimiter, m.AccountLimiter, m.UnknownLimiter, m.TokenLimiter} {
+	for _, l := range []*Limiter{m.IPLimiter, m.AccountSourceLimiter, m.AccountLimiter, m.TokenLimiter} {
 		l.MaxKeys = n
 	}
 }
 
 // junkLogins sends n wrong logins for made-up usernames, each from its own address.
+// One can be refused when its username shares a count with a username tried before.
 func junkLogins(t *testing.T, m *Manager, n int) {
 	t.Helper()
 	for i := range n {
 		remote := "198.51.100." + strconv.Itoa(i+1) + ":5000"
-		if err := loginFrom(m, remote, "junk"+strconv.Itoa(i), "wrong password!"); !errors.Is(err, ErrBadCredentials) {
+		if err := loginFrom(m, remote, "junk"+strconv.Itoa(i), "wrong password!"); !errors.Is(err, ErrBadCredentials) && !errors.Is(err, ErrRateLimited) {
 			t.Fatalf("junk login %d: %v", i, err)
 		}
 	}
@@ -200,7 +187,7 @@ func TestJunkUsernamesDontClearAnAccountsCount(t *testing.T) {
 func TestKnownAndUnknownUsernamesAreRefusedAlike(t *testing.T) {
 	outcomes := func(username string) []string {
 		m, _, _ := setup(t)
-		m.AccountLimiter.MaxFailures, m.UnknownLimiter.MaxFailures = 7, 7
+		m.AccountLimiter.MaxFailures = 7
 		var got []string
 		for _, remote := range []string{"192.0.2.1:5000", "198.51.100.1:5000"} {
 			for range m.AccountSourceLimiter.MaxFailures + 1 {
@@ -213,6 +200,41 @@ func TestKnownAndUnknownUsernamesAreRefusedAlike(t *testing.T) {
 	known, unknown := outcomes("admin"), outcomes("nobody")
 	if fmt.Sprint(known) != fmt.Sprint(unknown) {
 		t.Errorf("an existing username:\n%q\na made-up one:\n%q", known, unknown)
+	}
+}
+
+func TestUsernameCountsDontRevealWhetherTheAccountExists(t *testing.T) {
+	// The same username is tried in a world where its account exists and one where it
+	// doesn't: a few wrong passwords, a flood of made-up usernames into full limiters,
+	// then wrong passwords from fresh sources until refused.
+	outcomes := func(exists bool) []string {
+		m, s, _ := setup(t)
+		if exists {
+			hash, _ := HashPassword("carol's password")
+			if _, err := s.CreateUser(context.Background(), "carol", hash, "viewer", t0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.bucketKey = []byte("same buckets in both worlds")
+		shrinkLimiters(m, 10)
+		for i := range 3 {
+			if err := loginFrom(m, "192.0.2."+strconv.Itoa(i+1)+":5000", "carol", "wrong password!"); !errors.Is(err, ErrBadCredentials) {
+				t.Fatalf("wrong password %d: %v", i, err)
+			}
+		}
+		junkLogins(t, m, 100)
+		var got []string
+		for i := range 60 {
+			got = append(got, fmt.Sprint(loginFrom(m, "203.0.113."+strconv.Itoa(i+1)+":5000", "carol", "wrong password!")))
+		}
+		return got
+	}
+	known, unknown := outcomes(true), outcomes(false)
+	if fmt.Sprint(known) != fmt.Sprint(unknown) {
+		t.Errorf("after a flood, an existing username:\n%q\nthe same one without an account:\n%q", known, unknown)
+	}
+	if !slices.Contains(known, ErrRateLimited.Error()) {
+		t.Errorf("60 wrong passwords from fresh sources were never refused: %q", known)
 	}
 }
 

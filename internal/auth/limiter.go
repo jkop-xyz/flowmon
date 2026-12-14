@@ -172,6 +172,16 @@ func (a *attempt) reserve(limits ...limit) error {
 	return nil
 }
 
+// tryReserve counts the attempt against lim if lim allows it, and reports whether it
+// did. A refusal takes nothing back from the limits reserved before.
+func (a *attempt) tryReserve(lim limit) bool {
+	if ok, _ := lim.l.Reserve(lim.key, a.now); !ok {
+		return false
+	}
+	a.limits = append(a.limits, lim)
+	return true
+}
+
 // refund takes the attempt back from every limit, for one that couldn't be decided.
 func (a *attempt) refund() {
 	for _, lim := range a.limits {

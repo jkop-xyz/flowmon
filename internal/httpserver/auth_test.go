@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +41,10 @@ func (c *client) do(method, target, body string, headers ...string) *httptest.Re
 	w := httptest.NewRecorder()
 	c.h.ServeHTTP(w, r)
 	for _, ck := range w.Result().Cookies() {
-		c.cookies = []*http.Cookie{ck}
+		c.cookies = slices.DeleteFunc(c.cookies, func(old *http.Cookie) bool { return old.Name == ck.Name })
+		if ck.MaxAge >= 0 {
+			c.cookies = append(c.cookies, ck)
+		}
 	}
 	return w
 }

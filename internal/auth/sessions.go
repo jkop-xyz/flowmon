@@ -2,13 +2,16 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -65,13 +68,18 @@ type Manager struct {
 
 	// IPLimiter limits failed logins per client source.
 	IPLimiter *Limiter
-	// AccountSourceLimiter limits wrong passwords per account and client source, so one
+	// AccountSourceLimiter limits wrong passwords per username and client source, so one
 	// source can't use up an account's budget alone. AccountLimiter limits them per
-	// account, wherever they come from. UnknownLimiter stands in for AccountLimiter on
-	// usernames that don't exist, so they are refused just like real ones.
+	// username, wherever they come from. Both count a username the same way whether or
+	// not its account exists. A flood of made-up usernames can push per-source counts out
+	// of AccountSourceLimiter, but AccountLimiter never drops a count: see accountBucket.
 	AccountSourceLimiter *Limiter
 	AccountLimiter       *Limiter
-	UnknownLimiter       *Limiter
+	// DeviceLimiter limits wrong passwords per device cookie. A request with a valid
+	// device cookie for the account is held to it instead of the two limits above.
+	DeviceLimiter *Limiter
+	// bucketKey keys the hash that picks a username's AccountLimiter bucket.
+	bucketKey []byte
 	// TokenLimiter limits failed API token attempts per client source.
 	TokenLimiter *Limiter
 	// TwoFactorLimiter limits wrong second factors per user ID, wherever they come from.
@@ -103,13 +111,16 @@ func NewManager(store func() *appstore.Store, opts Options) *Manager {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	bucketKey := make([]byte, 32)
+	_, _ = rand.Read(bucketKey)
 	return &Manager{
 		opts: opts, store: store, cache: map[string]cached{}, touched: map[string]time.Time{},
 		pending:              map[string]*pendingLogin{},
 		IPLimiter:            NewLimiter(10, 15*time.Minute),
 		AccountSourceLimiter: NewLimiter(5, 15*time.Minute),
 		AccountLimiter:       NewLimiter(50, 15*time.Minute),
-		UnknownLimiter:       NewLimiter(50, 15*time.Minute),
+		DeviceLimiter:        NewLimiter(5, 15*time.Minute),
+		bucketKey:            bucketKey,
 		TokenLimiter:         NewLimiter(10, 15*time.Minute),
 		TwoFactorLimiter:     NewLimiter(5, 15*time.Minute),
 	}
@@ -121,15 +132,34 @@ func (m *Manager) Proxies() Proxies { return m.opts.Proxies }
 // Source is the key the request's client is limited under; see SourceKey.
 func (m *Manager) Source(r *http.Request) string { return SourceKey(m.opts.Proxies.ClientIP(r)) }
 
-// accountLimits are the limits a password for an account is held to, tried from src.
-// A username that doesn't exist (userID "") gets limits of the same size, keyed by
-// name, so it is refused exactly when a real one would be.
-func (m *Manager) accountLimits(src, userID, username string) []limit {
-	if userID == "" {
-		name := UsernameKey(username)
-		return []limit{{m.AccountSourceLimiter, "name:" + name + "@" + src}, {m.UnknownLimiter, name}}
+// accountLimits are the limits a password for username is held to, tried from src.
+// They don't depend on whether the account exists, so a made-up username is refused
+// exactly when a real one would be.
+func (m *Manager) accountLimits(src, username string) []limit {
+	name := UsernameKey(username)
+	return []limit{{m.AccountSourceLimiter, name + "@" + src}, {m.AccountLimiter, m.accountBucket(name)}}
+}
+
+// accountBucket is the key name is counted under on AccountLimiter: one of its MaxKeys
+// buckets, picked by a hash keyed per process. The limiter never holds more keys than
+// that, so it never drops a count, and a name's count can't tell whether its account
+// exists. Names that share a bucket share a count.
+func (m *Manager) accountBucket(name string) string {
+	mac := hmac.New(sha256.New, m.bucketKey)
+	mac.Write([]byte(name))
+	n := binary.BigEndian.Uint64(mac.Sum(nil))
+	return strconv.FormatUint(n%uint64(m.AccountLimiter.MaxKeys), 10)
+}
+
+// reservePassword counts a password attempt for an account against its limits. A
+// request carrying the account's device cookie is counted on that cookie instead, so
+// wrong passwords from elsewhere can't lock out a browser the account signed in from
+// before. Once the cookie's tries are used up, it is counted like any other request.
+func (m *Manager) reservePassword(a *attempt, r *http.Request, src, userID, username string) error {
+	if nonce, ok := m.deviceNonce(r, userID, a.now); ok && a.tryReserve(limit{m.DeviceLimiter, nonce}) {
+		return nil
 	}
-	return []limit{{m.AccountSourceLimiter, "id:" + userID + "@" + src}, {m.AccountLimiter, userID}}
+	return a.reserve(m.accountLimits(src, username)...)
 }
 
 // Errors from Login and Authenticate.
@@ -182,7 +212,7 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return undecided(fmt.Errorf("%w: %w", ErrUnavailable, err))
 	}
 	known := err == nil
-	if err := a.reserve(m.accountLimits(src, user.ID, username)...); err != nil {
+	if err := m.reservePassword(&a, r, src, user.ID, username); err != nil {
 		return appstore.User{}, err
 	}
 
@@ -203,21 +233,27 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	a.succeeded()
 	if user.TwoFactor {
+		m.rememberDevice(w, r, user.ID, a.now)
 		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID), ExpiresIn: PendingTTL}
 	}
 	if err := store.RecordLogin(ctx, user.ID, a.now); err != nil {
 		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	user.LastLoginAt = a.now
-	return user, m.StartSession(ctx, w, r, user)
+	if err := m.StartSession(ctx, w, r, user); err != nil {
+		return user, err
+	}
+	m.rememberDevice(w, r, user.ID, a.now)
+	return user, nil
 }
 
 // CheckPassword checks the password of a signed-in user, such as before a change to
-// their account, against the same limits a login for that account is held to. It
-// returns nil, ErrBadCredentials, ErrBusy (not counted) or a RateLimitError.
+// their account, against the same limits a login for that account is held to, device
+// cookie included. It returns nil, ErrBadCredentials, ErrBusy (not counted) or a
+// RateLimitError.
 func (m *Manager) CheckPassword(r *http.Request, user appstore.User, password string) error {
 	a := attempt{now: m.opts.Now()}
-	if err := a.reserve(m.accountLimits(m.Source(r), user.ID, user.Username)...); err != nil {
+	if err := m.reservePassword(&a, r, m.Source(r), user.ID, user.Username); err != nil {
 		return err
 	}
 	match, err := VerifyPassword(user.PasswordHash, password)

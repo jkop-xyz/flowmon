@@ -148,6 +148,18 @@ Such a Source is shown as locked and isn't stored. Flowmon refuses to start when
 
 A change to Local Networks applies to Flows from then on, and charts mark when it happened. To classify stored Flows again, reprocess an Exporter on the Exporters page.
 
+## Wrong passwords
+
+Flowmon counts wrong passwords over the last 15 minutes and refuses further sign-ins with `429` and a `Retry-After` header once one of these limits is reached:
+
+- 10 failed sign-ins from one source. A source is an IPv4 address or an IPv6 /64.
+- 5 wrong passwords for one username from one source.
+- 50 wrong passwords for one username from all sources together.
+
+A username with no account is counted the same way, so the answers don't show whether an account exists. Usernames are counted in a fixed number of buckets, so two usernames can share a count.
+
+A right password also sets a device cookie, `flowmon_device`, in the browser. It lasts a year, is `HttpOnly` and `SameSite=Strict`, and is sealed with `secret.key`. A sign-in for the same account from that browser isn't held to the 50 per username. It has a limit of its own instead: after 5 wrong passwords in 15 minutes the browser is counted like any other until the window passes. So wrong passwords from elsewhere don't keep an account out of the browsers it signed in from before. The password is always checked, and the cookie does nothing for another account. Changing your password and turning off two-factor sign-in check the password against the same limits, device cookie included.
+
 ## When the App Store is unavailable
 
 If Postgres (or the SQLite file) stops answering, Flowmon keeps collecting and storing Flows. Every chart and list keeps working. Flowmon checks the App Store every 15 seconds and logs once when it goes away and once when it is back. Until then:
@@ -181,7 +193,7 @@ Back up the `/data` volume as a whole. It holds:
 | `flows.duckdb` | the Flow Store: raw Flows, Rollups, DNS Queries, Exporter approvals, Interfaces, Data Sources, Local Networks and retention |
 | `flowmon.db` | the App Store, when you chose the built-in SQLite |
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
-| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's. Without it, they have to be entered again |
+| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and seals device cookies. Without it, the passwords have to be entered again and browsers lose their device cookie |
 | `geoip-downloads/` | downloaded GeoIP databases. No need to back them up; they are downloaded again |
 
 If you chose **PostgreSQL** for the App Store, accounts, sessions, Host Labels, Device names and Service Names live there. Back them up with your Postgres backups. The two stores are backed up separately; restoring one without the other is safe, but accounts or Flows from after the older backup are missing.
