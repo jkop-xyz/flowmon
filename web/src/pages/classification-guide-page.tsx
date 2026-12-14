@@ -58,7 +58,7 @@ export function ClassificationGuidePage() {
         ))}
         <p>
           Each Exporter has its own Classification Mode. You choose it when you approve the Exporter, and can change it
-          later in its Interfaces section on the Exporters page.
+          later in its Interfaces section on the Sources page.
         </p>
       </Topic>
 
@@ -125,7 +125,7 @@ export function ClassificationGuidePage() {
       <Topic title="SNMP, and changing your mind">
         <p>{snmpAndRoles}</p>
         <p>
-          {changingMode} Each Exporter's Classification history on the Exporters page lists the changes, and you can
+          {changingMode} Each Exporter's Classification history on the Sources page lists the changes, and you can
           remove a dashed line there.
         </p>
       </Topic>

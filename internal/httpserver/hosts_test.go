@@ -11,26 +11,26 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/hosts"
 )
 
 type fakeHosts struct {
 	fakeRemote
-	hq flowstore.HostQuery
+	hq flowdata.HostQuery
 }
 
-func (f *fakeHosts) HostDetail(_ context.Context, q flowstore.HostQuery) (flowstore.HostSummary, error) {
+func (f *fakeHosts) HostDetail(_ context.Context, q flowdata.HostQuery) (flowdata.HostSummary, error) {
 	f.hq = q
-	return flowstore.HostSummary{ReceivedBytes: 7}, nil
+	return flowdata.HostSummary{ReceivedBytes: 7}, nil
 }
 
-func (f *fakeHosts) HostTraffic(_ context.Context, q flowstore.HostQuery) (flowstore.HostTrafficResult, error) {
+func (f *fakeHosts) HostTraffic(_ context.Context, q flowdata.HostQuery) (flowdata.HostTrafficResult, error) {
 	f.hq = q
-	return flowstore.HostTrafficResult{Points: []flowstore.HostPoint{}}, nil
+	return flowdata.HostTrafficResult{Points: []flowdata.HostPoint{}}, nil
 }
 
-func (f *fakeHosts) HostAddresses(_ context.Context, q flowstore.HostQuery) ([]string, error) {
+func (f *fakeHosts) HostAddresses(_ context.Context, q flowdata.HostQuery) ([]string, error) {
 	f.hq = q
 	return []string{"2001:db8::a", "2001:db8::b"}, nil
 }
@@ -109,7 +109,7 @@ func TestHostEndpoints(t *testing.T) {
 		t.Errorf("traffic: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = get(t, h, "/api/local-hosts/remote-ips?host=2001:db8::/64&limit=5&sort=flows")
-	if rec.Code != http.StatusOK || len(f.q.LocalHosts) != 2 || f.q.Limit != 5 || f.q.Sort != flowstore.RemoteSortFlows {
+	if rec.Code != http.StatusOK || len(f.q.LocalHosts) != 2 || f.q.Limit != 5 || f.q.Sort != flowdata.RemoteSortFlows {
 		t.Errorf("remote IPs: %d %s %+v", rec.Code, rec.Body.String(), f.q)
 	}
 	for _, path := range []string{"/api/local-hosts/summary", "/api/local-hosts/summary?host=x", "/api/local-hosts/remote-ips?host=10.0.0.1&limit=0"} {

@@ -1,6 +1,6 @@
 // Package ingest turns decoded records into stored Flows: normalise, classify, then
 // write to the Flow Store in batches. It also keeps the per-Exporter timing shown in
-// the Exporters page truth panel.
+// the Sources page truth panel.
 package ingest
 
 import (
@@ -19,14 +19,17 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/ipfix"
 )
 
-// Writer stores Flows. *flowstore.Store implements it.
+// Writer stores Flows. A flowdata.Store implements it.
 type Writer interface {
 	Write(ctx context.Context, flows []flow.Flow) error
 }
 
 // Options configure a Pipeline.
 type Options struct {
-	Writer     Writer
+	Writer Writer
+	// Observe, if set, sees each batch after it is written, for state that follows Flows,
+	// such as the addresses Devices use (flowstore.Store.SaveDeviceAddresses).
+	Observe    func(ctx context.Context, flows []flow.Flow) error
 	Classifier *classify.Classifier
 	// Enrich, if set, adds GeoIP data to each classified Flow just before it is stored.
 	Enrich func(*flow.Flow)
@@ -195,6 +198,11 @@ func (p *Pipeline) Run(ctx context.Context) {
 		// A shutdown must not lose the last batch, so writes get their own context.
 		wctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err := p.opts.Writer.Write(wctx, batch)
+		if err == nil && p.opts.Observe != nil {
+			if oerr := p.opts.Observe(wctx, batch); oerr != nil {
+				p.opts.Logger.Error("recording state from flows", "flows", len(batch), "err", oerr)
+			}
+		}
 		cancel()
 		if err != nil {
 			p.writeErrors.Add(1)

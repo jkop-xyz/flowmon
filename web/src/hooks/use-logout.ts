@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
-import { logout } from "@/lib/auth"
+import { logout, type User } from "@/lib/auth"
+import { browserStorage, forgetRecents } from "@/lib/search"
 
 /** Ends the session and forgets what the last user saw, so the next one starts clean. */
 export function useLogout() {
@@ -8,6 +9,8 @@ export function useLogout() {
   return useMutation({
     mutationFn: logout,
     onSuccess: (result) => {
+      const user = queryClient.getQueryData<User | null>(["session"])
+      if (user) forgetRecents(browserStorage(), user.username)
       if (result.redirect) {
         window.location.assign(result.redirect)
         return

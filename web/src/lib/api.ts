@@ -889,18 +889,43 @@ export type CollectionStatus = {
   warnAfterSeconds: number
 }
 
-/** Present when FLOWMON_FLOW_STORE_MAX_GB caps the Flow Store. */
-export type FlowStoreCapStatus = { usedBytes: number; maxBytes: number; overCap: boolean }
+/** The Flow Store's engine, and (with FLOWMON_FLOW_STORE_MAX_GB) its cap. */
+export type FlowStoreCapStatus = {
+  engine: string
+  usedBytes: number
+  maxBytes: number
+  overCap: boolean
+  /** The engine Flow Data is being moved to, while it is. */
+  movingTo?: string
+}
+
+/** The Log Store's engine and disk budget (FLOWMON_LOG_STORE_MAX_GB; maxBytes is 0 without one). */
+export type LogStoreStatus = {
+  engine: string
+  usedBytes: number
+  maxBytes: number
+  overBudget: boolean
+  /** The engine the Log Store is being moved to, while it is. */
+  movingTo?: string
+}
+
+export type Status = {
+  appStore?: AppStoreStatus
+  collection?: CollectionStatus
+  flowStore?: FlowStoreCapStatus
+  logStore?: LogStoreStatus
+}
 
 export function fetchStatus(signal?: AbortSignal) {
-  return getJSON<{ appStore?: AppStoreStatus; collection?: CollectionStatus; flowStore?: FlowStoreCapStatus }>(
-    "/api/status",
-    signal,
-  )
+  return getJSON<Status>("/api/status", signal)
 }
 
 export type FlowStoreInfo = {
-  /** The Flow Store's file, which a backup replaces to restore. */
+  /** The engine Flow Data is in: "duckdb" until it is moved. */
+  engine: string
+  /** Where Flow Data is when it isn't in the Flow Store's file: the connection's name. */
+  location?: string
+  /** The Flow Store's file, which holds the settings and state whatever the engine, and a backup replaces to restore. */
   path: string
   /** What the data takes; space freed by drops is reused before the file grows. */
   usedBytes: number
@@ -929,6 +954,39 @@ export function fetchFlowStore(signal?: AbortSignal) {
 
 export const flowStoreBackupURL = "/api/flow-store/backup"
 
+export type LogStoreInfo = {
+  /** Why the Log Store cannot be read, when it cannot. */
+  unavailable?: string
+  engine: string
+  /** The Log Store's file; empty when an external engine holds it. */
+  path: string
+  /** Where an external engine holds it: the connection's name. */
+  location?: string
+  usedBytes: number
+  fileBytes: number
+  /** The disk budget; 0 without one. */
+  maxBytes: number
+  budget?: {
+    checked?: string
+    /** Still over the budget with only today's logs left to drop. */
+    over: boolean
+    lastDrop?: string
+    /** The days the budget dropped at lastDrop, as UTC midnights. */
+    dropped: string[]
+  }
+  retentionDays: number
+  /** How many days hold logs, and the oldest. */
+  days: number
+  oldestDay?: string
+  queue: { queued: number; capacity: number }
+  /** Lines per Data Source since Flowmon started. */
+  sources: { source: string; accepted: number; refused: number; failed: number }[]
+}
+
+export function fetchLogStore(signal?: AbortSignal) {
+  return getJSON<LogStoreInfo>("/api/log-store", signal)
+}
+
 export type RetentionSetting = { seconds: number; locked: boolean; env: string }
 
 export type Settings = {
@@ -939,7 +997,7 @@ export type Settings = {
   /** The internet line's speed in bits per second; 0 when not set. */
   line: { downBps: number; upBps: number }
   localNetworks: { value: string[]; defaults: string[]; locked: boolean; env: string }
-  retention: Record<"raw" | "minute" | "hour" | "dns", RetentionSetting>
+  retention: Record<"raw" | "minute" | "hour" | "dns" | "logs", RetentionSetting>
   minRetentionDays: number
   maxRetentionDays: number
 }
@@ -970,10 +1028,26 @@ export type SourceField = {
   options?: string[]
   /** Where the source connects. Changing it means entering the secret fields again. */
   endpoint?: boolean
+  /** A secret Flowmon makes, shown once when the source is added or rotated. */
+  generated?: boolean
 }
 
 /** A kind of Data Source, such as AdGuard Home. */
-export type SourceKind = { name: string; title: string; description: string; fields: SourceField[] }
+export type SourceCategory = "enrichment" | "logs"
+
+export type SourceKind = {
+  name: string
+  title: string
+  category: SourceCategory
+  description: string
+  /** Names the last success on a row: "Last line received". */
+  successLabel?: string
+  /** For kinds senders push to: the path after the address, such as "/otlp". */
+  receivePath?: string
+  /** The sender can't send a header: the key is the last part of the address, after receivePath. */
+  keyInPath?: boolean
+  fields: SourceField[]
+}
 
 export type SourceState = "disabled" | "starting" | "ok" | "failing"
 
@@ -999,6 +1073,8 @@ export type DataSource = {
   /** Set by FLOWMON_SOURCE_* environment variables: not editable here. */
   locked: boolean
   health: SourceHealth
+  /** Secrets Flowmon just made, by field key. Only the answer to adding or rotating has it. */
+  generated?: Record<string, string>
 }
 
 export type SourceInput = { kind: string; name: string; enabled: boolean; settings: Record<string, string> }
@@ -1011,6 +1087,9 @@ export const createSource = (s: SourceInput) => postJSON<DataSource>("/api/sourc
 
 export const updateSource = (id: string, s: SourceInput) => putJSON<DataSource>(`/api/sources/${encodeURIComponent(id)}`, s)
 
+/** Makes a new key for a source; the answer shows it once. */
+export const rotateSource = (id: string) => postJSON<DataSource>(`/api/sources/${encodeURIComponent(id)}/rotate`, {})
+
 export async function deleteSource(id: string) {
   const path = `/api/sources/${encodeURIComponent(id)}`
   const response = await fetch(path, { method: "DELETE" })
@@ -1021,7 +1100,7 @@ export async function deleteSource(id: string) {
 export const testSource = (s: SourceInput & { id?: string }) =>
   postJSON<{ ok: boolean; message: string }>("/api/sources/test", s)
 
-export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device"
+export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device" | "logfilter"
 
 /** One setting of a kind of Notification Channel; the form is rendered from these. */
 export type ChannelField = {
@@ -1112,7 +1191,7 @@ export const fetchChannels = (signal?: AbortSignal) => getJSON<Channel[]>("/api/
 export const sharedChannels = channelApi("/api/notifications", fetchChannels)
 
 /** A user as a Recipient: `problem` says why a message to them would go nowhere. */
-export type NotificationUser = { id: string; username: string; disabled: boolean; problem?: string }
+export type NotificationUser = { id: string; username: string; disabled: boolean; readsLogs: boolean; problem?: string }
 
 export const fetchNotificationUsers = (signal?: AbortSignal) => getJSON<NotificationUser[]>("/api/notifications/users", signal)
 
@@ -1183,7 +1262,10 @@ export type NotificationEvent = {
   subject: string
   title: string
   body: string
-  link?: string
+  /** The page of what caused it, a path from the Flowmon root; absent for a kind without one. */
+  link?: { label: string; path: string }
+  /** Further pages the user may open, such as System logs around this time for an Admin. */
+  moreLinks?: { label: string; path: string }[]
   /** Set when the message isn't the usual one, such as when the Rule's own template failed. */
   note?: string
   deliveries: NotificationDelivery[]
@@ -1689,3 +1771,83 @@ export const previewReport = (r: ReportInput) => postJSON<ReportPreview>("/api/n
 export type ReportSendResult = { channel: string; channelName: string; ok: boolean; message: string }
 
 export const sendReportNow = (id: string) => postJSON<ReportSendResult[]>(`/api/notifications/reports/${encodeURIComponent(id)}/send`, {})
+
+/** One connection setting of a storage engine; the Storage engines card builds its form from these. */
+export type StorageField = {
+  key: string
+  label: string
+  type: "text" | "number" | "bool"
+  /** Sealed at rest and never sent back. */
+  secret?: boolean
+  required?: boolean
+  default?: string
+  help?: string
+}
+
+export type StorageEngine = { name: string; label: string; fields: StorageField[] }
+
+export type StorageConnection = {
+  id: string
+  name: string
+  engine: string
+  /** Secret fields are left out; secretsSet says which have a value. */
+  values: Record<string, string>
+  secretsSet: string[]
+  /** Set by FLOWMON_<ENGINE>_* variables, so it can't be changed here. */
+  fromEnv: boolean
+  problem?: string
+}
+
+export type StorageTestResult = {
+  outcome: "ok" | "unreachable" | "wrong-login" | "missing-right" | "too-old" | "failed"
+  /** In plain words. */
+  message: string
+  version?: string
+}
+
+export type StorageInput = { name: string; engine: string; values: Record<string, string> }
+
+/**
+ * A store's engine and move. Engines are a connection's id, or "duckdb" for the built-in one.
+ * A move waits ("waiting" says why) when the new engine is down; writes go on to the old one.
+ */
+export type StoreMove = {
+  store: string
+  label: string
+  phase: "idle" | "moving" | "paused" | "switched"
+  active: string
+  target?: string
+  old?: string
+  started?: string
+  switched?: string
+  daysTotal: number
+  daysCopied: number
+  recordsTotal: number
+  recordsCopied: number
+  etaSeconds?: number
+  waiting?: string
+}
+
+export function fetchStorage(signal?: AbortSignal) {
+  return getJSON<{ engines: StorageEngine[]; connections: StorageConnection[]; stores: StoreMove[] }>("/api/storage", signal)
+}
+
+const movePath = (store: string) => `/api/storage/moves/${encodeURIComponent(store)}`
+
+export const startStoreMove = (store: string, target: string) => postJSON<StoreMove>(movePath(store), { target })
+export const pauseStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/pause`, {})
+export const cancelStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/cancel`, {})
+export const resumeStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/resume`, {})
+export const deleteOldCopy = (store: string) => deleteJSON<StoreMove>(`${movePath(store)}/old-copy`)
+
+export const addStorageConnection = (c: StorageInput) => postJSON<StorageConnection>("/api/storage/connections", c)
+
+export async function removeStorageConnection(id: string) {
+  const path = `/api/storage/connections/${encodeURIComponent(id)}`
+  const response = await fetch(path, { method: "DELETE" })
+  if (!response.ok) await parse(path, response)
+}
+
+/** Pings a server. With an id, empty secrets mean the stored ones. */
+export const testStorage = (c: { id?: string; engine: string; values: Record<string, string> }) =>
+  postJSON<StorageTestResult>("/api/storage/test", c)

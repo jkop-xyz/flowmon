@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // The Rule Templates for a user's own thresholds. A Rule made from one watches traffic
@@ -22,7 +22,7 @@ const (
 )
 
 // kindWAN is the subject of Rules read from SNMP Interface Counters, not from Flows.
-const kindWAN = flowstore.TrafficKind("wan")
+const kindWAN = flowdata.TrafficKind("wan")
 
 // KindThreshold is the one kind of Event the threshold templates report.
 const KindThreshold = "over"
@@ -48,17 +48,8 @@ type ThresholdData struct {
 	// Measured is what the Rule measured, such as "2.4 GB", and Limit its limit.
 	Measured string
 	Limit    string
-}
-
-func thresholdLink(d any) string {
-	t := d.(ThresholdData)
-	switch {
-	case t.Device.MAC != "":
-		return devicePath(t.Device.MAC)
-	case t.Host != "":
-		return "/hosts/" + t.Host
-	}
-	return "/"
+	// From and To are the window the Rule measured; the link opens the page on it.
+	From, To time.Time
 }
 
 var thresholdKind = EventKind{
@@ -69,7 +60,6 @@ var thresholdKind = EventKind{
 	},
 	Sample: ThresholdData{Subject: "Laptop", Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Laptop"}, Headline: "Laptop downloaded 2.4 GB in 1 hour",
 		Rule: "When Laptop downloads more than 2 GB in 1 hour.", Measured: "2.4 GB", Limit: "2 GB"},
-	Link: thresholdLink,
 }
 
 func subjectFields(extra ...Option) []Field {
@@ -181,16 +171,16 @@ func isThresholdTemplate(id TemplateID) bool {
 	return id == TemplateTrafficOver || id == TemplateTrafficWith || id == TemplateSustained || id == TemplateLineBusy
 }
 
-func (s thresholdSpec) kind() flowstore.TrafficKind {
+func (s thresholdSpec) kind() flowdata.TrafficKind {
 	switch s.subject {
 	case "wan":
 		return kindWAN
 	case "network":
-		return flowstore.TrafficNetwork
+		return flowdata.TrafficNetwork
 	case "host":
-		return flowstore.TrafficHost
+		return flowdata.TrafficHost
 	}
-	return flowstore.TrafficDevice
+	return flowdata.TrafficDevice
 }
 
 func (s thresholdSpec) byPeer() bool { return s.peerKind != "" }
@@ -434,7 +424,7 @@ func formatRate(bytesPerMinute float64) string {
 
 // minuteValues sums, for each of n minutes from from, what the Rule counts of a subject's
 // rows: its direction, and only the peer it names.
-func (s thresholdSpec) minuteValues(rows []flowstore.TrafficRow, from time.Time, n int) []float64 {
+func (s thresholdSpec) minuteValues(rows []flowdata.TrafficRow, from time.Time, n int) []float64 {
 	vals := make([]float64, n)
 	for _, r := range rows {
 		i := int(r.Bucket.Sub(from) / time.Minute)

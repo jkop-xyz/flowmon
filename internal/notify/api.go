@@ -102,13 +102,19 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 		if at, ok := last[r.ID]; ok {
 			v.LastFired = &at
 		}
-		if isThresholdTemplate(t.ID) {
+		switch {
+		case isThresholdTemplate(t.ID):
 			v.Values = paramsOf(r)
 			if spec, _, err := parseThreshold(t.ID, v.Values); err == nil {
 				v.Sentence = spec.sentence(e.subjectName(ctx, spec))
 				if spec.kind() == kindWAN {
 					_, v.Problem, _ = wanValues(ctx, e.wan, spec, e.now().UTC().Truncate(time.Minute).Add(-time.Minute), 1)
 				}
+			}
+		case IsLogTemplate(t.ID):
+			v.Values = paramsOf(r)
+			if spec, prepared, err := parseLog(t.ID, v.Values); err == nil {
+				v.Sentence, v.Values = spec.sentence(e.sourceName), prepared
 			}
 		}
 		var ids []string
@@ -161,10 +167,7 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, u RuleUpdate) (RuleV
 		}
 	}
 	if u.Params != nil {
-		if !isThresholdTemplate(TemplateID(r.Template)) {
-			return RuleView{}, invalid("params", "this Rule has no parameters to change")
-		}
-		_, prepared, err := parseThreshold(TemplateID(r.Template), *u.Params)
+		prepared, err := ruleParams(TemplateID(r.Template), *u.Params)
 		if err != nil {
 			return RuleView{}, err
 		}
@@ -205,7 +208,7 @@ func (e *Engine) messagesJSON(t RuleTemplate, in map[string]MessageOverride) (st
 		if o.empty() {
 			continue
 		}
-		if err := k.validate(o, messageFuncs(e.link)); err != nil {
+		if err := k.validate(o, e.funcs("/")); err != nil {
 			var inv *InvalidError
 			if errors.As(err, &inv) {
 				inv.Field = name + "." + inv.Field
@@ -252,15 +255,17 @@ func (e *Engine) PreviewMessage(ctx context.Context, ruleID string, in MessagePr
 		return MessagePreview{}, invalid("kind", "%s has no message called %q", t.Name, in.Kind)
 	}
 	data, source := k.Sample, "sample"
+	subject := ""
 	if logged, _, err := e.store.NotificationEvents(ctx, flowstore.NotificationEventQuery{Rule: rule.ID, Kind: k.Kind, Limit: 1}); err == nil && len(logged) > 0 {
 		v := reflect.New(reflect.TypeOf(k.Sample))
 		if json.Unmarshal([]byte(logged[0].Payload), v.Interface()) == nil {
-			data, source = v.Elem().Interface(), "event"
+			data, source, subject = v.Elem().Interface(), "event", logged[0].Subject
 		}
 	}
+	page := linkPath(Event{Kind: k.Kind, Subject: subject, Time: e.now(), Data: data})
 	o := MessageOverride{Title: strings.TrimSpace(in.Title), Body: strings.TrimSpace(in.Body)}
 	p := MessagePreview{Source: source}
-	if err := k.validate(o, messageFuncs(e.link)); err != nil {
+	if err := k.validate(o, e.funcs(page)); err != nil {
 		p.Error = err.Error()
 		var inv *InvalidError
 		if errors.As(err, &inv) {
@@ -269,7 +274,7 @@ func (e *Engine) PreviewMessage(ctx context.Context, ruleID string, in MessagePr
 	}
 	// Show what it does on this data even when the example passed, and the built-in text
 	// for a part that fails or is empty.
-	p.Title, p.Body, _ = k.Message.with(o).renderWith(messageFuncs(e.link), data)
+	p.Title, p.Body, _ = k.Message.with(o).renderWith(e.funcs(page), data)
 	if p.Error != "" || p.Title == "" || p.Body == "" {
 		bt, bb, _ := k.Message.render(data)
 		if p.Title == "" || p.Error != "" {
@@ -311,7 +316,11 @@ type EventView struct {
 	Subject   string    `json:"subject"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
-	Link      string    `json:"link,omitempty"`
+	// Link is the page of what caused it, from the Flowmon root; absent when it has none.
+	Link *EventLink `json:"link,omitempty"`
+	// MoreLinks are further pages for readers who may open them, such as System logs
+	// around this time for an Admin. The stored message link is only Link.
+	MoreLinks []EventLink `json:"moreLinks,omitempty"`
 	// Note says how the message was written when that isn't the usual way, such as that the
 	// Rule's own Message Template failed.
 	Note       string         `json:"note,omitempty"`
@@ -328,7 +337,7 @@ type EventPage struct {
 type EventQuery = flowstore.NotificationEventQuery
 
 // Events returns the log, newest first.
-func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
+func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (EventPage, error) {
 	logged, total, err := e.store.NotificationEvents(ctx, q)
 	if err != nil {
 		return EventPage{}, err
@@ -349,13 +358,17 @@ func (e *Engine) Events(ctx context.Context, q EventQuery) (EventPage, error) {
 	page := EventPage{Events: make([]EventView, 0, len(logged)), Total: total}
 	for _, l := range logged {
 		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, KindLabel: l.Kind, RuleName: "Deleted rule", Subject: l.Subject,
-			Title: l.Title, Body: l.Body, Link: l.Link, Note: l.Note, Deliveries: []DeliveryView{}}
+			Title: l.Title, Body: l.Body, Note: l.Note, Deliveries: []DeliveryView{}}
 		if t, ok := templateByID(templateOf[l.Rule]); ok {
 			v.RuleName = t.Name
 			if k, ok := t.kind(l.Kind); ok {
 				v.KindLabel = k.Label
 			}
 		}
+		if path := pathOfLink(l.Link); path != "" {
+			v.Link = &EventLink{Label: eventLinks[l.Kind].Label, Path: path}
+		}
+		v.MoreLinks = moreLinks(l.At, who)
 		for _, d := range l.Deliveries {
 			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error, Reason: d.Reason, User: d.User}
 			if d.User != "" {

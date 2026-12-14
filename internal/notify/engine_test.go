@@ -15,7 +15,9 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/ownlog/ownlogtest"
 )
 
 type clock struct {
@@ -94,12 +96,12 @@ func newRig(t *testing.T, dir string, sinks ...*sink) *rig {
 	r := &rig{env: newEnv(t, dir), clock: &clock{t: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)}}
 	if len(r.m.List()) == 0 {
 		for i, s := range sinks {
-			if _, err := r.m.Create(ctx, Input{Kind: "webhook", Name: string(rune('A' + i)), Enabled: true, Settings: map[string]string{"url": s.srv.URL}}); err != nil {
+			if _, err := r.m.Create(ctx, Input{Kind: "webhook", Name: string(rune('A' + i)), Enabled: true, Settings: map[string]string{"url": s.srv.URL}, Secrets: map[string]string{"signingSecret": ownlogtest.Secret}}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	r.eng = NewEngine(EngineOptions{Store: r.store, Channels: r.m, Now: r.clock.Now, PublicURL: func() string { return "https://flowmon.example" }})
+	r.eng = NewEngine(EngineOptions{Store: r.store, Channels: r.m, Now: r.clock.Now, Logger: ownlogtest.Logger(t), PublicURL: func() string { return "https://flowmon.example" }})
 	if err := r.eng.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +118,7 @@ func (r *rig) channelIDs() []string {
 
 func (r *rig) events(t *testing.T) []EventView {
 	t.Helper()
-	page, err := r.eng.Events(context.Background(), EventQuery{Limit: 100})
+	page, err := r.eng.Events(context.Background(), EventQuery{Limit: 100}, LinkAccess{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,9 +174,6 @@ func TestBuiltinMessagesRender(t *testing.T) {
 			title, body, err := k.Message.render(k.Sample)
 			if err != nil || title == "" || body == "" {
 				t.Errorf("%s/%s: %q %q %v", tpl.ID, k.Kind, title, body, err)
-			}
-			if k.Link != nil && !strings.HasPrefix(k.Link(k.Sample), "/") {
-				t.Errorf("%s/%s link = %q", tpl.ID, k.Kind, k.Link(k.Sample))
 			}
 		}
 	}
@@ -329,7 +328,7 @@ func TestFlowsStoppedThenResumedSendsOneMessageEach(t *testing.T) {
 	if body := good.got[0].Body; !strings.Contains(body, "192.0.2.1") {
 		t.Errorf("stopped body = %q", body)
 	}
-	if good.got[0].Link != "https://flowmon.example/exporters" {
+	if good.got[0].Link != "https://flowmon.example/sources#exporter-192.0.2.1" {
 		t.Errorf("link = %q", good.got[0].Link)
 	}
 }
@@ -667,11 +666,11 @@ func TestDNSBypassIsReportedForOtherServersOnceUntilTheyStopForADay(t *testing.T
 	r := newRig(t, "", good)
 	mac := flow.MAC{0x3c, 0x5a, 0xb4, 0, 0, 1}
 	adguard, router, other := netip.MustParseAddr("192.168.88.2"), netip.MustParseAddr("192.168.88.1"), netip.MustParseAddr("8.8.8.8")
-	var uses []flowstore.DNSUse
+	var uses []flowdata.DNSUse
 	meant := map[netip.Addr]bool{adguard: true}
 	d := &DNSBypassDetector{State: r.store, Emit: r.eng, Sources: func(context.Context) map[netip.Addr]bool { return meant },
 		IsExporter: func(a netip.Addr) bool { return a == router },
-		Uses:       func(context.Context, time.Time, time.Time) ([]flowstore.DNSUse, error) { return uses, nil },
+		Uses:       func(context.Context, time.Time, time.Time) ([]flowdata.DNSUse, error) { return uses, nil },
 		Name:       func(_ context.Context, m flow.MAC) DeviceRef { return DeviceRef{MAC: m.String(), Name: "Phone"} }}
 	check := func(by time.Duration) {
 		t.Helper()
@@ -682,13 +681,13 @@ func TestDNSBypassIsReportedForOtherServersOnceUntilTheyStopForADay(t *testing.T
 		r.clock.Advance(BatchWindow)
 		r.eng.Deliver(ctx)
 	}
-	use := func(server netip.Addr) flowstore.DNSUse {
-		return flowstore.DNSUse{MAC: mac, Server: server, Port: 53, Flows: 4, Last: r.clock.Now()}
+	use := func(server netip.Addr) flowdata.DNSUse {
+		return flowdata.DNSUse{MAC: mac, Server: server, Port: 53, Flows: 4, Last: r.clock.Now()}
 	}
-	uses = []flowstore.DNSUse{use(adguard), use(router)}
+	uses = []flowdata.DNSUse{use(adguard), use(router)}
 	check(0)
 	eq(t, good.titles(), []string{})
-	uses = []flowstore.DNSUse{use(adguard), use(other)}
+	uses = []flowdata.DNSUse{use(adguard), use(other)}
 	check(time.Minute)
 	check(5 * time.Minute)
 	eq(t, good.titles(), []string{"Phone bypasses AdGuard Home"})
@@ -696,11 +695,11 @@ func TestDNSBypassIsReportedForOtherServersOnceUntilTheyStopForADay(t *testing.T
 		t.Errorf("body = %q", good.got[0].Body)
 	}
 	// Still in use an hour later: not reported again. Gone for a day, then back: reported.
-	uses = []flowstore.DNSUse{use(other)}
+	uses = []flowdata.DNSUse{use(other)}
 	check(time.Hour)
 	uses = nil
 	check(25 * time.Hour)
-	uses = []flowstore.DNSUse{use(other)}
+	uses = []flowdata.DNSUse{use(other)}
 	check(time.Minute)
 	if n := len(good.titles()); n != 2 {
 		t.Errorf("messages = %q", good.titles())

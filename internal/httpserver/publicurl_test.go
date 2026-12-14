@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/jkop-xyz/flowmon/internal/classify"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/settings"
 )
 
 func TestPublicURLSetting(t *testing.T) {
-	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowstore.DefaultRetention()}
+	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowdata.DefaultRetention()}
 	m, err := settings.Load(context.Background(), memSettings{}, env)
 	if err != nil {
 		t.Fatal(err)

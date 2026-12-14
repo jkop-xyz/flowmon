@@ -1,3 +1,4 @@
+import { Fragment } from "react"
 import { NavLink, useLocation } from "react-router"
 
 import { AreaChip } from "@/components/area-chip"
@@ -7,19 +8,23 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarSeparator,
 } from "@/components/ui/sidebar"
-import { navItems, routeMeta } from "@/lib/navigation"
+import { useSession } from "@/hooks/use-can"
+import { navGroups, routeMeta, visibleNavItems } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 
 export function AppSidebar() {
   // Links keep the query string so the global time range survives navigation.
   const { pathname, search } = useLocation()
   const active = routeMeta(pathname).activePath
+  const items = visibleNavItems(useSession()?.permissions ?? [])
 
   return (
     <Sidebar collapsible="icon">
@@ -36,11 +41,19 @@ export function AppSidebar() {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
+        {navGroups.map((group, i) => {
+          const groupItems = items.filter((item) => item.group === group)
+          if (groupItems.length === 0) return null
+          return (
+        <Fragment key={group}>
+        {/* Icon-only mode hides the labels; this divider keeps the groups apart. */}
+        {i > 0 && <SidebarSeparator className="mx-3 hidden group-data-[collapsible=icon]:block" />}
         <SidebarGroup>
+          <SidebarGroupLabel>{group}</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {/* data-area: each item's hover and highlight take its own colour, not the page's. */}
-              {navItems.map((item) => (
+              {groupItems.map((item) => (
                 <SidebarMenuItem key={item.path} data-area={item.area}>
                   <SidebarMenuButton
                     asChild
@@ -66,6 +79,9 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        </Fragment>
+          )
+        })}
       </SidebarContent>
     </Sidebar>
   )

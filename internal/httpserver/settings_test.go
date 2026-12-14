@@ -11,7 +11,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/classify"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/settings"
 )
 
@@ -33,7 +33,7 @@ func (m memSettings) SetSettings(_ context.Context, values map[string]string) er
 }
 
 func TestSettingsEndpoints(t *testing.T) {
-	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowstore.DefaultRetention(),
+	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowdata.DefaultRetention(),
 		Locks: settings.Locks{RetentionHour: true}}
 	m, err := settings.Load(context.Background(), memSettings{}, env)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestSettingsEndpoints(t *testing.T) {
 		`{"localNetworks":["nope"]}`:     "not a prefix",
 		`{"retentionDays":{"hour":100}}`: "FLOWMON_RETENTION_HOUR",
 		`{"retentionDays":{"raw":60}}`:   "no longer than",
-		`{"retentionDays":{"weekly":3}}`: "raw, minute, hour or dns",
+		`{"retentionDays":{"weekly":3}}`: "raw, minute, hour, dns or logs",
 		`{"localNetworks":[]}`:           "at least one",
 	} {
 		if rec := c.do("PUT", "/api/settings", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {

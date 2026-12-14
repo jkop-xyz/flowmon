@@ -10,25 +10,25 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/enrichment"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/geoip"
 )
 
 type fakeRemote struct {
-	q    flowstore.RemoteQuery
+	q    flowdata.RemoteQuery
 	ip   netip.Addr
 	lim  int
 	from time.Time
 }
 
-func (f *fakeRemote) TopRemoteIPs(_ context.Context, q flowstore.RemoteQuery) (flowstore.RemoteResult, error) {
+func (f *fakeRemote) TopRemoteIPs(_ context.Context, q flowdata.RemoteQuery) (flowdata.RemoteResult, error) {
 	f.q = q
-	return flowstore.RemoteResult{Items: []flowstore.RemoteItem{{RemoteIP: "8.8.8.8", TotalBytes: 9}}}, nil
+	return flowdata.RemoteResult{Items: []flowdata.RemoteItem{{RemoteIP: "8.8.8.8", TotalBytes: 9}}}, nil
 }
 
-func (f *fakeRemote) RemoteIP(_ context.Context, ip netip.Addr, q flowstore.RemoteQuery) (flowstore.RemoteDetail, error) {
+func (f *fakeRemote) RemoteIP(_ context.Context, ip netip.Addr, q flowdata.RemoteQuery) (flowdata.RemoteDetail, error) {
 	f.ip, f.q = ip, q
-	return flowstore.RemoteDetail{RemoteIP: ip.String(), Country: "US", LocalHosts: []flowstore.RemoteHost{}}, nil
+	return flowdata.RemoteDetail{RemoteIP: ip.String(), Country: "US", LocalHosts: []flowdata.RemoteHost{}}, nil
 }
 
 type fakeLookup struct{}
@@ -43,7 +43,7 @@ func TestRemoteEndpoints(t *testing.T) {
 	h := New(Options{UI: builtUI, Remote: &RemoteOptions{Store: f, Lookup: fakeLookup{}}, Now: func() time.Time { return now }})
 
 	rec := get(t, h, "/api/remote-ips?sort=flows&limit=100")
-	if rec.Code != http.StatusOK || f.q.Sort != flowstore.RemoteSortFlows || f.q.Limit != 100 || !f.q.Now.Equal(now) || !strings.Contains(rec.Body.String(), `"remoteIp":"8.8.8.8"`) {
+	if rec.Code != http.StatusOK || f.q.Sort != flowdata.RemoteSortFlows || f.q.Limit != 100 || !f.q.Now.Equal(now) || !strings.Contains(rec.Body.String(), `"remoteIp":"8.8.8.8"`) {
 		t.Errorf("list: %d %s %+v", rec.Code, rec.Body.String(), f.q)
 	}
 	rec = get(t, h, "/api/remote-ips/::ffff:8.8.8.8")

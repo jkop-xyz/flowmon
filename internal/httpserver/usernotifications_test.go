@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/notify"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // notifyServer is a server with real Notification Channels, users as Recipients and an
@@ -29,7 +29,7 @@ type notifyServer struct {
 func newNotifyServer(t *testing.T, more ...func(*Options)) *notifyServer {
 	t.Helper()
 	ctx := context.Background()
-	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ type fakeLog struct {
 	page notify.EventPage
 }
 
-func (f fakeLog) Events(context.Context, notify.EventQuery) (notify.EventPage, error) {
+func (f fakeLog) Events(context.Context, notify.EventQuery, notify.LinkAccess) (notify.EventPage, error) {
 	// A copy, so a handler that changes the page changes no other request's.
 	p := f.page
 	p.Events = slices.Clone(p.Events)

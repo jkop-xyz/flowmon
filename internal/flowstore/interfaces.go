@@ -5,7 +5,6 @@ import (
 	"database/sql"
 
 	"net/netip"
-	"strings"
 	"time"
 )
 
@@ -156,27 +155,4 @@ func (s *Store) ClassificationChanges(ctx context.Context, from, to time.Time, e
 		out = append(out, c)
 	}
 	return out, rows.Err()
-}
-
-// RawDays returns the raw day tables whose day ends after from, oldest first.
-func (s *Store) RawDays(from time.Time) []time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []time.Time
-	for name := range s.days {
-		day, err := time.Parse("20060102", strings.TrimPrefix(name, "flows_"))
-		if err == nil && day.Add(24*time.Hour).After(from) {
-			out = append(out, day.UTC())
-		}
-	}
-	sortTimes(out)
-	return out
-}
-
-func sortTimes(ts []time.Time) {
-	for i := 1; i < len(ts); i++ {
-		for j := i; j > 0 && ts[j].Before(ts[j-1]); j-- {
-			ts[j], ts[j-1] = ts[j-1], ts[j]
-		}
-	}
 }

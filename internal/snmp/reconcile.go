@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // Reconciliation thresholds (ADR 0003, #10): an hour counts only with enough traffic,
@@ -21,8 +21,8 @@ const (
 
 // Store is what reconciliation reads. *flowstore.Store implements it.
 type Store interface {
-	SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]flowstore.SNMPHour, error)
-	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowstore.InterfaceHour, error)
+	SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]flowdata.SNMPHour, error)
+	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowdata.InterfaceHour, error)
 }
 
 // Direction compares one direction of one hour.

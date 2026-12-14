@@ -3,6 +3,7 @@ import { DatabaseZap, HardDrive, Unplug } from "lucide-react"
 import { Link } from "react-router"
 
 import { pageWidth, TimeAgo } from "@/components/page"
+import { useCan } from "@/hooks/use-can"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchStatus, type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
@@ -27,6 +28,7 @@ export function StatusBanners() {
 }
 
 function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
+  const canSeeSystemLogs = useCan("system:logs")
   return (
     <Alert variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
       <Unplug />
@@ -42,10 +44,21 @@ function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
             <>No Flows have arrived since Flowmon started.</>
           )}{" "}
           Check that the router still exports to this host and that no firewall blocks the port. The{" "}
-          <Link to="/exporters" className="underline underline-offset-4">
-            Exporters
+          <Link to="/sources" className="underline underline-offset-4">
+            Sources
           </Link>{" "}
-          page shows what arrives. This warning appears after {formatSeconds(c.warnAfterSeconds)} without Flows
+          page shows what arrives.
+          {canSeeSystemLogs && (
+            <>
+              {" "}
+              Flowmon's own{" "}
+              <Link to="/system-logs" className="underline underline-offset-4">
+                System logs
+              </Link>{" "}
+              show what the collector saw.
+            </>
+          )}{" "}
+          This warning appears after {formatSeconds(c.warnAfterSeconds)} without Flows
           (FLOWMON_NO_FLOWS_WARNING).
         </p>
       </AlertDescription>
@@ -86,8 +99,8 @@ function OverCapBanner({ s }: { s: FlowStoreCapStatus }) {
         <p>
           It takes {formatBytes(s.usedBytes)} of the {formatBytes(s.maxBytes)} FLOWMON_FLOW_STORE_MAX_GB allows, and
           everything the cap may drop is gone, so it keeps growing. See the{" "}
-          <Link to="/settings/databases" className="underline underline-offset-4">
-            Settings → Databases
+          <Link to="/settings/stores" className="underline underline-offset-4">
+            Settings → Storage → Stores
           </Link>{" "}
           page.
         </p>

@@ -2,13 +2,15 @@ package flowstore
 
 import (
 	"context"
-	"math"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 var (
@@ -19,158 +21,79 @@ var (
 
 func open(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(ctx, filepath.Join(t.TempDir(), "flows.duckdb"), Options{MemoryLimit: "256MB", Threads: 2})
+	return openAt(t, filepath.Join(t.TempDir(), "flows.duckdb"))
+}
+
+func openAt(t *testing.T, path string) *Store {
+	t.Helper()
+	f, err := duckfile.Open(ctx, path, duckfile.Options{MemoryLimit: "256MB", Threads: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
-	return s
-}
-
-func mkFlow(dir flow.Direction, start, end time.Time, bytes uint64) flow.Flow {
-	return flow.Flow{
-		Exporter: exporter, Received: end, ExportTime: end, Start: start, End: end,
-		Src: netip.MustParseAddr("192.168.88.44"), Dst: netip.MustParseAddr("1.1.1.1"),
-		SrcPort: 50000, DstPort: 443, Protocol: 6, Bytes: bytes, Packets: 1,
-		Direction: dir, Local: netip.MustParseAddr("192.168.88.44"), Peer: netip.MustParseAddr("1.1.1.1"),
-		LocalPort: 50000, PeerPort: 443, Fields: []byte{0},
+	t.Cleanup(func() { f.Close() })
+	s, err := New(ctx, f)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return s
 }
 
 func TestMigrationsAreIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flows.duckdb")
 	for i := 0; i < 2; i++ {
-		s, err := Open(ctx, path, Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		s := openAt(t, path)
 		v, err := s.SchemaVersion(ctx)
 		if err != nil || v != len(migrations) {
 			t.Errorf("open %d: version %d, %v", i, v, err)
 		}
-		s.Close()
 	}
 }
 
-func TestDayTablesSplitByEndTime(t *testing.T) {
-	s := open(t)
-	midnight := time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)
-	err := s.Write(ctx, []flow.Flow{
-		mkFlow(flow.DirectionOutbound, midnight.Add(-time.Minute), midnight.Add(-30*time.Second), 100),
-		mkFlow(flow.DirectionOutbound, midnight.Add(-30*time.Second), midnight.Add(30*time.Second), 100),
-	})
-	if err != nil {
-		t.Fatal(err)
+// Flowmon 2.6.0 knows 29 state migrations and the release with log Rules (epic/logs) 30;
+// both keep how far Domain Rollups are built in settings. Flow Data now keeps it in its
+// own table, so either opening the file afterwards would count Domain Rollups from a stale
+// setting. The state track moves past 30, which both refuse as newer than themselves.
+func TestStateTrackIsAheadOfFlowmonBeforeTheSplit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flows.duckdb")
+	s := openAt(t, path)
+	if v, err := s.SchemaVersion(ctx); err != nil || v <= 30 {
+		t.Fatalf("state version %d, %v; a Flowmon from before the split opens a file at 30 or lower", v, err)
 	}
-	if got := s.tablesFor(midnight.Add(-time.Hour), midnight.Add(time.Hour)); len(got) != 2 || got[0] != "flows_20261118" || got[1] != "flows_20261119" {
-		t.Errorf("tables %v", got)
-	}
-
-	// Reopening finds the day tables again.
-	path := s.path
-	s.Close()
-	s2, err := Open(ctx, path, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s2.Close()
-	if got := s2.tablesFor(midnight.Add(-time.Hour), midnight.Add(time.Hour)); len(got) != 2 {
-		t.Errorf("after reopen: %v", got)
-	}
-}
-
-func TestBandwidthSpreadsBytesOverDuration(t *testing.T) {
-	s := open(t)
-	// 60 s outbound Flow of 6,000,000 bytes: 100 kB/s, i.e. 800 kbit/s in every second.
-	if err := s.Write(ctx, []flow.Flow{
-		mkFlow(flow.DirectionOutbound, t0, t0.Add(60*time.Second), 6_000_000),
-		mkFlow(flow.DirectionInbound, t0.Add(30*time.Second), t0.Add(30*time.Second), 1_000), // zero duration
-		mkFlow(flow.DirectionTransit, t0, t0.Add(60*time.Second), 999_999),                   // never counted
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	res, err := s.Bandwidth(ctx, BandwidthQuery{From: t0, To: t0.Add(2 * time.Minute), MaxPoints: 12})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Step != 10*time.Second || len(res.Points) != 12 {
-		t.Fatalf("step %v, %d points", res.Step, len(res.Points))
-	}
-	var totalOut, totalIn float64
-	for i, p := range res.Points {
-		totalOut += p.OutboundBps * res.StepS / 8
-		totalIn += p.InboundBps * res.StepS / 8
-		if i < 6 && math.Abs(p.OutboundBps-800_000) > 1 {
-			t.Errorf("bucket %d: %.0f bps, want 800000", i, p.OutboundBps)
-		}
-		if i >= 6 && p.OutboundBps != 0 {
-			t.Errorf("bucket %d after the Flow ended: %.0f bps", i, p.OutboundBps)
-		}
-	}
-	if math.Abs(totalOut-6_000_000) > 1 || math.Abs(totalIn-1_000) > 0.001 {
-		t.Errorf("totals out %.1f in %.1f", totalOut, totalIn)
-	}
-	if res.Points[3].InboundBps == 0 {
-		t.Error("the zero-duration Flow belongs in the bucket of its end time")
-	}
-}
-
-func TestBandwidthClipsToRange(t *testing.T) {
-	s := open(t)
-	if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, t0, t0.Add(100*time.Second), 1_000_000)}); err != nil {
-		t.Fatal(err)
-	}
-	res, err := s.Bandwidth(ctx, BandwidthQuery{From: t0.Add(50 * time.Second), To: t0.Add(60 * time.Second), MaxPoints: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 10 of the 100 seconds fall in range: 100,000 bytes over 10 s.
-	if len(res.Points) != 1 || math.Abs(res.Points[0].OutboundBps-80_000) > 1 {
-		t.Errorf("points %+v", res.Points)
-	}
-}
-
-func TestBandwidthExporterFilterAndEmpty(t *testing.T) {
-	s := open(t)
-	res, err := s.Bandwidth(ctx, BandwidthQuery{From: t0, To: t0.Add(time.Hour)})
-	if err != nil || len(res.Points) == 0 {
-		t.Fatalf("empty store: %v %v", res, err)
-	}
-	if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, t0, t0.Add(time.Second), 1000)}); err != nil {
-		t.Fatal(err)
-	}
-	res, err = s.Bandwidth(ctx, BandwidthQuery{From: t0, To: t0.Add(time.Minute), Exporter: netip.MustParseAddr("10.9.9.9")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range res.Points {
-		if p.OutboundBps != 0 {
-			t.Error("another Exporter's traffic leaked through the filter")
+	// What each does on opening the file: apply its migrations to the state track.
+	for _, known := range []int{29, 30} {
+		err := s.file.Migrate(ctx, "flow store", stateTable, 0, migrations[:known])
+		if err == nil || !strings.Contains(err.Error(), "newer than this Flowmon") {
+			t.Errorf("a Flowmon that knows %d opening the file: %v, want it to be refused as newer", known, err)
 		}
 	}
 }
 
-func TestInvalidRanges(t *testing.T) {
-	s := open(t)
-	for _, q := range []BandwidthQuery{{From: t0, To: t0}, {From: t0, To: t0.Add(800 * 24 * time.Hour)}} {
-		if _, err := s.Bandwidth(ctx, q); err != ErrInvalidRange {
-			t.Errorf("%v → %v", q, err)
-		}
+// Before reads_logs took state migration 30, epic/clickhouse had the Domain Rollups
+// marker step at 30 and storage_connections at 31. A development file at that 31 runs
+// only 32 now, which must still add reads_logs.
+func TestFileWithTheOldNumberingGetsReadsLogs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flows.duckdb")
+	f, err := duckfile.Open(ctx, path, duckfile.Options{MemoryLimit: "256MB", Threads: 2})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestStepFor(t *testing.T) {
-	cases := map[time.Duration]time.Duration{
-		15 * time.Minute:   10 * time.Second,
-		time.Hour:          15 * time.Second,
-		24 * time.Hour:     5 * time.Minute,
-		7 * 24 * time.Hour: time.Hour,
+	old := append(append([]duckfile.Migration{}, migrations[:29]...), nothing,
+		duckfile.Stmt(`CREATE TABLE IF NOT EXISTS storage_connections (id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, engine VARCHAR NOT NULL,
+		settings VARCHAR NOT NULL, created TIMESTAMP NOT NULL)`))
+	if err := f.Migrate(ctx, "flow store", stateTable, 0, old); err != nil {
+		t.Fatal(err)
 	}
-	for rng, want := range cases {
-		if got := StepFor(rng, 300); got != want {
-			t.Errorf("StepFor(%v) = %v, want %v", rng, got, want)
-		}
+	f.Close()
+	s := openAt(t, path)
+	if v, err := s.SchemaVersion(ctx); err != nil || v != len(migrations) {
+		t.Fatalf("version %d, %v", v, err)
+	}
+	if _, err := s.SyncNotificationUsers(ctx, []NotificationUser{{ID: "u1", Username: "ann", ReadsLogs: true}}); err != nil {
+		t.Fatal(err)
+	}
+	users, err := s.NotificationUsers(ctx)
+	if err != nil || len(users) != 1 || !users[0].ReadsLogs {
+		t.Errorf("reads_logs after the renumbering: %+v %v", users, err)
 	}
 }
 
@@ -196,31 +119,55 @@ func TestExporterRecords(t *testing.T) {
 	}
 }
 
-func TestSNMPStorage(t *testing.T) {
+func TestStorageConnections(t *testing.T) {
 	s := open(t)
-	if cfg, err := s.SNMPConfig(ctx, exporter); cfg != "" || err != nil {
-		t.Errorf("none yet: %q %v", cfg, err)
+	want := storeengine.Row{ID: "ab12", Name: "Main", Engine: "clickhouse", Settings: `{"host":"192.0.2.5"}`, Created: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
+	if err := s.PutStorageConnection(ctx, want); err != nil {
+		t.Fatal(err)
 	}
-	_ = s.SetSNMPConfig(ctx, exporter, `{"version":"v3"}`)
-	if cfg, _ := s.SNMPConfig(ctx, exporter); cfg != `{"version":"v3"}` {
-		t.Errorf("%q", cfg)
+	got, err := s.StorageConnections(ctx)
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("%+v %v", got, err)
 	}
-	hour := t0.Truncate(time.Hour)
-	_ = s.AddSNMPDelta(ctx, exporter, "ether1", SNMPHour{Hour: hour, InOctets: 100, OutOctets: 10, InPackets: 2, OutPackets: 1, Complete: true})
-	_ = s.AddSNMPDelta(ctx, exporter, "ether1", SNMPHour{Hour: hour.Add(30 * time.Minute), InOctets: 50, Complete: true})
-	_ = s.AddSNMPDelta(ctx, exporter, "ether1", SNMPHour{Hour: hour.Add(time.Hour), InOctets: 7, Complete: false})
-	hs, err := s.SNMPHours(ctx, exporter, "ether1", hour, hour.Add(2*time.Hour))
-	if err != nil || len(hs) != 2 || hs[0].InOctets != 150 || !hs[0].Complete || hs[1].Complete {
-		t.Errorf("%+v %v", hs, err)
+	if err := s.DeleteStorageConnection(ctx, "ab12"); err != nil {
+		t.Fatal(err)
 	}
+	if got, _ := s.StorageConnections(ctx); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
 
-	f := mkFlow(flow.DirectionInbound, t0, t0, 4000)
-	f.IngressInterface, f.EgressInterface = 1, 2
-	g := mkFlow(flow.DirectionOutbound, t0, t0, 1000)
-	g.IngressInterface, g.EgressInterface = 2, 1
-	_ = s.Write(ctx, []flow.Flow{f, g})
-	byHour, err := s.FlowBytesByInterface(ctx, exporter, 1, hour, hour.Add(time.Hour))
-	if err != nil || byHour[hour].InBytes != 4000 || byHour[hour].OutBytes != 1000 {
-		t.Errorf("%+v %v", byHour, err)
+func TestStoreMoveState(t *testing.T) {
+	s := open(t)
+	st, err := s.Move(ctx, "logs")
+	if err != nil || st.Active != storemove.Builtin || st.Target != "" || len(st.Copied) != 0 || !st.Started.IsZero() {
+		t.Fatalf("a store that never moved: %+v %v", st, err)
+	}
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	want := storemove.State{Store: "logs", Active: "duckdb", Target: "ab12", Paused: true, Started: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
+		Copied: map[time.Time]int64{day: 5}}
+	if err := s.SaveMove(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCopied(ctx, "logs", day.AddDate(0, 0, 1), 7); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Move(ctx, "logs")
+	if err != nil || got.Target != "ab12" || !got.Paused || !got.Started.Equal(want.Started) || !got.Switched.IsZero() ||
+		got.Copied[day] != 5 || got.Copied[day.AddDate(0, 0, 1)] != 7 || len(got.Copied) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// Saving replaces the copied days: after the switch none are left.
+	next := got
+	next.Old, next.Active, next.Target, next.Paused, next.Switched, next.Copied = "duckdb", "ab12", "", false, time.Now().UTC(), nil
+	if err := s.SaveMove(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Move(ctx, "logs")
+	if got.Active != "ab12" || got.Old != "duckdb" || got.Target != "" || len(got.Copied) != 0 || got.Switched.IsZero() {
+		t.Fatalf("%+v", got)
+	}
+	if other, _ := s.Move(ctx, "flows"); other.Active != storemove.Builtin {
+		t.Fatalf("another store: %+v", other)
 	}
 }

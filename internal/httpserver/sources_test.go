@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 type testKind struct{}
 
 func (testKind) Info() datasource.KindInfo {
-	return datasource.KindInfo{Name: "dns", Title: "Test DNS", Fields: []datasource.Field{
+	return datasource.KindInfo{Name: "dns", Title: "Test DNS", Category: datasource.CategoryEnrichment, Fields: []datasource.Field{
 		{Key: "url", Label: "Address", Type: datasource.FieldURL, Required: true},
 		{Key: "password", Label: "Password", Type: datasource.FieldSecret},
 	}}
@@ -35,7 +35,7 @@ func (testKind) Run(ctx context.Context, _ datasource.Source, r datasource.Repor
 
 func TestSourceEndpoints(t *testing.T) {
 	dir := t.TempDir()
-	store, err := flowstore.Open(context.Background(), filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(context.Background(), filepath.Join(dir, "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}

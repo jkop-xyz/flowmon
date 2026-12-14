@@ -11,21 +11,35 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 // FlowStoreInfo is what the Flow Store reports about itself, and its snapshots.
 type FlowStoreInfo interface {
-	Disk(ctx context.Context) (flowstore.Disk, error)
-	Memory(ctx context.Context) (flowstore.Memory, error)
-	CapStatus() flowstore.CapStatus
-	RawDays(from time.Time) []time.Time
-	Snapshot(ctx context.Context) (*flowstore.Snapshot, error)
+	Disk(ctx context.Context) (duckfile.Disk, error)
+	Memory(ctx context.Context) (duckfile.Memory, error)
+	Snapshot(ctx context.Context) (*duckfile.Snapshot, error)
 }
 
 // FlowStoreOptions wires the Flow Store card, backups and the disk cap warning.
 type FlowStoreOptions struct {
 	Store FlowStoreInfo
+	// Cap says what the disk cap last did.
+	Cap interface{ Status() flowdata.CapStatus }
+	// Data lists the days of Flow Data.
+	Data interface {
+		Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
+	}
+	// Engine is the built-in engine's short name, "duckdb". With a Mover, the engine that
+	// serves Flow Data now is the Mover's.
+	Engine string
+	// Mover moves Flow Data between engines; the card and the footer say where it is.
+	Mover interface {
+		Status() storemove.Status
+		Describe(id string) string
+	}
 	// Path is the Flow Store's file, for the restore instructions.
 	Path string
 	// MaxBytes is FLOWMON_FLOW_STORE_MAX_GB; 0 means no cap.
@@ -40,9 +54,16 @@ type capJSON struct {
 	Over     bool       `json:"over"`
 	LastDrop *time.Time `json:"lastDrop,omitempty"`
 	Dropped  []string   `json:"dropped"`
+	// Waiting says the cap is held back by a move of Flow Data.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 type flowStoreJSON struct {
+	// Engine is the short name of the engine Flow Data is in. Path is the Flow Store's file,
+	// which holds the state whatever the engine; Location says where Flow Data is when it
+	// is not in that file: the connection's name.
+	Engine      string     `json:"engine"`
+	Location    string     `json:"location,omitempty"`
 	Path        string     `json:"path"`
 	UsedBytes   int64      `json:"usedBytes"`
 	FileBytes   int64      `json:"fileBytes"`
@@ -63,21 +84,62 @@ func optionalTime(t time.Time) *time.Time {
 	return &t
 }
 
-// flowStoreStatus is the banner's part of /api/status: whether the Flow Store is over
-// its cap. Nil without a cap.
+// flowStoreStatus is the footer's and the banner's part of /api/status: the engine, and
+// whether the Flow Store is over its cap.
 type flowStoreStatusJSON struct {
-	UsedBytes int64 `json:"usedBytes"`
-	MaxBytes  int64 `json:"maxBytes"`
-	OverCap   bool  `json:"overCap"`
+	// Engine is the engine's short name, such as "duckdb"; the footer shows it.
+	Engine    string `json:"engine"`
+	UsedBytes int64  `json:"usedBytes"`
+	MaxBytes  int64  `json:"maxBytes"`
+	OverCap   bool   `json:"overCap"`
+	// MovingTo is the short name of the engine Flow Data is being moved to, while it is.
+	MovingTo string `json:"movingTo,omitempty"`
+}
+
+// flowDataEngine is the short name of the engine that serves Flow Data, and where it is when
+// that is not the built-in DuckDB: the connection's name.
+func flowDataEngine(ctx context.Context, opts Options) (engine, location string) {
+	fo := opts.FlowStore
+	if fo.Mover == nil {
+		return fo.Engine, ""
+	}
+	active := fo.Mover.Status().Active
+	if active == storemove.Builtin {
+		return fo.Engine, ""
+	}
+	return engineNameOf(ctx, opts, active), fo.Mover.Describe(active)
+}
+
+// flowDataSize is the bytes Flow Data takes, and the bytes of the Flow Store's file, which
+// holds the state whatever engine Flow Data is in.
+func flowDataSize(ctx context.Context, opts Options) (used, file int64, err error) {
+	fo := opts.FlowStore
+	d, err := fo.Store.Disk(ctx)
+	used, file = d.Used, d.File
+	if _, location := flowDataEngine(ctx, opts); location != "" {
+		if sz, ok := fo.Data.(interface {
+			Size(context.Context) (int64, error)
+		}); ok {
+			used, err = sz.Size(ctx)
+		}
+	}
+	return used, file, err
 }
 
 func flowStoreStatus(ctx context.Context, opts Options) *flowStoreStatusJSON {
 	fo := opts.FlowStore
-	if fo == nil || fo.Store == nil || fo.MaxBytes == 0 {
+	if fo == nil || fo.Store == nil {
 		return nil
 	}
-	d, _ := fo.Store.Disk(ctx)
-	return &flowStoreStatusJSON{UsedBytes: d.Used, MaxBytes: fo.MaxBytes, OverCap: fo.Store.CapStatus().Over}
+	used, _, _ := flowDataSize(ctx, opts)
+	engine, _ := flowDataEngine(ctx, opts)
+	out := &flowStoreStatusJSON{Engine: engine, UsedBytes: used, MaxBytes: fo.MaxBytes, OverCap: fo.Cap.Status().Over}
+	if fo.Mover != nil {
+		if m := fo.Mover.Status(); m.Target != "" {
+			out.MovingTo = engineNameOf(ctx, opts, m.Target)
+		}
+	}
+	return out
 }
 
 func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
@@ -86,7 +148,7 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 		return
 	}
 	rt.handle(auth.Read, "GET /api/flow-store", func(w http.ResponseWriter, r *http.Request) {
-		d, err := fo.Store.Disk(r.Context())
+		used, file, err := flowDataSize(r.Context(), opts)
 		if queryError(w, opts.Logger, "flow store disk", err) {
 			return
 		}
@@ -94,16 +156,17 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 		if queryError(w, opts.Logger, "flow store memory", err) {
 			return
 		}
-		out := flowStoreJSON{Path: fo.Path, UsedBytes: d.Used, FileBytes: d.File, MaxBytes: fo.MaxBytes,
+		engine, location := flowDataEngine(r.Context(), opts)
+		out := flowStoreJSON{Engine: engine, Location: location, Path: fo.Path, UsedBytes: used, FileBytes: file, MaxBytes: fo.MaxBytes,
 			MemoryBytes: m.Used, MemoryLimit: m.Limit, Threads: m.Threads, BackupToken: fo.BackupToken != ""}
 		if fo.MaxBytes > 0 {
-			c := fo.Store.CapStatus()
-			out.Cap = &capJSON{Checked: optionalTime(c.Checked), Over: c.Over, LastDrop: optionalTime(c.LastDrop), Dropped: c.Dropped}
+			c := fo.Cap.Status()
+			out.Cap = &capJSON{Checked: optionalTime(c.Checked), Over: c.Over, Waiting: c.Waiting, LastDrop: optionalTime(c.LastDrop), Dropped: c.Dropped}
 			if out.Cap.Dropped == nil {
 				out.Cap.Dropped = []string{}
 			}
 		}
-		days := fo.Store.RawDays(time.Time{})
+		days, _ := fo.Data.Days(r.Context(), flowdata.TableFlows)
 		out.RawDays = len(days)
 		if len(days) > 0 {
 			out.OldestRaw = &days[0]
@@ -134,7 +197,7 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 func serveBackup(w http.ResponseWriter, r *http.Request, opts Options, by string) {
 	start := time.Now()
 	sn, err := opts.FlowStore.Store.Snapshot(r.Context())
-	if errors.Is(err, flowstore.ErrSnapshotRunning) {
+	if errors.Is(err, duckfile.ErrSnapshotRunning) {
 		errorJSON(w, http.StatusConflict, "a backup is already being taken; try again when it's done")
 		return
 	}

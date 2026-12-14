@@ -19,11 +19,14 @@ export function ChannelPicker({
   channels,
   chosen,
   onChange,
+  logs,
 }: {
   id: string
   channels: Channel[]
   chosen: string[]
   onChange: (ids: string[]) => void
+  /** The Rule's messages carry Log Lines: a user who can't read logs gets none, and a Channel gives them to all who read it. */
+  logs?: boolean
 }) {
   const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) }).data ?? []
   const set = new Set(chosen)
@@ -37,6 +40,8 @@ export function ChannelPicker({
       pressed ? "border-area bg-area/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
     )
   const silent = users.filter((u) => set.has(userRecipient(u.id)) && userNote(u))
+  const blind = logs ? users.filter((u) => set.has(userRecipient(u.id)) && !u.readsLogs) : []
+  const sharedChosen = logs && channels.some((c) => set.has(c.id))
   return (
     <div className="flex flex-col gap-2">
       <span className="text-sm font-medium" id={`${id}-recipients`}>
@@ -81,6 +86,14 @@ export function ChannelPicker({
           {!u.disabled && "They set up where to be reached on their profile."}
         </p>
       ))}
+      {blind.map((u) => (
+        <p key={`logs-${u.id}`} className="text-sm text-muted-foreground">
+          {u.username} can't read logs, so they get nothing from this Rule.
+        </p>
+      ))}
+      {sharedChosen && (
+        <p className="text-sm text-muted-foreground">Its messages carry log lines. A Channel gives them to everyone who reads it, whether or not they can read logs in Flowmon.</p>
+      )}
     </div>
   )
 }

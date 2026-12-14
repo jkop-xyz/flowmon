@@ -47,13 +47,21 @@ type Config struct {
 	FlowStoreThreads int
 	// FlowStoreMaxBytes caps the Flow Store's size; 0 means no cap.
 	FlowStoreMaxBytes int64
+	// LogStoreMemoryLimit is DuckDB's memory_limit for the Log Store, e.g. "512MB".
+	LogStoreMemoryLimit string
+	// LogStoreThreads is DuckDB's thread count for the Log Store.
+	LogStoreThreads int
+	// LogStoreMaxBytes is the Log Store's disk budget; 0 means none.
+	LogStoreMaxBytes int64
 	// Retention of raw Flows and of minute and hour Rollups.
 	RetentionRaw, RetentionMinute, RetentionHour time.Duration
 	// RetentionDNS is how long DNS Queries are kept.
 	RetentionDNS time.Duration
+	// RetentionLogs is how long Log Lines are kept.
+	RetentionLogs time.Duration
 	// RetentionFromEnv says which retention values were set by environment variable,
 	// which locks them in Settings.
-	RetentionFromEnv struct{ Raw, Minute, Hour, DNS bool }
+	RetentionFromEnv struct{ Raw, Minute, Hour, DNS, Logs bool }
 	// WatermarkOverride replaces the learned Watermark when set.
 	WatermarkOverride time.Duration
 	// DatabaseURL, when set, decides the App Store and locks the setup screen.
@@ -204,6 +212,21 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 		cfg.FlowStoreMaxBytes = int64(gb * (1 << 30))
 	}
 
+	cfg.LogStoreMemoryLimit = get("FLOWMON_LOG_STORE_MEMORY_LIMIT", "512MB")
+	cfg.LogStoreThreads = 2
+	if s := get("FLOWMON_LOG_STORE_THREADS", ""); s != "" {
+		if cfg.LogStoreThreads, err = positiveInt(s); err != nil {
+			return Config{}, fmt.Errorf("FLOWMON_LOG_STORE_THREADS: %w", err)
+		}
+	}
+	if s := get("FLOWMON_LOG_STORE_MAX_GB", ""); s != "" {
+		gb, err := strconv.ParseFloat(s, 64)
+		if err != nil || gb < 0.1 || gb > 1e6 {
+			return Config{}, fmt.Errorf("FLOWMON_LOG_STORE_MAX_GB: must be a number of gigabytes of at least 0.1, such as 10")
+		}
+		cfg.LogStoreMaxBytes = int64(gb * (1 << 30))
+	}
+
 	for _, r := range []struct {
 		key, def string
 		into     *time.Duration
@@ -213,6 +236,7 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 		{"FLOWMON_RETENTION_MINUTE", "90d", &cfg.RetentionMinute, &cfg.RetentionFromEnv.Minute},
 		{"FLOWMON_RETENTION_HOUR", "730d", &cfg.RetentionHour, &cfg.RetentionFromEnv.Hour},
 		{"FLOWMON_RETENTION_DNS", "7d", &cfg.RetentionDNS, &cfg.RetentionFromEnv.DNS},
+		{"FLOWMON_RETENTION_LOGS", "30d", &cfg.RetentionLogs, &cfg.RetentionFromEnv.Logs},
 	} {
 		*r.fromEnv = get(r.key, "") != ""
 		if *r.into, err = ParseDuration(get(r.key, r.def)); err != nil || *r.into <= 0 {

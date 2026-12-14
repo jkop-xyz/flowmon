@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"text/template"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
@@ -86,6 +87,11 @@ type EngineOptions struct {
 	Backoff []time.Duration
 	// Traffic answers Rule previews; nil turns previews off.
 	Traffic TrafficSource
+	// Logs answers log Rule previews; nil turns them off.
+	Logs LogSource
+	// SourceName names a Data Source by its ID in log Rules' sentences and messages; nil
+	// writes the ID.
+	SourceName SourceNamer
 	// WAN reads the WAN load for Rules about it; nil means none is known.
 	WAN WANReader
 	// DeviceName names a Device in a Rule's sentence; nil uses its MAC.
@@ -105,17 +111,19 @@ const Retention = 90 * 24 * time.Hour
 // Engine records Events, decides whether each is sent, and sends them. State lives in
 // the Flow Store, so a restart loses nothing (ADR 0006).
 type Engine struct {
-	store     EngineStore
-	channels  Channels
-	publicURL func() string
-	logger    *slog.Logger
-	now       func() time.Time
-	window    time.Duration
-	backoff   []time.Duration
-	traffic   TrafficSource
-	wan       WANReader
-	name      DeviceNamer
-	watermark func() time.Duration
+	store      EngineStore
+	channels   Channels
+	publicURL  func() string
+	logger     *slog.Logger
+	now        func() time.Time
+	window     time.Duration
+	backoff    []time.Duration
+	traffic    TrafficSource
+	logs       LogSource
+	sourceName SourceNamer
+	wan        WANReader
+	name       DeviceNamer
+	watermark  func() time.Duration
 
 	wake chan struct{}
 	// emitMu makes deciding and recording one Event atomic, so two Events of one batch
@@ -127,7 +135,7 @@ type Engine struct {
 // NewEngine returns an Engine. Seed creates the built-in Rules; Run starts sending.
 func NewEngine(opts EngineOptions) *Engine {
 	e := &Engine{store: opts.Store, channels: opts.Channels, publicURL: opts.PublicURL, logger: opts.Logger, now: opts.Now,
-		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
+		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, logs: opts.Logs, sourceName: opts.SourceName, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
 	if e.logger == nil {
 		e.logger = slog.Default()
 	}
@@ -247,15 +255,14 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	if !ok {
 		return fmt.Errorf("template %s has no event kind %q", tpl.ID, ev.Kind)
 	}
-	title, body, note, err := e.compose1(rule, kind, ev.Data)
+	if ev.Time.IsZero() {
+		ev.Time = e.now()
+	}
+	// The log keeps the path, so a link follows the Public URL as it is when the message is sent.
+	link := linkPath(ev)
+	title, body, note, err := e.compose1(rule, kind, ev.Data, link)
 	if err != nil {
 		return err
-	}
-	link := ""
-	if kind.Link != nil {
-		if path := kind.Link(ev.Data); path != "" {
-			link = e.link(path)
-		}
 	}
 	payload, err := json.Marshal(ev.Data)
 	if err != nil {
@@ -311,7 +318,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	}
 	joined := false
 	var deliveries []flowstore.NotificationDelivery
-	for _, t := range book.targets(recipients, rule.ID, known) {
+	for _, t := range book.targets(recipients, rule.ID, isLogKind(ev.Kind), known) {
 		d := flowstore.NotificationDelivery{Event: id, Channel: t.Channel, User: t.User, State: flowstore.DeliverySuppressed, Batch: id}
 		ch, exists := known[t.Channel]
 		switch {
@@ -342,6 +349,8 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 		deliveries = append(deliveries, d)
 	}
 	rec.Counted = !muted && !cooling && !joined && ev.Hold == ""
+	e.logger.Debug("rule evaluated an event", "rule", rule.ID, "kind", ev.Kind, "subject", ev.Subject, "deliveries", len(deliveries),
+		"muted", muted, "cooling", cooling, "batched", joined, "held", ev.Hold != "")
 	if err := e.store.AddNotificationEvent(ctx, rec, deliveries); err != nil {
 		return err
 	}
@@ -355,9 +364,9 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 // compose1 writes an Event's message: from the Rule's own Message Template when it has one
 // for the kind, and from the built-in one when it hasn't or when the user's fails. A
 // message is never lost to a template mistake; note says what went wrong.
-func (e *Engine) compose1(rule flowstore.NotificationRule, kind EventKind, data any) (title, body, note string, err error) {
+func (e *Engine) compose1(rule flowstore.NotificationRule, kind EventKind, data any, page string) (title, body, note string, err error) {
 	if ov, ok := overridesOf(rule)[kind.Kind]; ok && !ov.empty() {
-		title, body, err = kind.Message.with(ov).renderWith(messageFuncs(e.link), data)
+		title, body, err = kind.Message.with(ov).renderWith(e.funcs(page), data)
 		if err == nil && (title == "" || body == "") {
 			err = errors.New("it wrote nothing")
 		}
@@ -375,6 +384,14 @@ func overridesOf(r flowstore.NotificationRule) map[string]MessageOverride {
 	out := map[string]MessageOverride{}
 	_ = json.Unmarshal([]byte(r.Messages), &out)
 	return out
+}
+
+// funcs is messageFuncs plus eventlink, the Public URL address of page, the Flowmon page the
+// Event is about; "" without a Public URL.
+func (e *Engine) funcs(page string) template.FuncMap {
+	f := messageFuncs(e.link)
+	f["eventlink"] = func() string { return e.link(page) }
+	return f
 }
 
 func (e *Engine) link(path string) string {

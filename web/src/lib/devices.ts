@@ -13,3 +13,11 @@ export function useDeviceLabels(): Record<string, string> {
   })
   return query.data?.labels ?? {}
 }
+
+/** Whether a MAC contains what was typed, in any notation: "5e-00", "5e:00" and "5e00" find 02:00:5e:00:00:01. needle is lower case. */
+export function macMatches(mac: string | undefined, needle: string): boolean {
+  if (!mac || !needle) return false
+  if (mac.includes(needle)) return true
+  const bare = needle.replace(/[:.-]/g, "")
+  return bare.length >= 3 && /^[0-9a-f]+$/.test(bare) && mac.replace(/:/g, "").includes(bare)
+}

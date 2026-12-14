@@ -18,12 +18,15 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/services"
 	"github.com/jkop-xyz/flowmon/internal/settings"
 	"github.com/jkop-xyz/flowmon/internal/setup"
 	"github.com/jkop-xyz/flowmon/internal/sso"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 // Options configures the handler.
@@ -34,9 +37,9 @@ type Options struct {
 	UI fs.FS
 	// Logger receives request errors.
 	Logger *slog.Logger
-	// Collector provides the Exporters page. Nil serves an empty list.
+	// Collector provides the Sources page. Nil serves an empty list.
 	Collector interface{ Status() collector.Status }
-	// Timing adds per-Exporter timing to the Exporters page.
+	// Timing adds per-Exporter timing to the Sources page.
 	Timing interface {
 		Timing(exporter netip.Addr) *collector.TimingStatus
 		Sampling(exporter netip.Addr) *collector.SamplingStatus
@@ -44,8 +47,8 @@ type Options struct {
 	}
 	// Flows answers the Overview's queries.
 	Flows interface {
-		Bandwidth(ctx context.Context, q flowstore.BandwidthQuery) (flowstore.BandwidthResult, error)
-		Top(ctx context.Context, q flowstore.TopQuery) (flowstore.TopResult, error)
+		Bandwidth(ctx context.Context, q flowdata.BandwidthQuery) (flowdata.BandwidthResult, error)
+		Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error)
 	}
 	// Watermark says how recent data may still change, for "incomplete" shading.
 	Watermark interface{ MaxWatermark() time.Duration }
@@ -82,6 +85,12 @@ type Options struct {
 	Reports NotificationReports
 	// Devices answers about Devices.
 	Devices DeviceStore
+	// DeviceData reads the Flow Data the Device pages show.
+	DeviceData DeviceData
+	// Search and SearchData answer the search box from the Flow Store's state and its Flow
+	// Data; nil leaves out what each knows.
+	Search     SearchStore
+	SearchData SearchData
 	// InterfaceCounters reads SNMP devices' Interface Counters.
 	InterfaceCounters InterfaceStore
 	// Usage says who is using the internet now, for the Overview.
@@ -95,10 +104,22 @@ type Options struct {
 	AppStore AppStoreHolder
 	// NoFlowsWarning is how long without Flows before the UI warns; 0 turns it off.
 	NoFlowsWarning time.Duration
-	// Metrics wires /metrics and the pipeline counters on the Exporters page.
+	// Metrics wires /metrics and the pipeline counters on the Sources page.
 	Metrics *MetricsOptions
 	// FlowStore wires the Flow Store card, backups and the disk cap.
 	FlowStore *FlowStoreOptions
+	// LogStore wires the Log Store card and the footer.
+	LogStore *LogStoreOptions
+	// Storage lists the external storage engines and the connections to them.
+	Storage *storeengine.Connections
+	// Moves move the stores between engines, one Mover per store.
+	Moves []*storemove.Mover
+	// SystemLogs wires System logs: Flowmon's own log and its level switch. It needs LogStore.
+	SystemLogs *SystemLogsOptions
+	// OTLP receives logs at /otlp/ with a Data Source's key instead of a session; nil leaves it off.
+	OTLP http.Handler
+	// Journal receives systemd-journal-upload at /journal/<key>/upload; nil leaves it off.
+	Journal http.Handler
 	// Explorer answers the Flow Explorer.
 	Explorer FlowStore
 	// Services names Service Ports.
@@ -152,6 +173,7 @@ func build(opts Options) (http.Handler, *router) {
 	registerHosts(rt, opts)
 	registerDomains(rt, opts)
 	registerDevices(rt, opts)
+	registerSearch(rt, opts)
 	registerSNMPDevices(rt, opts)
 	registerOverview(rt, opts)
 	registerRouterOS(rt, opts)
@@ -166,11 +188,14 @@ func build(opts Options) (http.Handler, *router) {
 	registerSettings(rt, opts)
 	registerAudit(rt, opts)
 	registerSources(rt, opts)
+	registerStorage(rt, opts)
 	registerNotifications(rt, opts)
 	registerUserNotifications(rt, opts)
 	registerNotificationLog(rt, opts)
 	registerReports(rt, opts)
 	registerFlowStore(public, rt, opts)
+	registerLogStore(rt, opts)
+	registerSystemLogs(rt, opts)
 	rt.handle(auth.Read, "GET /api/overview/bandwidth", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Flows == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "flow store not available"})
@@ -198,11 +223,11 @@ func build(opts Options) (http.Handler, *router) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		q := flowstore.TopQuery{Dimension: flowstore.TopDimension(r.URL.Query().Get("dimension")), From: bq.From, To: bq.To, Exporter: bq.Exporter, Limit: 10}
+		q := flowdata.TopQuery{Dimension: flowdata.TopDimension(r.URL.Query().Get("dimension")), From: bq.From, To: bq.To, Exporter: bq.Exporter, Limit: 10}
 		if s := r.URL.Query().Get("limit"); s != "" {
 			n, err := strconv.Atoi(s)
-			if err != nil || n < 1 || n > flowstore.MaxTopLimit {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("limit must be between 1 and %d", flowstore.MaxTopLimit)})
+			if err != nil || n < 1 || n > flowdata.MaxTopLimit {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("limit must be between 1 and %d", flowdata.MaxTopLimit)})
 				return
 			}
 			q.Limit = n
@@ -215,11 +240,17 @@ func build(opts Options) (http.Handler, *router) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "internet must be true"})
 			return
 		}
-		if q.Dimension == flowstore.TopLocalHosts || q.Dimension == flowstore.TopDevices {
+		if q.Dimension == flowdata.TopLocalHosts || q.Dimension == flowdata.TopDevices {
 			q.HostGroups = hostGroups(r.Context(), opts)
 		}
+		if q.Dimension == flowdata.TopDevices {
+			var err error
+			if q.Devices, err = deviceState(r.Context(), opts); queryError(w, opts.Logger, "top", err) {
+				return
+			}
+		}
 		res, err := opts.Flows.Top(r.Context(), q)
-		if errors.Is(err, flowstore.ErrUnknownDimension) {
+		if errors.Is(err, flowdata.ErrUnknownDimension) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "dimension must be hosts, devices, remotes, protocols, ports, countries or asns"})
 			return
 		}
@@ -233,6 +264,12 @@ func build(opts Options) (http.Handler, *router) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 	public.Handle("/api/", requireSession(rt.mux, opts))
+	if opts.OTLP != nil {
+		public.Handle("/otlp/", opts.OTLP)
+	}
+	if opts.Journal != nil {
+		public.Handle("/journal/", opts.Journal)
+	}
 	public.Handle("/", spaHandler(opts.UI, opts.Logger))
 	return securityHeaders(http.NewCrossOriginProtection().Handler(public)), rt
 }
@@ -285,7 +322,7 @@ func queryError(w http.ResponseWriter, logger *slog.Logger, what string, err err
 	switch {
 	case err == nil:
 		return false
-	case errors.Is(err, flowstore.ErrInvalidRange):
+	case errors.Is(err, flowdata.ErrInvalidRange):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the time range must be positive and at most 2 years"})
 	default:
 		logger.Error(what+" query", "err", err)
@@ -295,9 +332,9 @@ func queryError(w http.ResponseWriter, logger *slog.Logger, what string, err err
 }
 
 // bandwidthQuery reads from, to (RFC 3339, default the last hour), exporter and points.
-func bandwidthQuery(r *http.Request, now time.Time) (flowstore.BandwidthQuery, error) {
+func bandwidthQuery(r *http.Request, now time.Time) (flowdata.BandwidthQuery, error) {
 	v := r.URL.Query()
-	q := flowstore.BandwidthQuery{From: now.Add(-time.Hour), To: now}
+	q := flowdata.BandwidthQuery{From: now.Add(-time.Hour), To: now}
 	var err error
 	if s := v.Get("from"); s != "" {
 		if q.From, err = time.Parse(time.RFC3339, s); err != nil {

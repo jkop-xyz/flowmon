@@ -29,6 +29,7 @@ const (
 	ReasonUserOptedOut   = "the user turned this Rule off for themselves"
 	ReasonUserNoSettings = "the user has no notification settings"
 	ReasonUserNoEmail    = "the user has no email address to send to"
+	ReasonUserNoLogs     = "the user can't read logs"
 )
 
 // emailChannelKey is where the id of the SMTP Channel users' email goes through is kept.
@@ -105,8 +106,9 @@ func personal(id string, channels map[string]Status) []string {
 }
 
 // problem says why a user gets nothing, "" when something reaches them, and returns where
-// it goes. rule is the Rule the message is from, "" for a Report.
-func (b userBook) problem(id, rule string, channels map[string]Status) (string, []target) {
+// it goes. rule is the Rule the message is from, "" for a Report; logs says the message
+// holds log lines, which only a user who may read logs gets.
+func (b userBook) problem(id, rule string, logs bool, channels map[string]Status) (string, []target) {
 	u, ok := b.users[id]
 	switch {
 	case !ok:
@@ -115,6 +117,8 @@ func (b userBook) problem(id, rule string, channels map[string]Status) (string, 
 		return ReasonUserDisabled, nil
 	case rule != "" && slices.Contains(mutedRulesOf(u), rule):
 		return ReasonUserOptedOut, nil
+	case logs && !u.ReadsLogs:
+		return ReasonUserNoLogs, nil
 	}
 	var ts []target
 	for _, cid := range personal(id, channels) {
@@ -131,7 +135,7 @@ func (b userBook) problem(id, rule string, channels map[string]Status) (string, 
 
 // targets expands Recipients into the places a message goes, sorted and without repeats.
 // A Channel named directly is a target even when it can't be used: the caller records why.
-func (b userBook) targets(recipients []string, rule string, channels map[string]Status) []target {
+func (b userBook) targets(recipients []string, rule string, logs bool, channels map[string]Status) []target {
 	var out []target
 	for _, r := range recipients {
 		id, isUser := userID(r)
@@ -139,7 +143,7 @@ func (b userBook) targets(recipients []string, rule string, channels map[string]
 			out = append(out, target{Channel: r})
 			continue
 		}
-		reason, ts := b.problem(id, rule, channels)
+		reason, ts := b.problem(id, rule, logs, channels)
 		if reason != "" {
 			ts = []target{{User: id, Reason: reason}}
 		}
@@ -157,7 +161,7 @@ func (b userBook) targets(recipients []string, rule string, channels map[string]
 // stillWanted says, at send time, why a queued message for a user should not go after
 // all: they were disabled, deleted or turned the Rule off since it was queued. For an
 // email Channel it returns the address the message goes to.
-func (b userBook) stillWanted(id, rule string, c Status) (address, reason string) {
+func (b userBook) stillWanted(id, rule string, logs bool, c Status) (address, reason string) {
 	u, ok := b.users[id]
 	switch {
 	case !ok:
@@ -166,6 +170,8 @@ func (b userBook) stillWanted(id, rule string, c Status) (address, reason string
 		return "", ReasonUserDisabled
 	case rule != "" && slices.Contains(mutedRulesOf(u), rule):
 		return "", ReasonUserOptedOut
+	case logs && !u.ReadsLogs:
+		return "", ReasonUserNoLogs
 	case c.Kind == KindEmail && (!u.UseEmail || u.Email == "" || c.ID != b.emailChannel):
 		return "", ReasonUserNoEmail
 	}

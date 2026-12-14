@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/classify"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 var (
@@ -17,9 +17,9 @@ var (
 	t0  = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 )
 
-func openStore(t *testing.T) *flowstore.Store {
+func openStore(t *testing.T) *storetest.Stores {
 	t.Helper()
-	s, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	s, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}

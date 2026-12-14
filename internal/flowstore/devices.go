@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // RouterMAC is a MAC that is a router hop, never a Device (package devices).
@@ -78,8 +79,17 @@ func (s *Store) DeviceAddresses(ctx context.Context) ([]DeviceAddress, error) {
 	return out, rows.Err()
 }
 
-// saveDeviceAddresses records the addresses flows show their Devices using.
-func (s *Store) saveDeviceAddresses(ctx context.Context, flows []flow.Flow) error {
+// SaveDeviceAddresses records the addresses flows show their Devices using. It takes the
+// file's write lock, so it can't overlap a checkpoint.
+func (s *Store) SaveDeviceAddresses(ctx context.Context, flows []flow.Flow) error {
+	s.file.Lock()
+	defer s.file.Unlock()
+	return s.SaveDeviceAddressesLocked(ctx, flows)
+}
+
+// SaveDeviceAddressesLocked is SaveDeviceAddresses for a caller that already holds the
+// file's write lock, as reprocessing does while the Flow Data engine rewrites a day.
+func (s *Store) SaveDeviceAddressesLocked(ctx context.Context, flows []flow.Flow) error {
 	type key struct {
 		mac  flow.MAC
 		addr netip.Addr
@@ -124,28 +134,6 @@ func (s *Store) saveDeviceAddresses(ctx context.Context, flows []flow.Flow) erro
 		return fmt.Errorf("saving device addresses: %w", err)
 	}
 	return nil
-}
-
-// deviceAddresses lists the addresses mac used in the Rollup tables' [from, to).
-func (s *Store) deviceAddresses(ctx context.Context, tables []string, from, to time.Time, mac string) ([]string, error) {
-	parts := make([]string, len(tables))
-	for i, t := range tables {
-		parts[i] = fmt.Sprintf(`SELECT DISTINCT local_host FROM %s WHERE bucket >= $1 AND bucket < $2 AND (local_mac = $3 OR local_mac IN (SELECT mac FROM device_merges WHERE into_mac = $3))`, t)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT local_host FROM (`+strings.Join(parts, "\nUNION ALL\n")+`) ORDER BY 1`, from, to, mac)
-	if err != nil {
-		return nil, fmt.Errorf("device addresses: %w", err)
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
 }
 
 // DeviceAddressesOf returns the addresses mac, and the MACs merged into it, used, most
@@ -290,92 +278,48 @@ func (s *Store) MACSpans(ctx context.Context) ([]MACSpan, error) {
 	return out, rows.Err()
 }
 
-// DNSServer is a server a Local Host sent DNS to (port 53, or 853 for DNS over TLS),
-// from raw Flows.
-type DNSServer struct {
-	Server string    `json:"server"`
-	Port   uint16    `json:"port"`
-	Flows  int       `json:"flows"`
-	Bytes  uint64    `json:"bytes"`
-	Last   time.Time `json:"last"`
+// DeviceState reads what queries that count by Device need (flowdata.Devices): the
+// router hops and the merges, in one query.
+func (s *Store) DeviceState(ctx context.Context) (flowdata.Devices, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT mac, '' FROM router_macs UNION ALL SELECT mac, into_mac FROM device_merges`)
+	if err != nil {
+		return flowdata.Devices{}, err
+	}
+	defer rows.Close()
+	d := flowdata.Devices{Merged: map[flow.MAC]flow.MAC{}}
+	for rows.Next() {
+		var mac, into string
+		if err := rows.Scan(&mac, &into); err != nil {
+			return flowdata.Devices{}, err
+		}
+		m, ok := parseMAC(mac)
+		if !ok {
+			continue
+		}
+		if into == "" {
+			d.Routers = append(d.Routers, m)
+		} else if to, ok := parseMAC(into); ok {
+			d.Merged[m] = to
+		}
+	}
+	return d, rows.Err()
 }
 
-// DNSServers lists the DNS servers addrs sent to in [from, to), busiest first. Raw Flows
-// only: older ranges have none.
-func (s *Store) DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]DNSServer, error) {
-	out := []DNSServer{}
-	tables := s.tablesFor(from, to)
-	if len(tables) == 0 || len(addrs) == 0 {
-		return out, nil
-	}
-	a := &sqlArgs{}
-	where := fmt.Sprintf(`end_ts >= %s AND start_ts < %s AND direction IN (2, 3) AND peer_port IN (53, 853) AND %s`,
-		a.add(from.UTC()), a.add(to.UTC()), inList(a, "local_host", addrs))
-	parts := make([]string, len(tables))
-	for i, t := range tables {
-		parts[i] = fmt.Sprintf(`SELECT peer, peer_port, bytes, end_ts FROM %s WHERE %s`, t, where)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT peer, peer_port, count(*), sum(bytes), max(end_ts) FROM (`+strings.Join(parts, " UNION ALL ")+`)
-		GROUP BY peer, peer_port ORDER BY 3 DESC, 1 LIMIT 20`, a.args...)
+// MergedMACs returns the MACs merged into mac: with it, the MACs that count as that
+// Device. A MAC that isn't one returns none.
+func (s *Store) MergedMACs(ctx context.Context, mac string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT mac FROM device_merges WHERE into_mac = ? ORDER BY mac`, mac)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	var out []string
 	for rows.Next() {
-		var d DNSServer
-		if err := rows.Scan(&d.Server, &d.Port, &d.Flows, &d.Bytes, &d.Last); err != nil {
+		var m string
+		if err := rows.Scan(&m); err != nil {
 			return nil, err
 		}
-		d.Last = d.Last.UTC()
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
-// DNSUse is one Device's DNS to one server, from raw Flows.
-type DNSUse struct {
-	// MAC is the Device, with merged MACs counted as the Device they belong to.
-	MAC    flow.MAC
-	Server netip.Addr
-	Port   uint16
-	Flows  int
-	Last   time.Time
-}
-
-// DNSUses lists which Devices sent DNS (port 53, or 853 for DNS over TLS) to which servers
-// in [from, to). Raw Flows only. Flows with no Device are left out.
-func (s *Store) DNSUses(ctx context.Context, from, to time.Time) ([]DNSUse, error) {
-	tables := s.tablesFor(from, to)
-	if len(tables) == 0 {
-		return nil, nil
-	}
-	parts := make([]string, len(tables))
-	for i, t := range tables {
-		parts[i] = fmt.Sprintf(`SELECT local_mac, peer, peer_port, end_ts FROM %s WHERE end_ts >= $1 AND start_ts < $2 AND direction IN (2, 3) AND peer_port IN (53, 853) AND local_mac <> ''`, t)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT coalesce(dm.into_mac, u.local_mac), u.peer, u.peer_port, count(*), max(u.end_ts)
-		FROM (`+strings.Join(parts, " UNION ALL ")+`) u LEFT JOIN device_merges dm ON dm.mac = u.local_mac
-		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, from.UTC(), to.UTC())
-	if err != nil {
-		return nil, fmt.Errorf("dns uses: %w", err)
-	}
-	defer rows.Close()
-	var out []DNSUse
-	for rows.Next() {
-		var u DNSUse
-		var mac, server string
-		if err := rows.Scan(&mac, &server, &u.Port, &u.Flows, &u.Last); err != nil {
-			return nil, err
-		}
-		var ok bool
-		if u.MAC, ok = parseMAC(mac); !ok {
-			continue
-		}
-		if u.Server, err = netip.ParseAddr(server); err != nil {
-			continue
-		}
-		u.Server, u.Last = u.Server.Unmap(), u.Last.UTC()
-		out = append(out, u)
+		out = append(out, m)
 	}
 	return out, rows.Err()
 }

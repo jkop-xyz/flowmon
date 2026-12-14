@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -41,6 +42,8 @@ type Config struct {
 	Password string
 	// Schema is the Postgres schema to use (and create if missing). Empty uses "public".
 	Schema string
+	// Logger gets the Debug records of migrations; nil logs nothing.
+	Logger *slog.Logger
 }
 
 // ParseURL reads a FLOWMON_DATABASE_URL: sqlite:///data/flowmon.db or postgres://….
@@ -87,6 +90,7 @@ type Store struct {
 	driver Driver
 	// location is where it is, without the password, for the Settings page.
 	location string
+	logger   *slog.Logger
 }
 
 // Open connects, creates the Postgres schema if needed, and applies migrations.
@@ -116,7 +120,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	if cfg.Schema != "" {
 		location += " (schema " + cfg.Schema + ")"
 	}
-	s := &Store{db: db, driver: cfg.Driver, location: location}
+	s := &Store{db: db, driver: cfg.Driver, location: location, logger: cfg.Logger}
 
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -354,7 +358,13 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current > len(migrations) {
 		return fmt.Errorf("app store is at schema version %d, newer than this Flowmon (%d); upgrade Flowmon", current, len(migrations))
 	}
+	if s.logger != nil {
+		s.logger.Debug("checking the App Store schema", "location", s.location, "version", current, "latest", len(migrations))
+	}
 	for v := current + 1; v <= len(migrations); v++ {
+		if s.logger != nil {
+			s.logger.Debug("applying an App Store migration", "version", v)
+		}
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err

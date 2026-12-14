@@ -11,7 +11,8 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/duckfile"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 )
 
@@ -27,17 +28,17 @@ func (fakePipeline) Stats() ingest.Stats {
 
 type fakeDisk struct{ over bool }
 
-func (fakeDisk) Disk(context.Context) (flowstore.Disk, error) {
-	return flowstore.Disk{Used: 3072, File: 4096}, nil
+func (fakeDisk) Disk(context.Context) (duckfile.Disk, error) {
+	return duckfile.Disk{Used: 3072, File: 4096}, nil
 }
-func (fakeDisk) Memory(context.Context) (flowstore.Memory, error) {
-	return flowstore.Memory{Used: 1 << 20, Limit: "953.6 MiB", Threads: 4}, nil
+func (fakeDisk) Memory(context.Context) (duckfile.Memory, error) {
+	return duckfile.Memory{Used: 1 << 20, Limit: "953.6 MiB", Threads: 4}, nil
 }
-func (f fakeDisk) CapStatus() flowstore.CapStatus { return flowstore.CapStatus{Over: f.over} }
-func (fakeDisk) RawDays(time.Time) []time.Time {
-	return []time.Time{time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}
+func (f fakeDisk) Status() flowdata.CapStatus { return flowdata.CapStatus{Over: f.over} }
+func (fakeDisk) Days(context.Context, flowdata.Table) ([]time.Time, error) {
+	return []time.Time{time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}, nil
 }
-func (fakeDisk) Snapshot(context.Context) (*flowstore.Snapshot, error) {
+func (fakeDisk) Snapshot(context.Context) (*duckfile.Snapshot, error) {
 	return nil, errors.New("no snapshots")
 }
 
@@ -58,7 +59,7 @@ func TestMetrics(t *testing.T) {
 			{Source: datasource.Source{ID: "a1", Kind: "adguard", Name: "AdGuard", Enabled: true}, Health: datasource.Health{State: datasource.StateOK, LastSuccess: &last, Warnings: []string{"w"}}},
 			{Source: datasource.Source{ID: "b2", Kind: "adguard", Name: "Backup"}, Health: datasource.Health{State: datasource.StateDisabled}},
 		}},
-		FlowStore: &FlowStoreOptions{Store: fakeDisk{over: true}, MaxBytes: 2048}}
+		FlowStore: &FlowStoreOptions{Store: fakeDisk{over: true}, Cap: fakeDisk{over: true}, Data: fakeDisk{}, MaxBytes: 2048}}
 	rec := get(t, New(opts), "/metrics")
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain; version=0.0.4") {

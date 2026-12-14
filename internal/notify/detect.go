@@ -26,6 +26,10 @@ const DetectInterval = 30 * time.Second
 // RunDetectors checks every detector, now and then every interval, until ctx ends.
 func RunDetectors(ctx context.Context, logger *slog.Logger, interval time.Duration, now func() time.Time, ds ...Detector) {
 	check := func() {
+		start := time.Now()
+		defer func() {
+			logger.Debug("rule detectors checked", "detectors", len(ds), "took", time.Since(start).String())
+		}()
 		for _, d := range ds {
 			if err := d.Check(ctx, now()); err != nil && ctx.Err() == nil {
 				logger.Error("a notification detector failed", "detector", fmt.Sprintf("%T", d), "err", err)

@@ -122,7 +122,7 @@ def valid(secret: bytes, body: bytes, header: str) -> bool:
 
 ## Rules and Events
 
-Rules say what to watch and whom to tell. Seven are built in, six of them on, sending to every Channel that exists when Flowmon first starts. If there is none yet, as after an upgrade, they send to the first Channel you add, unless you changed the Rule before that. Other Channels you add later are not added to them: open Notifications → Rules and pick them, or use **All Channels**. You can switch a Rule off, change its Recipients and its cooldown, but not delete it.
+Rules say what to watch and whom to tell. Ten are built in: the seven in this table, Line busy, and the two log Rules under [Your own Rules](#your-own-rules). The first four in the table start on, sending to every Channel that exists when Flowmon first starts. If there is none yet, as after an upgrade, they send to the first Channel you add, unless you changed the Rule before that. Other Channels you add later are not added to them: open Notifications → Rules and pick them, or use **All Channels**. You can switch a Rule off, change its Recipients and its cooldown, but not delete it.
 
 | Rule | Tells you when |
 |---|---|
@@ -145,7 +145,7 @@ The three first-time Rules start off. Flowmon keeps recording while they are off
 - Only Rollups behind the Watermark are read, so a Flow that arrives late can't make something look new. Domains are read once Domain Rollups have counted them.
 - On first start Flowmon reads the hour Rollups (up to 730 days) without sending anything, so an existing install doesn't announce its history.
 - A Device first seen in the last 24 hours is new: what it does is recorded, not sent. The New Device Rule tells you about it.
-- **Learning period** (Settings → Learning period, default 7 days): for that long after the first Flows a Flowmon holds, first-time Events are recorded but not sent. An install with more history than that is past it. Activity shows them as "still learning what is normal".
+- **Learning period** (Notifications → Rules, default 7 days): for that long after the first Flows a Flowmon holds, first-time Events are recorded but not sent. An install with more history than that is past it. Activity shows them as "still learning what is normal".
 - A Device's new things found in one check go out as one message, and the Rule's cooldown applies as for any Rule.
 
 ### Noise control
@@ -182,7 +182,7 @@ An empty part keeps the built-in text. **Reset to default** removes the Rule's o
 | `rate` | Bytes per second as `8 Mbit/s` |
 | `duration` | Seconds, or a duration, as `12 minutes` |
 | `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout of at most 64 characters follows, `{{time .X "15:04"}}` |
-| `link` | The address of a Flowmon path, `{{link "/exporters"}}`; empty without a Public URL |
+| `link` | The address of a Flowmon path, `{{link "/sources"}}`; empty without a Public URL |
 
 Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, `range` works only over a list placeholder such as `.Lines`, never over a number, and a `range` can't be inside another `range`. What the functions make, written or not, is limited to four times the message's length limit.
 
@@ -219,6 +219,22 @@ Two things read the WAN from SNMP Interface Counters instead of Flows, the same 
 Without a WAN Interface, or without a line speed for Line busy, the Rule's card says so and the Rule records nothing.
 
 Not covered by these templates: a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source unhealthy" Rules cover it.
+
+### Log lines
+
+**Log lines match** counts Log Lines. Only users who can read logs (Admins and Operators) see it and its Events in Flowmon: the Rule's filter, its Events, its mutes and the lines in its messages are theirs alone. A user named as a Recipient who can't read logs gets nothing from a log Rule, and the Activity tab says why. Their Reports leave log Rules' Events out of the Notifications section. A Channel named directly is different: it gets the log lines, and so does everyone who reads it, so name only Channels whose readers may see your logs. The Rule form says so.
+
+"When *filter* matches more than *N* lines in *window*, per *nothing, Data Source, host, unit, app, container or a field such as `remoteIp`*." The filter is the one the Logs page and `GET /api/logs` take, chosen with the same controls: message text or regex, minimum severity, Data Source, host, app, unit, container and fields. The window is 1 minute to 24 hours. The filter's fields and the *per* field are at most 20, and a field name can't contain `=`, `&`, `#` or spaces.
+
+- It is checked every minute, over the window that ends at that minute. Each value of *per* is counted alone, so cooldowns and quiet-until-it-drops-back work per value, as for the other Rules. A minute that was skipped, such as when the Log Store was slow, isn't counted again for a 1-minute window.
+- At most 20 values are reported in one minute. If more are over the limit, one more Event says "and *N* more `remoteIp` values over the limit" and links to the Logs page on that window and filter.
+- A message has the count, the value (a Data Source by its name), the first (oldest) matching line of the window, and a link to the Logs page on that window and filter. In a minute with more than 1,500 matching lines the first line is the oldest of the newest 1,500. The link adds only the Rule's own filter and the value, so it opens the lines that were counted.
+- Mutes work per subject. An Event's subject is `logs:<value>`, so muting a value mutes it for every log Rule, and a Rule without *per* has `logs:<rule id>`, so muting it mutes that Rule only. These mutes are shown only to users who can read logs.
+- **Flowmon's own logs are never matched** by a Log Rule, whatever its filter. An Admin who opens the link sees what the page shows an Admin, which can include Flowmon's own lines if the filter would match them.
+- Preview counts the last 7 days the same way the Rule would have. It follows the 1,000 busiest values and stops after 10 seconds.
+- Two built-in Rules are off until you switch them on: **A sender's lines contain errors** (error or worse, more than 5 in 5 minutes, per Data Source) and **Repeated sign-in failures** (Stalwart's `auth.failed`, more than 10 in 5 minutes, per `remoteIp`). Stalwart sends `auth.failed` only if you raised its level; see [Logs](logs.md).
+
+A Log Rule reads from the Log Store with one grouped count per Rule per minute; a regex filter is the costliest, so keep its window short.
 
 ## Reports
 

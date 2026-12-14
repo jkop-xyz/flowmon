@@ -14,6 +14,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 type fakeStats struct{}
@@ -24,7 +25,7 @@ func (fakeStats) Interfaces(netip.Addr) ([]ingest.InterfaceStats, uint32) {
 
 func TestInterfacesEndpoints(t *testing.T) {
 	ctx := context.Background()
-	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}

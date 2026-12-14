@@ -1,0 +1,184 @@
+package httpserver
+
+import (
+	"context"
+	"maps"
+	"net/http"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/logstore"
+	"github.com/jkop-xyz/flowmon/internal/metrics"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
+)
+
+// LogStoreOptions wires the Log Store card and the footer.
+type LogStoreOptions struct {
+	Engine logstore.Engine
+	// Keeper reports retention and the disk budget; Queue the write queue and the counters.
+	Keeper interface{ Status() logstore.Status }
+	Queue  interface {
+		Stats() logstore.QueueStats
+		Counts() map[string]logstore.SourceCounts
+	}
+	// Path is the Log Store's file, for the backup note.
+	Path string
+	// RetentionDays is how many days of logs are kept now.
+	RetentionDays func() int
+	// Mover moves the Log Store between engines; the footer says when it does.
+	Mover interface {
+		Status() storemove.Status
+		Describe(id string) string
+	}
+	// Search sets the limits of the log search routes; the zero value uses the defaults.
+	Search LogSearchLimits
+}
+
+type logSourceJSON struct {
+	Source   string `json:"source"`
+	Accepted int64  `json:"accepted"`
+	Refused  int64  `json:"refused"`
+	Failed   int64  `json:"failed"`
+}
+
+type logStoreJSON struct {
+	Engine string `json:"engine"`
+	// Path is the DuckDB file, which only the built-in engine has. Location says where the
+	// Log Store is otherwise: the connection's name.
+	Path          string          `json:"path"`
+	Location      string          `json:"location,omitempty"`
+	UsedBytes     int64           `json:"usedBytes"`
+	FileBytes     int64           `json:"fileBytes"`
+	MaxBytes      int64           `json:"maxBytes"`
+	Budget        *budgetJSON     `json:"budget,omitempty"`
+	RetentionDays int             `json:"retentionDays"`
+	Days          int             `json:"days"`
+	OldestDay     *time.Time      `json:"oldestDay,omitempty"`
+	Queue         queueJSON       `json:"queue"`
+	Sources       []logSourceJSON `json:"sources"`
+	// Unavailable is why the Log Store can't be read, when it can't; the sizes are then 0.
+	Unavailable string `json:"unavailable,omitempty"`
+}
+
+type budgetJSON struct {
+	Checked  *time.Time  `json:"checked,omitempty"`
+	Over     bool        `json:"over"`
+	LastDrop *time.Time  `json:"lastDrop,omitempty"`
+	Dropped  []time.Time `json:"dropped"`
+}
+
+type queueJSON struct {
+	Queued   int `json:"queued"`
+	Capacity int `json:"capacity"`
+}
+
+// logStoreStatusJSON is the footer's and the banner's part of /api/status.
+type logStoreStatusJSON struct {
+	Engine     string `json:"engine"`
+	UsedBytes  int64  `json:"usedBytes"`
+	MaxBytes   int64  `json:"maxBytes"`
+	OverBudget bool   `json:"overBudget"`
+	// MovingTo is the short name of the engine the Log Store is being moved to, while it is.
+	MovingTo string `json:"movingTo,omitempty"`
+}
+
+func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
+	lo := opts.LogStore
+	if lo == nil || lo.Engine == nil {
+		return nil
+	}
+	d, _ := lo.Engine.Disk(ctx)
+	st := lo.Keeper.Status()
+	out := &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over}
+	if lo.Mover != nil {
+		if m := lo.Mover.Status(); m.Target != "" {
+			out.MovingTo = engineNameOf(ctx, opts, m.Target)
+		}
+	}
+	return out
+}
+
+func registerLogStore(rt *router, opts Options) {
+	lo := opts.LogStore
+	if lo == nil || lo.Engine == nil {
+		return
+	}
+	// The card shows sizes and counters, not log content, so it needs only Read; reading
+	// Log Lines needs logs:read.
+	rt.handle(auth.Read, "GET /api/log-store", func(w http.ResponseWriter, r *http.Request) {
+		// A Log Store that can't be read still has a card: it says why, with the queue's counters.
+		unavailable := ""
+		d, err := lo.Engine.Disk(r.Context())
+		if err != nil {
+			unavailable = err.Error()
+		}
+		days, err := lo.Engine.Days(r.Context())
+		if err != nil && unavailable == "" {
+			unavailable = err.Error()
+		}
+		st := lo.Keeper.Status()
+		path, location := lo.Path, ""
+		if lo.Engine.Name() != "duckdb" && lo.Mover != nil {
+			path, location = "", lo.Mover.Describe(lo.Mover.Status().Active)
+		}
+		out := logStoreJSON{Engine: lo.Engine.Name(), Path: path, Location: location, UsedBytes: d.Used, FileBytes: d.File, MaxBytes: st.MaxBytes,
+			RetentionDays: lo.RetentionDays(), Days: len(days), Queue: queueJSON(lo.Queue.Stats()), Sources: []logSourceJSON{}, Unavailable: unavailable}
+		if len(days) > 0 {
+			out.OldestDay = &days[0]
+		}
+		if st.MaxBytes > 0 {
+			out.Budget = &budgetJSON{Checked: optionalTime(st.Checked), Over: st.Over, LastDrop: optionalTime(st.LastDrop), Dropped: st.Dropped}
+			if out.Budget.Dropped == nil {
+				out.Budget.Dropped = []time.Time{}
+			}
+		}
+		p, _ := auth.PrincipalFrom(r.Context())
+		for source, c := range lo.Queue.Counts() {
+			if source == logstore.FlowmonSource && !p.Can(auth.SystemLogs) {
+				continue // Flowmon's own logs are for system:logs only
+			}
+			out.Sources = append(out.Sources, logSourceJSON{source, c.Accepted, c.Refused, c.Failed})
+		}
+		sort.Slice(out.Sources, func(i, j int) bool { return out.Sources[i].Source < out.Sources[j].Source })
+		writeJSON(w, http.StatusOK, out)
+	})
+	registerLogSearch(rt, opts)
+}
+
+func writeLogStoreMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
+	lo := opts.LogStore
+	if lo == nil || lo.Engine == nil {
+		return
+	}
+	if d, err := lo.Engine.Disk(ctx); err == nil {
+		m.Gauge("flowmon_logstore_disk_bytes", "Size of the Log Store's files.", float64(d.File))
+		m.Gauge("flowmon_logstore_used_bytes", "Space the Log Store's data takes; space of dropped days is reused before the files grow.", float64(d.Used))
+	}
+	st := lo.Keeper.Status()
+	if st.MaxBytes > 0 {
+		m.Gauge("flowmon_logstore_max_bytes", "The Log Store's disk budget (FLOWMON_LOG_STORE_MAX_GB).", float64(st.MaxBytes))
+		m.Gauge("flowmon_logstore_over_budget", "1 when the Log Store is over its budget with only today's logs left to drop.", boolFloat(st.Over))
+	}
+	qs := lo.Queue.Stats()
+	m.Gauge("flowmon_logstore_queue_length", "Log Lines waiting to be written.", float64(qs.Queued))
+	m.Gauge("flowmon_logstore_queue_capacity", "Log Lines the write queue holds before refusing.", float64(qs.Capacity))
+	// /metrics has no user, so it never shows Flowmon's own source (system:logs, like the
+	// API's per-source counters).
+	counts := lo.Queue.Counts()
+	delete(counts, logstore.FlowmonSource)
+	// A metric's samples stay together, so each one gets its own pass.
+	for _, mt := range []struct {
+		name, help string
+		of         func(logstore.SourceCounts) int64
+	}{
+		{"flowmon_logstore_lines_accepted_total", "Log Lines queued, by Data Source.", func(c logstore.SourceCounts) int64 { return c.Accepted }},
+		{"flowmon_logstore_lines_refused_total", "Log Lines refused because the write queue was full, by Data Source.", func(c logstore.SourceCounts) int64 { return c.Refused }},
+		{"flowmon_logstore_lines_failed_total", "Log Lines accepted but not stored because the engine failed, by Data Source.", func(c logstore.SourceCounts) int64 { return c.Failed }},
+	} {
+		for _, source := range slices.Sorted(maps.Keys(counts)) {
+			m.Counter(mt.name, mt.help, float64(mt.of(counts[source])), "source", source)
+		}
+	}
+}

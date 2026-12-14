@@ -9,6 +9,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/ingest"
 	"github.com/jkop-xyz/flowmon/internal/metrics"
 )
@@ -22,7 +23,7 @@ type MetricsOptions struct {
 	Sources interface{ List() []datasource.Status }
 }
 
-// collectorStatus is the Exporters page's data: the collector, its Exporters with their
+// collectorStatus is the Sources page's data: the collector, its Exporters with their
 // approvals, and the write pipeline's counters.
 func collectorStatus(opts Options) (collector.Status, *ingest.Stats) {
 	return withPipeline(opts, CollectionStatus(opts.Collector, opts.Exporters))
@@ -205,18 +206,18 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 		}
 	}
 	if fo := opts.FlowStore; fo != nil && fo.Store != nil {
-		if d, err := fo.Store.Disk(ctx); err == nil {
-			m.Gauge("flowmon_flowstore_disk_bytes", "Size of the Flow Store's files.", float64(d.File))
-			m.Gauge("flowmon_flowstore_used_bytes", "Space the Flow Store's data takes; space of dropped data is reused before the files grow.", float64(d.Used))
+		if used, file, err := flowDataSize(ctx, opts); err == nil {
+			m.Gauge("flowmon_flowstore_disk_bytes", "Size of the Flow Store's files.", float64(file))
+			m.Gauge("flowmon_flowstore_used_bytes", "Space the Flow Store's data takes; space of dropped data is reused before the files grow.", float64(used))
 		}
 		if fo.MaxBytes > 0 {
 			m.Gauge("flowmon_flowstore_max_bytes", "The Flow Store's size cap (FLOWMON_FLOW_STORE_MAX_GB).", float64(fo.MaxBytes))
-			m.Gauge("flowmon_flowstore_over_cap", "1 when the Flow Store is over its cap with nothing left the cap may drop.", boolFloat(fo.Store.CapStatus().Over))
+			m.Gauge("flowmon_flowstore_over_cap", "1 when the Flow Store is over its cap with nothing left the cap may drop.", boolFloat(fo.Cap.Status().Over))
 		}
 		if mem, err := fo.Store.Memory(ctx); err == nil {
 			m.Gauge("flowmon_flowstore_memory_bytes", "Memory DuckDB uses for the Flow Store.", float64(mem.Used))
 		}
-		days := fo.Store.RawDays(time.Time{})
+		days, _ := fo.Data.Days(ctx, flowdata.TableFlows)
 		m.Gauge("flowmon_flowstore_raw_days", "Days of raw Flows kept.", float64(len(days)))
 		if len(days) > 0 {
 			m.Gauge("flowmon_flowstore_oldest_raw_timestamp_seconds", "Start of the oldest day of raw Flows kept.", unixSeconds(days[0]))
@@ -231,6 +232,7 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 	}
 	writeInterfaceMetrics(ctx, m, opts)
 	writeHealthMetrics(ctx, m, opts)
+	writeLogStoreMetrics(ctx, m, opts)
 	q := collectionHealth(opts)
 	m.Gauge("flowmon_collection_quiet", "1 when approved Exporters exist but no Flows arrived for FLOWMON_NO_FLOWS_WARNING.", boolFloat(q.Quiet))
 }

@@ -1,0 +1,22 @@
+# Reconstructed from each vendor's documented and commonly seen line format, not captured
+# from a device. Addresses and MACs are example ones (RFC 5737, locally administered MACs).
+# A sample is "> raw line" then "= expected Log Line as JSON". The test reads them with
+# sender 192.0.2.1 and now = 2025-12-09T10:20:00Z, in UTC. "time" is "" when the line has none.
+# MikroTik RouterOS. Default remote logging has no time and no host, only topics;
+# bsd-syslog=yes adds the time and the router's identity.
+
+> <14>system,info,account user admin logged in from 192.168.88.10 via winbox
+= {"time": "", "host": "192.0.2.1", "app": "system", "severity": "info", "message": "user admin logged in from 192.168.88.10 via winbox", "fields": {"facility": "user", "topics": "system,info,account"}}
+
+> <30>firewall,info forward: in:ether1 out:ether2, src-mac 02:00:00:00:00:01, proto TCP (SYN), 192.168.88.20:51234->198.51.100.7:443, len 60
+= {"time": "", "host": "192.0.2.1", "app": "firewall", "severity": "info", "message": "forward: in:ether1 out:ether2, src-mac 02:00:00:00:00:01, proto TCP (SYN), 192.168.88.20:51234->198.51.100.7:443, len 60", "fields": {"facility": "daemon", "topics": "firewall,info"}}
+
+> <14>Dec  9 10:15:01 MikroTik system,info,account user admin logged out from 192.168.88.10 via winbox
+= {"time": "2025-12-09T10:15:01Z", "host": "MikroTik", "app": "system", "severity": "info", "message": "user admin logged out from 192.168.88.10 via winbox", "fields": {"facility": "user", "topics": "system,info,account"}}
+
+> <11>Dec  9 10:16:30 MikroTik interface,error,critical: ether3 link down
+= {"time": "2025-12-09T10:16:30Z", "host": "MikroTik", "app": "interface", "severity": "error", "message": "ether3 link down", "fields": {"facility": "user", "topics": "interface,error,critical"}}
+
+> <30>dhcp,info dhcp1 assigned 192.168.88.50 to 02:00:00:00:00:02
+= {"time": "", "host": "192.0.2.1", "app": "dhcp", "severity": "info", "message": "dhcp1 assigned 192.168.88.50 to 02:00:00:00:00:02", "fields": {"facility": "daemon", "topics": "dhcp,info"}}
+

@@ -96,7 +96,7 @@ func (s *Session) decodeNetFlowV5(d *decodeState, msg []byte) (Header, error) {
 		// v5 sequence numbers count flows: the next packet starts where this one ends.
 		d.deviate(DevSequenceGap, "expected sequence %d, got %d (engine %d/%d)", dom.seq+dom.records, d.hdr.Sequence, engineType, engineID)
 	}
-	// The fixed Template is stored like a sent one, so the Exporters page shows it.
+	// The fixed Template is stored like a sent one, so the Sources page shows it.
 	t := NetFlowV5Template
 	s.storeTemplate(d, &t)
 

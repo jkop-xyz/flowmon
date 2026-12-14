@@ -2,13 +2,14 @@ package httpserver
 
 import (
 	"context"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/snmp"
 )
 
@@ -18,8 +19,8 @@ type SNMPOptions struct {
 	// SourceFor returns the SNMP Data Source that polls an Exporter, if any.
 	SourceFor func(exporter netip.Addr) (datasource.Status, bool)
 	Store     interface {
-		ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, from, to time.Time) ([]flowstore.SNMPHour, error)
-		FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowstore.InterfaceHour, error)
+		ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, from, to time.Time) ([]flowdata.SNMPHour, error)
+		FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowdata.InterfaceHour, error)
 	}
 	// WAN returns an Exporter's WAN Interfaces: name → current interface number.
 	WAN func(exporter netip.Addr) map[string]uint32
@@ -45,11 +46,11 @@ type reconStore struct {
 	source string
 }
 
-func (r reconStore) SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]flowstore.SNMPHour, error) {
+func (r reconStore) SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]flowdata.SNMPHour, error) {
 	return r.so.Store.ReconciliationHours(ctx, r.source, exporter, ifName, from, to)
 }
 
-func (r reconStore) FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowstore.InterfaceHour, error) {
+func (r reconStore) FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowdata.InterfaceHour, error) {
 	return r.so.Store.FlowBytesByInterface(ctx, exporter, index, from, to)
 }
 

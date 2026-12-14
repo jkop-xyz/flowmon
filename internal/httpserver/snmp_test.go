@@ -9,18 +9,18 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 type fakeReconStore struct{ source string }
 
-func (f *fakeReconStore) ReconciliationHours(_ context.Context, source string, _ netip.Addr, _ string, _, _ time.Time) ([]flowstore.SNMPHour, error) {
+func (f *fakeReconStore) ReconciliationHours(_ context.Context, source string, _ netip.Addr, _ string, _, _ time.Time) ([]flowdata.SNMPHour, error) {
 	f.source = source
 	return nil, nil
 }
 
-func (f *fakeReconStore) FlowBytesByInterface(context.Context, netip.Addr, uint32, time.Time, time.Time) (map[time.Time]flowstore.InterfaceHour, error) {
-	return map[time.Time]flowstore.InterfaceHour{}, nil
+func (f *fakeReconStore) FlowBytesByInterface(context.Context, netip.Addr, uint32, time.Time, time.Time) (map[time.Time]flowdata.InterfaceHour, error) {
+	return map[time.Time]flowdata.InterfaceHour{}, nil
 }
 
 func TestSNMPEndpoints(t *testing.T) {

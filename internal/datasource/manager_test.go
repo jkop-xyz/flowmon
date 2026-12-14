@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/ownlog/ownlogtest"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // fakeKind's runs poll when told to: each value sent on a run's results is one attempt.
@@ -33,7 +34,7 @@ type fakeRun struct {
 }
 
 func (k *fakeKind) Info() datasource.KindInfo {
-	return datasource.KindInfo{Name: "fake", Title: "Fake", Fields: []datasource.Field{
+	return datasource.KindInfo{Name: "fake", Title: "Fake", Category: datasource.CategoryEnrichment, Fields: []datasource.Field{
 		{Key: "url", Label: "URL", Type: datasource.FieldURL, Required: true, Endpoint: true},
 		{Key: "user", Label: "User", Type: datasource.FieldText},
 		{Key: "password", Label: "Password", Type: datasource.FieldSecret},
@@ -130,14 +131,14 @@ func eventually(t *testing.T, ok func() bool) {
 
 type env struct {
 	dir   string
-	store *flowstore.Store
+	store *storetest.Stores
 	box   *secret.Box
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := flowstore.Open(context.Background(), filepath.Join(dir, "flows.duckdb"), flowstore.Options{MemoryLimit: "256MB", Threads: 2})
+	store, err := storetest.Open(context.Background(), filepath.Join(dir, "flows.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +152,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) manager(t *testing.T, k *fakeKind, srcEnv []datasource.Source) *datasource.Manager {
 	t.Helper()
-	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{k}, Env: srcEnv, RestartDelay: 10 * time.Millisecond})
+	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{k}, Env: srcEnv, RestartDelay: 10 * time.Millisecond, Logger: ownlogtest.Logger(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func waitState(t *testing.T, m *datasource.Manager, id string, want datasource.S
 }
 
 var fakeSource = datasource.Source{Kind: "fake", Name: "Home", Enabled: true,
-	Settings: datasource.Settings{"url": "https://dns.example/", "user": "admin", "password": " s3cret "}}
+	Settings: datasource.Settings{"url": "https://dns.example/", "user": "admin", "password": secretPW}}
 
 func TestSourceRunsFailsAndRecovers(t *testing.T) {
 	e := newEnv(t)
@@ -200,7 +201,7 @@ func TestSourceRunsFailsAndRecovers(t *testing.T) {
 	}
 
 	run := k.run(t, 0)
-	if got := run.src.Settings; got["url"] != "https://dns.example" || got["password"] != " s3cret " || got["skip_tls_verify"] != "false" {
+	if got := run.src.Settings; got["url"] != "https://dns.example" || got["password"] != secretPW || got["skip_tls_verify"] != "false" {
 		t.Errorf("run got settings %v; want the trailing slash trimmed, the password as typed and the default filled", got)
 	}
 
@@ -245,7 +246,7 @@ func TestSourcesSurviveARestartWithSecretsSealed(t *testing.T) {
 
 	k2 := &fakeKind{}
 	m2 := e.manager(t, k2, nil)
-	if got := k2.run(t, 0).src.Settings["password"]; got != " s3cret " {
+	if got := k2.run(t, 0).src.Settings["password"]; got != secretPW {
 		t.Errorf("after a restart the source runs with password %q", got)
 	}
 	if list := m2.List(); len(list) != 1 || list[0].ID != st.ID || list[0].Name != "Home" {
@@ -307,7 +308,7 @@ func TestUpdateRestartsKeepsSecretsAndIgnoresTheOldRun(t *testing.T) {
 		t.Error("the old run is still going after Update returned")
 	}
 	next := k.run(t, 1)
-	if next.src.Settings["user"] != "bob" || next.src.Settings["password"] != " s3cret " {
+	if next.src.Settings["user"] != "bob" || next.src.Settings["password"] != secretPW {
 		t.Errorf("new run settings %v; want the new user and the stored password", next.src.Settings)
 	}
 
@@ -517,7 +518,7 @@ func TestTestUsesStoredSecretsForAnEdit(t *testing.T) {
 	}
 	edit := datasource.Source{Settings: datasource.Settings{"url": "https://dns.example", "user": "bob"}}
 	got, err := m.Test(context.Background(), st.ID, edit)
-	if err != nil || got != "connected to https://dns.example as bob with  s3cret " {
+	if err != nil || got != "connected to https://dns.example as bob with "+secretPW {
 		t.Errorf("Test = %q, %v", got, err)
 	}
 	if _, err := m.Test(context.Background(), "", datasource.Source{Kind: "fake", Settings: datasource.Settings{}}); err == nil {
@@ -564,3 +565,104 @@ func TestStoredSecretsStayWithTheirEndpoint(t *testing.T) {
 		t.Errorf("Update with the password entered: %v", err)
 	}
 }
+
+func TestNewRejectsAKindWithoutACategory(t *testing.T) {
+	_, err := datasource.New(datasource.Options{Kinds: []datasource.Kind{uncategorized{}}})
+	if err == nil || !strings.Contains(err.Error(), "category") {
+		t.Fatalf("New() error = %v, want one about the category", err)
+	}
+}
+
+type uncategorized struct{ *fakeKind }
+
+func (uncategorized) Info() datasource.KindInfo { return datasource.KindInfo{Name: "x", Title: "X"} }
+
+// keyedKind has a key that Flowmon makes.
+type keyedKind struct{ fakeKind }
+
+func (k *keyedKind) Info() datasource.KindInfo {
+	return datasource.KindInfo{Name: "fake", Title: "Fake", Category: datasource.CategoryLogs, Fields: []datasource.Field{
+		{Key: "key", Label: "Key", Type: datasource.FieldSecret, Required: true, Generated: true},
+	}}
+}
+
+func TestGeneratedKeyIsShownOnceAndRotates(t *testing.T) {
+	e := newEnv(t)
+	k := &keyedKind{}
+	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{k}, RestartDelay: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.Start(ctx)
+
+	st, err := m.Create(ctx, datasource.Source{Kind: "fake", Name: "Mail", Enabled: true, Settings: datasource.Settings{"key": "chosen"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := st.Generated["key"]
+	if len(key) < 40 || key == "chosen" {
+		t.Fatalf("generated key = %q", key)
+	}
+	if got := k.run(t, 0).src.Settings["key"]; got != key {
+		t.Errorf("the run's key = %q", got)
+	}
+	if got, _ := m.Get(st.ID); got.Generated != nil || got.Settings["key"] != "" || len(got.SecretsSet) != 1 {
+		t.Errorf("a later read shows %+v", got)
+	}
+	stored, _ := e.store.DataSources(ctx)
+	if strings.Contains(stored[0].Settings, key) {
+		t.Errorf("the key is stored in the clear: %s", stored[0].Settings)
+	}
+
+	// Saving the form leaves the key alone, even when the request names another.
+	saved, err := m.Update(ctx, st.ID, datasource.Source{Name: "Mail 2", Enabled: true, Settings: datasource.Settings{"key": "other"}})
+	if err != nil || saved.Generated != nil {
+		t.Fatalf("update: %+v, %v", saved, err)
+	}
+	if got := k.run(t, 1).src.Settings["key"]; got != key {
+		t.Errorf("after an edit the key is %q, want %q", got, key)
+	}
+
+	rotated, err := m.Rotate(ctx, st.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := rotated.Generated["key"]
+	if next == "" || next == key {
+		t.Fatalf("rotated key = %q", next)
+	}
+	if got := k.run(t, 2).src.Settings["key"]; got != next {
+		t.Errorf("after rotating the run's key = %q", got)
+	}
+	if k.running() != 1 {
+		t.Errorf("%d runs", k.running())
+	}
+
+	if _, err := m.Rotate(ctx, "nope"); !errors.Is(err, datasource.ErrNotFound) {
+		t.Errorf("rotating nothing: %v", err)
+	}
+	if msg, err := m.Test(ctx, "", datasource.Source{Kind: "fake"}); err != nil {
+		t.Errorf("testing a new source: %q, %v", msg, err)
+	}
+}
+
+func TestRotateRefusesEnvironmentSources(t *testing.T) {
+	e := newEnv(t)
+	m, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{&keyedKind{}},
+		Env: []datasource.Source{{ID: "env-mail", Kind: "fake", Name: "Mail", Enabled: true, Settings: datasource.Settings{"key": "from-env"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Rotate(context.Background(), "env-mail"); !errors.Is(err, datasource.ErrLocked) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := datasource.New(datasource.Options{Store: e.store, Box: e.box, Kinds: []datasource.Kind{&keyedKind{}},
+		Env: []datasource.Source{{ID: "env-mail", Kind: "fake", Name: "Mail", Enabled: true}}}); err == nil {
+		t.Error("an environment Source without its key should be a configuration error")
+	}
+}
+
+// secretPW is the known secret, with the spaces a password may start and end with.
+var secretPW = " " + ownlogtest.Secret + " "

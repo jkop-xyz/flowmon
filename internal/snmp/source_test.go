@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/series"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // fakeTable serves tables in turn: each Table call moves the counters on.
@@ -49,6 +51,7 @@ func (r *reports) Succeeded(d string) {
 	r.mu.Unlock()
 }
 func (r *reports) Failed(err error) { r.mu.Lock(); r.failures = append(r.failures, err); r.mu.Unlock() }
+func (r *reports) Received(int)     {}
 func (r *reports) Warn(w []string) {
 	r.mu.Lock()
 	r.warnings = append(r.warnings, w...)
@@ -57,7 +60,7 @@ func (r *reports) Warn(w []string) {
 
 func TestSourcePollsIntoInterfaceCounters(t *testing.T) {
 	ctx := context.Background()
-	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +70,7 @@ func TestSourcePollsIntoInterfaceCounters(t *testing.T) {
 	var mu sync.Mutex
 	now := t0
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
-	k := NewSourceKind(SourceOptions{Writer: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
+	k := NewSourceKind(SourceOptions{Writer: store, Interfaces: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
 	rep := &reports{}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -159,7 +162,7 @@ func (h *healthyTable) Health(context.Context) (Health, error) {
 
 func TestSourcePollsDeviceHealth(t *testing.T) {
 	ctx := context.Background()
-	store, err := flowstore.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"), flowstore.Options{})
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +172,7 @@ func TestSourcePollsDeviceHealth(t *testing.T) {
 	var mu sync.Mutex
 	now := t0
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
-	k := NewSourceKind(SourceOptions{Writer: store, Health: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
+	k := NewSourceKind(SourceOptions{Writer: store, Interfaces: store, Health: store.Data(), HealthState: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
 	rep := &reports{}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -199,5 +202,84 @@ func TestSourcePollsDeviceHealth(t *testing.T) {
 	defer rep.mu.Unlock()
 	if len(rep.warnings) != 1 || !strings.Contains(rep.warnings[0], "restarted") {
 		t.Errorf("warnings %v", rep.warnings)
+	}
+}
+
+// flakyWriter fails its first write that has samples, and keeps what it was given.
+type flakyWriter struct {
+	inner   series.Writer
+	mu      sync.Mutex
+	failed  bool
+	written [][]series.InterfaceSample
+}
+
+func (w *flakyWriter) WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(samples) > 0 {
+		w.written = append(w.written, samples)
+		if !w.failed {
+			w.failed = true
+			return errors.New("storage unavailable")
+		}
+	}
+	return w.inner.WriteInterfaceSamples(ctx, samples)
+}
+
+// A write that fails is sent again exactly as it was, before the next poll's samples, so
+// the minutes and the hours end up counting the same traffic.
+func TestFailedWriteIsSentAgain(t *testing.T) {
+	ctx := context.Background()
+	store, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "f.duckdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	w := &flakyWriter{inner: store}
+	fake := &fakeTable{speed: 1000}
+	t0 := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	now := t0
+	var mu sync.Mutex
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Minute); return now }
+	k := NewSourceKind(SourceOptions{Writer: w, Interfaces: store, Dial: func(Config) (TableReader, error) { return fake, nil }, Interval: 5 * time.Millisecond, Now: clock})
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		k.Run(runCtx, datasource.Source{ID: "sw1", Settings: datasource.Settings{"address": "192.0.2.2", "version": "v2c", "community": "public"}}, &reports{})
+		close(done)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		w.mu.Lock()
+		n := len(w.written)
+		w.mu.Unlock()
+		if n >= 3 {
+			break
+		}
+	}
+	cancel()
+	<-done
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.written) < 3 || !reflect.DeepEqual(w.written[0], w.written[1]) {
+		t.Fatalf("writes %+v; want the failed batch sent again unchanged", w.written)
+	}
+	mins, err := store.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var minute float64
+	for _, p := range mins {
+		minute += p.InOctets
+	}
+	hours, err := store.InterfaceSeries(ctx, "sw1", 1, t0.Truncate(24*time.Hour), t0.Truncate(24*time.Hour).Add(24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hour float64
+	for _, p := range hours {
+		hour += p.InOctets
+	}
+	if minute == 0 || minute != hour {
+		t.Errorf("minutes count %v octets and hours %v; want the same traffic", minute, hour)
 	}
 }

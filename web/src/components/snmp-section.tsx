@@ -6,6 +6,7 @@ import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { fetchReconciliation, fetchSNMP, type ReconDirection, type SNMPView } from "@/lib/api"
+import { sourcesLink } from "@/lib/sources"
 import { formatBytes, formatHour } from "@/lib/format"
 
 /** Which SNMP Data Source polls an approved Exporter, and Reconciliation on its counters. */
@@ -26,15 +27,16 @@ export function SNMPSection({ address }: { address: string }) {
             {src.name}
           </Link>
           , which names its interfaces and keeps their counters: open it for every interface's load and errors. Change it
-          under Settings → Data Sources.
+          on the Sources page.
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
           Not polled. To name its interfaces and check Flow totals against its own counters, add it as an SNMP device
-          under{" "}
-          <Link to="/settings/sources/snmp?source=new" className="underline underline-offset-4">
-            Settings → SNMP devices
+          on the{" "}
+          <Link to={sourcesLink("snmp", "new")} className="underline underline-offset-4">
+            Sources
           </Link>
+          {" "}page
           , at this address. On RouterOS, allow SNMP only from Flowmon's address.
         </p>
       )}

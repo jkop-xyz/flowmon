@@ -33,6 +33,9 @@ const (
 	FieldDecimal FieldType = "decimal"
 	// FieldDevice is the MAC address of a Device; the UI offers the known Devices by name.
 	FieldDevice FieldType = "device"
+	// FieldLogFilter is a filter of Log Lines, written as the log search API takes it:
+	// "severity=error&host=mail". The UI offers the Logs page's controls for it.
+	FieldLogFilter FieldType = "logfilter"
 )
 
 // Option is one choice of a select field.

@@ -3,6 +3,7 @@ package datasource
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,9 @@ type Status struct {
 	// Locked is set for Sources given by environment variables.
 	Locked bool   `json:"locked"`
 	Health Health `json:"health"`
+	// Generated holds the secrets Flowmon just made, by Field key. Only the answers to
+	// Create and Rotate carry it: it is the one time they are shown.
+	Generated map[string]string `json:"generated,omitempty"`
 }
 
 // Manager stores Sources and runs one collection loop per enabled Source.
@@ -100,6 +104,7 @@ type entry struct {
 	locked bool
 	health Health
 	run    *run
+	push   *pushState // the running Source's, for a Push kind
 }
 
 type run struct {
@@ -123,7 +128,11 @@ func New(opts Options) (*Manager, error) {
 		m.restartDelay = DefaultRestartDelay
 	}
 	for _, k := range opts.Kinds {
-		m.kinds[k.Info().Name] = k
+		info := infoOf(k)
+		if info.Category != CategoryEnrichment && info.Category != CategoryLogs {
+			return nil, fmt.Errorf("data source kind %s: unknown category %q", info.Name, info.Category)
+		}
+		m.kinds[info.Name] = k
 	}
 	for _, src := range opts.Env {
 		k, ok := m.kinds[src.Kind]
@@ -131,8 +140,8 @@ func New(opts Options) (*Manager, error) {
 			return nil, fmt.Errorf("data source %s: %w %q", src.ID, ErrUnknownKind, src.Kind)
 		}
 		for key := range src.Settings {
-			if !slices.ContainsFunc(k.Info().Fields, func(f Field) bool { return f.Key == key }) {
-				return nil, fmt.Errorf("data source %s: %s has no setting %q", src.ID, k.Info().Title, strings.ToUpper(key))
+			if !slices.ContainsFunc(infoOf(k).Fields, func(f Field) bool { return f.Key == key }) {
+				return nil, fmt.Errorf("data source %s: %s has no setting %q", src.ID, infoOf(k).Title, strings.ToUpper(key))
 			}
 		}
 		s, err := normalize(k, src.Settings)
@@ -168,7 +177,7 @@ func (m *Manager) Load(ctx context.Context) error {
 		default:
 			if src.Settings, err = m.open(k, d.Settings); err != nil {
 				src.Enabled, problem = false, "Its passwords can't be decrypted (secret.key changed). Enter them again."
-				m.logger.Error("data source secrets can't be decrypted; it is off until they are entered again", "source", d.ID, "err", err)
+				m.sourceLogger(d.Kind).Error("data source secrets can't be decrypted; it is off until they are entered again", "source", d.ID, "err", err)
 			}
 		}
 		e.src = src
@@ -193,13 +202,14 @@ func (m *Manager) Start(ctx context.Context) {
 			m.startLocked(e)
 		}
 	}
+	go m.tickPush(ctx)
 }
 
 // Kinds describes the registered Kinds, by title.
 func (m *Manager) Kinds() []KindInfo {
 	out := make([]KindInfo, 0, len(m.kinds))
 	for _, k := range m.kinds {
-		out = append(out, k.Info())
+		out = append(out, infoOf(k))
 	}
 	slices.SortFunc(out, func(a, b KindInfo) int { return strings.Compare(a.Title, b.Title) })
 	return out
@@ -251,7 +261,16 @@ func (m *Manager) Create(ctx context.Context, src Source) (Status, error) {
 	if err := checkName(src.Name); err != nil {
 		return Status{}, err
 	}
-	s, err := normalize(k, src.Settings)
+	given := maps.Clone(src.Settings)
+	if given == nil {
+		given = Settings{}
+	}
+	keepGenerated(k, given, nil) // a key isn't chosen by the user
+	generated, err := fillGenerated(k, given)
+	if err != nil {
+		return Status{}, err
+	}
+	s, err := normalize(k, given)
 	if err != nil {
 		return Status{}, err
 	}
@@ -266,7 +285,9 @@ func (m *Manager) Create(ctx context.Context, src Source) (Status, error) {
 	if src.Enabled {
 		m.startLocked(e)
 	}
-	return m.statusLocked(e), nil
+	st := m.statusLocked(e)
+	st.Generated = generated
+	return st, nil
 }
 
 // Update changes a Source's name, enabled state and settings, and restarts it. Its kind
@@ -296,6 +317,7 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 	}
 	s, err := keepSecrets(k, src.Settings, prev.Settings)
 	if err == nil {
+		keepGenerated(k, s, prev.Settings)
 		s, err = normalize(k, s)
 	}
 	if err != nil {
@@ -319,6 +341,63 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 		m.startLocked(e)
 	}
 	return m.statusLocked(e), nil
+}
+
+// Rotate gives a Source new values for its generated secrets, restarts it, and returns
+// them once in Status.Generated. The old ones stop working.
+func (m *Manager) Rotate(ctx context.Context, id string) (Status, error) {
+	m.ops.Lock()
+	defer m.ops.Unlock()
+	m.mu.Lock()
+	e, ok := m.entries[id]
+	if !ok {
+		m.mu.Unlock()
+		return Status{}, ErrNotFound
+	}
+	if e.locked {
+		m.mu.Unlock()
+		return Status{}, ErrLocked
+	}
+	prev := e.src
+	m.mu.Unlock()
+
+	k, ok := m.kinds[prev.Kind]
+	if !ok {
+		return Status{}, ErrUnknownKind
+	}
+	s := maps.Clone(prev.Settings)
+	for _, f := range infoOf(k).Fields {
+		if f.Generated {
+			delete(s, f.Key)
+		}
+	}
+	generated, err := fillGenerated(k, s)
+	if err != nil {
+		return Status{}, err
+	}
+	if len(generated) == 0 {
+		return Status{}, &InvalidError{Msg: infoOf(k).Title + " has no key to rotate."}
+	}
+	next := prev
+	next.Settings = s
+	if err := m.put(ctx, k, next); err != nil {
+		return Status{}, err
+	}
+	m.mu.Lock()
+	r := m.stopLocked(e)
+	m.mu.Unlock()
+	if r != nil {
+		<-r.done
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.src, e.health = next, m.idle(next)
+	if next.Enabled {
+		m.startLocked(e)
+	}
+	st := m.statusLocked(e)
+	st.Generated = generated
+	return st, nil
 }
 
 // Delete stops and removes a Source. What it collected stays until its retention ends.
@@ -371,6 +450,10 @@ func (m *Manager) Test(ctx context.Context, id string, src Source) (string, erro
 	}
 	s, err := keepSecrets(k, src.Settings, prev)
 	if err == nil {
+		keepGenerated(k, s, prev)
+		_, err = fillGenerated(k, s) // a new Source has no key yet; this one is thrown away
+	}
+	if err == nil {
 		s, err = normalize(k, s)
 	}
 	if err != nil {
@@ -394,7 +477,7 @@ func (m *Manager) statusLocked(e *entry) Status {
 	st.Settings = maps.Clone(e.src.Settings)
 	st.Health.Warnings = slices.Clone(e.health.Warnings)
 	if k, ok := m.kinds[e.src.Kind]; ok {
-		for _, f := range k.Info().Fields {
+		for _, f := range infoOf(k).Fields {
 			if f.Type == FieldSecret {
 				if st.Settings[f.Key] != "" {
 					st.SecretsSet = append(st.SecretsSet, f.Key)
@@ -422,7 +505,11 @@ func (m *Manager) startLocked(e *entry) {
 	e.run = r
 	src := e.src
 	src.Settings = maps.Clone(e.src.Settings)
-	rep := &reporter{m: m, id: src.ID, gen: r.gen}
+	rep := &reporter{m: m, id: src.ID, gen: r.gen, log: m.sourceLogger(src.Kind)}
+	e.push = nil
+	if infoOf(k).Push {
+		e.push = newPushState(m.now(), quietAfter(src.Settings))
+	}
 	go func() {
 		defer close(r.done)
 		for {
@@ -444,7 +531,7 @@ func (m *Manager) startLocked(e *entry) {
 func (m *Manager) runOnce(ctx context.Context, k Kind, src Source, rep *reporter) {
 	defer func() {
 		if p := recover(); p != nil {
-			m.logger.Error("data source panicked", "source", src.ID, "kind", src.Kind, "panic", p)
+			m.sourceLogger(src.Kind).Error("data source panicked", "source", src.ID, "kind", src.Kind, "panic", p)
 			rep.Failed(fmt.Errorf("internal error: %v", p))
 		}
 	}()
@@ -465,7 +552,7 @@ func (m *Manager) stopLocked(e *entry) *run {
 // put stores src with its secrets sealed.
 func (m *Manager) put(ctx context.Context, k Kind, src Source) error {
 	sealed := maps.Clone(src.Settings)
-	for _, f := range k.Info().Fields {
+	for _, f := range infoOf(k).Fields {
 		if f.Type != FieldSecret {
 			continue
 		}
@@ -492,7 +579,7 @@ func (m *Manager) open(k Kind, stored string) (Settings, error) {
 	if s == nil {
 		s = Settings{}
 	}
-	for _, f := range k.Info().Fields {
+	for _, f := range infoOf(k).Fields {
 		if f.Type != FieldSecret {
 			continue
 		}
@@ -511,6 +598,13 @@ type reporter struct {
 	m   *Manager
 	id  string
 	gen uint64
+	log *slog.Logger
+}
+
+// sourceLogger is the logger of one kind of Data Source: its records carry the component
+// "datasource.<kind>", so System logs can filter by it.
+func (m *Manager) sourceLogger(kind string) *slog.Logger {
+	return m.logger.With("component", "datasource."+kind)
 }
 
 func (r *reporter) update(f func(h *Health, now time.Time)) {
@@ -524,21 +618,29 @@ func (r *reporter) update(f func(h *Health, now time.Time)) {
 }
 
 func (r *reporter) Succeeded(detail string) {
+	r.log.Debug("data source poll succeeded", "source", r.id, "detail", detail)
 	r.update(func(h *Health, now time.Time) {
 		if h.State != StateOK {
 			h.State, h.Since = StateOK, now
 		}
 		h.LastSuccess, h.Detail = &now, detail
+		r.m.entries[r.id].push.clearQuiet()
 	})
 }
 
 func (r *reporter) Failed(err error) {
+	r.log.Debug("data source poll failed", "source", r.id, "err", err)
 	r.update(func(h *Health, now time.Time) {
 		if h.State != StateFailing {
 			h.State, h.Since = StateFailing, now
 		}
 		h.LastError, h.Error = &now, err.Error()
+		r.m.entries[r.id].push.clearQuiet()
 	})
+}
+
+func (r *reporter) Received(n int) {
+	r.update(func(h *Health, now time.Time) { r.m.entries[r.id].push.received(h, n, now) })
 }
 
 func (r *reporter) Warn(warnings []string) {
@@ -549,7 +651,7 @@ func (r *reporter) Warn(warnings []string) {
 // asks k.
 func normalize(k Kind, in Settings) (Settings, error) {
 	out := Settings{}
-	for _, f := range k.Info().Fields {
+	for _, f := range infoOf(k).Fields {
 		v := strings.TrimSpace(in[f.Key])
 		if f.Type == FieldSecret {
 			v = in[f.Key] // passwords may start or end with spaces
@@ -579,6 +681,12 @@ func normalize(k Kind, in Settings) (Settings, error) {
 			}
 			v = strings.TrimRight(v, "/")
 		}
+		if f.Key == QuietAfterKey && v != "" && infoOf(k).Push {
+			if _, err := ParseQuietAfter(v); err != nil {
+				return nil, &InvalidError{Field: f.Key, Msg: f.Label + " " + err.Error() + "."}
+			}
+			v = strings.ToLower(v)
+		}
 		if v != "" {
 			out[f.Key] = v
 		}
@@ -593,6 +701,36 @@ func normalize(k Kind, in Settings) (Settings, error) {
 	return out, nil
 }
 
+// fillGenerated gives every Generated field of k that s leaves empty a new random value,
+// and returns the new values by key.
+func fillGenerated(k Kind, s Settings) (map[string]string, error) {
+	var out map[string]string
+	for _, f := range infoOf(k).Fields {
+		if !f.Generated || s[f.Key] != "" {
+			continue
+		}
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[f.Key] = "flm_" + base64.RawURLEncoding.EncodeToString(b)
+		s[f.Key] = out[f.Key]
+	}
+	return out, nil
+}
+
+// keepGenerated puts prev's value back for each Generated field, whatever the caller sent.
+func keepGenerated(k Kind, s, prev Settings) {
+	for _, f := range infoOf(k).Fields {
+		if f.Generated {
+			s[f.Key] = prev[f.Key]
+		}
+	}
+}
+
 // keepSecrets fills empty secret settings in next from prev, as long as next connects
 // to the same Endpoint as prev. With another Endpoint, a secret prev had has to be
 // entered again.
@@ -602,13 +740,13 @@ func keepSecrets(k Kind, next, prev Settings) (Settings, error) {
 		out = Settings{}
 	}
 	var moved *Field
-	for _, f := range k.Info().Fields {
+	for _, f := range infoOf(k).Fields {
 		if f.Endpoint && endpointText(f, out[f.Key]) != endpointText(f, prev[f.Key]) {
 			moved = &f
 			break
 		}
 	}
-	for _, f := range k.Info().Fields {
+	for _, f := range infoOf(k).Fields {
 		if f.Type != FieldSecret || out[f.Key] != "" || prev[f.Key] == "" {
 			continue
 		}

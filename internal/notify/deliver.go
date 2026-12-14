@@ -89,6 +89,7 @@ func (e *Engine) Deliver(ctx context.Context) {
 func (e *Engine) send(ctx context.Context, g *group, now time.Time) {
 	msg, err := e.compose(ctx, g)
 	attempts := g.items[0].Attempts + 1
+	e.logger.Debug("delivery attempt", "channel", g.channel, "user", g.user, "events", len(g.items), "attempt", attempts)
 	reason := ""
 	if err == nil && g.user != "" {
 		// A message for a user is checked again as it goes: they may have been disabled,
@@ -176,7 +177,7 @@ func (e *Engine) compose(ctx context.Context, g *group) (Message, error) {
 	}
 	slices.SortStableFunc(events, func(a, b flowstore.NotificationEvent) int { return a.At.Compare(b.At) })
 	lead := events[0]
-	msg := Message{Title: lead.Title, Body: lead.Body, Link: lead.Link}
+	msg := Message{Title: lead.Title, Body: lead.Body, Link: e.absoluteLink(lead.Link)}
 	if rule, ok, err := e.rule(ctx, lead.Rule); err == nil && ok {
 		if tpl, ok := templateByID(TemplateID(rule.Template)); ok {
 			for _, ev := range events {
@@ -226,7 +227,7 @@ func (e *Engine) addressFor(ctx context.Context, g *group, msg *Message) (reason
 	if !ok {
 		return "", nil
 	}
-	address, reason := book.stillWanted(g.user, g.items[0].Event.Rule, c)
+	address, reason := book.stillWanted(g.user, g.items[0].Event.Rule, slices.ContainsFunc(g.items, func(d flowstore.DueDelivery) bool { return isLogKind(d.Event.Kind) }), c)
 	if reason == "" && c.Kind == KindEmail {
 		msg.To = []string{address}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,12 +14,13 @@ import (
 
 // NotificationLog answers about Events, Rules and mutes. *notify.Engine implements it.
 type NotificationLog interface {
-	Events(ctx context.Context, q notify.EventQuery) (notify.EventPage, error)
+	Events(ctx context.Context, q notify.EventQuery, who notify.LinkAccess) (notify.EventPage, error)
 	Rules(ctx context.Context) ([]notify.RuleView, error)
 	UpdateRule(ctx context.Context, id string, u notify.RuleUpdate) (notify.RuleView, error)
 	CreateRule(ctx context.Context, c notify.RuleCreate) (notify.RuleView, error)
 	DeleteRule(ctx context.Context, id string) error
 	PreviewRule(ctx context.Context, in notify.PreviewInput) (notify.Preview, error)
+	RuleTemplate(ctx context.Context, id string) (notify.TemplateID, error)
 	PreviewMessage(ctx context.Context, rule string, in notify.MessagePreviewInput) (notify.MessagePreview, error)
 	Mutes(ctx context.Context) ([]notify.MuteView, error)
 	Mute(ctx context.Context, subject string, d notify.MuteFor, by string) (notify.MuteView, error)
@@ -55,6 +57,32 @@ func registerNotificationLog(rt *router, opts Options) {
 		return true
 	}
 
+	// Rules and messages that read logs are for users who may read logs: the Rule's filter and
+	// the lines in its messages are theirs to see.
+	readsLogs := func(r *http.Request) bool {
+		p, _ := auth.PrincipalFrom(r.Context())
+		return p.Can(auth.LogsRead)
+	}
+	// logsOnly answers 403 for a Principal who may not read logs and names a log Rule.
+	logsOnly := func(w http.ResponseWriter, r *http.Request, tpl notify.TemplateID) bool {
+		if notify.IsLogTemplate(tpl) && !readsLogs(r) {
+			errorJSON(w, http.StatusForbidden, "forbidden")
+			return false
+		}
+		return true
+	}
+	// ownRule is logsOnly for the Rule with this id.
+	ownRule := func(w http.ResponseWriter, r *http.Request, id string) bool {
+		tpl, err := opts.NotificationLog.RuleTemplate(r.Context(), id)
+		if errors.Is(err, notify.ErrNoRule) {
+			return true // the handler answers 404
+		}
+		if fail(w, "reading a notification rule", err) {
+			return false
+		}
+		return logsOnly(w, r, tpl)
+	}
+
 	rt.handle(auth.Read, "GET /api/notifications/events", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
@@ -85,7 +113,11 @@ func registerNotificationLog(rt *router, opts Options) {
 			}
 		}
 		q.Limit = min(max(q.Limit, 1), maxEventPage)
-		page, err := opts.NotificationLog.Events(r.Context(), q)
+		if !readsLogs(r) {
+			q.ExcludeKinds = notify.LogKinds
+		}
+		p, _ := auth.PrincipalFrom(r.Context())
+		page, err := opts.NotificationLog.Events(r.Context(), q, notify.LinkAccess{SystemLogs: p.Can(auth.SystemLogs)})
 		if fail(w, "reading notification events", err) {
 			return
 		}
@@ -106,11 +138,17 @@ func registerNotificationLog(rt *router, opts Options) {
 		if fail(w, "reading notification rules", err) {
 			return
 		}
+		if !readsLogs(r) {
+			rules = slices.DeleteFunc(rules, func(v notify.RuleView) bool { return notify.IsLogTemplate(v.Template) })
+		}
 		writeJSON(w, http.StatusOK, rules)
 	})
 	rt.handle(auth.RulesWrite, "PUT /api/notifications/rules/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var req notify.RuleUpdate
 		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		if !ownRule(w, r, r.PathValue("id")) {
 			return
 		}
 		rule, err := opts.NotificationLog.UpdateRule(r.Context(), r.PathValue("id"), req)
@@ -120,12 +158,15 @@ func registerNotificationLog(rt *router, opts Options) {
 		opts.Logger.Info("notification rule saved", "rule", rule.ID, "enabled", rule.Enabled, "recipients", len(rule.Recipients), "by", currentUser(r.Context()))
 		writeJSON(w, http.StatusOK, rule)
 	})
-	rt.handle(auth.Read, "GET /api/notifications/templates", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, notify.UserTemplates())
+	rt.handle(auth.Read, "GET /api/notifications/templates", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, notify.UserTemplates(readsLogs(r)))
 	})
 	rt.handle(auth.RulesWrite, "POST /api/notifications/rules", func(w http.ResponseWriter, r *http.Request) {
 		var req notify.RuleCreate
 		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		if !logsOnly(w, r, req.Template) {
 			return
 		}
 		rule, err := opts.NotificationLog.CreateRule(r.Context(), req)
@@ -140,6 +181,9 @@ func registerNotificationLog(rt *router, opts Options) {
 		if !available(w) || !readJSON(w, r, &req) {
 			return
 		}
+		if !logsOnly(w, r, req.Template) {
+			return
+		}
 		p, err := opts.NotificationLog.PreviewRule(r.Context(), req)
 		if fail(w, "previewing a notification rule", err) {
 			return
@@ -149,6 +193,9 @@ func registerNotificationLog(rt *router, opts Options) {
 	rt.handleQuery(auth.RulesWrite, "POST /api/notifications/rules/{id}/message/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req notify.MessagePreviewInput
 		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		if !ownRule(w, r, r.PathValue("id")) {
 			return
 		}
 		p, err := opts.NotificationLog.PreviewMessage(r.Context(), r.PathValue("id"), req)
@@ -162,6 +209,9 @@ func registerNotificationLog(rt *router, opts Options) {
 			return
 		}
 		id := r.PathValue("id")
+		if !ownRule(w, r, id) {
+			return
+		}
 		if fail(w, "deleting a notification rule", opts.NotificationLog.DeleteRule(r.Context(), id)) {
 			return
 		}
@@ -176,6 +226,9 @@ func registerNotificationLog(rt *router, opts Options) {
 		if fail(w, "reading notification mutes", err) {
 			return
 		}
+		if !readsLogs(r) {
+			mutes = slices.DeleteFunc(mutes, func(m notify.MuteView) bool { return notify.IsLogSubject(m.Subject) })
+		}
 		writeJSON(w, http.StatusOK, mutes)
 	})
 	rt.handle(auth.NotificationsMute, "POST /api/notifications/mutes", func(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +237,10 @@ func registerNotificationLog(rt *router, opts Options) {
 			Duration notify.MuteFor `json:"duration"`
 		}
 		if !available(w) || !readJSON(w, r, &req) {
+			return
+		}
+		if notify.IsLogSubject(req.Subject) && !readsLogs(r) {
+			errorJSON(w, http.StatusForbidden, "forbidden")
 			return
 		}
 		m, err := opts.NotificationLog.Mute(r.Context(), req.Subject, req.Duration, currentUser(r.Context()))
@@ -198,6 +255,10 @@ func registerNotificationLog(rt *router, opts Options) {
 			return
 		}
 		subject := r.PathValue("subject")
+		if notify.IsLogSubject(subject) && !readsLogs(r) {
+			errorJSON(w, http.StatusForbidden, "forbidden")
+			return
+		}
 		if fail(w, "unmuting a subject", opts.NotificationLog.Unmute(r.Context(), subject)) {
 			return
 		}

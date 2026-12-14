@@ -7,14 +7,14 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // SeenStore reads and keeps first-seen rows. *flowstore.Store implements it.
 type SeenStore interface {
-	ObserveSeen(ctx context.Context, src flowstore.SeenSource, g flowstore.Granularity, from, to time.Time) ([]flowstore.Seen, error)
-	UnseenOf(ctx context.Context, obs []flowstore.Seen, knownBy time.Time) ([]flowstore.Seen, map[string]bool, error)
-	RecordSeen(ctx context.Context, obs []flowstore.Seen) error
+	ObserveSeen(ctx context.Context, src flowdata.SeenSource, g flowdata.Granularity, from, to time.Time) ([]flowdata.Seen, error)
+	UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time) ([]flowdata.Seen, map[string]bool, error)
+	RecordSeen(ctx context.Context, obs []flowdata.Seen) error
 	OldestRollup(ctx context.Context) (time.Time, error)
 	DomainRollupsBuilt(ctx context.Context) (time.Time, error)
 }
@@ -60,10 +60,10 @@ const (
 // seenSource is a set of Rollup tables the detector reads.
 type seenSource struct {
 	name string
-	src  flowstore.SeenSource
+	src  flowdata.SeenSource
 }
 
-var seenSources = []seenSource{{"rollups", flowstore.SeenFromRollups}, {"domains", flowstore.SeenFromDomains}, {"flows", flowstore.SeenFromFlows}}
+var seenSources = []seenSource{{"rollups", flowdata.SeenFromRollups}, {"domains", flowdata.SeenFromDomains}, {"flows", flowdata.SeenFromFlows}}
 
 // Check reads what became settled since the last check.
 func (d *FirstSeenDetector) Check(ctx context.Context, now time.Time) error {
@@ -92,7 +92,7 @@ func (d *FirstSeenDetector) Check(ctx context.Context, now time.Time) error {
 	}
 	for _, s := range seenSources {
 		through := settled
-		if s.src == flowstore.SeenFromDomains {
+		if s.src == flowdata.SeenFromDomains {
 			// Domain Rollups count Flows some minutes after they arrive.
 			built, err := d.Seen.DomainRollupsBuilt(ctx)
 			if err != nil {
@@ -123,7 +123,7 @@ func (d *FirstSeenDetector) checkSource(ctx context.Context, s seenSource, state
 	if !ok {
 		// Backfill from hour Rollups, up to the last whole hour behind the Watermark.
 		end := through.Truncate(time.Hour)
-		obs, err := d.Seen.ObserveSeen(ctx, s.src, flowstore.Hour, end.Add(-BackfillSpan), end)
+		obs, err := d.Seen.ObserveSeen(ctx, s.src, flowdata.Hour, end.Add(-BackfillSpan), end)
 		if err != nil {
 			return err
 		}
@@ -136,7 +136,7 @@ func (d *FirstSeenDetector) checkSource(ctx context.Context, s seenSource, state
 		return nil
 	}
 	to := minTime(through, cursor.Add(seenReadChunk))
-	obs, err := d.Seen.ObserveSeen(ctx, s.src, flowstore.Minute, cursor, to)
+	obs, err := d.Seen.ObserveSeen(ctx, s.src, flowdata.Minute, cursor, to)
 	if err != nil {
 		return err
 	}
@@ -155,13 +155,13 @@ func (d *FirstSeenDetector) checkSource(ctx context.Context, s seenSource, state
 
 // emit reports fresh, one Event per Device and Rule. known are the Devices that had
 // first-seen rows before this check.
-func (d *FirstSeenDetector) emit(ctx context.Context, fresh []flowstore.Seen, known map[string]bool, now, from, to time.Time, learning bool) error {
+func (d *FirstSeenDetector) emit(ctx context.Context, fresh []flowdata.Seen, known map[string]bool, now, from, to time.Time, learning bool) error {
 	type group struct {
 		mac  string
 		rule TemplateID
 	}
 	var order []group
-	byGroup := map[group][]flowstore.Seen{}
+	byGroup := map[group][]flowdata.Seen{}
 	for _, o := range fresh {
 		if !known[o.MAC] {
 			continue
@@ -189,14 +189,14 @@ func (d *FirstSeenDetector) emit(ctx context.Context, fresh []flowstore.Seen, kn
 			data := NewDestinationsData{Device: ref}
 			for _, o := range items {
 				switch o.Dimension {
-				case flowstore.SeenASN:
+				case flowdata.SeenASN:
 					n, _ := strconv.ParseUint(o.Value, 10, 32)
 					owner := ""
 					if d.ASNOwner != nil {
 						owner = d.ASNOwner(uint32(n))
 					}
 					data.ASNs = append(data.ASNs, ASNRef{ASN: uint32(n), Owner: owner})
-				case flowstore.SeenCountry:
+				case flowdata.SeenCountry:
 					data.Countries = append(data.Countries, o.Value)
 				}
 			}
@@ -221,11 +221,11 @@ func (d *FirstSeenDetector) emit(ctx context.Context, fresh []flowstore.Seen, kn
 	return nil
 }
 
-func ruleOf(dim flowstore.SeenDimension) TemplateID {
+func ruleOf(dim flowdata.SeenDimension) TemplateID {
 	switch dim {
-	case flowstore.SeenDomain:
+	case flowdata.SeenDomain:
 		return TemplateNewDomain
-	case flowstore.SeenInboundPort:
+	case flowdata.SeenInboundPort:
 		return TemplateNewInboundPort
 	}
 	return TemplateNewDestination

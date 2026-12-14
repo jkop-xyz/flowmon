@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -12,9 +13,14 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
+	logduckdb "github.com/jkop-xyz/flowmon/internal/logstore/duckdb"
+	"github.com/jkop-xyz/flowmon/internal/ownlog"
+	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/setup"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 // writePermissions is what each route that isn't plain reading needs, written down
@@ -101,10 +107,32 @@ var writePermissions = map[string]auth.Permission{
 	"PUT /api/settings/sso":                                      auth.UsersAdmin,
 	"POST /api/me/sso/link":                                      auth.PreferencesWrite,
 	"DELETE /api/me/sso":                                         auth.PreferencesWrite,
+	"GET /api/logs":                                              auth.LogsRead,
+	"GET /api/logs/tail":                                         auth.LogsRead,
+	"GET /api/logs/facets":                                       auth.LogsRead,
+	"GET /api/logs/count":                                        auth.LogsRead,
+	"GET /api/logs/session/{spanId}":                             auth.LogsRead,
+	"GET /api/system-logs":                                       auth.SystemLogs,
+	"GET /api/system-logs/tail":                                  auth.SystemLogs,
+	"GET /api/system-logs/facets":                                auth.SystemLogs,
+	"GET /api/system-logs/session/{spanId}":                      auth.SystemLogs,
+	"GET /api/system-logs/level":                                 auth.SystemLogs,
+	"PUT /api/system-logs/level":                                 auth.SystemLogs,
+	"PUT /api/system-logs/retention":                             auth.SystemLogs,
 	"POST /api/sources":                                          auth.SourcesWrite,
 	"POST /api/sources/test":                                     auth.SourcesWrite,
+	"POST /api/sources/{id}/rotate":                              auth.SourcesWrite,
 	"PUT /api/sources/{id}":                                      auth.SourcesWrite,
 	"DELETE /api/sources/{id}":                                   auth.SourcesWrite,
+	"GET /api/storage":                                           auth.SettingsWrite,
+	"POST /api/storage/connections":                              auth.SettingsWrite,
+	"DELETE /api/storage/connections/{id}":                       auth.SettingsWrite,
+	"POST /api/storage/test":                                     auth.SettingsWrite,
+	"POST /api/storage/moves/{store}":                            auth.SettingsWrite,
+	"POST /api/storage/moves/{store}/pause":                      auth.SettingsWrite,
+	"POST /api/storage/moves/{store}/resume":                     auth.SettingsWrite,
+	"POST /api/storage/moves/{store}/cancel":                     auth.SettingsWrite,
+	"DELETE /api/storage/moves/{store}/old-copy":                 auth.SettingsWrite,
 }
 
 // Every route under /api/ behind a session answers 403 exactly when the caller's role
@@ -121,15 +149,29 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 	m := auth.NewManager(holder.Get, auth.Options{})
 	ctrl := setup.New(setup.Options{Holder: holder, Auth: m, BootstrapPath: filepath.Join(dir, "bootstrap.json"), DefaultSQLitePath: filepath.Join(dir, "flowmon.db")})
 
-	fs, err := flowstore.Open(ctx, filepath.Join(dir, "f.duckdb"), flowstore.Options{})
+	fs, err := storetest.Open(ctx, filepath.Join(dir, "f.duckdb"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer fs.Close()
 	reg, _ := exporters.Load(ctx, exporters.Options{Persister: fs})
 	ifs, _ := interfaces.Load(ctx, fs)
-	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now,
-		FlowStore:  &FlowStoreOptions{Store: fs},
+	logs, err := logduckdb.Open(ctx, filepath.Join(dir, "logs.duckdb"), logduckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logs.Close()
+	box, err := secret.LoadOrCreate(filepath.Join(dir, "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), fs, box, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, rt := build(Options{UI: builtUI, Auth: m, Setup: ctrl, Exporters: reg, Now: time.Now, Storage: storage, LogStore: &LogStoreOptions{Engine: logs},
+		FlowStore:  &FlowStoreOptions{Store: fs.File, Cap: &fs.Cap, Data: fs},
+		SystemLogs: &SystemLogsOptions{Ring: ownlog.NewRing(10), Levels: ownlog.NewLevelSwitch(slog.LevelInfo, nil, nil)},
 		Interfaces: &InterfaceOptions{Registry: ifs, Stats: fakeStats{}, Changes: fs, RawRetention: func() time.Duration { return time.Hour }}})
 
 	admin := &client{t: t, h: h}
@@ -170,7 +212,10 @@ func TestRoutePermissionsPerRole(t *testing.T) {
 			method, path = "GET", route.Pattern
 		}
 		path = strings.NewReplacer("{address}", "192.168.88.1", "{mac}", "aa:bb:cc:dd:ee:ff", "{ip}", "192.168.88.2",
-			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff", "{tokenId}", "1").Replace(path)
+			"{protocol}", "6", "{port}", "80", "{index}", "1", "{id}", "1", "{subject}", "aa:bb:cc:dd:ee:ff", "{tokenId}", "1", "{spanId}", "s1").Replace(path)
+		if strings.HasSuffix(path, "logs/tail") {
+			path += "?after=bad" // a stream would never end; a bad cursor is refused before it starts
+		}
 		for role, c := range clients {
 			code := serve(c, method, path)
 			if forbidden, want := code == http.StatusForbidden, !role.Can(route.Permission); forbidden != want {

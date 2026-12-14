@@ -126,8 +126,8 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
           <p className="text-xs text-muted-foreground">
             Changes apply to Flows from now on, and charts mark when. To classify stored Flows again, reprocess an Exporter
             on the{" "}
-            <Link to="/exporters" className="underline underline-offset-4">
-              Exporters
+            <Link to="/sources" className="underline underline-offset-4">
+              Sources
             </Link>{" "}
             page.
           </p>
@@ -159,6 +159,7 @@ const retentionFields = [
   { key: "minute", label: "Minute Rollups", hint: "Totals per minute: charts and top lists for ranges under a day." },
   { key: "hour", label: "Hour Rollups", hint: "Totals per hour: charts and top lists for a day or more." },
   { key: "dns", label: "DNS Queries", hint: "Every lookup a DNS Data Source logged, such as AdGuard Home. Kept apart from Flows; the size cap drops them first." },
+  { key: "logs", label: "Logs", hint: "Log Lines in the Log Store. Dropped a whole day at a time, in days of UTC." },
 ] as const
 
 const days = (seconds: number) => Math.round((seconds / 86400) * 100) / 100
@@ -221,7 +222,7 @@ function RetentionForm({ settings }: { settings: Settings }) {
         })}
       </div>
       <p className="text-xs text-muted-foreground">
-        Shortening retention drops older data at the next cleanup, within ten minutes. Raw Flows take by far the most disk.
+        Shortening retention drops older data at the next cleanup, within ten minutes. Raw Flows take by far the most disk. Logs are kept in the Log Store, which has a disk budget of its own.
       </p>
       <FormError error={save.error} />
       <FormActions>

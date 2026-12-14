@@ -10,14 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
+	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
 
 func TestFlowStoreBackupDownload(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "flows.duckdb")
-	store, err := flowstore.Open(ctx, path, flowstore.Options{Threads: 2})
+	store, err := storetest.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +27,7 @@ func TestFlowStoreBackupDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ctrl := newAuthServer(t, func(o *Options) {
-		o.FlowStore = &FlowStoreOptions{Store: store, Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
+		o.FlowStore = &FlowStoreOptions{Store: store.File, Cap: &store.Cap, Data: store, Engine: "duckdb", Path: path, MaxBytes: 1 << 30, BackupToken: "b4ckup"}
 	})
 
 	// Neither a session nor the right token: refused.
@@ -49,7 +50,7 @@ func TestFlowStoreBackupDownload(t *testing.T) {
 	if err := os.WriteFile(restored, w.Body.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := flowstore.Open(ctx, restored, flowstore.Options{Threads: 2})
+	r, err := storetest.Open(ctx, restored)
 	if err != nil {
 		t.Fatal("restoring the download:", err)
 	}
@@ -75,7 +76,37 @@ func TestFlowStoreBackupDownload(t *testing.T) {
 		info.MaxBytes != 1<<30 || info.Cap == nil || info.Cap.Over || !info.BackupToken {
 		t.Errorf("%d %s", w.Code, w.Body.String())
 	}
-	if w := c.do("GET", "/api/status", ""); !strings.Contains(w.Body.String(), `"flowStore":{"usedBytes":`) || !strings.Contains(w.Body.String(), `"overCap":false`) {
+	if w := c.do("GET", "/api/status", ""); !strings.Contains(w.Body.String(), `"flowStore":{"engine":"duckdb","usedBytes":`) || !strings.Contains(w.Body.String(), `"overCap":false`) {
 		t.Errorf("status %s", w.Body.String())
+	}
+}
+
+type movingFlowStore struct{ status storemove.Status }
+
+func (m movingFlowStore) Status() storemove.Status { return m.status }
+func (movingFlowStore) Describe(id string) string  { return "ClickHouse (" + id + ")" }
+
+// sizedDisk is a Flow Data engine that reports its own size, as ClickHouse does.
+type sizedDisk struct{ fakeDisk }
+
+func (sizedDisk) Size(context.Context) (int64, error) { return 9_000_000, nil }
+
+// The footer says while Flow Data is moving, and the card and the numbers follow it to the
+// engine it is in, since the DuckDB file then holds only the state.
+func TestFlowStoreFollowsFlowDataToAnotherEngine(t *testing.T) {
+	ctx := context.Background()
+	opts := func(m storemove.Status) Options {
+		return Options{FlowStore: &FlowStoreOptions{Store: fakeDisk{}, Cap: fakeDisk{}, Data: sizedDisk{}, Engine: "duckdb", Mover: movingFlowStore{m}}}
+	}
+	got := flowStoreStatus(ctx, opts(storemove.Status{Active: storemove.Builtin, Target: "clickhouse", Phase: storemove.Moving}))
+	if got.Engine != "duckdb" || got.MovingTo != "clickhouse" || got.UsedBytes != 3072 {
+		t.Errorf("while moving: %+v", got)
+	}
+	got = flowStoreStatus(ctx, opts(storemove.Status{Active: "clickhouse", Old: storemove.Builtin, Phase: storemove.Switched}))
+	if got.Engine != "clickhouse" || got.MovingTo != "" || got.UsedBytes != 9_000_000 {
+		t.Errorf("after the move: %+v", got)
+	}
+	if engine, location := flowDataEngine(ctx, opts(storemove.Status{Active: "clickhouse"})); engine != "clickhouse" || location != "ClickHouse (clickhouse)" {
+		t.Errorf("engine %q at %q", engine, location)
 	}
 }

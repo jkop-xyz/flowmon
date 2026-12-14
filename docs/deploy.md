@@ -56,7 +56,7 @@ sudo sysctl --system
 
 Alternatively, give the container the `NET_ADMIN` capability (`cap_add: [NET_ADMIN]` in Compose, `AddCapability=NET_ADMIN` in a Quadlet). With it, Flowmon forces the buffer size past `rmem_max`.
 
-The Exporters page shows the buffer each socket got and how many datagrams the kernel dropped because it was full. Flowmon's own losses are shown next to them: a full write queue, Flows that arrived too late, Flows dated more than 14 hours ahead of their arrival, and failed writes. Retention also drops any Flow Store day that starts more than a day ahead, judged against the later of the host clock and the newest stored arrival, and only while some day is current; if the host clock is behind the newest stored Flow it logs a warning and drops nothing for being ahead.
+The Sources page shows the buffer each socket got and how many datagrams the kernel dropped because it was full. Flowmon's own losses are shown next to them: a full write queue, Flows that arrived too late, Flows dated more than 14 hours ahead of their arrival, and failed writes. Retention also drops any Flow Store partition that starts more than a day past the later of the host clock and the newest stored arrival. A partition is a day, or a month for hour Rollups. Retention does this only while some day of raw Flows is within that limit. If the host clock is behind the newest stored Flow, Flowmon logs a warning and measures from the newest stored arrival instead. Partitions that start more than a day past that arrival are still dropped.
 
 ## Collection health and Prometheus
 
@@ -115,7 +115,7 @@ A Local Host is shown by its Host Name: a Host Label you set on the Local Hosts 
 
 Flowmon can read AdGuard Home's query log, to show which names each device looks up and, in later versions, which domains its traffic goes to. Nothing is collected until you add AdGuard Home as a Data Source, because DNS logs say much more about what people do than Flows. Flowmon polls `/control/querylog` every 15 seconds with AdGuard Home's own login, and keeps DNS Queries for the DNS retention under Settings → Retention (7 days unless changed). The first poll reaches back one day. If Flowmon is off longer than AdGuard Home keeps its log, that time has no DNS and the source shows a warning.
 
-Add it under Settings → AdGuard Home: its address, and a user AdGuard Home accepts. Test shows its version and how long it keeps its log. Or set it with environment variables, which lock it in the UI:
+Add it on the Sources page: its address, and a user AdGuard Home accepts. Test shows its version and how long it keeps its log. Or set it with environment variables, which lock it in the UI:
 
 ```sh
 FLOWMON_SOURCE_ADGUARD_KIND=adguard
@@ -146,7 +146,7 @@ FLOWMON_SOURCE_HOME_<SETTING>=...
 
 Such a Source is shown as locked and isn't stored. Flowmon refuses to start when one names an unknown kind or setting, so a typo can't go unnoticed. Passwords of Sources added in the UI are encrypted with `secret.key` in the data directory, like SNMP credentials.
 
-A change to Local Networks applies to Flows from then on, and charts mark when it happened. To classify stored Flows again, reprocess an Exporter on the Exporters page.
+A change to Local Networks applies to Flows from then on, and charts mark when it happened. To classify stored Flows again, reprocess an Exporter on the Sources page.
 
 ## Wrong passwords
 
@@ -184,23 +184,37 @@ The Flow Store grows with traffic and raw retention: raw Flows take by far the m
 - **`FLOWMON_FLOW_STORE_MEMORY_LIMIT`** (default `1GB`) bounds DuckDB's memory. Large queries spill to `/data/flows.duckdb.tmp/` rather than use more. Lower it on a small host, such as `400MB` on a Raspberry Pi with 1 GB.
 - **`FLOWMON_FLOW_STORE_THREADS`** limits DuckDB's threads (default: one per CPU). Lower it so queries leave CPU for collection on a small host.
 
+### The Log Store
+
+Logs have their own store, `/data/logs.duckdb`, so a burst of log lines never slows down Flows. Settings, Stores shows its size, how many days it holds, and how many lines each Data Source sent or had refused.
+
+- **Retention** is set under Settings, Retention (default 30 days, or `FLOWMON_RETENTION_LOGS`). Whole days (UTC) are dropped, oldest first, every ten minutes.
+- **`FLOWMON_LOG_STORE_MAX_GB`** is a disk budget. While the Log Store is over it, the oldest day is dropped, before its retention ends. Today's logs are never dropped, so a budget smaller than one day of logs shows as over budget on the Stores page. Dropped space is reused before the file grows.
+- **`FLOWMON_LOG_STORE_MEMORY_LIMIT`** (default `512MB`) and **`FLOWMON_LOG_STORE_THREADS`** (default `2`) bound DuckDB for the Log Store.
+- When the write queue is full (100,000 lines waiting), Flowmon refuses new lines at once and tells the sender to retry later. Nothing waits on the Log Store.
+
 ## Backups
+
+For Flow Data and logs in ClickHouse instead of DuckDB, see [Running Flowmon with ClickHouse](clickhouse.md).
 
 Back up the `/data` volume as a whole. It holds:
 
 | File | What it is |
 |---|---|
 | `flows.duckdb` | the Flow Store: raw Flows, Rollups, DNS Queries, Exporter approvals, Interfaces, Data Sources, Local Networks and retention |
+| `logs.duckdb` | the Log Store: Log Lines. Back it up with the rest of the volume; the Flow Store's backup download doesn't include it |
 | `flowmon.db` | the App Store, when you chose the built-in SQLite |
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
 | `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, and browsers lose their device cookie |
 | `geoip-downloads/` | downloaded GeoIP databases. No need to back them up; they are downloaded again |
 
+If Flow Data lives in ClickHouse (see [Running Flowmon with ClickHouse](clickhouse.md)), backups cover both places: `flows.duckdb` still holds the settings, Exporters, Devices and Interfaces, and its download doesn't include the raw Flows and Rollups in ClickHouse. Back those up with ClickHouse's `BACKUP`, next to the `/data` backup, and restore both from the same time.
+
 If you chose **PostgreSQL** for the App Store, accounts, sessions, Host Labels, Device names and Service Names live there. Back them up with your Postgres backups. The two stores are backed up separately; restoring one without the other is safe, but accounts or Flows from after the older backup are missing.
 
 Copying `flows.duckdb` while Flowmon runs can give a broken copy. Either stop Flowmon first (`docker compose stop`, or `systemctl stop flowmon`), or download a snapshot while it runs:
 
-- **In the UI:** Settings → Databases → **Download a backup**.
+- **In the UI:** Settings → Storage → Stores → **Download a backup**.
 - **From a script:** set `FLOWMON_BACKUP_TOKEN` (or `FLOWMON_BACKUP_TOKEN_FILE`) and send it as a bearer token:
 
   ```sh

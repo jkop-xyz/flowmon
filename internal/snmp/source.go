@@ -21,9 +21,13 @@ const SourceInterval = time.Minute
 
 // SourceOptions configure the SNMP Data Source kind.
 type SourceOptions struct {
-	Writer series.Writer
-	// Health stores Device Health; nil skips reading it.
-	Health series.HealthWriter
+	// Writer stores Interface Counters, Interfaces the interfaces as they are now.
+	Writer     series.Writer
+	Interfaces series.InterfaceWriter
+	// Health stores Device Health readings and HealthState what the poll says about the
+	// device; nil skips reading Device Health.
+	Health      series.HealthWriter
+	HealthState series.HealthStateWriter
 	// Dial opens a device's agent; Dial with gosnmp when nil. Tests replace it.
 	Dial     func(c Config) (TableReader, error)
 	Interval time.Duration
@@ -67,8 +71,9 @@ var (
 // Info describes the kind.
 func (k *SourceKind) Info() datasource.KindInfo {
 	return datasource.KindInfo{
-		Name:  "snmp",
-		Title: "SNMP device",
+		Name:     "snmp",
+		Title:    "SNMP device",
+		Category: datasource.CategoryEnrichment,
 		Description: "Polls every interface of a router, switch, access point or NAS over SNMP each minute: traffic, " +
 			"errors, discards, speed and whether it is up, and its health: uptime, CPU, memory, and on MikroTik its " +
 			"temperatures, voltage, Wi-Fi clients and RouterOS version, which the Overview compares with MikroTik's newest. Kept per minute and hour for the Rollup retentions under " +
@@ -145,7 +150,7 @@ func (k *SourceKind) Validate(s datasource.Settings) error {
 	c := ConfigOf(s)
 	if e := s["exporter"]; e != "" {
 		if _, err := netip.ParseAddr(e); err != nil {
-			return &datasource.InvalidError{Field: "exporter", Msg: "The Exporter is its IP address, as the Exporters page lists it."}
+			return &datasource.InvalidError{Field: "exporter", Msg: "The Exporter is its IP address, as the Sources page lists it."}
 		}
 	}
 	if c.Version == "v2c" && c.Community == "" {
@@ -253,6 +258,7 @@ func roundUptime(d time.Duration) string {
 func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasource.Reporter) {
 	c := ConfigOf(src.Settings)
 	var prev *Poll
+	var pending []sampleBatch
 	t := time.NewTicker(k.opts.Interval)
 	defer t.Stop()
 	for {
@@ -276,7 +282,14 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 				}
 				k.opts.Names(src, names, cur.At)
 			}
-			err := k.opts.Writer.WriteInterfaces(ctx, cur.At, Interfaces(src.ID, cur.Table), samples)
+			err := k.opts.Interfaces.SaveInterfaces(ctx, cur.At, Interfaces(src.ID, cur.Table))
+			if err == nil {
+				var dropped int
+				pending, dropped, err = k.writeSamples(ctx, pending, samples)
+				if dropped > 0 {
+					r.Warn([]string{fmt.Sprintf("Gave up storing %d poll(s) of Interface Counters after %d tries.", dropped, maxWriteTries)})
+				}
+			}
 			restart, herr := k.writeHealth(ctx, src.ID, cur)
 			if ctx.Err() != nil {
 				return // stopping: a write cut short isn't the device's fault
@@ -313,9 +326,42 @@ func (k *SourceKind) Run(ctx context.Context, src datasource.Source, r datasourc
 	}
 }
 
+// maxWriteTries is how many times a batch of samples is sent before it is dropped.
+const maxWriteTries = 3
+
+// sampleBatch is samples whose write failed, and how many times it was sent.
+type sampleBatch struct {
+	samples []series.InterfaceSample
+	tries   int
+}
+
+// writeSamples stores the batches a failed write left, oldest first, and then samples. A
+// batch is sent again exactly as it was, so an engine that kept half of it takes only the
+// other half; it is dropped after maxWriteTries. It returns the batches still to send,
+// how many it dropped, and the error of the write that failed.
+func (k *SourceKind) writeSamples(ctx context.Context, pending []sampleBatch, samples []series.InterfaceSample) ([]sampleBatch, int, error) {
+	if len(samples) > 0 {
+		pending = append(pending, sampleBatch{samples: samples})
+	}
+	var dropped int
+	for i, b := range pending {
+		err := k.opts.Writer.WriteInterfaceSamples(ctx, b.samples)
+		if err == nil {
+			continue
+		}
+		rest := append([]sampleBatch(nil), pending[i:]...)
+		rest[0].tries++
+		if rest[0].tries >= maxWriteTries {
+			rest, dropped = rest[1:], 1
+		}
+		return rest, dropped, err
+	}
+	return nil, 0, nil
+}
+
 // writeHealth stores a poll's Device Health, and returns a restart it noticed.
 func (k *SourceKind) writeHealth(ctx context.Context, source string, p Poll) (time.Time, error) {
-	if k.opts.Health == nil || (p.Health == nil && p.HealthErr == nil) {
+	if k.opts.Health == nil || k.opts.HealthState == nil || (p.Health == nil && p.HealthErr == nil) {
 		return time.Time{}, nil
 	}
 	if p.HealthErr != nil {
@@ -325,7 +371,10 @@ func (k *SourceKind) writeHealth(ctx context.Context, source string, p Poll) (ti
 	if p.Health.Uptime > 0 {
 		h.Boot = p.At.Add(-p.Health.Uptime)
 	}
-	restart, err := k.opts.Health.WriteHealth(ctx, h)
+	if err := k.opts.Health.WriteHealth(ctx, h); err != nil {
+		return time.Time{}, fmt.Errorf("storing Device Health: %w", err)
+	}
+	restart, err := k.opts.HealthState.NoteHealth(ctx, h)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("storing Device Health: %w", err)
 	}
@@ -348,7 +397,7 @@ func (k *SourceKind) poll(ctx context.Context, c Config) (Poll, error) {
 	if nr, ok := a.(NeighborReader); ok && k.opts.Neighbors != nil {
 		p.Neighbors, p.NeighborsErr = nr.Neighbors(ctx)
 	}
-	if hr, ok := a.(HealthReader); ok && k.opts.Health != nil {
+	if hr, ok := a.(HealthReader); ok && k.opts.Health != nil && k.opts.HealthState != nil {
 		h, err := hr.Health(ctx)
 		if err != nil {
 			p.HealthErr = err

@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-// Store is the part of the Flow Store a job needs.
+// Store is the part of the Flow Data a job needs.
 type Store interface {
-	Reprocess(ctx context.Context, exporter netip.Addr, from time.Time, classify func(*flow.Flow), progress func(day time.Time, flows int)) (int, time.Time, error)
+	flowdata.ReprocessStore
 	Compact(ctx context.Context) error
 }
 
@@ -34,6 +35,7 @@ type Status struct {
 // Runner is safe for concurrent use.
 type Runner struct {
 	store    Store
+	observe  func(ctx context.Context, flows []flow.Flow) error
 	classify func(*flow.Flow)
 	logger   *slog.Logger
 
@@ -41,12 +43,14 @@ type Runner struct {
 	status Status
 }
 
-// New returns a Runner. classify re-classifies one Flow with the current settings.
-func New(store Store, classify func(*flow.Flow), logger *slog.Logger) *Runner {
+// New returns a Runner. classify re-classifies one Flow with the current settings, and
+// observe, if set, sees the reclassified Flows for state that follows them (the
+// addresses Devices use).
+func New(store Store, observe func(ctx context.Context, flows []flow.Flow) error, classify func(*flow.Flow), logger *slog.Logger) *Runner {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Runner{store: store, classify: classify, logger: logger}
+	return &Runner{store: store, observe: observe, classify: classify, logger: logger}
 }
 
 // ErrBusy is returned while another job runs.
@@ -64,11 +68,11 @@ func (r *Runner) Start(exporter netip.Addr, from time.Time) error {
 
 	go func() {
 		ctx := context.Background()
-		n, window, err := r.store.Reprocess(ctx, exporter, from, r.classify, func(time.Time, int) {
+		n, window, err := flowdata.Reprocess(ctx, r.store, exporter, from, r.classify, func(time.Time, int) {
 			r.mu.Lock()
 			r.status.DaysDone++
 			r.mu.Unlock()
-		})
+		}, r.observe)
 		if err == nil {
 			err = r.store.Compact(ctx)
 		}

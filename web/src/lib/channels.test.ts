@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { Channel, NotificationUser } from "@/lib/api"
 import { target, userNote } from "@/lib/channels"
 
-const user = (u: Partial<NotificationUser>): NotificationUser => ({ id: "u1", username: "alice", disabled: false, ...u })
+const user = (u: Partial<NotificationUser>): NotificationUser => ({ id: "u1", username: "alice", disabled: false, readsLogs: true, ...u })
 
 describe("userNote", () => {
   it("says nothing for a user who can be reached", () => {

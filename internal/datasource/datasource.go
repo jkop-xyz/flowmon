@@ -26,15 +26,42 @@ type Kind interface {
 	Run(ctx context.Context, src Source, r Reporter)
 }
 
+// Category groups Kinds on the Sources page.
+type Category string
+
+// Categories, in the order the Sources page shows them.
+const (
+	// CategoryEnrichment kinds add context to Flows: DNS lookups, device health.
+	CategoryEnrichment Category = "enrichment"
+	// CategoryLogs kinds collect log lines.
+	CategoryLogs Category = "logs"
+)
+
 // KindInfo describes a Kind.
 type KindInfo struct {
 	// Name identifies the kind in storage, environment variables and the API: "adguard".
 	Name string `json:"name"`
 	// Title is the kind's name for people: "AdGuard Home".
 	Title string `json:"title"`
+	// Category is the heading the Sources page lists the kind under.
+	Category Category `json:"category"`
 	// Description says what a Source of this kind collects, and what is kept for how long.
-	Description string  `json:"description"`
-	Fields      []Field `json:"fields"`
+	Description string `json:"description"`
+	// SuccessLabel names a Source's last success on its row: "Last line received". Empty
+	// means "Last success".
+	SuccessLabel string `json:"successLabel,omitempty"`
+	// ReceivePath is set by kinds that senders push to: the path on Flowmon's own address
+	// that the sender is given, such as "/otlp". The page shows it after the Public URL.
+	ReceivePath string `json:"receivePath,omitempty"`
+	// KeyInPath means the sender can't send a header, so the key is the last part of the
+	// address it is given: ReceivePath + "/" + key. The page then shows the whole address
+	// when it issues the key.
+	KeyInPath bool `json:"keyInPath,omitempty"`
+	// Push is set by kinds that senders push lines to and that report them through
+	// Reporter.Received. The Manager adds a "quiet after" setting to such a kind and turns
+	// its Source unhealthy when no line arrives for that long (see push.go).
+	Push   bool    `json:"push,omitempty"`
+	Fields []Field `json:"fields"`
 }
 
 // FieldType is how a setting is entered and checked.
@@ -67,6 +94,10 @@ type Field struct {
 	// certificates. An edit that changes it has to enter the secret settings again, so
 	// that stored ones aren't sent elsewhere.
 	Endpoint bool `json:"endpoint,omitempty"`
+	// Generated marks a secret that Flowmon makes: a key for the sender to use. Adding
+	// the Source makes it and returns it once in Status.Generated; the user can't choose
+	// or edit it, and rotating the Source makes a new one.
+	Generated bool `json:"generated,omitempty"`
 }
 
 // Settings are a Source's settings by Field key. Booleans are "true" or "false".
@@ -91,6 +122,11 @@ type Reporter interface {
 	Succeeded(detail string)
 	// Failed records a failed attempt.
 	Failed(err error)
+	// Received records n lines that a sender pushed, for a Push kind. It reports success
+	// and counts the lines of the last minute, and ends the unhealthy state of a Source
+	// that had gone quiet. It never hides a failure reported through Failed: a Source stays
+	// unhealthy for that cause until Succeeded says it is over.
+	Received(n int)
 	// Warn replaces the Source's warnings: problems that don't stop collection, such as
 	// "nearly all queries come from the router". nil clears them.
 	Warn(warnings []string)

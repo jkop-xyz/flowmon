@@ -1,0 +1,19 @@
+# Reconstructed from each vendor's documented and commonly seen line format, not captured
+# from a device. Addresses and MACs are example ones (RFC 5737, locally administered MACs).
+# A sample is "> raw line" then "= expected Log Line as JSON". The test reads them with
+# sender 192.0.2.1 and now = 2025-12-09T10:20:00Z, in UTC. "time" is "" when the line has none.
+# Docker's syslog log driver. The tag is the container's short ID unless --log-opt tag=
+# says otherwise; syslog-format=rfc5424 puts it in the app and the message ID.
+
+> <30>Dec  9 10:15:01 dockerhost 3f4a5b6c7d8e[1234]: GET /healthz 200 3ms
+= {"time": "2025-12-09T10:15:01Z", "host": "dockerhost", "app": "docker", "container": "3f4a5b6c7d8e", "severity": "info", "message": "GET /healthz 200 3ms", "fields": {"facility": "daemon", "pid": "1234"}}
+
+> <30>Dec  9 10:15:02 dockerhost docker/web[1234]: listening on :8080
+= {"time": "2025-12-09T10:15:02Z", "host": "dockerhost", "app": "docker", "container": "web", "severity": "info", "message": "listening on :8080", "fields": {"facility": "daemon", "pid": "1234"}}
+
+> <30>1 2025-12-09T10:15:03.123456Z dockerhost 3f4a5b6c7d8e 1234 3f4a5b6c7d8e - level=info msg="started"
+= {"time": "2025-12-09T10:15:03.123456Z", "host": "dockerhost", "app": "docker", "container": "3f4a5b6c7d8e", "severity": "info", "message": "level=info msg=\"started\"", "fields": {"facility": "daemon", "pid": "1234", "msgid": "3f4a5b6c7d8e"}}
+
+> <27>Dec  9 10:15:04 dockerhost web[1234]: error: connection refused
+= {"time": "2025-12-09T10:15:04Z", "host": "dockerhost", "app": "web", "severity": "error", "message": "error: connection refused", "fields": {"facility": "daemon", "pid": "1234"}}
+

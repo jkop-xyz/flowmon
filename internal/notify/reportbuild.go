@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -74,9 +75,9 @@ type ReportSources struct {
 	// WAN reads the WAN's traffic for [from, to); nil, nil when none is known.
 	WAN func(ctx context.Context, from, to time.Time) (*WANUsage, error)
 	// Network reads traffic with the internet per minute from Flows, for when WAN has none.
-	Network func(ctx context.Context, from, to time.Time) ([]flowstore.TrafficRow, error)
-	Top     func(ctx context.Context, q flowstore.TopQuery) (flowstore.TopResult, error)
-	Domains func(ctx context.Context, q flowstore.DomainQuery) (flowstore.DomainResult, error)
+	Network func(ctx context.Context, from, to time.Time) ([]flowdata.TrafficRow, error)
+	Top     func(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error)
+	Domains func(ctx context.Context, q flowdata.DomainQuery) (flowdata.DomainResult, error)
 	// HasDNS says whether a DNS Data Source exists.
 	HasDNS func() bool
 }
@@ -111,7 +112,9 @@ type builtReport struct {
 
 type partOut struct{ full, short string }
 
-func (r *Reports) build(ctx context.Context, rep reportDef, p Period) (builtReport, error) {
+// build writes a Report for one period. Without logs, Events of log Rules are left out of
+// it, for a Recipient who may not read logs.
+func (r *Reports) build(ctx context.Context, rep reportDef, p Period, logs bool) (builtReport, error) {
 	hdr := ReportHeader{Name: rep.Name, Period: p.describe(r.loc), From: p.From, To: p.To, Frequency: string(rep.Schedule.Frequency)}
 	title, intro := r.words(rep, hdr)
 	out := builtReport{Title: title, Link: r.periodLink(p)}
@@ -134,7 +137,7 @@ func (r *Reports) build(ctx context.Context, rep reportDef, p Period) (builtRepo
 		case SectionNew:
 			part, err = r.newSection(ctx, p)
 		case SectionNotifications:
-			part, err = r.notificationsSection(ctx, p)
+			part, err = r.notificationsSection(ctx, p, logs)
 		case SectionHealth:
 			part, err = r.healthSection(ctx, p)
 		}
@@ -240,7 +243,7 @@ func (r *Reports) wanSection(ctx context.Context, p Period) (partOut, []byte, er
 	return partOut{heading + totals + peak + picture, heading + totals + peak}, chart, nil
 }
 
-func usageFromFlows(rows []flowstore.TrafficRow) *WANUsage {
+func usageFromFlows(rows []flowdata.TrafficRow) *WANUsage {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -313,7 +316,7 @@ func (r *Reports) devicesSection(ctx context.Context, p Period) (partOut, error)
 	if r.src.Top == nil {
 		return partOut{}, nil
 	}
-	res, err := r.src.Top(ctx, flowstore.TopQuery{Dimension: flowstore.TopDevices, From: p.From, To: p.To, Limit: topN, Internet: true})
+	res, err := r.src.Top(ctx, flowdata.TopQuery{Dimension: flowdata.TopDevices, From: p.From, To: p.To, Limit: topN, Internet: true})
 	if err != nil {
 		return partOut{}, err
 	}
@@ -335,15 +338,15 @@ func (r *Reports) destinationsSection(ctx context.Context, p Period) (partOut, e
 	if r.src.Top == nil {
 		return partOut{}, nil
 	}
-	list := func(d flowstore.TopDimension) ([]string, error) {
-		res, err := r.src.Top(ctx, flowstore.TopQuery{Dimension: d, From: p.From, To: p.To, Limit: topN, Internet: true})
+	list := func(d flowdata.TopDimension) ([]string, error) {
+		res, err := r.src.Top(ctx, flowdata.TopQuery{Dimension: d, From: p.From, To: p.To, Limit: topN, Internet: true})
 		if err != nil {
 			return nil, err
 		}
 		var lines []string
 		for _, it := range res.Items {
 			name := it.Country
-			if d == flowstore.TopASNs {
+			if d == flowdata.TopASNs {
 				name = "AS" + strconv.FormatUint(uint64(it.ASN), 10)
 				if it.ASNOrg != "" {
 					name = it.ASNOrg + " (" + name + ")"
@@ -359,11 +362,11 @@ func (r *Reports) destinationsSection(ctx context.Context, p Period) (partOut, e
 		}
 		return lines, nil
 	}
-	countries, err := list(flowstore.TopCountries)
+	countries, err := list(flowdata.TopCountries)
 	if err != nil {
 		return partOut{}, err
 	}
-	asns, err := list(flowstore.TopASNs)
+	asns, err := list(flowdata.TopASNs)
 	if err != nil {
 		return partOut{}, err
 	}
@@ -379,7 +382,7 @@ func (r *Reports) domainsSection(ctx context.Context, p Period) (partOut, error)
 	if r.src.Domains == nil || r.src.HasDNS == nil || !r.src.HasDNS() {
 		return partOut{}, nil
 	}
-	res, err := r.src.Domains(ctx, flowstore.DomainQuery{From: p.From, To: p.To, Limit: topN})
+	res, err := r.src.Domains(ctx, flowdata.DomainQuery{From: p.From, To: p.To, Limit: topN})
 	if err != nil {
 		return partOut{}, err
 	}
@@ -469,7 +472,7 @@ func capList(items []string, n int) []string {
 	return append(slices.Clone(items[:n]), fmt.Sprintf("and %d more", len(items)-n))
 }
 
-func (r *Reports) notificationsSection(ctx context.Context, p Period) (partOut, error) {
+func (r *Reports) notificationsSection(ctx context.Context, p Period, logs bool) (partOut, error) {
 	rules, err := r.store.NotificationRules(ctx)
 	if err != nil {
 		return partOut{}, err
@@ -482,8 +485,13 @@ func (r *Reports) notificationsSection(ctx context.Context, p Period) (partOut, 
 	}
 	counts := map[string]int{}
 	total := 0
+	q := flowstore.NotificationEventQuery{From: p.From, To: p.To, Limit: 500}
+	if !logs {
+		q.ExcludeKinds = LogKinds
+	}
 	for offset := 0; ; offset += 500 {
-		page, _, err := r.store.NotificationEvents(ctx, flowstore.NotificationEventQuery{From: p.From, To: p.To, Limit: 500, Offset: offset})
+		q.Offset = offset
+		page, _, err := r.store.NotificationEvents(ctx, q)
 		if err != nil {
 			return partOut{}, err
 		}

@@ -57,7 +57,7 @@ type mapping struct {
 }
 
 // Change is a mapping change, or a name an Exporter reported that conflicts with one
-// the user set. Shown as a warning on the Exporters page.
+// the user set. Shown as a warning on the Sources page.
 type Change struct {
 	Index    uint32    `json:"index"`
 	OldName  string    `json:"oldName"`

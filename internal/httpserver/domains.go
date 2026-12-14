@@ -2,24 +2,25 @@ package httpserver
 
 import (
 	"context"
-	"github.com/jkop-xyz/flowmon/internal/auth"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+
 	"github.com/jkop-xyz/flowmon/internal/domains"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
 // DomainOptions wires the domain views (ADR 0005).
 type DomainOptions struct {
 	Store interface {
-		TopDomains(ctx context.Context, q flowstore.DomainQuery) (flowstore.DomainResult, error)
-		HostAddresses(ctx context.Context, q flowstore.HostQuery) ([]string, error)
-		RemoteNames(ctx context.Context, ip netip.Addr, from, to time.Time, limit int) ([]flowstore.RemoteName, error)
-		DNSSummary(ctx context.Context, f flowstore.DNSFilter) (flowstore.DNSSummary, error)
-		DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]flowstore.DNSServer, error)
+		TopDomains(ctx context.Context, q flowdata.DomainQuery) (flowdata.DomainResult, error)
+		HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
+		RemoteNames(ctx context.Context, ip netip.Addr, from, to time.Time, limit int) ([]flowdata.RemoteName, error)
+		DNSSummary(ctx context.Context, f flowdata.DNSFilter) (flowdata.DNSSummary, error)
+		DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]flowdata.DNSServer, error)
 	}
 	// DNSServerAddrs are the addresses of the DNS Data Sources (AdGuard Home), which a
 	// Local Host's DNS is expected to go to.
@@ -52,10 +53,10 @@ func registerDomains(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		q := flowstore.DomainQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Limit: 10}
+		q := flowdata.DomainQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Limit: 10}
 		if s := r.URL.Query().Get("limit"); s != "" {
 			n, err := strconv.Atoi(s)
-			if err != nil || n < 1 || n > flowstore.MaxTopLimit {
+			if err != nil || n < 1 || n > flowdata.MaxTopLimit {
 				errorJSON(w, http.StatusBadRequest, "limit must be between 1 and 300")
 				return
 			}
@@ -67,7 +68,11 @@ func registerDomains(rt *router, opts Options) {
 				errorJSON(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			addrs, err := do.Store.HostAddresses(r.Context(), flowstore.HostQuery{Host: key, MAC: mac, From: bq.From, To: bq.To,
+			merged, err := mergedMACs(r.Context(), opts, mac)
+			if queryError(w, opts.Logger, "domains", err) {
+				return
+			}
+			addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 				Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
 			if queryError(w, opts.Logger, "domains", err) {
 				return
@@ -94,7 +99,7 @@ func registerDomains(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		f := flowstore.DNSFilter{From: bq.From, To: bq.To, Domain: domains.Normalize(r.URL.Query().Get("domain"))}
+		f := flowdata.DNSFilter{From: bq.From, To: bq.To, Domain: domains.Normalize(r.URL.Query().Get("domain"))}
 		if s := r.URL.Query().Get("host"); s != "" {
 			key, mac, err := parseSubject(s)
 			if err != nil {
@@ -104,7 +109,11 @@ func registerDomains(rt *router, opts Options) {
 			if key.IsSingleIP() {
 				f.Clients = []string{key.Addr().String()}
 			} else {
-				addrs, err := do.Store.HostAddresses(r.Context(), flowstore.HostQuery{Host: key, MAC: mac, From: bq.From, To: bq.To,
+				merged, err := mergedMACs(r.Context(), opts, mac)
+				if queryError(w, opts.Logger, "dns", err) {
+					return
+				}
+				addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 					Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
 				if queryError(w, opts.Logger, "dns", err) {
 					return
@@ -138,7 +147,11 @@ func registerDomains(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		addrs, err := do.Store.HostAddresses(r.Context(), flowstore.HostQuery{Host: key, MAC: mac, From: bq.From, To: bq.To,
+		merged, err := mergedMACs(r.Context(), opts, mac)
+		if queryError(w, opts.Logger, "dns servers", err) {
+			return
+		}
+		addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 			Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
 		if queryError(w, opts.Logger, "dns servers", err) {
 			return
@@ -152,7 +165,7 @@ func registerDomains(rt *router, opts Options) {
 			known = do.DNSServerAddrs(r.Context())
 		}
 		type server struct {
-			flowstore.DNSServer
+			flowdata.DNSServer
 			// Kind is "source" (a DNS Data Source), "exporter" or "other".
 			Kind string `json:"kind"`
 		}

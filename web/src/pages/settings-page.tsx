@@ -1,16 +1,16 @@
 import { AlertTriangle } from "lucide-react"
-import { Navigate, NavLink, Outlet, useLocation, useParams } from "react-router"
+import { Navigate, NavLink, Outlet, useLocation } from "react-router"
 
 import { AuditLogCard } from "@/components/audit-log-card"
 import { AppStoreCard } from "@/components/app-store-card"
 import { FlowStoreCard } from "@/components/flow-store-card"
+import { LogStoreCard } from "@/components/log-store-card"
+import { StorageEnginesCard } from "@/components/storage-engines-card"
 import { DBIPAttribution } from "@/components/geoip"
 import { GeoIPSettings } from "@/components/geoip-settings"
-import { SourceKindPanel } from "@/components/source-kind-panel"
 import { SSOSettingsCard } from "@/components/sso-settings"
 import { UsersCard } from "@/components/users-card"
 import { useCan } from "@/hooks/use-can"
-import { kindPlural, useSources } from "@/lib/sources"
 import { Page, QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -25,11 +25,9 @@ const kindLabels: Record<GeoIPDatabase["kind"], string> = { country: "Countries"
 
 type SettingsLink = { to: string; title: string; detail?: string }
 
-/** The pages of Settings, in groups: fixed ones, plus one per kind of Data Source. */
+/** The pages of Settings, in groups. */
 function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
-  const sources = useSources()
   const canAdminUsers = useCan("users:admin")
-  const kinds = sources.data?.kinds ?? []
   return [
     {
       title: "Network",
@@ -38,24 +36,14 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
         { to: "internet-line", title: "Internet line" },
         { to: "public-url", title: "Public URL" },
         { to: "service-names", title: "Service names" },
+        { to: "geoip", title: "GeoIP" },
       ],
     },
-    {
-      title: "Collection",
-      links: [
-        ...kinds.map((k) => {
-          const n = sources.data?.sources.filter((s) => s.kind === k.name).length ?? 0
-          return { to: `sources/${k.name}`, title: kindPlural(k), detail: n > 0 ? String(n) : undefined }
-        }),
-      ],
-    },
-    { title: "Notifications", links: [{ to: "learning-period", title: "Learning period" }] },
     {
       title: "Storage",
       links: [
         { to: "retention", title: "Retention" },
-        { to: "databases", title: "Databases" },
-        { to: "geoip", title: "GeoIP" },
+        { to: "stores", title: "Stores" },
       ],
     },
     ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }, { to: "audit", title: "Audit log" }] }] : []),
@@ -108,11 +96,15 @@ export function SettingsLayout() {
   )
 }
 
-export function DatabasesSettings() {
+export function StoresSettings() {
+  // Connections show hosts and users, so only those who may change settings see them.
+  const canConnect = useCan("settings:write")
   return (
     <>
       <AppStoreCard />
       <FlowStoreCard />
+      <LogStoreCard />
+      {canConnect && <StorageEnginesCard />}
     </>
   )
 }
@@ -131,11 +123,6 @@ export function SSOSettings() {
 export function AuditSettings() {
   const allowed = useCan("users:admin")
   return allowed ? <AuditLogCard /> : <Navigate to="/settings" replace />
-}
-
-export function SourcesSettings() {
-  const { kind = "" } = useParams()
-  return <SourceKindPanel key={kind} kindName={kind} />
 }
 
 export function GeoIPCard() {

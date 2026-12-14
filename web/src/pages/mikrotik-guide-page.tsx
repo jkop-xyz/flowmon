@@ -168,7 +168,7 @@ export function MikroTikGuidePage() {
 
       <Step n={4} title="In Flowmon">
         <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-          <li>Open Exporters. The router appears as waiting for approval as soon as its first packet arrives.</li>
+          <li>Open Sources. The router appears as waiting for approval as soon as its first packet arrives.</li>
           <li>
             Name and approve it. Choose By interface when it is offered (it is when the router sends interface numbers).
           </li>
@@ -205,7 +205,7 @@ export function MikroTikGuidePage() {
             restrict its Addresses or disable it.
           </li>
           <li>
-            In Flowmon, under Settings → Data Sources, add an SNMP device: the router's address, SNMPv3 with the
+            In Flowmon, on the Sources page, add an SNMP device: the router's address, SNMPv3 with the
             community name as user, authentication SHA, privacy AES, and the layer-2 overhead that matches your WAN
             (Ethernet, or PPPoE when you dial in with PPPoE). Test, then add.
           </li>

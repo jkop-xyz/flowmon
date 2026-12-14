@@ -13,34 +13,34 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/enrichment"
 	"github.com/jkop-xyz/flowmon/internal/flow"
-	"github.com/jkop-xyz/flowmon/internal/flowstore"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/hosts"
 )
 
 type fakeExplorer struct {
-	q     flowstore.FlowQuery
-	hq    flowstore.HostQuery
+	q     flowdata.FlowQuery
+	hq    flowdata.HostQuery
 	id    string
 	addrs []string
 }
 
-func (f *fakeExplorer) Flows(_ context.Context, q flowstore.FlowQuery) (flowstore.FlowPage, error) {
+func (f *fakeExplorer) Flows(_ context.Context, q flowdata.FlowQuery) (flowdata.FlowPage, error) {
 	f.q = q
 	if q.Sort == "colour" {
-		return flowstore.FlowPage{}, flowstore.ErrUnknownSort
+		return flowdata.FlowPage{}, flowdata.ErrUnknownSort
 	}
-	return flowstore.FlowPage{Items: []flowstore.FlowItem{{ID: "abc", Bytes: 9}}, Total: 1}, nil
+	return flowdata.FlowPage{Items: []flowdata.FlowItem{{ID: "abc", Bytes: 9}}, Total: 1}, nil
 }
 
-func (f *fakeExplorer) Flow(_ context.Context, id string) (flowstore.FlowDetail, error) {
+func (f *fakeExplorer) Flow(_ context.Context, id string) (flowdata.FlowDetail, error) {
 	f.id = id
 	if id != "abc" {
-		return flowstore.FlowDetail{}, flowstore.ErrNotFound
+		return flowdata.FlowDetail{}, flowdata.ErrNotFound
 	}
-	return flowstore.FlowDetail{FlowItem: flowstore.FlowItem{ID: id}, Fields: []flow.FieldView{{ID: 8, Name: "sourceIPv4Address"}}}, nil
+	return flowdata.FlowDetail{FlowItem: flowdata.FlowItem{ID: id}, Fields: []flow.FieldView{{ID: 8, Name: "sourceIPv4Address"}}}, nil
 }
 
-func (f *fakeExplorer) HostAddresses(_ context.Context, q flowstore.HostQuery) ([]string, error) {
+func (f *fakeExplorer) HostAddresses(_ context.Context, q flowdata.HostQuery) ([]string, error) {
 	f.hq = q
 	return f.addrs, nil
 }
@@ -57,14 +57,17 @@ func TestFlowEndpoints(t *testing.T) {
 	}
 	if len(q.LocalHosts) != 2 || f.hq.Host != netip.MustParsePrefix("192.168.1.0/29") || q.Remote != netip.MustParseAddr("::ffff:8.8.8.8") ||
 		!q.HasASN || q.ASN != 15169 || q.Country != "US" || !q.HasProtocol || q.Protocol != 6 || q.Port != 443 ||
-		len(q.Directions) != 2 || q.Directions[1] != flow.DirectionInternal || q.Sort != flowstore.SortBytes || !q.Asc ||
+		len(q.Directions) != 2 || q.Directions[1] != flow.DirectionInternal || q.Sort != flowdata.SortBytes || !q.Asc ||
 		q.Limit != 50 || q.Offset != 100 || !q.To.Equal(now) {
 		t.Errorf("query %+v", q)
 	}
 	if rec := get(t, h, "/api/flows"); rec.Code != http.StatusOK || f.q.HasASN || f.q.LocalHosts != nil || f.q.Asc {
 		t.Errorf("no filters: %d %+v", rec.Code, f.q)
 	}
-	for _, path := range []string{"/api/flows?host=x", "/api/flows?remote=1.1.1.0/24", "/api/flows?asn=AS15169", "/api/flows?country=USA",
+	if rec := get(t, h, "/api/flows?remote=198.51.100.77/24"); rec.Code != http.StatusOK || f.q.RemoteNet != netip.MustParsePrefix("198.51.100.0/24") || f.q.Remote.IsValid() {
+		t.Errorf("a Remote IP network: %d %+v", rec.Code, f.q)
+	}
+	for _, path := range []string{"/api/flows?host=x", "/api/flows?remote=2001:db8::/32", "/api/flows?remote=1.1.1.0/33", "/api/flows?asn=AS15169", "/api/flows?country=USA",
 		"/api/flows?direction=sideways", "/api/flows?limit=5000", "/api/flows?offset=999999", "/api/flows?port=70000", "/api/flows?sort=colour"} {
 		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())
@@ -102,7 +105,7 @@ type hostsExplorer struct {
 	active []string
 }
 
-func (f *hostsExplorer) HostAddresses(_ context.Context, q flowstore.HostQuery) ([]string, error) {
+func (f *hostsExplorer) HostAddresses(_ context.Context, q flowdata.HostQuery) ([]string, error) {
 	var out []string
 	for _, s := range f.active {
 		if q.Host.Contains(netip.MustParseAddr(s)) {

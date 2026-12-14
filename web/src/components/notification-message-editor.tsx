@@ -139,7 +139,7 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-medium">What you can use</h3>
           <p className="text-xs text-muted-foreground">
-            Write {"{{.Name}}"} to insert one; click to add it to the field you were in. Functions: <code>bytes</code>, <code>rate</code> (bytes per second), <code>duration</code> (seconds), <code>time</code>, <code>link</code> (a Flowmon path), as in {'{{link "/exporters"}}'}.
+            Write {"{{.Name}}"} to insert one; click to add it to the field you were in. Functions: <code>bytes</code>, <code>rate</code> (bytes per second), <code>duration</code> (seconds), <code>time</code>, <code>link</code> (a Flowmon path), as in {'{{link "/sources"}}'}.
           </p>
           <ul className="flex flex-col divide-y rounded-lg border text-sm">
             {kind.placeholders.map((ph) => (
