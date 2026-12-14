@@ -335,3 +335,78 @@ func TestStoredNtfyTopicIsSealedOnLoad(t *testing.T) {
 		t.Errorf("test: %v, sent %s", err, got.Body)
 	}
 }
+
+// Scripts written when the ntfy topic was a setting still work: a topic sent in settings
+// is taken as the secret, and counts as entered when the server changes.
+func TestNtfyTopicInSettingsIsTakenAsTheSecret(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	st, err := e.m.Create(ctx, Input{Kind: "ntfy", Name: "Phones", Enabled: true, Settings: map[string]string{"server": srv.URL, "topic": "first"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.Settings["topic"]; ok || !slices.Contains(st.SecretsSet, "topic") {
+		t.Errorf("status = %+v", st)
+	}
+	if err := e.m.Test(ctx, st.ID); err != nil || !strings.Contains(string(got.Body), `"topic":"first"`) {
+		t.Errorf("test: %v, sent %s", err, got.Body)
+	}
+	other, got2 := receiver(t, 200, "")
+	if _, err := e.m.Update(ctx, st.ID, Input{Name: "Phones", Enabled: true, Settings: map[string]string{"server": other.URL, "topic": "second"}}); err != nil {
+		t.Fatalf("moving with the topic in settings: %v", err)
+	}
+	if err := e.m.Test(ctx, st.ID); err != nil || !strings.Contains(string(got2.Body), `"topic":"second"`) {
+		t.Errorf("test after the move: %v, sent %s", err, got2.Body)
+	}
+	// Sent both ways, it stays a mistake.
+	_, err = e.m.Update(ctx, st.ID, Input{Name: "Phones", Settings: map[string]string{"server": other.URL, "topic": "a"}, Secrets: map[string]string{"topic": "b"}})
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "topic" {
+		t.Errorf("topic in both: %v", err)
+	}
+}
+
+// A Channel whose secrets can't be decrypted, saved when its topic was a setting, doesn't
+// show the topic among its settings.
+func TestUndecryptableChannelHidesItsOldTopicSetting(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	otherKey, err := secret.LoadOrCreate(filepath.Join(t.TempDir(), "secret.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := otherKey.Seal("tk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := e.store.PutNotificationChannel(ctx, flowstore.NotificationChannel{ID: "old", Kind: "ntfy", Name: "Phones", Enabled: true,
+		Settings: `{"server":"https://ntfy.example","topic":"old-topic"}`, Secrets: `{"token":"` + sealed + `"}`, Created: at, Updated: at}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Options{Store: e.store, Box: e.box, Version: "test"})
+	if err := m.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := m.List()[0]
+	if b, _ := json.Marshal(st); st.Problem == "" || strings.Contains(string(b), "old-topic") || st.Settings["server"] != "https://ntfy.example" {
+		t.Errorf("status = %s", b)
+	}
+}
+
+// Testing unsaved settings against a stored Channel keeps that Channel's kind.
+func TestTestInputKeepsTheStoredKind(t *testing.T) {
+	ctx := context.Background()
+	srv, got := receiver(t, 200, "")
+	e := newEnv(t, "")
+	st, err := e.m.Create(ctx, Input{Kind: "webhook", Name: "Hook", Enabled: true, Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "s"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = e.m.TestInput(ctx, st.ID, Input{Kind: "ntfy", Name: "Hook", Settings: map[string]string{"server": srv.URL}, Secrets: map[string]string{"topic": "t"}})
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Field != "kind" || got.Body != nil {
+		t.Errorf("err = %v, sent %s", err, got.Body)
+	}
+}

@@ -358,16 +358,18 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 		m.mu.Lock()
 		e, ok := m.entries[id]
 		ok = ok && e.owner == owner
+		var kind Kind
 		if ok {
-			storedSettings, stored = e.settings, e.secrets
-			if in.Kind == "" {
-				in.Kind = e.kind
-			}
+			storedSettings, stored, kind = e.settings, e.secrets, e.kind
 		}
 		m.mu.Unlock()
 		if !ok {
 			return ErrNotFound
 		}
+		if in.Kind != "" && in.Kind != kind {
+			return invalid("kind", "the kind of a channel can't change; add a new one")
+		}
+		in.Kind = kind
 	}
 	settings, secrets, err := checkInput(in, storedSettings, stored)
 	if err != nil {
@@ -416,6 +418,7 @@ func checkInput(in Input, storedSettings, stored map[string]string) (map[string]
 	if len([]rune(name)) > 80 {
 		return nil, nil, invalid("name", "the name is at most 80 characters")
 	}
+	in = formerSettingsAsSecrets(in, spec)
 	for k := range in.Secrets {
 		if spec.field(k).Type != FieldSecret {
 			return nil, nil, invalid(k, "%s has no secret %q", spec.Name, k)
@@ -450,6 +453,29 @@ func checkInput(in Input, storedSettings, stored map[string]string) (map[string]
 		}
 	}
 	return settings, secrets, nil
+}
+
+// formerSettings are fields that used to be settings and are now secrets.
+var formerSettings = []string{"topic"}
+
+// formerSettingsAsSecrets moves each of formerSettings that in sends as a setting, and not
+// also as a secret, to its secrets, as if entered there. Deprecated: it keeps scripts
+// written before 2.6.1 working, and goes in a later release.
+func formerSettingsAsSecrets(in Input, spec KindSpec) Input {
+	for _, k := range formerSettings {
+		v, inSettings := in.Settings[k]
+		_, inSecrets := in.Secrets[k]
+		if !inSettings || inSecrets || spec.field(k).Type != FieldSecret {
+			continue
+		}
+		in.Settings, in.Secrets = maps.Clone(in.Settings), maps.Clone(in.Secrets)
+		if in.Secrets == nil {
+			in.Secrets = map[string]string{}
+		}
+		in.Secrets[k] = v
+		delete(in.Settings, k)
+	}
+	return in
 }
 
 // save stores e, sealing its secrets, and makes it current.
@@ -508,11 +534,15 @@ func (e *entry) status() Status {
 	if spec, ok := kinds[e.kind]; ok {
 		name = spec.Name
 	}
-	st := Status{ID: e.id, Owner: e.owner, Kind: e.kind, KindName: name, Name: e.name, Enabled: e.enabled, Settings: maps.Clone(e.settings),
-		SecretsSet: set, Problem: e.problem, Created: e.created, Updated: e.updated}
-	if st.Settings == nil {
-		st.Settings = map[string]string{}
+	// A setting that is now a secret is still among the settings of a Channel whose
+	// secrets couldn't be decrypted, so it wasn't sealed on load. It isn't shown.
+	settings := maps.Clone(e.settings)
+	if settings == nil {
+		settings = map[string]string{}
 	}
+	maps.DeleteFunc(settings, func(k, _ string) bool { return kinds[e.kind].field(k).Type == FieldSecret })
+	st := Status{ID: e.id, Owner: e.owner, Kind: e.kind, KindName: name, Name: e.name, Enabled: e.enabled, Settings: settings,
+		SecretsSet: set, Problem: e.problem, Created: e.created, Updated: e.updated}
 	if e.lastTest != nil {
 		t := *e.lastTest
 		st.LastTest = &t
