@@ -312,6 +312,49 @@ func TestTokensLeaveSessionsAndPasswordsAlone(t *testing.T) {
 	}
 }
 
+// Every session-only route refuses a token that holds every permission, before its
+// handler runs, and still serves the browser session.
+func TestEverySessionOnlyRouteRefusesTokens(t *testing.T) {
+	s := newUsersServer(t)
+	var all []string
+	for _, p := range auth.RoleAdmin.Permissions() {
+		all = append(all, string(p))
+	}
+	secret, _ := issue(t, s.admin, "everything", "30d", all...)
+	stub := newRouter(s.rt.audit)
+	registered := map[string]bool{}
+	for _, route := range s.rt.routes {
+		registered[route.Pattern] = true
+		ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+		if route.Query {
+			stub.handleQuery(route.Permission, route.Pattern, ok)
+		} else {
+			stub.handle(route.Permission, route.Pattern, ok)
+		}
+	}
+	for pattern := range sessionOnlyPatterns {
+		if !registered[pattern] {
+			t.Errorf("%s is session-only but not a route", pattern)
+		}
+	}
+	h := requireSession(stub.mux, s.opts)
+	for _, route := range s.rt.routes {
+		what, sessionOnly := sessionOnlyPatterns[route.Pattern]
+		if !sessionOnly {
+			continue
+		}
+		method, path, _ := strings.Cut(route.Pattern, " ")
+		path = strings.NewReplacer("{id}", "7", "{channel}", "8").Replace(path)
+		w := (&client{t: t, h: h}).do(method, path, "", "Authorization", "Bearer "+secret)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), what+" can't be changed with an API token") {
+			t.Errorf("%s with a token: %d %s", route.Pattern, w.Code, w.Body.String())
+		}
+		if w := (&client{t: t, h: h, cookies: s.admin.cookies}).do(method, path, ""); w.Code != http.StatusNoContent {
+			t.Errorf("%s signed in: %d %s", route.Pattern, w.Code, w.Body.String())
+		}
+	}
+}
+
 // operatorPermissions is "same as my role" for an Operator, as the API takes it.
 func operatorPermissions() []string {
 	var out []string
