@@ -299,9 +299,10 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	return nil
 }
 
-// Days lists the days that hold lines, oldest first.
+// Days lists the days that hold lines, oldest first. A dropped day leaves empty active parts
+// that the server removes later.
 func (e *Engine) Days(ctx context.Context) ([]time.Time, error) {
-	rows, err := e.read.Query(e.rctx(ctx), `SELECT DISTINCT partition FROM system.parts WHERE database = ? AND table = 'log_lines' AND active ORDER BY partition`, e.db)
+	rows, err := e.read.Query(e.rctx(ctx), `SELECT DISTINCT partition FROM system.parts WHERE database = ? AND table = 'log_lines' AND active AND rows > 0 ORDER BY partition`, e.db)
 	if err != nil {
 		return nil, err
 	}
