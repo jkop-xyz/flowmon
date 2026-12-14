@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"net/mail"
-	"strconv"
 	"strings"
 	"time"
 
@@ -121,19 +120,10 @@ func registerMe(rt *router, opts Options) {
 		if !ok {
 			return
 		}
-		now := opts.Now()
-		if allowed, wait := opts.Auth.UserLimiter.Allowed(u.Username, now); !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
+		if err := opts.Auth.CheckPassword(r, u, req.CurrentPassword); err != nil {
+			passwordRefused(w, err, "the current password is wrong")
 			return
 		}
-		match, err := auth.VerifyPassword(u.PasswordHash, req.CurrentPassword)
-		if err != nil || !match {
-			opts.Auth.UserLimiter.Fail(u.Username, now)
-			errorJSON(w, http.StatusForbidden, "the current password is wrong")
-			return
-		}
-		opts.Auth.UserLimiter.Reset(u.Username)
 		hash, err := auth.HashPassword(req.NewPassword)
 		if err != nil {
 			errorJSON(w, http.StatusBadRequest, err.Error())

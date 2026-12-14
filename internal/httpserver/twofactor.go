@@ -80,7 +80,7 @@ func registerTwoFactorLogin(mux *http.ServeMux, opts Options) {
 				entry.Summary = "authenticator code already used"
 			}
 			if errors.Is(err, auth.ErrLockedOut) {
-				entry.Summary += "; blocked: too many wrong codes"
+				entry.Summary += "; further attempts refused for a while"
 			}
 			opts.audit.record(r, entry)
 			factorFailure(w, err)
@@ -252,26 +252,14 @@ func registerTwoFactor(rt *router, opts Options) {
 			errorJSON(w, http.StatusConflict, "an admin requires two-factor sign-in for your account")
 			return
 		}
-		now := opts.Now()
-		if allowed, wait := opts.Auth.UserLimiter.Reserve(u.Username, now); !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
+		if err := opts.Auth.CheckPassword(r, u, req.Password); err != nil {
+			if errors.Is(err, auth.ErrBadCredentials) {
+				failed(r, u, "wrong password while turning off two-factor sign-in")
+			}
+			passwordRefused(w, err, "the password is wrong")
 			return
 		}
-		match, err := auth.VerifyPassword(u.PasswordHash, req.Password)
-		if errors.Is(err, auth.ErrBusy) {
-			opts.Auth.UserLimiter.Refund(u.Username, now)
-			w.Header().Set("Retry-After", "1")
-			errorJSON(w, http.StatusServiceUnavailable, busyMessage)
-			return
-		}
-		if err != nil || !match {
-			failed(r, u, "wrong password while turning off two-factor sign-in")
-			errorJSON(w, http.StatusForbidden, "the password is wrong")
-			return
-		}
-		opts.Auth.UserLimiter.Reset(u.Username)
-		_, err = opts.Auth.CheckSecondFactor(r.Context(), u, req.Code)
+		_, err := opts.Auth.CheckSecondFactor(r.Context(), u, req.Code)
 		if errors.Is(err, auth.ErrBadCode) || errors.Is(err, auth.ErrCodeReused) {
 			failed(r, u, "wrong code while turning off two-factor sign-in")
 		}

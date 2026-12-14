@@ -38,7 +38,7 @@ func TestRefusedSignInsAreRecordedOncePerBlock(t *testing.T) {
 	if n := countAudit(all, "auth login", "wrong username or password"); n != 5 {
 		t.Errorf("%d entries for wrong passwords, want 5", n)
 	}
-	if n := countAudit(all, "auth login", "blocked"); n != 1 {
+	if n := countAudit(all, "auth login", "further attempts refused"); n != 1 {
 		t.Errorf("%d entries say the sign-in was blocked, want 1: %+v", n, all)
 	}
 }
@@ -56,7 +56,7 @@ func TestRefusedCodesAreRecordedOncePerBlock(t *testing.T) {
 	if n := countAudit(all, "auth 2fa failed", "wrong authenticator code"); n != 5 {
 		t.Errorf("%d entries for wrong codes, want 5", n)
 	}
-	if n := countAudit(all, "auth 2fa failed", "blocked"); n != 1 {
+	if n := countAudit(all, "auth 2fa failed", "further attempts refused"); n != 1 {
 		t.Errorf("%d entries say the second factor was blocked, want 1: %+v", n, all)
 	}
 }

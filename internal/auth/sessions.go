@@ -63,10 +63,16 @@ type Manager struct {
 	policy   Policy
 	policyAt time.Time
 
-	// IPLimiter and UserLimiter limit failed logins per client address and per username.
-	IPLimiter   *Limiter
-	UserLimiter *Limiter
-	// TokenLimiter limits failed API token attempts per client address.
+	// IPLimiter limits failed logins per client source.
+	IPLimiter *Limiter
+	// AccountSourceLimiter limits wrong passwords per account and client source, so one
+	// source can't use up an account's budget alone. AccountLimiter limits them per
+	// account, wherever they come from. UnknownLimiter stands in for AccountLimiter on
+	// usernames that don't exist, so they are refused just like real ones.
+	AccountSourceLimiter *Limiter
+	AccountLimiter       *Limiter
+	UnknownLimiter       *Limiter
+	// TokenLimiter limits failed API token attempts per client source.
 	TokenLimiter *Limiter
 	// TwoFactorLimiter limits wrong second factors per user ID, wherever they come from.
 	TwoFactorLimiter *Limiter
@@ -99,16 +105,32 @@ func NewManager(store func() *appstore.Store, opts Options) *Manager {
 	}
 	return &Manager{
 		opts: opts, store: store, cache: map[string]cached{}, touched: map[string]time.Time{},
-		pending:          map[string]*pendingLogin{},
-		IPLimiter:        NewLimiter(10, 15*time.Minute),
-		UserLimiter:      NewLimiter(5, 15*time.Minute),
-		TokenLimiter:     NewLimiter(10, 15*time.Minute),
-		TwoFactorLimiter: NewLimiter(5, 15*time.Minute),
+		pending:              map[string]*pendingLogin{},
+		IPLimiter:            NewLimiter(10, 15*time.Minute),
+		AccountSourceLimiter: NewLimiter(5, 15*time.Minute),
+		AccountLimiter:       NewLimiter(50, 15*time.Minute),
+		UnknownLimiter:       NewLimiter(50, 15*time.Minute),
+		TokenLimiter:         NewLimiter(10, 15*time.Minute),
+		TwoFactorLimiter:     NewLimiter(5, 15*time.Minute),
 	}
 }
 
 // Proxies returns the trusted proxy configuration.
 func (m *Manager) Proxies() Proxies { return m.opts.Proxies }
+
+// Source is the key the request's client is limited under; see SourceKey.
+func (m *Manager) Source(r *http.Request) string { return SourceKey(m.opts.Proxies.ClientIP(r)) }
+
+// accountLimits are the limits a password for an account is held to, tried from src.
+// A username that doesn't exist (userID "") gets limits of the same size, keyed by
+// name, so it is refused exactly when a real one would be.
+func (m *Manager) accountLimits(src, userID, username string) []limit {
+	if userID == "" {
+		name := UsernameKey(username)
+		return []limit{{m.AccountSourceLimiter, "name:" + name + "@" + src}, {m.UnknownLimiter, name}}
+	}
+	return []limit{{m.AccountSourceLimiter, "id:" + userID + "@" + src}, {m.AccountLimiter, userID}}
+}
 
 // Errors from Login and Authenticate.
 var (
@@ -138,20 +160,14 @@ func hashToken(token string) string {
 // user with two-factor sign-in gets no session: the error is SecondFactorRequired,
 // with the user, and CompleteLogin starts the session once the code is right.
 func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Request, username, password string) (appstore.User, error) {
-	now := m.opts.Now()
-	ip := m.opts.Proxies.ClientIP(r).String()
-	name := UsernameKey(username)
-	if ok, wait := m.IPLimiter.Reserve(ip, now); !ok {
-		return appstore.User{}, RateLimitError{wait}
-	}
-	if ok, wait := m.UserLimiter.Reserve(name, now); !ok {
-		m.IPLimiter.Refund(ip, now)
-		return appstore.User{}, RateLimitError{wait}
+	a := attempt{now: m.opts.Now()}
+	src := m.Source(r)
+	if err := a.reserve(limit{m.IPLimiter, src}); err != nil {
+		return appstore.User{}, err
 	}
 	// An attempt that wasn't decided either way doesn't count.
 	undecided := func(err error) (appstore.User, error) {
-		m.IPLimiter.Refund(ip, now)
-		m.UserLimiter.Refund(name, now)
+		a.refund()
 		return appstore.User{}, err
 	}
 	store := m.store()
@@ -161,36 +177,59 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if !m.opts.Available() {
 		return undecided(ErrUnavailable)
 	}
-
 	user, err := store.UserByUsername(ctx, username)
-	hash := user.PasswordHash
-	if err != nil || hash == "" || user.Disabled {
-		hash = dummyHash // same work as a real check
-	}
-	match, verr := VerifyPassword(hash, password)
 	if err != nil && !errors.Is(err, appstore.ErrNotFound) {
 		return undecided(fmt.Errorf("%w: %w", ErrUnavailable, err))
 	}
+	known := err == nil
+	if err := a.reserve(m.accountLimits(src, user.ID, username)...); err != nil {
+		return appstore.User{}, err
+	}
+
+	hash := user.PasswordHash
+	if !known || hash == "" || user.Disabled {
+		hash = dummyHash // same work as a real check
+	}
+	match, verr := VerifyPassword(hash, password)
 	if errors.Is(verr, ErrBusy) {
 		return undecided(ErrBusy)
 	}
-	if err != nil || verr != nil || !match || user.Disabled || user.PasswordHash == "" {
+	if !known || verr != nil || !match || user.Disabled || user.PasswordHash == "" {
 		// The reservations stand as the failures.
-		if spent(m.IPLimiter, ip, now) || spent(m.UserLimiter, name, now) {
+		if a.spent() {
 			return appstore.User{}, fmt.Errorf("%w; %w", ErrBadCredentials, ErrLockedOut)
 		}
 		return appstore.User{}, ErrBadCredentials
 	}
-	m.IPLimiter.Reset(ip)
-	m.UserLimiter.Reset(name)
+	a.succeeded()
 	if user.TwoFactor {
 		return user, SecondFactorRequired{Challenge: m.beginPending(user.ID), ExpiresIn: PendingTTL}
 	}
-	if err := store.RecordLogin(ctx, user.ID, now); err != nil {
+	if err := store.RecordLogin(ctx, user.ID, a.now); err != nil {
 		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	user.LastLoginAt = now
+	user.LastLoginAt = a.now
 	return user, m.StartSession(ctx, w, r, user)
+}
+
+// CheckPassword checks the password of a signed-in user, such as before a change to
+// their account, against the same limits a login for that account is held to. It
+// returns nil, ErrBadCredentials, ErrBusy (not counted) or a RateLimitError.
+func (m *Manager) CheckPassword(r *http.Request, user appstore.User, password string) error {
+	a := attempt{now: m.opts.Now()}
+	if err := a.reserve(m.accountLimits(m.Source(r), user.ID, user.Username)...); err != nil {
+		return err
+	}
+	match, err := VerifyPassword(user.PasswordHash, password)
+	switch {
+	case errors.Is(err, ErrBusy):
+		a.refund()
+		return ErrBusy
+	case err != nil || !match:
+		return ErrBadCredentials
+	}
+	a.succeeded()
+	return nil
 }
 
 // spent reports whether key has no attempts left on l.

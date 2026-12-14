@@ -237,16 +237,16 @@ func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, cod
 // so a failure can be recorded against them.
 func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *http.Request, challenge, code string) (user appstore.User, method FactorMethod, err error) {
 	now := m.opts.Now()
-	ip := m.opts.Proxies.ClientIP(r).String()
-	if ok, wait := m.IPLimiter.Reserve(ip, now); !ok {
+	src := m.Source(r)
+	if ok, wait := m.IPLimiter.Reserve(src, now); !ok {
 		return appstore.User{}, "", RateLimitError{wait}
 	}
 	defer func() {
 		switch {
 		case err == nil:
-			m.IPLimiter.Reset(ip)
+			m.IPLimiter.Reset(src)
 		case !wrongFactor(err):
-			m.IPLimiter.Refund(ip, now)
+			m.IPLimiter.Refund(src, now)
 		}
 	}()
 	store := m.store()
@@ -272,7 +272,7 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 	method, err = m.CheckSecondFactor(ctx, user, code)
 	switch {
 	case wrongFactor(err):
-		if spent(m.IPLimiter, ip, now) || spent(m.TwoFactorLimiter, user.ID, now) {
+		if spent(m.IPLimiter, src, now) || spent(m.TwoFactorLimiter, user.ID, now) {
 			err = fmt.Errorf("%w; %w", err, ErrLockedOut)
 		}
 		return user, method, err
