@@ -505,18 +505,23 @@ func (s *server) oldest(match func(*tcpConn) bool) *tcpConn {
 // victim picks the connection to close among those matching to admit a sender that would
 // then hold newHolds there, or nil when none has a worse claim. s.mu is held.
 func (s *server) victim(match func(*tcpConn) bool, newHolds int) *tcpConn {
-	var unvalidated *tcpConn
 	per := map[netip.Addr]int{}
 	newest := map[netip.Addr]uint64{}
 	for o := range s.conns {
-		if !match(o) {
-			continue
+		if match(o) {
+			per[o.sender]++
+			newest[o.sender] = max(newest[o.sender], o.seq)
 		}
-		if !o.valid.Load() && (unvalidated == nil || o.seq < unvalidated.seq) {
+	}
+	// A connection that hasn't sent a valid line yet goes first, but only from a sender
+	// holding at least as many as the newcomer would: a reconnecting sender's only
+	// connection, still in its TLS handshake or before its first line, isn't taken by a
+	// neighbour that already holds more.
+	var unvalidated *tcpConn
+	for o := range s.conns {
+		if match(o) && !o.valid.Load() && per[o.sender] >= newHolds && (unvalidated == nil || o.seq < unvalidated.seq) {
 			unvalidated = o
 		}
-		per[o.sender]++
-		newest[o.sender] = max(newest[o.sender], o.seq)
 	}
 	if unvalidated != nil {
 		return unvalidated

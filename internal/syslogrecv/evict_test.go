@@ -195,6 +195,24 @@ func TestEqualNeighboursDoNotDisplaceAnEstablishedSender(t *testing.T) {
 	}
 }
 
+// A sender reconnecting into a full /24 keeps its new connection before its first line,
+// even when a neighbour holding more reconnects right after it.
+func TestReconnectingSenderKeepsItsPendingConnection(t *testing.T) {
+	s := limitsServer()
+	for range maxConnsPerSender {
+		s.established(t, "192.0.2.10")
+		s.established(t, "192.0.2.11")
+	}
+	if n := len(s.conns); n != maxConnsPerNet {
+		t.Fatalf("setup: %d open, want a full /24 of %d", n, maxConnsPerNet)
+	}
+	router := s.admitAt(t, "192.0.2.1")
+	s.tryAdmit(t, "192.0.2.11")
+	if _, ok := s.conns[router]; !ok {
+		t.Error("the reconnecting sender's only connection was closed for a neighbour holding more")
+	}
+}
+
 // One address that keeps connecting can't use up the goroutine limit for the others.
 func TestChurningAddressDoesNotRefuseOthers(t *testing.T) {
 	s := limitsServer()
