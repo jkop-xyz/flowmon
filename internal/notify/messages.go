@@ -41,7 +41,8 @@ func (o MessageOverride) empty() bool { return o.Title == "" && o.Body == "" }
 
 // messageFuncs is every function a Message Template can call, besides the language's own
 // and, as text/template lets Funcs replace them, a safe version of call and the
-// stringFuncs. link writes the Flowmon address of a path, "" when there is no Public URL.
+// languageStringFuncs. link writes the Flowmon address of a path, "" when there is no
+// Public URL. execute charges what each of them makes to the run's budget.
 func messageFuncs(link func(path string) string) template.FuncMap {
 	if link == nil {
 		link = func(string) string { return "" }
@@ -65,7 +66,8 @@ func messageFuncs(link func(path string) string) template.FuncMap {
 			return formatDuration(time.Duration(f * float64(time.Second))), err
 		},
 		// time takes a time, an RFC 3339 string or Unix seconds, and writes it in the
-		// server's time zone, with an optional Go layout.
+		// server's time zone, with an optional Go layout. A layout writes more than
+		// itself, so its length is capped.
 		"time": func(v any, layout ...string) (string, error) {
 			t, err := timeOf(v)
 			if err != nil {
@@ -75,11 +77,32 @@ func messageFuncs(link func(path string) string) template.FuncMap {
 			if len(layout) > 0 {
 				l = layout[0]
 			}
+			if len(l) > maxTimeLayout {
+				return "", fmt.Errorf("time: the layout is too long, the limit is %d characters", maxTimeLayout)
+			}
 			return t.In(time.Local).Format(l), nil
 		},
-		"link": func(path string) string { return link(path) },
+		"link": link,
 		"call": func(...any) (string, error) { return "", errors.New("call is not available") },
 	}
+}
+
+const maxTimeLayout = 64
+
+// languageStringFuncs are the language's functions that make strings, which execute
+// replaces with charged ones.
+var languageStringFuncs = template.FuncMap{
+	"print":    fmt.Sprint,
+	"println":  fmt.Sprintln,
+	"html":     template.HTMLEscaper,
+	"js":       template.JSEscaper,
+	"urlquery": template.URLQueryEscaper,
+	"printf": func(format string, args ...any) (string, error) {
+		if unsafeFormat.MatchString(format) {
+			return "", errors.New("printf: a width or precision above 99 isn't allowed")
+		}
+		return fmt.Sprintf(format, args...), nil
+	},
 }
 
 // budget is how many bytes the string functions of one run of a template may still make.
@@ -96,41 +119,67 @@ func (b *budget) take(n int) error {
 	return nil
 }
 
-// stringFuncs are the language's functions that make strings, each charging what it
-// makes to b. One whose string arguments alone are more than is left is refused before
-// it runs.
-func stringFuncs(b *budget) template.FuncMap {
-	charge := func(args []any, make func() string) (string, error) {
-		if argLen(args) > b.left {
-			return "", errTooLong
-		}
-		s := make()
-		return s, b.take(len(s))
+var (
+	stringType = reflect.TypeFor[string]()
+	errorType  = reflect.TypeFor[error]()
+)
+
+// charged returns f, a function that returns a string or a string and an error, with
+// what it makes charged to b. A call whose string arguments alone are more than is left
+// is refused before it runs. Any other f is returned as it is.
+func charged(f any, b *budget) any {
+	v := reflect.ValueOf(f)
+	t := v.Type()
+	if t.NumOut() == 0 || t.Out(0) != stringType {
+		return f
 	}
-	charged := func(f func(...any) string) func(...any) (string, error) {
-		return func(args ...any) (string, error) { return charge(args, func() string { return f(args...) }) }
+	in := make([]reflect.Type, t.NumIn())
+	for i := range in {
+		in[i] = t.In(i)
 	}
-	return template.FuncMap{
-		"print":    charged(fmt.Sprint),
-		"println":  charged(fmt.Sprintln),
-		"html":     charged(template.HTMLEscaper),
-		"js":       charged(template.JSEscaper),
-		"urlquery": charged(template.URLQueryEscaper),
-		"printf": func(format string, args ...any) (string, error) {
-			if unsafeFormat.MatchString(format) {
-				return "", errors.New("printf: a width or precision above 99 isn't allowed")
+	ft := reflect.FuncOf(in, []reflect.Type{stringType, errorType}, t.IsVariadic())
+	return reflect.MakeFunc(ft, func(args []reflect.Value) []reflect.Value {
+		result := func(s string, err error) []reflect.Value {
+			e := reflect.New(errorType).Elem()
+			if err != nil {
+				e.Set(reflect.ValueOf(err))
 			}
-			return charge(append([]any{format}, args...), func() string { return fmt.Sprintf(format, args...) })
-		},
-	}
+			return []reflect.Value{reflect.ValueOf(s), e}
+		}
+		if argLen(args) > b.left {
+			return result("", errTooLong)
+		}
+		var out []reflect.Value
+		if t.IsVariadic() {
+			out = v.CallSlice(args)
+		} else {
+			out = v.Call(args)
+		}
+		if len(out) == 2 && !out[1].IsNil() {
+			return result("", out[1].Interface().(error))
+		}
+		s := out[0].String()
+		return result(s, b.take(len(s)))
+	}).Interface()
 }
 
-// argLen is the length of the strings among args.
-func argLen(args []any) int {
+// argLen is the length of the strings among args, and among a variadic function's
+// trailing arguments.
+func argLen(args []reflect.Value) int {
 	n := 0
 	for _, a := range args {
-		if s, ok := a.(string); ok {
-			n += len(s)
+		for a.Kind() == reflect.Interface && !a.IsNil() {
+			a = a.Elem()
+		}
+		switch a.Kind() {
+		case reflect.String:
+			n += a.Len()
+		case reflect.Slice:
+			if t := a.Type().Elem(); t == stringType || t.Kind() == reflect.Interface {
+				for i := range a.Len() {
+					n += argLen([]reflect.Value{a.Index(i)})
+				}
+			}
 		}
 	}
 	return n
@@ -181,7 +230,7 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 }
 
 // check rejects what the functions above can't keep safe: sub-templates, numbers
-// assigned to variables, and loops over anything but a list or map. A loop over a
+// assigned to variables, loops inside loops, and loops over anything but a list or map. A loop over a
 // number (`{{range .Bytes}}`) writes nothing, so the output limit doesn't stop it, and a
 // running template can't be interrupted. So range is allowed only over a field the data
 // type proves is a slice, array or map. dot is the type of the data the template runs on.
@@ -207,26 +256,30 @@ func check(t *template.Template, dot reflect.Type) error {
 			}
 		}
 	}
-	var walk func(n parse.Node, dot reflect.Type)
-	walk = func(n parse.Node, dot reflect.Type) {
+	var walk func(n parse.Node, dot reflect.Type, inRange bool)
+	walk = func(n parse.Node, dot reflect.Type, inRange bool) {
 		switch n := n.(type) {
 		case *parse.ListNode:
 			if n != nil {
 				for _, c := range n.Nodes {
-					walk(c, dot)
+					walk(c, dot, inRange)
 				}
 			}
 		case *parse.ActionNode:
 			decl(n.Pipe)
 		case *parse.IfNode:
 			decl(n.Pipe)
-			walk(n.List, dot)
-			walk(n.ElseList, dot)
+			walk(n.List, dot, inRange)
+			walk(n.ElseList, dot, inRange)
 		case *parse.WithNode:
 			decl(n.Pipe)
-			walk(n.List, fieldType(dot, n.Pipe))
-			walk(n.ElseList, dot)
+			walk(n.List, fieldType(dot, n.Pipe), inRange)
+			walk(n.ElseList, dot, inRange)
 		case *parse.RangeNode:
+			if inRange {
+				fail(errors.New("a range can't be inside another range"))
+				return
+			}
 			list := fieldType(dot, n.Pipe)
 			if list == nil {
 				fail(errors.New("range works only over a list field, such as {{range .Lines}}"))
@@ -234,17 +287,17 @@ func check(t *template.Template, dot reflect.Type) error {
 			}
 			switch list.Kind() {
 			case reflect.Slice, reflect.Array, reflect.Map:
-				walk(n.List, list.Elem())
+				walk(n.List, list.Elem(), true)
 			default:
 				fail(fmt.Errorf("range works only over a list, and this is a %s", list.Kind()))
 				return
 			}
-			walk(n.ElseList, dot)
+			walk(n.ElseList, dot, inRange)
 		case *parse.TemplateNode:
 			fail(errors.New("template and block are not available"))
 		}
 	}
-	walk(t.Tree.Root, dot)
+	walk(t.Tree.Root, dot, false)
 	return err
 }
 
@@ -289,10 +342,20 @@ func fieldType(dot reflect.Type, p *parse.PipeNode) reflect.Type {
 	return t
 }
 
+// executing holds a slot for each template running, so that runs cut off by the time
+// limit, which can't be stopped, can't pile up.
+var executing = make(chan struct{}, 2)
+
 // execute fills in one part of a message. name is "title" or "body", for the error.
 func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error) {
 	b := &budget{left: madePerOutput * maxOut}
-	t, err := template.New(name).Option("missingkey=error").Funcs(funcs).Funcs(stringFuncs(b)).Parse(text)
+	all := template.FuncMap{}
+	for _, set := range []template.FuncMap{languageStringFuncs, funcs} {
+		for k, f := range set {
+			all[k] = charged(f, b)
+		}
+	}
+	t, err := template.New(name).Option("missingkey=error").Funcs(all).Parse(text)
 	if err != nil {
 		return "", fmt.Errorf("the %s: %s", name, strings.TrimPrefix(err.Error(), "template: "))
 	}
@@ -300,8 +363,15 @@ func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (s
 		return "", fmt.Errorf("the %s: %w", name, err)
 	}
 	w := &limitedWriter{max: maxOut}
+	timeout := time.After(renderTimeout)
+	select {
+	case executing <- struct{}{}:
+	case <-timeout:
+		return "", fmt.Errorf("the %s: other templates are still running, try again later", name)
+	}
 	done := make(chan error, 1)
 	go func() {
+		defer func() { <-executing }()
 		defer func() {
 			if r := recover(); r != nil {
 				done <- fmt.Errorf("%v", r)
@@ -314,7 +384,7 @@ func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (s
 		if err != nil {
 			return "", fmt.Errorf("the %s: %s", name, strings.TrimPrefix(err.Error(), "template: "))
 		}
-	case <-time.After(renderTimeout):
+	case <-timeout:
 		return "", fmt.Errorf("the %s: took too long to run", name)
 	}
 	return w.b.String(), nil

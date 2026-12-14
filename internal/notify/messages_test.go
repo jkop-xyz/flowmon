@@ -121,7 +121,7 @@ func TestHelpersAndLimits(t *testing.T) {
 	if err != nil || title != "1.5 GB 1 Mbit/s 1 hour https://flowmon.example/x" || body != "2026 2.2" {
 		t.Errorf("%q %q %v", title, body, err)
 	}
-	// A template that runs for long is cut off.
+	// A template that would run for long is refused or cut off.
 	start := time.Now()
 	_, _, err = MessageTemplate{Title: "x", Body: `{{range $i := $}}{{range $j := $}}{{range $k := $}}{{range $l := $}}{{end}}{{end}}{{end}}{{end}}`}.renderWith(f, make([]int, 2000))
 	if err == nil || time.Since(start) > 3*time.Second {
@@ -148,10 +148,35 @@ func TestRangeOnlyOverListFields(t *testing.T) {
 	} {
 		_, _, err := MessageTemplate{Title: "x", Body: body}.renderWith(messageFuncs(nil), data{Bytes: 1 << 40, Lines: []string{"a"}})
 		// Refused before it runs, not cut off by the time limit.
-		if (err == nil) != ok || (!ok && !strings.Contains(err.Error(), "range works only")) {
+		if (err == nil) != ok || (!ok && !strings.Contains(err.Error(), "range")) {
 			t.Errorf("%s: err = %v", body, err)
 		}
 	}
+	// A loop inside a loop multiplies what the outer one costs, so it's refused.
+	rows := struct{ Rows [][]string }{Rows: [][]string{{"a"}}}
+	_, _, err := MessageTemplate{Title: "x", Body: "{{range .Rows}}{{range .}}{{.}}{{end}}{{end}}"}.renderWith(messageFuncs(nil), rows)
+	if err == nil || !strings.Contains(err.Error(), "inside another range") {
+		t.Errorf("nested range: err = %v", err)
+	}
+	if _, _, err := (MessageTemplate{Title: "x", Body: "{{range .Rows}}{{len .}}{{end}}"}).renderWith(messageFuncs(nil), rows); err != nil {
+		t.Errorf("one range: %v", err)
+	}
+}
+
+// Templates cut off by the time limit may run on, so at most two run at once: a third
+// waits for a slot rather than adding to them.
+func TestTemplatesRunTwoAtATime(t *testing.T) {
+	executing <- struct{}{}
+	executing <- struct{}{}
+	_, _, err := MessageTemplate{Title: "x", Body: "y"}.render(nil)
+	<-executing
+	if err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Errorf("with both slots taken: err = %v", err)
+	}
+	if _, _, err := (MessageTemplate{Title: "x", Body: "y"}).render(nil); err != nil {
+		t.Errorf("with a slot free: %v", err)
+	}
+	<-executing
 }
 
 // Every placeholder of a kind is listed with an example, so the editor can show it.
@@ -183,6 +208,10 @@ func TestTemplatesCantBuildBeyondTheOutputLimit(t *testing.T) {
 		"html":       `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = html $a $a}}`, 10) + "x",
 		"js":         `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = js $a $a}}`, 8) + "x",
 		"urlquery":   `{{$a := "<<<<<<<<"}}` + strings.Repeat(`{{$a = urlquery $a $a}}`, 10) + "x",
+		// A layout writes more than itself, so time fed its own output grows each step.
+		"time": `{{$a := "1"}}` + strings.Repeat(`{{$a = time "2026-12-15T12:59:59Z" $a}}`, 24) + "x",
+		// link adds the Public URL each step: what it makes adds up even if it grows slowly.
+		"link": `{{$a := "abcdefgh"}}` + strings.Repeat(`{{$a = link $a}}`, 150) + "x",
 		"new names": func() string {
 			s := `{{$a0 := "abcdefgh"}}`
 			for i := 1; i <= 20; i++ {
