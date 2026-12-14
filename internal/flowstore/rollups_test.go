@@ -122,7 +122,7 @@ func TestTop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 192.168.10.44: 1000 + 4000 + 500 sent internally; 10.0.20.15: 9000; 10.0.20.14: 500 received.
+	// 192.168.88.44: 1000 + 4000 + 500 sent internally; 10.0.20.15: 9000; 10.0.20.14: 500 received.
 	if len(hosts.Items) != 3 || hosts.Items[0].Host != "10.0.20.15" || hosts.Items[1].TotalBytes != 5500 || hosts.Source != SourceMinute {
 		t.Errorf("hosts %+v", hosts)
 	}
@@ -261,7 +261,7 @@ func TestReprocessReclassifiesOneExporter(t *testing.T) {
 }
 func TestTopInternetIgnoresInternalTraffic(t *testing.T) {
 	s := open(t)
-	// 192.168.10.44 mostly talks to a LAN host (a backup); 10.0.20.15 mostly to the internet.
+	// 192.168.88.44 mostly talks to a LAN host (a backup); 10.0.20.15 mostly to the internet.
 	web := mkFlow(flow.DirectionInbound, t0, t0, 9000)
 	web.Local = netip.MustParseAddr("10.0.20.15")
 	if err := s.Write(ctx, []flow.Flow{
@@ -275,12 +275,12 @@ func TestTopInternetIgnoresInternalTraffic(t *testing.T) {
 	for _, dim := range []TopDimension{TopLocalHosts, TopDevices} {
 		q.Dimension, q.Internet = dim, false
 		all, err := s.Top(ctx, q)
-		if err != nil || len(all.Items) == 0 || all.Items[0].Host != "192.168.10.44" {
+		if err != nil || len(all.Items) == 0 || all.Items[0].Host != "192.168.88.44" {
 			t.Fatalf("%s without Internet: %+v %v", dim, all, err)
 		}
 		q.Internet = true
 		inet, err := s.Top(ctx, q)
-		if err != nil || len(inet.Items) != 2 || inet.Items[0].Host != "10.0.20.15" || inet.Items[1].Host != "192.168.10.44" ||
+		if err != nil || len(inet.Items) != 2 || inet.Items[0].Host != "10.0.20.15" || inet.Items[1].Host != "192.168.88.44" ||
 			inet.Items[1].TotalBytes != 1000 || inet.TotalBytes != 10000 {
 			t.Errorf("%s with Internet: %+v %v", dim, inet, err)
 		}

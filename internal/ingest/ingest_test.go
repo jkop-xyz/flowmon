@@ -32,14 +32,14 @@ func (w *memWriter) count() int {
 }
 
 var (
-	exporter = netip.MustParseAddr("192.168.10.1")
+	exporter = netip.MustParseAddr("192.168.88.1")
 	now      = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 )
 
 func outboundRecord(exportTime time.Time) ipfix.Record {
 	spec := func(id, length uint16) ipfix.FieldSpec { return ipfix.FieldSpec{ID: id, Length: length} }
 	return ipfix.Record{ExportTime: exportTime, Fields: []ipfix.Field{
-		{Spec: spec(8, 4), Raw: []byte{192, 168, 10, 44}},
+		{Spec: spec(8, 4), Raw: []byte{192, 168, 88, 44}},
 		{Spec: spec(12, 4), Raw: []byte{1, 1, 1, 1}},
 		{Spec: spec(7, 2), Raw: ipfixtest.U16(50000)},
 		{Spec: spec(11, 2), Raw: ipfixtest.U16(443)},
@@ -75,7 +75,7 @@ func TestPipelineNormalisesClassifiesAndWrites(t *testing.T) {
 	<-done
 
 	f := w.flows[0]
-	if f.Direction != flow.DirectionOutbound || f.Local != netip.MustParseAddr("192.168.10.44") || f.Bytes != 1500 {
+	if f.Direction != flow.DirectionOutbound || f.Local != netip.MustParseAddr("192.168.88.44") || f.Bytes != 1500 {
 		t.Errorf("flow %+v", f)
 	}
 	// Enrichment runs after classification.
@@ -180,7 +180,7 @@ func TestInterfaceCountsAndWANSuggestion(t *testing.T) {
 		return rec
 	}
 	reply := outboundRecord(now)
-	reply.Fields[0].Raw, reply.Fields[1].Raw = []byte{1, 1, 1, 1}, []byte{192, 168, 10, 44} // remote → LAN
+	reply.Fields[0].Raw, reply.Fields[1].Raw = []byte{1, 1, 1, 1}, []byte{192, 168, 88, 44} // remote → LAN
 	for i := 0; i < 10; i++ {
 		p.Records(exporter, []ipfix.Record{withIfs(reply, 1, 2)})
 	}
@@ -272,7 +272,7 @@ func TestNATEventsAreCountedAndTeachTheWANAddress(t *testing.T) {
 	spec := func(id, length uint16) ipfix.FieldSpec { return ipfix.FieldSpec{ID: id, Length: length} }
 	event := ipfix.Record{ExportTime: now, Fields: []ipfix.Field{
 		{Spec: spec(4, 1), Raw: ipfixtest.U8(17)},
-		{Spec: spec(8, 4), Raw: []byte{192, 168, 10, 44}},
+		{Spec: spec(8, 4), Raw: []byte{192, 168, 88, 44}},
 		{Spec: spec(12, 4), Raw: []byte{9, 9, 9, 9}},
 		{Spec: spec(225, 4), Raw: []byte{203, 0, 113, 7}},
 		{Spec: spec(226, 4), Raw: []byte{9, 9, 9, 9}},

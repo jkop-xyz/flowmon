@@ -11,7 +11,7 @@ import (
 
 var (
 	t0       = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	exporter = netip.MustParseAddr("192.168.10.1")
+	exporter = netip.MustParseAddr("192.168.88.1")
 	wanIP    = netip.MustParseAddr("203.0.113.7")
 	remote   = netip.MustParseAddr("93.184.215.14")
 
@@ -87,7 +87,7 @@ func inbound(client netip.Addr, mac flow.MAC) record {
 
 func TestTheLocalHostsEndGivesItsDevice(t *testing.T) {
 	a := New(Options{})
-	client := ip("192.168.10.44")
+	client := ip("192.168.88.44")
 
 	out := classified(outbound(client, phone), flow.DirectionOutbound, client, remote, t0)
 	a.Assign(&out)
@@ -122,7 +122,7 @@ func TestTheLocalHostsEndGivesItsDevice(t *testing.T) {
 
 func TestInternalFlowsGetBothDevices(t *testing.T) {
 	a := New(Options{})
-	phoneIP, laptopIP := ip("192.168.10.44"), ip("192.168.20.45")
+	phoneIP, laptopIP := ip("192.168.88.44"), ip("192.168.20.45")
 	r := record{src: phoneIP, dst: laptopIP, srcMAC: phone, dstMAC: routerLAN, postSrcMAC: routerLAN, postDstMAC: laptop}
 	f := classified(r, flow.DirectionInternal, phoneIP, laptopIP, t0)
 	a.Assign(&f)
@@ -134,7 +134,7 @@ func TestInternalFlowsGetBothDevices(t *testing.T) {
 func TestTheRoutersOwnMACsAreNeverDevices(t *testing.T) {
 	var learned []Router
 	a := New(Options{Learned: func(r Router) { learned = append(learned, r) }})
-	client := ip("192.168.10.44")
+	client := ip("192.168.88.44")
 	out := classified(outbound(client, phone), flow.DirectionOutbound, client, remote, t0)
 	a.Assign(&out)
 	if len(learned) != 2 || learned[0].MAC != routerLAN || learned[1].MAC != routerWAN || learned[0].Reason != "exporter" {
@@ -184,7 +184,7 @@ func TestAnAddressChangeKeepsTheDevice(t *testing.T) {
 	a := New(Options{})
 	// A new DHCP lease each hour for a day: never more than HopAddresses at once.
 	for h := 0; h < 24; h++ {
-		client := netip.AddrFrom4([4]byte{192, 168, 10, byte(100 + h)})
+		client := netip.AddrFrom4([4]byte{192, 168, 88, byte(100 + h)})
 		f := classified(outbound(client, phone), flow.DirectionOutbound, client, remote, t0.Add(time.Duration(h)*61*time.Minute))
 		a.Assign(&f)
 		if f.LocalMAC != phone {
@@ -195,14 +195,14 @@ func TestAnAddressChangeKeepsTheDevice(t *testing.T) {
 
 func TestRecordsWithoutMACs(t *testing.T) {
 	a := New(Options{})
-	client := ip("192.168.10.44")
+	client := ip("192.168.88.44")
 	f := classified(record{src: client, dst: remote}, flow.DirectionOutbound, client, remote, t0)
 	f.LocalMAC = phone // a stale value is cleared
 	a.Assign(&f)
 	if !f.LocalMAC.IsZero() {
 		t.Errorf("no MAC fields gave %s", f.LocalMAC)
 	}
-	bcast := classified(record{src: client, dst: ip("192.168.10.255"), srcMAC: phone, postDstMAC: mustMAC("ff:ff:ff:ff:ff:ff")}, flow.DirectionInternal, ip("192.168.10.255"), client, t0)
+	bcast := classified(record{src: client, dst: ip("192.168.88.255"), srcMAC: phone, postDstMAC: mustMAC("ff:ff:ff:ff:ff:ff")}, flow.DirectionInternal, ip("192.168.88.255"), client, t0)
 	a.Assign(&bcast)
 	if !bcast.LocalMAC.IsZero() || bcast.PeerMAC != phone {
 		t.Errorf("broadcast: local %s peer %s", bcast.LocalMAC, bcast.PeerMAC)
@@ -218,7 +218,7 @@ func routerOSInbound(client netip.Addr) record {
 
 func TestReceivedFlowsTakeTheMACTheAddressSentFrom(t *testing.T) {
 	a := New(Options{})
-	client := ip("192.168.10.44")
+	client := ip("192.168.88.44")
 
 	early := classified(routerOSInbound(client), flow.DirectionInbound, client, remote, t0)
 	a.Assign(&early)
@@ -251,7 +251,7 @@ func TestReceivedFlowsTakeTheMACTheAddressSentFrom(t *testing.T) {
 }
 
 func TestRecentAddressesBridgeARestart(t *testing.T) {
-	client := ip("192.168.10.44")
+	client := ip("192.168.88.44")
 	a := New(Options{Recent: []Sighting{{Address: client, MAC: phone, At: t0}}})
 	in := classified(routerOSInbound(client), flow.DirectionInbound, client, remote, t0.Add(time.Hour))
 	a.Assign(&in)
@@ -264,7 +264,7 @@ func TestRecentAddressesBridgeARestart(t *testing.T) {
 // it, gets its Device from the router's neighbor table, until the mapping ages out.
 func TestNeighborTablesGiveQuietDevicesTheirMAC(t *testing.T) {
 	a := New(Options{Known: []Router{{MAC: routerLAN}}})
-	printer, printerMAC := ip("192.168.10.60"), mustMAC("00:1b:a9:00:00:60")
+	printer, printerMAC := ip("192.168.88.60"), mustMAC("00:1b:a9:00:00:60")
 	reply := func(at time.Time) flow.Flow {
 		r := record{src: remote, dst: printer, srcMAC: isp, dstMAC: routerWAN}
 		return classified(r, flow.DirectionInbound, printer, remote, at)
@@ -289,7 +289,7 @@ func TestNeighborTablesGiveQuietDevicesTheirMAC(t *testing.T) {
 		t.Errorf("an aged-out mapping still used: %s", f.LocalMAC)
 	}
 	// The router's own MAC in a neighbor table is never a Device.
-	if a.Observe(ip("192.168.10.1"), routerLAN, t0) {
+	if a.Observe(ip("192.168.88.1"), routerLAN, t0) {
 		t.Error("a router hop's MAC taken as a Device")
 	}
 }

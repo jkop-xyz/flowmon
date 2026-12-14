@@ -8,8 +8,8 @@ import (
 
 var (
 	t0     = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	phone  = netip.MustParseAddr("192.168.10.44")
-	laptop = netip.MustParseAddr("192.168.10.45")
+	phone  = netip.MustParseAddr("192.168.88.44")
+	laptop = netip.MustParseAddr("192.168.88.45")
 	cdn    = netip.MustParseAddr("151.101.0.81")
 )
 
@@ -58,7 +58,7 @@ func TestBlockedAndIPv6(t *testing.T) {
 	a.Add([]Lookup{
 		lookup(t0.Add(-time.Minute), phone, "ads.example", netip.MustParseAddr("0.0.0.0")),
 		lookup(t0.Add(-time.Minute), client6, "www.example.org", v6),
-		lookup(t0.Add(-time.Minute), netip.MustParseAddr("::ffff:192.168.10.44"), "mapped.example", cdn),
+		lookup(t0.Add(-time.Minute), netip.MustParseAddr("::ffff:192.168.88.44"), "mapped.example", cdn),
 	})
 	if a.Size() != 2 {
 		t.Errorf("kept %d pairs; a blocked lookup's 0.0.0.0 must not be kept", a.Size())

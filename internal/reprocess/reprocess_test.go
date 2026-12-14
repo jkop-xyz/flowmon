@@ -24,7 +24,7 @@ func TestRunner(t *testing.T) {
 	release := make(chan struct{})
 	classified := 0
 	r := New(fakeStore{release}, func(*flow.Flow) { classified++ }, nil)
-	exp := netip.MustParseAddr("192.168.10.1")
+	exp := netip.MustParseAddr("192.168.88.1")
 	from := time.Date(2026, 11, 11, 15, 0, 0, 0, time.UTC)
 	if err := r.Start(exp, from); err != nil {
 		t.Fatal(err)

@@ -13,9 +13,9 @@ var t0 = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 
 func mk(dir flow.Direction, start, end time.Time) *flow.Flow {
 	return &flow.Flow{
-		Exporter: netip.MustParseAddr("192.168.10.1"), Start: start, End: end,
+		Exporter: netip.MustParseAddr("192.168.88.1"), Start: start, End: end,
 		Protocol: 6, Bytes: 6000, Packets: 60, Direction: dir,
-		Local: netip.MustParseAddr("192.168.10.44"), Peer: netip.MustParseAddr("1.1.1.1"),
+		Local: netip.MustParseAddr("192.168.88.44"), Peer: netip.MustParseAddr("1.1.1.1"),
 		LocalPort: 50000, PeerPort: 443,
 	}
 }
@@ -64,10 +64,10 @@ func TestInternalProducesBothSides(t *testing.T) {
 		t.Fatalf("%d rows", len(rows))
 	}
 	sender, receiver := rows[0], rows[1]
-	if sender.Key.LocalHost != "192.168.10.44" || sender.Key.PeerLocalHost != "10.0.20.14" || sender.BytesTx != 6000 || sender.Flows != 1 {
+	if sender.Key.LocalHost != "192.168.88.44" || sender.Key.PeerLocalHost != "10.0.20.14" || sender.BytesTx != 6000 || sender.Flows != 1 {
 		t.Errorf("sender %+v", sender)
 	}
-	if receiver.Key.LocalHost != "10.0.20.14" || receiver.Key.PeerLocalHost != "192.168.10.44" || receiver.BytesRx != 6000 || receiver.BytesTx != 0 || receiver.Flows != 0 {
+	if receiver.Key.LocalHost != "10.0.20.14" || receiver.Key.PeerLocalHost != "192.168.88.44" || receiver.BytesRx != 6000 || receiver.BytesTx != 0 || receiver.Flows != 0 {
 		t.Errorf("receiver %+v", receiver)
 	}
 	if sender.Key.PeerKind != PeerLocal || receiver.Key.PeerKind != PeerLocal {
@@ -125,7 +125,7 @@ func TestPeerGeoIsKeptForRemotePeersOnly(t *testing.T) {
 		t.Errorf("remote %+v", rows[0].Key)
 	}
 	// An Internal Flow never carries a country, even if one were set.
-	f.Direction, f.Peer = flow.DirectionInternal, netip.MustParseAddr("192.168.10.50")
+	f.Direction, f.Peer = flow.DirectionInternal, netip.MustParseAddr("192.168.88.50")
 	for _, r := range Contributions(f, time.Minute) {
 		if r.Key.PeerCountry != "" || r.Key.PeerASN != 0 {
 			t.Errorf("internal %+v", r.Key)

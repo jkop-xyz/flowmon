@@ -92,12 +92,12 @@ func TestUsers(t *testing.T) {
 func TestSessionsAndPasswordReset(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		u, _ := s.CreateUser(ctx, "admin", "old", "admin", t0)
-		sess := Session{TokenHash: "abc", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0, ClientIP: "192.168.10.44", UserAgent: "test"}
+		sess := Session{TokenHash: "abc", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0, ClientIP: "192.168.88.44", UserAgent: "test"}
 		if err := s.CreateSession(ctx, sess); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.SessionByTokenHash(ctx, "abc", t0.Add(time.Minute))
-		if err != nil || got.UserID != u.ID || got.ClientIP != "192.168.10.44" {
+		if err != nil || got.UserID != u.ID || got.ClientIP != "192.168.88.44" {
 			t.Fatalf("%+v %v", got, err)
 		}
 		if _, err := s.SessionByTokenHash(ctx, "abc", t0.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {

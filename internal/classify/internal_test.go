@@ -13,7 +13,7 @@ import (
 // between two hosts in the same subnet: only that is counted from it, and only by the
 // subnets on its LAN side, never by a broad Local Network.
 
-var hypervisor = netip.MustParseAddr("192.168.10.2")
+var hypervisor = netip.MustParseAddr("192.168.88.2")
 
 type fakeRoles map[netip.Addr][]netip.Prefix
 
@@ -26,7 +26,7 @@ func internalClassifier() *Classifier {
 	c := New(DefaultLocalNetworks())
 	c.SetInterfaces(fakeInterfaces{byInterface: true})
 	c.SetRoles(fakeRoles{hypervisor: {
-		netip.MustParsePrefix("192.168.10.0/24"), // the LAN
+		netip.MustParsePrefix("192.168.88.0/24"), // the LAN
 		netip.MustParsePrefix("10.0.20.0/24"),    // the VM bridge
 		netip.MustParsePrefix("fd00:10::/64"),
 	}})

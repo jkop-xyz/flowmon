@@ -13,9 +13,9 @@ import (
 // home network behind a NATing router, and what Flowmon must make of it.
 
 var (
-	exporter = netip.MustParseAddr("192.168.10.1")
+	exporter = netip.MustParseAddr("192.168.88.1")
 	wan      = netip.MustParseAddr("203.0.113.7") // the router's public address
-	lanHost  = netip.MustParseAddr("192.168.10.44")
+	lanHost  = netip.MustParseAddr("192.168.88.44")
 	lanVM    = netip.MustParseAddr("10.0.20.14")
 	remote   = netip.MustParseAddr("142.250.74.46")
 	remote2  = netip.MustParseAddr("1.1.1.1")
@@ -178,7 +178,7 @@ func TestLearnedExporterHostExpires(t *testing.T) {
 
 func TestExporterHostsArePerExporter(t *testing.T) {
 	c := learned()
-	other := netip.MustParseAddr("192.168.10.2")
+	other := netip.MustParseAddr("192.168.88.2")
 	f := flow.Flow{Exporter: other, Src: wan, Dst: remote2}
 	c.Classify(&f, now)
 	if f.Direction != flow.DirectionTransit {

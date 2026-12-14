@@ -72,7 +72,7 @@ func TestSourcePollsIntoInterfaceCounters(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
-		k.Run(runCtx, datasource.Source{ID: "sw1", Settings: datasource.Settings{"address": "192.168.10.2", "version": "v2c", "community": "public"}}, rep)
+		k.Run(runCtx, datasource.Source{ID: "sw1", Settings: datasource.Settings{"address": "192.168.88.2", "version": "v2c", "community": "public"}}, rep)
 		close(done)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
@@ -174,7 +174,7 @@ func TestSourcePollsDeviceHealth(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
-		k.Run(runCtx, datasource.Source{ID: "ap", Settings: datasource.Settings{"address": "192.168.10.3"}}, rep)
+		k.Run(runCtx, datasource.Source{ID: "ap", Settings: datasource.Settings{"address": "192.168.88.3"}}, rep)
 		close(done)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
