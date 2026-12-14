@@ -87,7 +87,7 @@ func main() {
 			ipfix.FieldSpec{Enterprise: ipfix.EnterpriseReverse, ID: 2, Length: 4},
 			ipfix.FieldSpec{ID: 160, Length: 8}) // systemInitTimeMilliseconds, so times are exact
 	}
-	locals := [][]byte{{192, 168, 10, 44}, {192, 168, 10, 50}, {10, 0, 20, 14}, {10, 0, 20, 15}}
+	locals := [][]byte{{192, 168, 88, 44}, {192, 168, 88, 50}, {10, 0, 20, 14}, {10, 0, 20, 15}}
 	// Remote IPs around the world, so GeoIP enrichment has something to show. Earlier ones
 	// are picked more often, like real traffic, where a few destinations dominate.
 	remotes := [][]byte{{142, 250, 74, 46}, {104, 16, 132, 229}, {151, 101, 1, 140}, {1, 1, 1, 1}, {9, 9, 9, 9},

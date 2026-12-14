@@ -119,25 +119,25 @@ func TestFlowExplorerFiltersByHostName(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if _, err := store.CreateHostLabel(ctx, netip.MustParsePrefix("192.168.10.0/30"), "Lab", time.Now()); err != nil {
+	if _, err := store.CreateHostLabel(ctx, netip.MustParsePrefix("192.168.88.0/30"), "Lab", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	dir := hosts.NewDirectory(func() hosts.LabelStore { return store }, lanNames{
-		"192.168.10.44": "jakob-desktop.lan", "192.168.10.50": "nas.lan", "fd00::44": "Jakob-Laptop.lan",
+		"192.168.88.44": "jakob-desktop.lan", "192.168.88.50": "nas.lan", "fd00::44": "Jakob-Laptop.lan",
 	})
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
-	f := &hostsExplorer{active: []string{"192.168.10.1", "192.168.10.2", "192.168.10.44", "192.168.10.50", "fd00::44"}}
+	f := &hostsExplorer{active: []string{"192.168.88.1", "192.168.88.2", "192.168.88.44", "192.168.88.50", "fd00::44"}}
 	h := New(Options{UI: builtUI, Explorer: f, Hosts: &HostOptions{Directory: dir}, Now: func() time.Time { return now }})
 
 	for _, c := range []struct {
 		host string
 		want []string
 	}{
-		{"lab", []string{"192.168.10.1", "192.168.10.2"}}, // a Host Label's name, case aside
-		{"jakob", []string{"192.168.10.44", "fd00::44"}},  // part of reverse DNS names
-		{"nas.lan", []string{"192.168.10.50"}},            // a whole one
+		{"lab", []string{"192.168.88.1", "192.168.88.2"}}, // a Host Label's name, case aside
+		{"jakob", []string{"192.168.88.44", "fd00::44"}},  // part of reverse DNS names
+		{"nas.lan", []string{"192.168.88.50"}},            // a whole one
 		{"printer", []string{}},                           // nothing: an empty page, not an error
-		{"192.168.10.44", []string{"192.168.10.44"}},      // addresses work as before
+		{"192.168.88.44", []string{"192.168.88.44"}},      // addresses work as before
 	} {
 		rec := get(t, h, "/api/flows?host="+c.host)
 		if rec.Code != http.StatusOK {
@@ -150,7 +150,7 @@ func TestFlowExplorerFiltersByHostName(t *testing.T) {
 			t.Errorf("%s: Local Hosts %v, want %v", c.host, got, c.want)
 		}
 		named := strings.Contains(rec.Body.String(), `"hostMatch"`)
-		if isAddr := c.host == "192.168.10.44"; named == isAddr {
+		if isAddr := c.host == "192.168.88.44"; named == isAddr {
 			t.Errorf("%s: hostMatch in the response %v: %s", c.host, named, rec.Body.String())
 		}
 	}

@@ -85,7 +85,7 @@ func (k *Kind) Info() datasource.KindInfo {
 			"Settings › Retention (7 days unless changed), apart from Flows.",
 		Fields: []datasource.Field{
 			{Key: "url", Label: "Address", Type: datasource.FieldURL, Required: true, Endpoint: true,
-				Help: "AdGuard Home's web address, such as http://192.168.10.2:3000."},
+				Help: "AdGuard Home's web address, such as http://192.168.88.2:3000."},
 			{Key: "username", Label: "User name", Type: datasource.FieldText},
 			{Key: "password", Label: "Password", Type: datasource.FieldSecret},
 			{Key: "skip_tls_verify", Label: "Skip TLS verification", Type: datasource.FieldBool, Default: "false", Endpoint: true,

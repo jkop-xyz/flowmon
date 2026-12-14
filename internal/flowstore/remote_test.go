@@ -118,7 +118,7 @@ func TestTopRemoteIPsQueries(t *testing.T) {
 	}
 	flows = append(flows, remoteFlow("1.1.1.1", now.Add(-2*time.Minute), now.Add(-2*time.Minute), 10))
 	other := mkFlow(flow.DirectionInbound, now.Add(-3*time.Minute), now.Add(-3*time.Minute), 400)
-	other.Local, other.Peer = netip.MustParseAddr("192.168.10.50"), netip.MustParseAddr("8.8.8.8")
+	other.Local, other.Peer = netip.MustParseAddr("192.168.88.50"), netip.MustParseAddr("8.8.8.8")
 	flows = append(flows, other, internalFlow(now.Add(-time.Minute), now.Add(-time.Minute), 99999))
 	if err := s.Write(ctx, flows); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestTopRemoteIPsQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.SentBytes != 9000 || d.ReceivedBytes != 400 || d.Flows != 4 || len(d.LocalHosts) != 2 || d.LocalHosts[0].Host != "192.168.10.44" {
+	if d.SentBytes != 9000 || d.ReceivedBytes != 400 || d.Flows != 4 || len(d.LocalHosts) != 2 || d.LocalHosts[0].Host != "192.168.88.44" {
 		t.Errorf("detail %+v", d)
 	}
 
@@ -265,7 +265,7 @@ func TestTopRemoteIPsSortByEachColumn(t *testing.T) {
 		return f
 	}
 	other := remoteFlow("9.9.9.9", at, at, 50)
-	other.Local = netip.MustParseAddr("192.168.10.50")
+	other.Local = netip.MustParseAddr("192.168.88.50")
 	if err := s.Write(ctx, []flow.Flow{
 		remoteFlow("1.1.1.1", at, at, 900),       // most sent
 		in("8.8.8.8", 1000), in("8.8.8.8", 1000), // most received and total, two Flows

@@ -40,7 +40,7 @@ type clock struct{ now time.Time }
 func (c *clock) Now() time.Time { return c.now }
 
 var (
-	router = netip.MustParseAddrPort("192.168.10.1:38000")
+	router = netip.MustParseAddrPort("192.168.88.1:38000")
 	local  = netip.MustParseAddrPort("0.0.0.0:4739")
 )
 
@@ -51,7 +51,7 @@ func mikrotikMessage(seq uint32, withTemplate bool) []byte {
 		m.TemplateSet(tmpl)
 	}
 	rec := [][]byte{
-		{192, 168, 10, 44}, {1, 1, 1, 1}, ipfixtest.U16(50000), ipfixtest.U16(443), ipfixtest.U8(6),
+		{192, 168, 88, 44}, {1, 1, 1, 1}, ipfixtest.U16(50000), ipfixtest.U16(443), ipfixtest.U8(6),
 		ipfixtest.U32(3), ipfixtest.U32(1), ipfixtest.U32(1500), ipfixtest.U32(3),
 		ipfixtest.U32(1000), ipfixtest.U32(2000), {203, 0, 113, 7}, {1, 1, 1, 1},
 	}
@@ -73,7 +73,7 @@ func TestExporterAppearsWithTemplatesAndFindings(t *testing.T) {
 		t.Fatalf("exporters %+v", st.Exporters)
 	}
 	exp := st.Exporters[0]
-	if exp.Address != "192.168.10.1" || exp.Datagrams != 1 || exp.Messages != 1 || exp.Records != 1 {
+	if exp.Address != "192.168.88.1" || exp.Datagrams != 1 || exp.Messages != 1 || exp.Records != 1 {
 		t.Errorf("status %+v", exp)
 	}
 	if len(exp.Templates) != 1 || exp.Templates[0].ID != 256 || len(exp.Templates[0].Fields) != 13 {
@@ -165,7 +165,7 @@ func TestIPv4MappedSourceIsUnmapped(t *testing.T) {
 	c := New(Options{Now: (&clock{now: t0}).Now})
 	mapped := netip.AddrPortFrom(netip.AddrFrom16(router.Addr().As16()), router.Port())
 	c.HandleDatagram(mapped, local, mikrotikMessage(0, true))
-	if got := c.Status().Exporters[0].Address; got != "192.168.10.1" {
+	if got := c.Status().Exporters[0].Address; got != "192.168.88.1" {
 		t.Errorf("address %q", got)
 	}
 }

@@ -13,7 +13,7 @@ import (
 
 var (
 	ctx      = context.Background()
-	exporter = netip.MustParseAddr("192.168.10.1")
+	exporter = netip.MustParseAddr("192.168.88.1")
 	t0       = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 )
 
@@ -30,9 +30,9 @@ func open(t *testing.T) *Store {
 func mkFlow(dir flow.Direction, start, end time.Time, bytes uint64) flow.Flow {
 	return flow.Flow{
 		Exporter: exporter, Received: end, ExportTime: end, Start: start, End: end,
-		Src: netip.MustParseAddr("192.168.10.44"), Dst: netip.MustParseAddr("1.1.1.1"),
+		Src: netip.MustParseAddr("192.168.88.44"), Dst: netip.MustParseAddr("1.1.1.1"),
 		SrcPort: 50000, DstPort: 443, Protocol: 6, Bytes: bytes, Packets: 1,
-		Direction: dir, Local: netip.MustParseAddr("192.168.10.44"), Peer: netip.MustParseAddr("1.1.1.1"),
+		Direction: dir, Local: netip.MustParseAddr("192.168.88.44"), Peer: netip.MustParseAddr("1.1.1.1"),
 		LocalPort: 50000, PeerPort: 443, Fields: []byte{0},
 	}
 }

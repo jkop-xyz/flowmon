@@ -17,7 +17,7 @@ func TestReadWhatWasWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := []Datagram{
-		{Time: t0, Src: netip.MustParseAddrPort("192.168.10.1:38000"), Dst: netip.MustParseAddrPort("192.168.10.5:2055"), Payload: []byte{0, 9, 1, 2}},
+		{Time: t0, Src: netip.MustParseAddrPort("192.168.88.1:38000"), Dst: netip.MustParseAddrPort("192.168.88.5:2055"), Payload: []byte{0, 9, 1, 2}},
 		{Time: t0.Add(1500 * time.Microsecond), Src: netip.MustParseAddrPort("[fd00::1]:5000"), Dst: netip.MustParseAddrPort("[fd00::5]:4739"), Payload: []byte{0, 10, 3}},
 	}
 	for _, d := range in {

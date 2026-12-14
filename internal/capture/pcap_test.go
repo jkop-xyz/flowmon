@@ -18,7 +18,7 @@ func TestWritesReadablePcap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := netip.MustParseAddrPort("192.168.10.1:38000")
+	src := netip.MustParseAddrPort("192.168.88.1:38000")
 	dst := netip.MustParseAddrPort("0.0.0.0:4739")
 	payload := []byte{0, 10, 0, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 	if err := w.Write(t0, src, dst, payload); err != nil {

@@ -19,7 +19,7 @@ import (
 var (
 	ctx    = context.Background()
 	t0     = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	router = netip.MustParseAddr("192.168.10.1")
+	router = netip.MustParseAddr("192.168.88.1")
 )
 
 type reports struct {
@@ -93,8 +93,8 @@ func names(qs []flowstore.DNSQuery) []string {
 func TestCollectsEachQueryOnceAcrossPollsAndRestarts(t *testing.T) {
 	r := newRig(t, 500)
 	r.fake.Add(
-		adguardtest.Query(t0.Add(-3*time.Minute), "192.168.10.44", "www.example.com", "A", "CNAME edge.example.net", "A 93.184.215.14", "A 93.184.215.15"),
-		adguardtest.Blocked(adguardtest.Query(t0.Add(-2*time.Minute), "192.168.10.44", "ads.tracker.example", "A"), "||tracker.example^"),
+		adguardtest.Query(t0.Add(-3*time.Minute), "192.168.88.44", "www.example.com", "A", "CNAME edge.example.net", "A 93.184.215.14", "A 93.184.215.15"),
+		adguardtest.Blocked(adguardtest.Query(t0.Add(-2*time.Minute), "192.168.88.44", "ads.tracker.example", "A"), "||tracker.example^"),
 		adguardtest.Query(t0.Add(-time.Minute), "fd00::44", "WWW.Example.ORG.", "AAAA", "AAAA 2606:2800:21f:cb07:6820:80da:af6b:8b2c"),
 	)
 	p, rep := r.poller("a1")
@@ -120,8 +120,8 @@ func TestCollectsEachQueryOnceAcrossPollsAndRestarts(t *testing.T) {
 	// A later poll stores only what is new, including a query at the same instant as
 	// the newest stored one.
 	r.fake.Add(
-		adguardtest.Query(t0.Add(-time.Minute), "192.168.10.45", "same.instant.example", "A"),
-		adguardtest.Query(t0, "192.168.10.44", "new.example", "A"),
+		adguardtest.Query(t0.Add(-time.Minute), "192.168.88.45", "same.instant.example", "A"),
+		adguardtest.Query(t0, "192.168.88.44", "new.example", "A"),
 	)
 	r.now = t0.Add(15 * time.Second)
 	if err := p.poll(ctx); err != nil {
@@ -144,7 +144,7 @@ func TestCollectsEachQueryOnceAcrossPollsAndRestarts(t *testing.T) {
 func TestPagesBackToWhatWasStored(t *testing.T) {
 	r := newRig(t, 3)
 	for i := 0; i < 10; i++ {
-		r.fake.Add(adguardtest.Query(t0.Add(-time.Duration(10-i)*2*time.Minute), "192.168.10.44", "n"+string(rune('a'+i))+".example", "A"))
+		r.fake.Add(adguardtest.Query(t0.Add(-time.Duration(10-i)*2*time.Minute), "192.168.88.44", "n"+string(rune('a'+i))+".example", "A"))
 	}
 	p, _ := r.poller("a1")
 	if err := p.poll(ctx); err != nil {
@@ -154,7 +154,7 @@ func TestPagesBackToWhatWasStored(t *testing.T) {
 		t.Fatalf("stored %d of 10", n)
 	}
 	before := r.fake.Requests
-	r.fake.Add(adguardtest.Query(t0.Add(time.Second), "192.168.10.44", "late.example", "A"))
+	r.fake.Add(adguardtest.Query(t0.Add(time.Second), "192.168.88.44", "late.example", "A"))
 	if err := p.poll(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +166,8 @@ func TestPagesBackToWhatWasStored(t *testing.T) {
 func TestFirstPollReachesBackADay(t *testing.T) {
 	r := newRig(t, 500)
 	r.fake.Add(
-		adguardtest.Query(t0.Add(-30*time.Hour), "192.168.10.44", "too.old.example", "A"),
-		adguardtest.Query(t0.Add(-23*time.Hour), "192.168.10.44", "recent.example", "A"),
+		adguardtest.Query(t0.Add(-30*time.Hour), "192.168.88.44", "too.old.example", "A"),
+		adguardtest.Query(t0.Add(-23*time.Hour), "192.168.88.44", "recent.example", "A"),
 	)
 	p, _ := r.poller("a1")
 	if err := p.poll(ctx); err != nil {
@@ -180,14 +180,14 @@ func TestFirstPollReachesBackADay(t *testing.T) {
 
 func TestGapInTheLogIsAWarning(t *testing.T) {
 	r := newRig(t, 500)
-	r.fake.Add(adguardtest.Query(t0.Add(-48*time.Hour), "192.168.10.44", "before.example", "A"))
+	r.fake.Add(adguardtest.Query(t0.Add(-48*time.Hour), "192.168.88.44", "before.example", "A"))
 	r.now = t0.Add(-47 * time.Hour)
 	p, _ := r.poller("a1")
 	if err := p.poll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// Flowmon is off for two days; AdGuard Home's log rotated in the meantime.
-	r.fake.Add(adguardtest.Query(t0.Add(-time.Hour), "192.168.10.44", "after.example", "A"))
+	r.fake.Add(adguardtest.Query(t0.Add(-time.Hour), "192.168.88.44", "after.example", "A"))
 	r.fake.DropBefore(t0.Add(-2 * time.Hour))
 	r.now = t0
 	p2, rep := r.poller("a1")
@@ -206,13 +206,13 @@ func TestWarnsWhenQueriesComeThroughTheRouter(t *testing.T) {
 	for name, tc := range map[string]struct {
 		client string
 		warn   bool
-	}{"router": {"192.168.10.1", true}, "one busy device": {"192.168.10.44", false}} {
+	}{"router": {"192.168.88.1", true}, "one busy device": {"192.168.88.44", false}} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, 500)
 			for i := 0; i < 300; i++ {
 				r.fake.Add(adguardtest.Query(t0.Add(-time.Duration(i)*time.Second), tc.client, "x.example", "A"))
 			}
-			r.fake.Add(adguardtest.Query(t0.Add(-time.Hour), "192.168.10.45", "y.example", "A"))
+			r.fake.Add(adguardtest.Query(t0.Add(-time.Hour), "192.168.88.45", "y.example", "A"))
 			p, rep := r.poller("a1")
 			if err := p.poll(ctx); err != nil {
 				t.Fatal(err)
@@ -227,9 +227,9 @@ func TestWarnsWhenQueriesComeThroughTheRouter(t *testing.T) {
 
 func TestTwoSourcesMergeIntoOneLog(t *testing.T) {
 	r := newRig(t, 500)
-	r.fake.Add(adguardtest.Query(t0.Add(-time.Minute), "192.168.10.44", "a.example", "A"))
+	r.fake.Add(adguardtest.Query(t0.Add(-time.Minute), "192.168.88.44", "a.example", "A"))
 	other := adguardtest.New("admin", "pw")
-	other.Add(adguardtest.Query(t0.Add(-30*time.Second), "192.168.10.44", "b.example", "A"))
+	other.Add(adguardtest.Query(t0.Add(-30*time.Second), "192.168.88.44", "b.example", "A"))
 	srv := httptest.NewServer(other)
 	defer srv.Close()
 
@@ -292,7 +292,7 @@ func TestRunReportsFailures(t *testing.T) {
 // newest stored query still matches its log entry after a restart.
 func TestNanosecondTimesAreStoredOnceAcrossRestarts(t *testing.T) {
 	r := newRig(t, 500)
-	r.fake.Add(adguardtest.Query(t0.Add(-time.Minute+123456789*time.Nanosecond), "192.168.10.44", "www.example.com", "A"))
+	r.fake.Add(adguardtest.Query(t0.Add(-time.Minute+123456789*time.Nanosecond), "192.168.88.44", "www.example.com", "A"))
 	for range 2 {
 		p, _ := r.poller("a1")
 		if err := p.poll(ctx); err != nil {
@@ -309,16 +309,16 @@ func TestNanosecondTimesAreStoredOnceAcrossRestarts(t *testing.T) {
 func TestSlowLookupsLoggedLateAreStored(t *testing.T) {
 	r := newRig(t, 500)
 	last := t0.Add(-time.Minute)
-	r.fake.Add(adguardtest.Query(last, "192.168.10.44", "c.example", "A"))
+	r.fake.Add(adguardtest.Query(last, "192.168.88.44", "c.example", "A"))
 	p, _ := r.poller("a1")
 	if err := p.poll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r.fake.Answer(
-		adguardtest.Query(last.Add(10*time.Millisecond), "192.168.10.44", "a.example", "A"),
+		adguardtest.Query(last.Add(10*time.Millisecond), "192.168.88.44", "a.example", "A"),
 		// Asked 2 s before the newest stored lookup, answered after the one above.
-		adguardtest.Query(last.Add(-2*time.Second), "192.168.10.45", "slow.example", "A"),
-		adguardtest.Query(last.Add(time.Second), "192.168.10.44", "n.example", "A"),
+		adguardtest.Query(last.Add(-2*time.Second), "192.168.88.45", "slow.example", "A"),
+		adguardtest.Query(last.Add(time.Second), "192.168.88.44", "n.example", "A"),
 	)
 	r.now = t0.Add(15 * time.Second)
 	if err := p.poll(ctx); err != nil {

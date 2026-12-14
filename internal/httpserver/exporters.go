@@ -261,7 +261,7 @@ func (q countingRequest) counting(w http.ResponseWriter) (exporters.Counting, bo
 	for _, s := range q.Subnets {
 		p, err := netip.ParsePrefix(strings.TrimSpace(s))
 		if err != nil {
-			errorJSON(w, http.StatusBadRequest, s+" is not a subnet such as 192.168.10.0/24")
+			errorJSON(w, http.StatusBadRequest, s+" is not a subnet such as 192.168.88.0/24")
 			return c, false
 		}
 		c.Subnets = append(c.Subnets, p)

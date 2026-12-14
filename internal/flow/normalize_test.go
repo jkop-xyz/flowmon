@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	exp     = netip.MustParseAddr("192.168.10.1")
+	exp     = netip.MustParseAddr("192.168.88.1")
 	exportT = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 	recvT   = exportT.Add(200 * time.Millisecond)
 )
@@ -23,7 +23,7 @@ func f(id uint16, raw []byte) ipfix.Field {
 
 func baseFields() []ipfix.Field {
 	return []ipfix.Field{
-		f(ieSourceIPv4Address, []byte{192, 168, 10, 44}),
+		f(ieSourceIPv4Address, []byte{192, 168, 88, 44}),
 		f(ieDestinationIPv4Address, []byte{1, 1, 1, 1}),
 		f(ieSourceTransportPort, ipfixtest.U16(50000)),
 		f(ieDestinationTransportPort, ipfixtest.U16(443)),
@@ -50,7 +50,7 @@ func TestNormalizeBasics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Src != netip.MustParseAddr("192.168.10.44") || got.Dst != netip.MustParseAddr("1.1.1.1") ||
+	if got.Src != netip.MustParseAddr("192.168.88.44") || got.Dst != netip.MustParseAddr("1.1.1.1") ||
 		got.SrcPort != 50000 || got.DstPort != 443 || got.Protocol != 6 || got.Bytes != 1500 || got.Packets != 3 ||
 		got.IngressInterface != 3 || got.EgressInterface != 1 {
 		t.Errorf("fields %+v", got)
@@ -260,7 +260,7 @@ func natEventRecord() ipfix.Record {
 	return ipfix.Record{ExportTime: exportT, Fields: []ipfix.Field{
 		f(323, ipfixtest.U64(uint64(exportT.Add(-time.Second).UnixMilli()))), // observationTimeMilliseconds
 		f(ieProtocolIdentifier, ipfixtest.U8(17)),
-		f(ieSourceIPv4Address, []byte{192, 168, 10, 44}),
+		f(ieSourceIPv4Address, []byte{192, 168, 88, 44}),
 		f(ieDestinationIPv4Address, []byte{9, 9, 9, 9}),
 		f(ieSourceTransportPort, ipfixtest.U16(55796)),
 		f(ieDestinationTransportPort, ipfixtest.U16(53)),
@@ -278,7 +278,7 @@ func TestNATEventsAreNotFlows(t *testing.T) {
 	if !errors.Is(err, ErrNATEvent) || !IsNATEvent(rec) {
 		t.Fatalf("err %v", err)
 	}
-	if got.Src != netip.MustParseAddr("192.168.10.44") || got.PostNATSrc != netip.MustParseAddr("203.0.113.7") || got.PostNATSrcPort != 61000 {
+	if got.Src != netip.MustParseAddr("192.168.88.44") || got.PostNATSrc != netip.MustParseAddr("203.0.113.7") || got.PostNATSrcPort != 61000 {
 		t.Errorf("its ends: %+v", got)
 	}
 	// A flow record that happens to carry natEvent too counts traffic: a Flow.

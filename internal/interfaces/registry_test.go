@@ -13,7 +13,7 @@ import (
 
 var (
 	ctx = context.Background()
-	exp = netip.MustParseAddr("192.168.10.1")
+	exp = netip.MustParseAddr("192.168.88.1")
 	t0  = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 )
 

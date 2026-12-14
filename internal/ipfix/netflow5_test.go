@@ -11,7 +11,7 @@ import (
 
 func v5Record(srcPort uint16) ipfixtest.NetFlowV5Record {
 	return ipfixtest.NetFlowV5Record{
-		Src: netip.MustParseAddr("192.168.10.44"), Dst: netip.MustParseAddr("1.1.1.1"), NextHop: netip.MustParseAddr("192.168.10.1"),
+		Src: netip.MustParseAddr("192.168.88.44"), Dst: netip.MustParseAddr("1.1.1.1"), NextHop: netip.MustParseAddr("192.168.88.1"),
 		Input: 2, Output: 1, Packets: 3, Octets: 1500, First: t0.Add(-10 * time.Second), Last: t0.Add(-time.Second),
 		SrcPort: srcPort, DstPort: 443, TCPFlags: 0x1b, Protocol: 6, ToS: 0x10, SrcAS: 0, DstAS: 13335, SrcMask: 24, DstMask: 24,
 	}

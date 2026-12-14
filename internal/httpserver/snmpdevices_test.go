@@ -68,11 +68,11 @@ func (f fakeInterfaces) WifiClients(context.Context, string) ([]flowstore.WifiCl
 func TestSNMPDeviceEndpoints(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	sources := fakeSourceList{{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true,
-		Settings: datasource.Settings{"address": "192.168.10.1"}}}}
+		Settings: datasource.Settings{"address": "192.168.88.1"}}}}
 	h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: fakeInterfaces{now},
 		Metrics: &MetricsOptions{}})
 	rec := get(t, h, "/api/snmp-devices/sw1")
-	for _, want := range []string{`"name":"Router"`, `"exporter":"192.168.10.1"`, `"alias":"WAN"`, `"inBps":250000000`, `"hourErrors":3`,
+	for _, want := range []string{`"name":"Router"`, `"exporter":"192.168.88.1"`, `"alias":"WAN"`, `"inBps":250000000`, `"hourErrors":3`,
 		`"cpu":12.5`, `"signal":-58`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("device lacks %s: %s", want, rec.Body)

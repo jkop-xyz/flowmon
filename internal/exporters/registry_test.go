@@ -47,7 +47,7 @@ func (m *memPersister) count() int {
 
 var (
 	ctx    = context.Background()
-	router = netip.MustParseAddr("192.168.10.1")
+	router = netip.MustParseAddr("192.168.88.1")
 	t0     = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 )
 
@@ -131,7 +131,7 @@ func TestAutoAcceptAndAllowlist(t *testing.T) {
 		t.Error("auto-accepted Exporters are persisted, so turning auto-accept off keeps them")
 	}
 
-	a := load(t, Options{Allowlist: []netip.Prefix{netip.MustParsePrefix("192.168.10.0/24")}})
+	a := load(t, Options{Allowlist: []netip.Prefix{netip.MustParsePrefix("192.168.88.0/24")}})
 	if s := a.Status(router); s != StatusApproved {
 		t.Errorf("allowlisted: %s", s)
 	}
@@ -148,7 +148,7 @@ func TestAutoAcceptAndAllowlist(t *testing.T) {
 func TestSamplingRateSetByHand(t *testing.T) {
 	p := newMem()
 	r := load(t, Options{Persister: p})
-	a := netip.MustParseAddr("192.168.10.1")
+	a := netip.MustParseAddr("192.168.88.1")
 	if _, err := r.SetSamplingRate(ctx, a, 100, "admin"); !errors.Is(err, ErrNotApproved) {
 		t.Errorf("before approval: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestSamplingRateSetByHand(t *testing.T) {
 
 func TestInternalExportersNeedNarrowSubnets(t *testing.T) {
 	r := load(t, Options{Persister: newMem()})
-	a := netip.MustParseAddr("192.168.10.2")
+	a := netip.MustParseAddr("192.168.88.2")
 	pfx := func(s ...string) []netip.Prefix {
 		var out []netip.Prefix
 		for _, p := range s {

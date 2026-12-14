@@ -41,11 +41,11 @@ func TestDomainRollupsCountEachFlowOnceAfterTheDelay(t *testing.T) {
 		t.Fatalf("first build: %d %v", n, err)
 	}
 	flows := []flow.Flow{
-		domainFlow(flow.DirectionOutbound, t0.Add(time.Minute), 1000, "192.168.10.44", "www.bbc.co.uk", phoneMAC),
-		domainFlow(flow.DirectionInbound, t0.Add(time.Minute), 9000, "192.168.10.44", "static.files.bbci.co.uk", phoneMAC),
-		domainFlow(flow.DirectionInbound, t0.Add(2*time.Minute), 4000, "192.168.10.45", "news.bbc.co.uk", flow.MAC{}),
-		domainFlow(flow.DirectionOutbound, t0.Add(2*time.Minute), 500, "192.168.10.45", "", flow.MAC{}),
-		domainFlow(flow.DirectionInternal, t0.Add(2*time.Minute), 7777, "192.168.10.45", "", flow.MAC{}),
+		domainFlow(flow.DirectionOutbound, t0.Add(time.Minute), 1000, "192.168.88.44", "www.bbc.co.uk", phoneMAC),
+		domainFlow(flow.DirectionInbound, t0.Add(time.Minute), 9000, "192.168.88.44", "static.files.bbci.co.uk", phoneMAC),
+		domainFlow(flow.DirectionInbound, t0.Add(2*time.Minute), 4000, "192.168.88.45", "news.bbc.co.uk", flow.MAC{}),
+		domainFlow(flow.DirectionOutbound, t0.Add(2*time.Minute), 500, "192.168.88.45", "", flow.MAC{}),
+		domainFlow(flow.DirectionInternal, t0.Add(2*time.Minute), 7777, "192.168.88.45", "", flow.MAC{}),
 	}
 	if err := s.Write(ctx, flows); err != nil {
 		t.Fatal(err)
@@ -121,9 +121,9 @@ func TestTopDomainsFiltersAndExplorerDomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.Write(ctx, []flow.Flow{
-		domainFlow(flow.DirectionOutbound, t0.Add(time.Minute), 1000, "192.168.10.44", "www.bbc.co.uk", phoneMAC),
-		domainFlow(flow.DirectionInbound, t0.Add(time.Minute), 3000, "192.168.10.45", "news.bbc.co.uk", flow.MAC{}),
-		domainFlow(flow.DirectionInbound, t0.Add(time.Minute), 2000, "192.168.10.45", "", flow.MAC{}),
+		domainFlow(flow.DirectionOutbound, t0.Add(time.Minute), 1000, "192.168.88.44", "www.bbc.co.uk", phoneMAC),
+		domainFlow(flow.DirectionInbound, t0.Add(time.Minute), 3000, "192.168.88.45", "news.bbc.co.uk", flow.MAC{}),
+		domainFlow(flow.DirectionInbound, t0.Add(time.Minute), 2000, "192.168.88.45", "", flow.MAC{}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestTopDomainsFiltersAndExplorerDomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The Flows last 90 s, so part of them falls in the minute before t0.
-	res, err := s.TopDomains(ctx, DomainQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), LocalHosts: []string{"192.168.10.45"}})
+	res, err := s.TopDomains(ctx, DomainQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), LocalHosts: []string{"192.168.88.45"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,9 +162,9 @@ func TestRemoteNames(t *testing.T) {
 		return dnsQuery(at, client, name, "151.101.0.81", "151.101.64.81")
 	}
 	if err := s.WriteDNS(ctx, []DNSQuery{
-		q(t0, "192.168.10.44", "www.bbc.co.uk"), q(t0.Add(time.Minute), "192.168.10.45", "www.bbc.co.uk"),
-		q(t0.Add(2*time.Minute), "192.168.10.44", "www.reddit.com"),
-		dnsQuery(t0, "192.168.10.44", "other.example", "1.2.3.4"),
+		q(t0, "192.168.88.44", "www.bbc.co.uk"), q(t0.Add(time.Minute), "192.168.88.45", "www.bbc.co.uk"),
+		q(t0.Add(2*time.Minute), "192.168.88.44", "www.reddit.com"),
+		dnsQuery(t0, "192.168.88.44", "other.example", "1.2.3.4"),
 	}); err != nil {
 		t.Fatal(err)
 	}
