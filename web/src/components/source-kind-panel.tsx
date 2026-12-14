@@ -58,7 +58,7 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
     return <QueryError title="No such kind of Data Source" error={new Error(`Flowmon doesn't know "${kindName}".`)} />
   const sources = query.data.sources.filter((s) => s.kind === kindName)
   const picked = params.get(kindName)
-  const adding = canWrite && (picked === "new" || sources.length === 0)
+  const adding = canWrite && picked === "new"
   const selected = adding ? undefined : (sources.find((s) => s.id === picked) ?? sources[0])
   const pick = (id: string | null) => {
     const next = new URLSearchParams(params)
@@ -87,7 +87,7 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
         )}
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        {sources.length > 0 && (
+        {(sources.length > 0 || adding) && (
           <div className="flex flex-col gap-2">
             {sources.map((s) => (
               <button
@@ -129,7 +129,7 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
             )}
           </div>
         )}
-        <Card className={sources.length === 0 ? "lg:col-span-2" : undefined}>
+        <Card className={sources.length === 0 && !adding ? "lg:col-span-2" : undefined}>
           <CardContent className="flex flex-col gap-4">
             {selected ? (
               <>
@@ -148,23 +148,18 @@ export function SourceKindPanel({ kindName }: { kindName: string }) {
                   />
                 )}
               </>
+            ) : adding ? (
+              <SourceForm
+                key={`new/${formKey}`}
+                kind={kind}
+                onDone={(saved) => pick(saved?.id ?? null)}
+                onIssued={showIssued}
+                onCancel={() => pick(null)}
+              />
             ) : (
-              <>
-                {sources.length === 0 && (
-                  <p className="text-sm text-muted-foreground">
-                    None yet.{canWrite && " Add one to start collecting from it."}
-                  </p>
-                )}
-                {canWrite && (
-                  <SourceForm
-                    key={`new/${formKey}`}
-                    kind={kind}
-                    onDone={(saved) => pick(saved?.id ?? null)}
-                    onIssued={showIssued}
-                    onCancel={sources.length > 0 ? () => pick(null) : undefined}
-                  />
-                )}
-              </>
+              <p className="text-sm text-muted-foreground">
+                None yet.{canWrite && ` Use Add ${kind.title} to start collecting from one.`}
+              </p>
             )}
           </CardContent>
         </Card>
