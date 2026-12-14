@@ -24,7 +24,7 @@ Use the issuer exactly as the provider's discovery document names it. Some provi
 |---|---|---|---|
 | Issuer URL | `FLOWMON_OIDC_ISSUER` | none | The provider's address. Setting it in the environment locks every setting here |
 | Client ID | `FLOWMON_OIDC_CLIENT_ID` | none | |
-| Client secret | `FLOWMON_OIDC_CLIENT_SECRET` (or `_FILE`) | none | Saved in the page, it is sealed with `secret.key` in the data directory and never shown again; leave the field empty to keep it |
+| Client secret | `FLOWMON_OIDC_CLIENT_SECRET` (or `_FILE`) | none | Saved in the page, it is sealed with `secret.key` in the data directory and never shown again; leave the field empty to keep it. If you change the issuer, enter it again |
 | Scopes | `FLOWMON_OIDC_SCOPES` | `openid profile email groups` | Space or comma separated. `openid` is always requested |
 | Groups claim | `FLOWMON_OIDC_GROUPS_CLAIM` | `groups` | The ID token claim that lists a person's groups: a list of names, or one name |
 | Admin group | `FLOWMON_OIDC_ADMIN_GROUP` | none | Members become Admins |

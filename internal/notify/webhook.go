@@ -21,7 +21,7 @@ const WebhookVersion = 1
 var webhookSpec = KindSpec{
 	Name: "Webhook",
 	Fields: []Field{
-		{Key: "url", Label: "URL", Type: FieldURL, Required: true, Placeholder: "https://example.net/hooks/flowmon"},
+		{Key: "url", Label: "URL", Type: FieldURL, Required: true, Endpoint: true, Placeholder: "https://example.net/hooks/flowmon"},
 		{Key: "headers", Label: "Extra headers", Type: FieldSecret, Multiline: true, Placeholder: "Authorization: Bearer …",
 			Help: "One per line as Name: value, for a login the receiver wants. Stored sealed."},
 		{Key: "signingSecret", Label: "Signing secret", Type: FieldSecret,
