@@ -2,8 +2,10 @@ package flowstore
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -241,15 +243,43 @@ func DefaultRetention() Retention {
 // Rollups are written in the same batch as raw Flows, so a raw day table never holds
 // Flows that haven't been rolled up; it is still kept until its day is more than
 // safeAfter in the past (the largest Watermark), so late Flows aren't dropped with it.
+// Tables of Flows whose period starts more than a day ahead are dropped too: Flows
+// dated that far ahead are refused, but earlier versions stored them. "Ahead" is judged
+// against the later of now and the newest stored arrival, so a host clock that is
+// behind its own data doesn't make that data look ahead. Nothing is dropped for being
+// ahead unless some raw day is current, so the clock and the stored data agree.
 func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, safeAfter time.Duration) ([]string, error) {
 	type victim struct{ name, catalog string }
 	var victims []victim
+	ref, err := s.newestReceived(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ref.After(now) {
+		slog.Warn("the host clock is behind the newest stored Flow; check the time on the Flowmon host",
+			"now", now.UTC(), "newestReceived", ref)
+	} else {
+		ref = now
+	}
+	aheadOf := ref.Add(24 * time.Hour)
 
 	s.mu.Lock()
+	dropAhead := false
+	for name := range s.days {
+		if day, ok := rawDay(name); ok && !day.After(aheadOf) {
+			dropAhead = true
+			break
+		}
+	}
+	if !dropAhead && len(s.days) > 0 {
+		slog.Warn("every Flow Store day is more than a day ahead of the clock; keeping them",
+			"now", now.UTC(), "newestReceived", ref)
+	}
+	ahead := func(start time.Time) bool { return dropAhead && start.After(aheadOf) }
 	for name := range s.days {
 		if day, ok := rawDay(name); ok {
 			end := day.Add(24 * time.Hour)
-			if end.Before(now.Add(-r.Raw)) && end.Before(now.Add(-safeAfter)) {
+			if (end.Before(now.Add(-r.Raw)) && end.Before(now.Add(-safeAfter))) || ahead(day) {
 				victims = append(victims, victim{name, "flow_days"})
 			}
 		}
@@ -260,7 +290,7 @@ func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, 
 		if g == Hour {
 			keep = r.Hour
 		}
-		if ok && g.periodEnd(p).Before(now.Add(-keep)) {
+		if ok && (g.periodEnd(p).Before(now.Add(-keep)) || ahead(p)) {
 			victims = append(victims, victim{name, "domain_rollup_partitions"})
 		}
 	}
@@ -292,7 +322,7 @@ func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, 
 		if g == Hour {
 			keep = r.Hour
 		}
-		if g.periodEnd(p).Before(now.Add(-keep)) {
+		if g.periodEnd(p).Before(now.Add(-keep)) || ahead(p) {
 			victims = append(victims, victim{name, "rollup_partitions"})
 		}
 	}
@@ -303,7 +333,7 @@ func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, 
 		if v.catalog != "flow_days" {
 			continue
 		}
-		if day, ok := rawDay(v.name); ok {
+		if day, ok := rawDay(v.name); ok && !ahead(day) {
 			if err := s.buildDayTopBeforeDrop(ctx, day); err != nil {
 				return nil, err
 			}
@@ -325,6 +355,28 @@ func (s *Store) ApplyRetention(ctx context.Context, r Retention, now time.Time, 
 	}
 	sort.Strings(dropped)
 	return dropped, nil
+}
+
+// newestReceived is the latest arrival time stored in any raw day table, or the zero
+// time when there is none.
+func (s *Store) newestReceived(ctx context.Context) (time.Time, error) {
+	s.mu.Lock()
+	var parts []string
+	for name := range s.days {
+		if _, ok := rawDay(name); ok {
+			parts = append(parts, `SELECT max(received) AS r FROM `+name)
+		}
+	}
+	s.mu.Unlock()
+	if len(parts) == 0 {
+		return time.Time{}, nil
+	}
+	var newest sql.NullTime
+	q := `SELECT max(r) FROM (` + strings.Join(parts, ` UNION ALL `) + `)`
+	if err := s.db.QueryRowContext(ctx, q).Scan(&newest); err != nil {
+		return time.Time{}, fmt.Errorf("finding the newest stored arrival: %w", err)
+	}
+	return newest.Time.UTC(), nil
 }
 
 // rawDay parses a raw day table's name.
