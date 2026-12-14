@@ -18,7 +18,7 @@ jobs:
     name: govulncheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # Reports only vulnerabilities in code Flowmon calls, including the Go standard library.
       - uses: golang/govulncheck-action@v1
         with:
@@ -32,8 +32,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
       # Runtime dependencies only: they're bundled into the web UI. Dev tooling isn't shipped.
