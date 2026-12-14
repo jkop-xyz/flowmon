@@ -169,6 +169,10 @@ type deliveryFailed struct {
 }
 
 func (e *deliveryFailed) Error() string {
+	// A personal Channel reaches only public addresses, so a status is the internet's.
+	if re, ok := errors.AsType[*replyError](e.err); ok {
+		return fmt.Sprintf("%s: %d %s", e.what, re.status, http.StatusText(re.status))
+	}
 	return e.what + ": the message couldn't be delivered. Check the address and the login; a personal Channel can only reach addresses on the internet."
 }
 
@@ -192,10 +196,19 @@ type reply struct {
 
 func (r reply) ok() bool { return r.status/100 == 2 }
 
-// replyErr is the error for a reply that isn't 2xx, such as
-// `ntfy: 401 Unauthorized: {"code":40101}`.
+// replyError is a reply that isn't 2xx, such as `ntfy: 401 Unauthorized: {"code":40101}`.
+type replyError struct {
+	what   string
+	status int
+	body   []byte
+}
+
+func (e *replyError) Error() string {
+	return fmt.Sprintf("%s: %d %s%s", e.what, e.status, http.StatusText(e.status), trimmedBody(e.body))
+}
+
 func replyErr(r reply, what string) error {
-	return fmt.Errorf("%s: %d %s%s", what, r.status, http.StatusText(r.status), trimmedBody(r.body))
+	return &replyError{what: what, status: r.status, body: r.body}
 }
 
 // exchange sends req and reads the answer.
