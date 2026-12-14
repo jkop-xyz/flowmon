@@ -86,12 +86,13 @@ type server struct {
 	conns   map[*tcpConn]struct{} // TCP and TLS connections that count against the limits
 	live    int                   // connection goroutines that have not exited, evicted ones included
 	seq     uint64
+	winding map[netip.Addr]int // evicted connections whose goroutines haven't exited, by sender
 }
 
 func newServer(o Options, c config, id string, rep datasource.Reporter) *server {
 	return &server{sink: o.Sink, id: id, cfg: c, log: o.Logger.With("source", id), rep: rep, now: o.Now,
 		dir: SelfSignedDir(o.DataDir, id), lim: newLimiter(c.rate), recv: logreceive.NewReceiver(id, rep),
-		down: map[string]string{}, conns: map[*tcpConn]struct{}{},
+		down: map[string]string{}, conns: map[*tcpConn]struct{}{}, winding: map[netip.Addr]int{},
 		idle: or(o.IdleTimeout, idleTimeout), firstLine: or(o.FirstLineTimeout, firstLineTimeout), perSenderCap: int(or(time.Duration(o.MaxConnsPerSender), maxConnsPerSender)), listen: o.listen}
 }
 
@@ -405,6 +406,8 @@ type tcpConn struct {
 	// valid is set once it has sent a valid line. firstBy is when it must have by.
 	valid   atomic.Bool
 	firstBy time.Time
+	// gone is set, under the server's lock, when it is evicted.
+	gone bool
 }
 
 // netOf is the network a sender's connections are counted under.
@@ -429,28 +432,46 @@ func (t *tcpConn) older(o *tcpConn) bool {
 	return t.seq < o.seq
 }
 
-// admit registers c from a, or returns nil when too many connection goroutines exist.
-// At a limit it closes connections to make room: at the sender limit the sender's own
-// longest-idle one; at the network and Source limits one connection of the sender holding
-// the most there, so a quiet sender isn't the one that loses.
+// windingDownMax is how many evicted connections of one address may still be ending
+// before its new connections are refused.
+const windingDownMax = 4
+
+// admit registers c from a, or returns nil when it should be refused: too many connection
+// goroutines exist, too many of the sender's evicted connections are still ending, or the
+// limits are full of connections that have a better claim. At a limit it closes
+// connections to make room, in this order:
+//   - at the sender limit, the sender's own longest-idle connection;
+//   - at the network and Source limits, the oldest connection that has not sent a valid
+//     line, then one of the sender holding more connections than the new sender would hold,
+//     the most recently admitted among those with the most, its longest-idle connection.
+//
+// A sender's established connections are never closed for senders that hold fewer.
 func (s *server) admit(parent context.Context, c net.Conn, a netip.Addr) *tcpConn {
 	now := time.Now()
 	t := &tcpConn{conn: c, sender: a, net: netOf(a), firstBy: now.Add(s.firstLine)}
 	t.lastValid.Store(now.UnixNano())
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.live >= liveCap {
+	if s.live >= liveCap || s.winding[a] > windingDownMax {
 		return nil
 	}
-	for s.count(func(o *tcpConn) bool { return o.sender == a }) >= s.perSenderCap {
-		s.evict(s.victim(func(o *tcpConn) bool { return o.sender == a }))
+	own := func(o *tcpConn) bool { return o.sender == a }
+	for s.count(own) >= s.perSenderCap {
+		s.evict(s.oldest(own))
 	}
 	inNet := func(o *tcpConn) bool { return o.net == t.net }
-	for s.count(inNet) >= maxConnsPerNet {
-		s.evict(s.victim(inNet))
-	}
-	for len(s.conns) >= maxConns {
-		s.evict(s.victim(func(*tcpConn) bool { return true }))
+	all := func(*tcpConn) bool { return true }
+	for _, scope := range []struct {
+		match func(*tcpConn) bool
+		limit int
+	}{{inNet, maxConnsPerNet}, {all, maxConns}} {
+		for s.count(scope.match) >= scope.limit {
+			v := s.victim(scope.match, s.count(own)+1)
+			if v == nil {
+				return nil
+			}
+			s.evict(v)
+		}
 	}
 	t.ctx, t.cancel = context.WithCancel(parent)
 	s.seq++
@@ -470,33 +491,56 @@ func (s *server) count(match func(*tcpConn) bool) int {
 	return n
 }
 
-// victim picks the connection to close among those matching: from the sender holding the
-// most (the lowest address on a tie), the one that is first by older. s.mu is held.
-func (s *server) victim(match func(*tcpConn) bool) *tcpConn {
-	per := map[netip.Addr]int{}
-	for o := range s.conns {
-		if match(o) {
-			per[o.sender]++
-		}
-	}
-	var top netip.Addr
-	for a, n := range per {
-		if !top.IsValid() || n > per[top] || n == per[top] && a.Less(top) {
-			top = a
-		}
-	}
+// oldest is the connection among those matching that older puts first, or nil.
+func (s *server) oldest(match func(*tcpConn) bool) *tcpConn {
 	var v *tcpConn
 	for o := range s.conns {
-		if match(o) && o.sender == top && (v == nil || o.older(v)) {
+		if match(o) && (v == nil || o.older(v)) {
 			v = o
 		}
 	}
 	return v
 }
 
+// victim picks the connection to close among those matching to admit a sender that would
+// then hold newHolds there, or nil when none has a worse claim. s.mu is held.
+func (s *server) victim(match func(*tcpConn) bool, newHolds int) *tcpConn {
+	var unvalidated *tcpConn
+	per := map[netip.Addr]int{}
+	newest := map[netip.Addr]uint64{}
+	for o := range s.conns {
+		if !match(o) {
+			continue
+		}
+		if !o.valid.Load() && (unvalidated == nil || o.seq < unvalidated.seq) {
+			unvalidated = o
+		}
+		per[o.sender]++
+		newest[o.sender] = max(newest[o.sender], o.seq)
+	}
+	if unvalidated != nil {
+		return unvalidated
+	}
+	var top netip.Addr
+	for a, n := range per {
+		if n <= newHolds {
+			continue
+		}
+		if !top.IsValid() || n > per[top] || n == per[top] && newest[a] > newest[top] {
+			top = a
+		}
+	}
+	if !top.IsValid() {
+		return nil
+	}
+	return s.oldest(func(o *tcpConn) bool { return match(o) && o.sender == top })
+}
+
 // evict closes t and ends its goroutine. s.mu is held.
 func (s *server) evict(t *tcpConn) {
 	delete(s.conns, t)
+	t.gone = true
+	s.winding[t.sender]++
 	s.evicted.Add(1)
 	t.cancel()
 	_ = t.conn.Close()
@@ -508,6 +552,11 @@ func (s *server) release(t *tcpConn) {
 	s.mu.Lock()
 	delete(s.conns, t)
 	s.live--
+	if t.gone {
+		if s.winding[t.sender]--; s.winding[t.sender] <= 0 {
+			delete(s.winding, t.sender)
+		}
+	}
 	s.mu.Unlock()
 }
 

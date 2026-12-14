@@ -15,7 +15,7 @@ import (
 )
 
 func limitsServer() *server {
-	return &server{conns: map[*tcpConn]struct{}{}, perSenderCap: maxConnsPerSender, firstLine: firstLineTimeout}
+	return &server{conns: map[*tcpConn]struct{}{}, winding: map[netip.Addr]int{}, perSenderCap: maxConnsPerSender, firstLine: firstLineTimeout}
 }
 
 func pipeConn(t *testing.T) net.Conn {
@@ -24,12 +24,27 @@ func pipeConn(t *testing.T) net.Conn {
 	return a
 }
 
+// tryAdmit admits a connection from ip and returns it, or nil when it was refused.
+func (s *server) tryAdmit(t *testing.T, ip string) *tcpConn {
+	t.Helper()
+	return s.admit(context.Background(), pipeConn(t), netip.MustParseAddr(ip))
+}
+
 func (s *server) admitAt(t *testing.T, ip string) *tcpConn {
 	t.Helper()
-	tc := s.admit(context.Background(), pipeConn(t), netip.MustParseAddr(ip))
+	tc := s.tryAdmit(t, ip)
 	if tc == nil {
-		t.Fatal("refused")
+		t.Fatalf("connection from %s refused", ip)
 	}
+	return tc
+}
+
+// established admits a connection from ip that has sent a valid line, and has since been quiet.
+func (s *server) established(t *testing.T, ip string) *tcpConn {
+	t.Helper()
+	tc := s.admitAt(t, ip)
+	tc.valid.Store(true)
+	tc.lastValid.Store(time.Now().Add(-time.Hour).UnixNano())
 	return tc
 }
 
@@ -55,14 +70,12 @@ func TestSourceLimitClosesOneConnection(t *testing.T) {
 // A quiet sender's only connection is kept while neighbours in its /24 hold several each.
 func TestNeighboursDoNotCloseAQuietSender(t *testing.T) {
 	s := limitsServer()
-	router := s.admitAt(t, "192.168.1.1")
-	router.valid.Store(true)
-	router.lastValid.Store(time.Now().Add(-time.Hour).UnixNano())
+	router := s.established(t, "192.168.1.1")
 	for range 16 {
 		s.admitAt(t, "192.168.1.50")
 	}
 	for range 20 {
-		s.admitAt(t, "192.168.1.51")
+		s.tryAdmit(t, "192.168.1.51")
 	}
 	if _, ok := s.conns[router]; !ok {
 		t.Error("the quiet sender's connection was closed to make room for its neighbours")
@@ -141,4 +154,63 @@ func TestEvictedConnectionsEndWhileWaiting(t *testing.T) {
 	eventually(t, "evicted goroutines to end", func() bool {
 		return runtime.NumGoroutine()-base <= 3*maxConnsPerSender
 	})
+}
+
+// Neighbours that each hold one connection can't displace an established sender, whichever
+// address is lower, in IPv4 and IPv6.
+func TestEqualNeighboursDoNotDisplaceAnEstablishedSender(t *testing.T) {
+	for name, addr := range map[string]func(host int) string{
+		"IPv4": func(h int) string { return fmt.Sprintf("192.0.2.%d", h) },
+		"IPv6": func(h int) string { return fmt.Sprintf("2001:db8::%x", h) },
+	} {
+		for _, each := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s with %d each", name, each), func(t *testing.T) {
+				s := limitsServer()
+				var router []*tcpConn
+				for range each {
+					router = append(router, s.established(t, addr(1)))
+				}
+				for h := 2; len(s.conns) < maxConnsPerNet; h++ {
+					for range each {
+						s.established(t, addr(h))
+					}
+				}
+				for h := 100; h < 140; h++ {
+					if n := s.tryAdmit(t, addr(h)); n != nil {
+						n.valid.Store(true)
+					}
+				}
+				kept := 0
+				for _, r := range router {
+					if _, ok := s.conns[r]; ok {
+						kept++
+					}
+				}
+				// A sender holding more than a new one may give up connections, never its last.
+				if want := min(each, 1); kept < want || each == 1 && kept != 1 {
+					t.Errorf("the established sender kept %d of %d connections", kept, each)
+				}
+			})
+		}
+	}
+}
+
+// One address that keeps connecting can't use up the goroutine limit for the others.
+func TestChurningAddressDoesNotRefuseOthers(t *testing.T) {
+	s := limitsServer()
+	var refused int
+	for range 200 {
+		if s.tryAdmit(t, "198.51.100.7") == nil {
+			refused++
+		}
+	}
+	if refused == 0 {
+		t.Error("an address with many connections still ending was admitted without limit")
+	}
+	if s.live > maxConnsPerSender+windingDownMax+2 {
+		t.Errorf("%d goroutines for one address", s.live)
+	}
+	if s.tryAdmit(t, "203.0.113.9") == nil {
+		t.Error("another address was refused")
+	}
 }

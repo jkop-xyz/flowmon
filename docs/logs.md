@@ -344,7 +344,7 @@ or for all containers in `/etc/docker/daemon.json`, then restart Docker:
 - If the queue is full (or the Log Store is unavailable) a UDP line is refused and counted, since it can't wait.
 - A new TCP or TLS connection has 15 seconds to send its first valid line; it is closed if it doesn't.
 - Flowmon holds at most 256 connections open per Data Source, 32 per network (a /24 for IPv4, a /64 for IPv6) and 16 per sender address, and closes a connection that has sent nothing for 30 minutes.
-- At a limit, a new connection is let in and another is closed. At the per-address limit, it is that sender's own longest-idle connection. At the per-network and per-Source limits, it is one connection of the sender holding the most there; connections that have not yet sent a valid line go first, then the one longest since its last valid line.
+- At the per-address limit, a new connection from that sender closes the sender's own longest-idle connection. At the per-network and per-Source limits, Flowmon first closes the oldest connection that has not sent a valid line. If every connection has, it closes the longest-idle connection of a sender holding more connections there than the new sender would; the most recently connected such sender gives one up. If no sender holds more, the new connection is refused. A sender's established connections are not closed for senders that hold no more than it does. A sender whose closed connections are still ending has its new connections refused for a moment.
 
 The Sources page shows each count as a warning on the row, since the Source last started: lines outside the allowlist (datagrams and connections), UDP lines over the limit, UDP lines refused, and connections closed to make room.
 
