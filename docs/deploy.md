@@ -193,7 +193,7 @@ Back up the `/data` volume as a whole. It holds:
 | `flows.duckdb` | the Flow Store: raw Flows, Rollups, DNS Queries, Exporter approvals, Interfaces, Data Sources, Local Networks and retention |
 | `flowmon.db` | the App Store, when you chose the built-in SQLite |
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
-| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and seals device cookies. Without it, the passwords have to be entered again and browsers lose their device cookie |
+| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, and browsers lose their device cookie |
 | `geoip-downloads/` | downloaded GeoIP databases. No need to back them up; they are downloaded again |
 
 If you chose **PostgreSQL** for the App Store, accounts, sessions, Host Labels, Device names and Service Names live there. Back them up with your Postgres backups. The two stores are backed up separately; restoring one without the other is safe, but accounts or Flows from after the older backup are missing.
