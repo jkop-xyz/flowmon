@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -253,4 +254,105 @@ func TestPendingLimitAndNewExporterRate(t *testing.T) {
 	if n := len(r.Status().Exporters); n != 4 {
 		t.Errorf("the bucket refills: %d exporters", n)
 	}
+}
+
+// templatesMessage is one message announcing n Templates with IDs from 256 in domain od.
+func templatesMessage(od uint32, n int) []byte {
+	m := ipfixtest.NewMessage(od, 0, t0)
+	for i := range n {
+		m.TemplateSet(ipfixtest.MikroTikLikeTemplate(uint16(256 + i)))
+	}
+	return m.Bytes()
+}
+
+func TestUnapprovedExportersKeepFewTemplates(t *testing.T) {
+	gate := gateMap{}
+	c := New(Options{Gate: gate, Now: (&clock{now: t0}).Now})
+	src := netip.MustParseAddr("192.0.2.10")
+	send := func() {
+		// Three source ports, each announcing 40 Templates in its own domain.
+		for port := range 3 {
+			c.HandleDatagram(netip.AddrPortFrom(src, uint16(40000+port)), local, templatesMessage(uint32(port), 40))
+		}
+	}
+	send()
+	if n := len(c.Status().Exporters[0].Templates); n > 64 {
+		t.Errorf("a pending Exporter holds %d Templates", n)
+	}
+
+	// Once approved, it keeps every Template it resends, as before.
+	gate[src] = AdmitAccept
+	send()
+	if n := len(c.Status().Exporters[0].Templates); n != 120 {
+		t.Errorf("an approved Exporter holds %d Templates, want 120", n)
+	}
+}
+
+func TestTemplateListIsBounded(t *testing.T) {
+	c := New(Options{Now: (&clock{now: t0}).Now})
+	src := netip.MustParseAddrPort("192.0.2.11:40000")
+	c.HandleDatagram(src, local, templatesMessage(0, 300))
+	exp := c.Status().Exporters[0]
+	if len(exp.Templates) >= 300 {
+		t.Errorf("listed %d Templates", len(exp.Templates))
+	}
+	if len(exp.Templates) == 0 || exp.Templates[0].ID != 256 || exp.TemplateCount != 300 {
+		t.Errorf("the lowest Template IDs come first, of 300: %d, %+v", exp.TemplateCount, exp.Templates[:1])
+	}
+	if sum := c.Summary().Exporters[0]; len(sum.Templates) != 0 || sum.TemplateCount != 300 {
+		t.Errorf("summary lists %d of %d Templates", len(sum.Templates), sum.TemplateCount)
+	}
+}
+
+func TestIdleUnapprovedExportersMakeRoom(t *testing.T) {
+	clk := &clock{now: t0}
+	gate := gateMap{netip.MustParseAddr("192.0.2.1"): AdmitAccept}
+	c := New(Options{Gate: gate, MaxPending: 2, NewExportersPerMinute: 100, Now: clk.Now})
+	from := func(last byte) netip.AddrPort {
+		return netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, last}), 4000)
+	}
+	for _, last := range []byte{1, 2, 3} { // one approved, two pending
+		c.HandleDatagram(from(last), local, mikrotikMessage(0, true))
+	}
+	clk.now = t0.Add(time.Minute)
+	c.HandleDatagram(from(4), local, mikrotikMessage(0, true))
+	if st := c.Status(); len(st.Exporters) != 3 || st.DroppedOverPendingLimit != 1 {
+		t.Fatalf("the pending slots are full: %d exporters, %d dropped", len(st.Exporters), st.DroppedOverPendingLimit)
+	}
+
+	// The pending ones fall silent; a new Exporter gets a slot.
+	clk.now = t0.Add(10 * time.Minute)
+	c.HandleDatagram(from(5), local, mikrotikMessage(0, true))
+	var got []string
+	for _, e := range c.Status().Exporters {
+		got = append(got, e.Address+" "+e.Approval)
+	}
+	if want := []string{"192.0.2.1 approved", "192.0.2.5 pending"}; !slices.Equal(got, want) {
+		t.Errorf("exporters %v, want %v", got, want)
+	}
+}
+
+func TestStatusAlongsideDecoding(t *testing.T) {
+	c := New(Options{Now: (&clock{now: t0}).Now})
+	src := netip.MustParseAddrPort("192.0.2.12:40000")
+	short := ipfixtest.MikroTikLikeTemplate(256)
+	short.Fields = short.Fields[:5]
+	redefine := [][]byte{
+		ipfixtest.NewMessage(0, 0, t0).TemplateSet(ipfixtest.MikroTikLikeTemplate(256)).Bytes(),
+		ipfixtest.NewMessage(0, 0, t0).TemplateSet(short).Bytes(),
+	}
+	c.HandleDatagram(src, local, redefine[0])
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			c.HandleDatagram(src, local, redefine[i%2])
+		}
+	}()
+	for range 50 {
+		if n := len(c.Status().Exporters[0].Templates[0].Fields); n != 5 && n != 13 {
+			t.Fatalf("a Template with %d fields", n)
+		}
+	}
+	<-done
 }

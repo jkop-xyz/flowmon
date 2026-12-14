@@ -212,11 +212,11 @@ func TestTokenRequestsPassCrossOriginProtectionButBrowserCrossSiteDoesNot(t *tes
 	s := newUsersServer(t)
 	secret, _ := issue(t, s.admin, "script", "never", "read", "preferences:write")
 	// curl: no Origin, no Sec-Fetch-Site.
-	if code := s.withToken(secret, "PUT", "/api/me", `{"email":"a@example.org"}`); code != http.StatusOK {
-		t.Errorf("curl-style POST: %d", code)
+	if code := s.withToken(secret, "DELETE", "/api/me/overview-layout", ""); code != http.StatusNoContent {
+		t.Errorf("curl-style DELETE: %d", code)
 	}
 	c := &client{t: t, h: s.h}
-	w := c.do("PUT", "/api/me", `{"email":"a@example.org"}`, "Authorization", "Bearer "+secret, "Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example")
+	w := c.do("DELETE", "/api/me/overview-layout", "", "Authorization", "Bearer "+secret, "Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example")
 	if w.Code != http.StatusForbidden {
 		t.Errorf("cross-site browser request: %d", w.Code)
 	}

@@ -25,7 +25,16 @@ type MetricsOptions struct {
 // collectorStatus is the Exporters page's data: the collector, its Exporters with their
 // approvals, and the write pipeline's counters.
 func collectorStatus(opts Options) (collector.Status, *ingest.Stats) {
-	st := CollectionStatus(opts.Collector, opts.Exporters)
+	return withPipeline(opts, CollectionStatus(opts.Collector, opts.Exporters))
+}
+
+// collectorSummary is collectorStatus without the Templates' contents.
+func collectorSummary(opts Options) (collector.Status, *ingest.Stats) {
+	return withPipeline(opts, CollectionSummary(opts.Collector, opts.Exporters))
+}
+
+// withPipeline adds what the write pipeline knows about each Exporter, and its counters.
+func withPipeline(opts Options, st collector.Status) (collector.Status, *ingest.Stats) {
 	if opts.Timing != nil {
 		for i := range st.Exporters {
 			if addr, err := netip.ParseAddr(st.Exporters[i].Address); err == nil {
@@ -55,7 +64,7 @@ type collectionJSON struct {
 }
 
 func collectionHealth(opts Options) collectionJSON {
-	st, _ := collectorStatus(opts)
+	st := CollectionSummary(opts.Collector, opts.Exporters)
 	out := collectionJSON{LastFlow: st.LastAccepted, LastFlowFrom: st.LastAcceptedFrom, WarnAfterSeconds: opts.NoFlowsWarning.Seconds()}
 	for _, e := range st.Exporters {
 		if e.Approval == "approved" {
@@ -101,7 +110,7 @@ func unixSeconds(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }
 
 func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 	m.Gauge("flowmon_build_info", "Flowmon's version.", 1, "version", opts.Version)
-	st, ps := collectorStatus(opts)
+	st, ps := collectorSummary(opts)
 	if opts.audit != nil {
 		m.Counter("flowmon_audit_write_failures_total", "Audit log entries that could not be written.", float64(opts.audit.failures.Load()))
 	}
@@ -145,7 +154,7 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 	exp("flowmon_exporter_records_total", "Data records decoded from an Exporter.", "counter", func(e collector.ExporterStatus) float64 { return float64(e.Records) })
 	exp("flowmon_exporter_pending_dropped_records_total", "Records dropped because the Exporter awaits approval.", "counter", func(e collector.ExporterStatus) float64 { return float64(e.PendingDroppedRecords) })
 	exp("flowmon_exporter_ignored_datagrams_total", "Datagrams dropped because the Exporter is ignored.", "counter", func(e collector.ExporterStatus) float64 { return float64(e.IgnoredDatagrams) })
-	exp("flowmon_exporter_templates", "Templates an Exporter has sent.", "gauge", func(e collector.ExporterStatus) float64 { return float64(len(e.Templates)) })
+	exp("flowmon_exporter_templates", "Templates an Exporter has sent.", "gauge", func(e collector.ExporterStatus) float64 { return float64(e.TemplateCount) })
 	exp("flowmon_exporter_last_seen_timestamp_seconds", "When an Exporter last sent anything.", "gauge", func(e collector.ExporterStatus) float64 { return unixSeconds(e.LastSeen) })
 	for _, e := range st.Exporters {
 		for _, d := range e.Deviations {
@@ -183,7 +192,7 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 		for _, d := range []struct {
 			reason string
 			n      uint64
-		}{{"queue_full", ps.Dropped}, {"late", ps.Late}, {"no_addresses", ps.NoAddresses}} {
+		}{{"queue_full", ps.Dropped}, {"late", ps.Late}, {"future", ps.Future}, {"no_addresses", ps.NoAddresses}} {
 			m.Counter("flowmon_ingest_flows_dropped_total", "Flows not stored, by reason.", float64(d.n), "reason", d.reason)
 		}
 		m.Counter("flowmon_ingest_options_records_total", "Options Template records (metadata, not Flows).", float64(ps.Options))

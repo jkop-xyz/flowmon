@@ -98,11 +98,11 @@ func (m *Manager) IssueToken(ctx context.Context, userID string, role Role, name
 // AuthenticateToken checks a personal API token and returns its owner and what it
 // grants. Unlike sessions it always asks the App Store, never a cache, so a revoked or
 // expired token stops working at once. Failed attempts count against the client
-// address.
+// source.
 func (m *Manager) AuthenticateToken(ctx context.Context, r *http.Request, token string) (appstore.User, TokenGrant, error) {
 	now := m.opts.Now()
-	ip := m.opts.Proxies.ClientIP(r).String()
-	if ok, wait := m.TokenLimiter.Allowed(ip, now); !ok {
+	src := m.Source(r)
+	if ok, wait := m.TokenLimiter.Allowed(src, now); !ok {
 		return appstore.User{}, TokenGrant{}, RateLimitError{wait}
 	}
 	store := m.store()
@@ -113,7 +113,7 @@ func (m *Manager) AuthenticateToken(ctx context.Context, r *http.Request, token 
 		return appstore.User{}, TokenGrant{}, fmt.Errorf("%w: not answering", ErrUnavailable)
 	}
 	bad := func() (appstore.User, TokenGrant, error) {
-		m.TokenLimiter.Fail(ip, now)
+		m.TokenLimiter.Fail(src, now)
 		return appstore.User{}, TokenGrant{}, ErrBadToken
 	}
 	if !strings.HasPrefix(token, TokenPrefix) {
@@ -139,7 +139,7 @@ func (m *Manager) AuthenticateToken(ctx context.Context, r *http.Request, token 
 	if user.Disabled {
 		return appstore.User{}, TokenGrant{}, ErrBadToken
 	}
-	m.touchToken(ctx, store, rec.ID, now, ip)
+	m.touchToken(ctx, store, rec.ID, now, m.opts.Proxies.ClientIP(r).String())
 	return user, TokenGrant{ID: rec.ID, Name: rec.Name, Permissions: TokenPermissions(rec.Permissions)}, nil
 }
 

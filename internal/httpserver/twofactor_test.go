@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -93,7 +94,7 @@ func TestPasswordThenAppCodeSignsIn(t *testing.T) {
 	if code != http.StatusOK || challenge == "" {
 		t.Fatalf("password step: %d", code)
 	}
-	if len(b.cookies) != 0 {
+	if slices.ContainsFunc(b.cookies, func(c *http.Cookie) bool { return c.Name == auth.CookieName }) {
 		t.Error("a password alone started a session")
 	}
 	if got := s.status(t, b, "GET", "/api/exporters", ""); got != http.StatusUnauthorized {

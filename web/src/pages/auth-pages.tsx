@@ -15,7 +15,7 @@ import { ChangePasswordForm } from "@/components/change-password-form"
 import { TwoFactorSetup } from "@/components/two-factor-card"
 import { ApiError } from "@/lib/api"
 import { completeLogin } from "@/lib/two-factor"
-import { fetchSignInMethods, ssoStartPath } from "@/lib/sso"
+import { fetchSignInMethods, ssoErrorMessage, ssoStartPath } from "@/lib/sso"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
 
 function Screen({ children }: { children: ReactNode }) {
@@ -66,8 +66,8 @@ function PasswordPage({
   }
   const methods = useQuery({ queryKey: ["sign-in-methods"], queryFn: ({ signal }) => fetchSignInMethods(signal), retry: false })
   const sso = methods.data?.sso
-  // Single sign-on sends the browser back here with a short sentence when it didn't work.
-  const ssoError = new URLSearchParams(window.location.search).get("sso_error")
+  // Single sign-on sends the browser back here with the code of what went wrong.
+  const ssoError = ssoErrorMessage(new URLSearchParams(window.location.search).get("sso_error"))
 
   return (
     <Screen>

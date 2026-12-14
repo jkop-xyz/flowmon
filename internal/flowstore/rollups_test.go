@@ -3,6 +3,7 @@ package flowstore
 import (
 	"math"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -295,5 +296,70 @@ func TestTopInternetIgnoresInternalTraffic(t *testing.T) {
 				t.Errorf("%s lists the Internal port: %+v", dim, it)
 			}
 		}
+	}
+}
+
+func TestRetentionDropsDaysAhead(t *testing.T) {
+	s := open(t)
+	ahead := t0.Add(30 * 24 * time.Hour) // the next month
+	tomorrow := t0.Add(20 * time.Hour)
+	planted := mkFlow(flow.DirectionOutbound, ahead, ahead, 1)
+	planted.Received = t0 // arrived now, dated a month ahead
+	if err := s.Write(ctx, []flow.Flow{
+		mkFlow(flow.DirectionOutbound, t0, t0, 1),
+		mkFlow(flow.DirectionOutbound, tomorrow, tomorrow, 1),
+		planted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := s.ApplyRetention(ctx, DefaultRetention(), t0, 37*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"flows_20261218", "rollup_hour_202612", "rollup_minute_20261218"}; !slices.Equal(dropped, want) {
+		t.Errorf("dropped %v, want %v", dropped, want)
+	}
+	if days := s.RawDays(time.Time{}); len(days) != 2 {
+		t.Errorf("raw days left %v: today and tomorrow stay", days)
+	}
+}
+
+func TestRetentionKeepsDataWhenTheClockIsBehind(t *testing.T) {
+	// The host clock is behind, e.g. after a boot before the time was synced. Three days
+	// behind, the older day still looks current, so only the stored arrivals show that
+	// today's data isn't ahead.
+	for _, behind := range []time.Duration{3 * 24 * time.Hour, 30 * 24 * time.Hour} {
+		s := open(t)
+		if err := s.Write(ctx, []flow.Flow{
+			mkFlow(flow.DirectionOutbound, t0, t0, 1),
+			mkFlow(flow.DirectionOutbound, t0.Add(-48*time.Hour), t0.Add(-48*time.Hour), 1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		dropped, err := s.ApplyRetention(ctx, DefaultRetention(), t0.Add(-behind), 37*time.Minute)
+		if err != nil || len(dropped) != 0 {
+			t.Errorf("%v behind: dropped %v %v", behind, dropped, err)
+		}
+		if days := s.RawDays(time.Time{}); len(days) != 2 {
+			t.Errorf("%v behind: raw days left %v", behind, days)
+		}
+	}
+}
+
+func TestRetentionKeepsDaysAheadWhenNoDayIsCurrent(t *testing.T) {
+	s := open(t)
+	ahead := t0.Add(30 * 24 * time.Hour)
+	f := mkFlow(flow.DirectionOutbound, ahead, ahead, 1)
+	f.Received = t0
+	if err := s.Write(ctx, []flow.Flow{f}); err != nil {
+		t.Fatal(err)
+	}
+	// Every stored day is a month ahead: the clock and the data disagree, so keep it.
+	dropped, err := s.ApplyRetention(ctx, DefaultRetention(), t0, 37*time.Minute)
+	if err != nil || len(dropped) != 0 {
+		t.Errorf("dropped %v %v", dropped, err)
+	}
+	if days := s.RawDays(time.Time{}); len(days) != 1 {
+		t.Errorf("raw days left %v", days)
 	}
 }

@@ -39,19 +39,17 @@ type exporter struct {
 	admission             Admission
 	pendingDropped        uint64 // records decoded while pending, then dropped
 	ignoredDatagrams      uint64
-	observationDomains    map[uint32]struct{}
 	deviations            map[ipfix.Deviation]*deviationCount
 	sessions              map[sessionKey]*session
 }
 
 func newExporter(addr netip.Addr, now time.Time) *exporter {
 	return &exporter{
-		addr:               addr,
-		firstSeen:          now,
-		lastSeen:           now,
-		observationDomains: map[uint32]struct{}{},
-		deviations:         map[ipfix.Deviation]*deviationCount{},
-		sessions:           map[sessionKey]*session{},
+		addr:       addr,
+		firstSeen:  now,
+		lastSeen:   now,
+		deviations: map[ipfix.Deviation]*deviationCount{},
+		sessions:   map[sessionKey]*session{},
 	}
 }
 
@@ -102,22 +100,29 @@ type ExporterStatus struct {
 	// Seen is false for an approved Exporter that hasn't sent anything since Flowmon started.
 	Seen bool `json:"seen"`
 	// Name, Role and ClassificationMode come from the approval.
-	Name                  string            `json:"name"`
-	Role                  string            `json:"role"`
-	ClassificationMode    string            `json:"classificationMode"`
-	PendingDroppedRecords uint64            `json:"pendingDroppedRecords"`
-	IgnoredDatagrams      uint64            `json:"ignoredDatagrams"`
-	LastSource            string            `json:"lastSource"`
-	FirstSeen             time.Time         `json:"firstSeen"`
-	LastSeen              time.Time         `json:"lastSeen"`
-	Datagrams             uint64            `json:"datagrams"`
-	Bytes                 uint64            `json:"bytes"`
-	Messages              uint64            `json:"messages"`
-	Records               uint64            `json:"records"`
-	ObservationDomains    []uint32          `json:"observationDomains"`
-	Deviations            []DeviationStatus `json:"deviations"`
-	Templates             []TemplateStatus  `json:"templates"`
-	Findings              []Finding         `json:"findings"`
+	Name                  string    `json:"name"`
+	Role                  string    `json:"role"`
+	ClassificationMode    string    `json:"classificationMode"`
+	PendingDroppedRecords uint64    `json:"pendingDroppedRecords"`
+	IgnoredDatagrams      uint64    `json:"ignoredDatagrams"`
+	LastSource            string    `json:"lastSource"`
+	FirstSeen             time.Time `json:"firstSeen"`
+	LastSeen              time.Time `json:"lastSeen"`
+	Datagrams             uint64    `json:"datagrams"`
+	Bytes                 uint64    `json:"bytes"`
+	Messages              uint64    `json:"messages"`
+	Records               uint64    `json:"records"`
+	// ObservationDomains are those of the Templates the Exporter holds; a summary
+	// leaves them out.
+	ObservationDomains []uint32          `json:"observationDomains"`
+	Deviations         []DeviationStatus `json:"deviations"`
+	// Templates lists the Exporter's Templates up to the listing limits, lowest
+	// Observation Domain and ID first; TemplateCount is how many it holds. A summary
+	// lists none and counts a Template held by two sessions (after a source-port
+	// change) twice.
+	Templates     []TemplateStatus `json:"templates"`
+	TemplateCount int              `json:"templateCount"`
+	Findings      []Finding        `json:"findings"`
 	// Timing is filled in by the ingest pipeline once Flows have been normalised.
 	Timing *TimingStatus `json:"timing"`
 	// Sampling is filled in by the ingest pipeline: whether this Exporter's Flows are
@@ -166,7 +171,9 @@ type TimingStatus struct {
 	// WatermarkSeconds is how long after a bucket ends this Exporter's data may still change.
 	WatermarkSeconds float64 `json:"watermarkSeconds"`
 	// LateFlows were dropped for arriving more than 2 h past the Watermark.
-	LateFlows          uint64    `json:"lateFlows"`
+	LateFlows uint64 `json:"lateFlows"`
+	// FutureFlows were dropped for being dated more than 14 hours ahead of Flowmon's clock.
+	FutureFlows        uint64    `json:"futureFlows"`
 	Flows              uint64    `json:"flows"`
 	EstimatedTimeFlows uint64    `json:"estimatedTimeFlows"`
 	Findings           []Finding `json:"findings"`
@@ -211,7 +218,10 @@ type FieldStatus struct {
 // few seconds of undecodable data after a restart is normal.
 const noneDecodedGrace = 60 * time.Second
 
-func (e *exporter) status(now time.Time) ExporterStatus {
+// status returns e's status without its Templates and, withTemplates, the Templates it
+// holds. It runs under Collector.mu; Templates never change once decoded, so the caller
+// formats them after releasing it. Without Templates, only TemplateCount is set.
+func (e *exporter) status(now time.Time, withTemplates bool) (ExporterStatus, []ipfix.TemplateInfo) {
 	st := ExporterStatus{
 		Address:               e.addr.String(),
 		Approval:              e.admission.String(),
@@ -229,37 +239,34 @@ func (e *exporter) status(now time.Time) ExporterStatus {
 		Templates:             []TemplateStatus{},
 		Findings:              []Finding{},
 	}
-	for od := range e.observationDomains {
-		st.ObservationDomains = append(st.ObservationDomains, od)
-	}
-	sort.Slice(st.ObservationDomains, func(i, j int) bool { return st.ObservationDomains[i] < st.ObservationDomains[j] })
-
 	for kind, dc := range e.deviations {
 		st.Deviations = append(st.Deviations, DeviationStatus{Kind: string(kind), Count: dc.count, LastDetail: dc.lastDetail, LastSeen: dc.lastSeen})
 	}
 	sort.Slice(st.Deviations, func(i, j int) bool { return st.Deviations[i].Count > st.Deviations[j].Count })
 
-	// The same Template can live in several sessions (e.g. after a source-port change);
-	// show the most recently refreshed copy.
-	latest := map[[2]uint32]ipfix.TemplateInfo{}
-	for _, s := range e.sessions {
-		for _, ti := range s.s.Templates() {
-			k := [2]uint32{ti.ObservationDomain, uint32(ti.Template.ID)}
-			if cur, ok := latest[k]; !ok || ti.LastSeen.After(cur.LastSeen) {
-				latest[k] = ti
+	var templates []ipfix.TemplateInfo
+	if withTemplates {
+		// The same Template can live in several sessions (e.g. after a source-port
+		// change); show the most recently refreshed copy.
+		latest := map[[2]uint32]ipfix.TemplateInfo{}
+		for _, s := range e.sessions {
+			for _, ti := range s.s.Templates() {
+				k := [2]uint32{ti.ObservationDomain, uint32(ti.Template.ID)}
+				if cur, ok := latest[k]; !ok || ti.LastSeen.After(cur.LastSeen) {
+					latest[k] = ti
+				}
 			}
 		}
-	}
-	for _, ti := range latest {
-		st.Templates = append(st.Templates, templateStatus(ti))
-	}
-	sort.Slice(st.Templates, func(i, j int) bool {
-		a, b := st.Templates[i], st.Templates[j]
-		if a.ObservationDomain != b.ObservationDomain {
-			return a.ObservationDomain < b.ObservationDomain
+		templates = make([]ipfix.TemplateInfo, 0, len(latest))
+		for _, ti := range latest {
+			templates = append(templates, ti)
 		}
-		return a.ID < b.ID
-	})
+		st.TemplateCount = len(templates)
+	} else {
+		for _, s := range e.sessions {
+			st.TemplateCount += s.s.TemplateCount()
+		}
+	}
 
 	switch {
 	case e.admission != AdmitAccept:
@@ -271,7 +278,39 @@ func (e *exporter) status(now time.Time) ExporterStatus {
 		st.Findings = append(st.Findings, Finding{SeverityWarning, "not_ipfix",
 			"Nothing this Exporter sent could be read as IPFIX or NetFlow. Check that it exports IPFIX (version 10), NetFlow v9 or v5."})
 	}
-	return st
+	return st, templates
+}
+
+// An Exporter lists at most this many Templates, with at most this many fields between
+// them, so a status stays small whatever an Exporter sends. Real Exporters send far fewer.
+const (
+	maxListedTemplates = 128
+	maxListedFields    = 4096
+)
+
+// listTemplates fills in st.Templates from templates, lowest Observation Domain and ID
+// first, up to the listing limits, and st.ObservationDomains from all of them.
+func listTemplates(st *ExporterStatus, templates []ipfix.TemplateInfo) {
+	sort.Slice(templates, func(i, j int) bool {
+		a, b := templates[i], templates[j]
+		if a.ObservationDomain != b.ObservationDomain {
+			return a.ObservationDomain < b.ObservationDomain
+		}
+		return a.Template.ID < b.Template.ID
+	})
+	for i, ti := range templates {
+		if i == 0 || ti.ObservationDomain != templates[i-1].ObservationDomain {
+			st.ObservationDomains = append(st.ObservationDomains, ti.ObservationDomain)
+		}
+	}
+	fields := 0
+	for _, ti := range templates {
+		fields += len(ti.Template.Fields)
+		if len(st.Templates) == maxListedTemplates || fields > maxListedFields {
+			return
+		}
+		st.Templates = append(st.Templates, templateStatus(ti))
+	}
 }
 
 func templateStatus(ti ipfix.TemplateInfo) TemplateStatus {

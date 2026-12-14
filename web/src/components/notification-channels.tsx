@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -28,9 +29,15 @@ import { inputOf, target } from "@/lib/channels"
 
 const channelsKey = ["notification-channels"]
 
-/** The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one. */
+/**
+ * The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one.
+ * Someone who can change neither Rules nor Channels sees only which Channels there are.
+ */
 export function ChannelsTab() {
   const queryClient = useQueryClient()
+  const canChannels = useCan("channels:write")
+  const canRules = useCan("rules:write")
+  const full = canChannels || canRules
   const channels = useQuery({ queryKey: channelsKey, queryFn: ({ signal }) => sharedChannels.list(signal) })
   const kinds = useQuery({ queryKey: ["notification-kinds"], queryFn: ({ signal }) => fetchChannelKinds(signal), staleTime: Infinity })
   const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
@@ -83,6 +90,16 @@ export function ChannelsTab() {
         >
           <p>Add an ntfy topic or a webhook, then send it a test message.</p>
         </EmptyState>
+      ) : !full ? (
+        <ul className="flex flex-col gap-3">
+          {channels.data.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-4 text-card-foreground">
+              <span className="font-medium">{c.name}</span>
+              <Badge variant="secondary">{c.kindName}</Badge>
+              {!c.enabled && <Badge variant="outline">Off</Badge>}
+            </li>
+          ))}
+        </ul>
       ) : (
         <ul className="flex flex-col gap-3">
           {channels.data.map((c) => (
@@ -242,6 +259,11 @@ function ChannelForm({
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [cleared, setCleared] = useState<string[]>([])
   const stored = (f: ChannelField) => !!channel?.secretsSet.includes(f.key)
+  // A stored secret is kept only while the Channel connects to the same place.
+  const endpointText = (f: ChannelField, v = "") => (f.type === "url" ? v.trim().replace(/\/+$/, "") : v.trim())
+  const moved = kind.fields.some(
+    (f) => f.endpoint && channel && endpointText(f, settings[f.key]) !== endpointText(f, channel.settings[f.key]),
+  )
 
   const input = (): ChannelInput => {
     const secrets: Record<string, string> = {}
@@ -322,7 +344,9 @@ function ChannelForm({
             const placeholder = isCleared
               ? "Will be removed when you save"
               : stored(f)
-                ? "Set. Leave empty to keep it."
+                ? moved
+                  ? "Enter again for the changed connection"
+                  : "Set. Leave empty to keep it."
                 : (f.placeholder ?? "")
             const props = {
               id: id(f.key),

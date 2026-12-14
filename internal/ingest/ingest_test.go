@@ -292,3 +292,29 @@ func TestNATEventsAreCountedAndTeachTheWANAddress(t *testing.T) {
 		t.Errorf("NAT events counted as Flows with estimated times: %+v", st)
 	}
 }
+
+func TestFlowsFromTheFutureAreDropped(t *testing.T) {
+	p := New(Options{Writer: &memWriter{}, Now: func() time.Time { return now }})
+	far := outboundRecord(now.Add(5000 * 24 * time.Hour))
+	// Export time 14 h ahead, end 40 min after that.
+	endAhead := outboundRecord(now.Add(14 * time.Hour))
+	endAhead.Fields[7].Raw = ipfixtest.U64(uint64(now.Add(14*time.Hour + 40*time.Minute).UnixMilli()))
+	p.Records(exporter, []ipfix.Record{far, endAhead})
+	if st := p.Stats(); st.Queued != 0 || st.Future != 2 {
+		t.Errorf("queued %d Flows from the future, counted %d", st.Queued, st.Future)
+	}
+	if tm := p.Timing(exporter); tm != nil {
+		t.Errorf("Flows from the future don't produce timing samples: %+v", tm)
+	}
+
+	// A router whose clock is set to local time in a time zone ahead of UTC, or a host
+	// whose clock is behind, still gets its Flows stored.
+	p.Records(exporter, []ipfix.Record{outboundRecord(now.Add(30 * time.Minute)), outboundRecord(now.Add(13 * time.Hour))})
+	if st := p.Stats(); st.Queued != 2 {
+		t.Errorf("queued %d, want the Flows 30 min and 13 h ahead", st.Queued)
+	}
+	tm := p.Timing(exporter)
+	if tm == nil || tm.FutureFlows != 2 || len(tm.Findings) != 2 || tm.Findings[1].Code != "future_flows" {
+		t.Errorf("timing %+v", tm)
+	}
+}

@@ -154,6 +154,12 @@ func NewSession(transport Transport, limits Limits) *Session {
 	}
 }
 
+// TemplateCount is how many Templates the Session holds.
+func (s *Session) TemplateCount() int { return len(s.templates) }
+
+// SetLimits changes the limits for what the Session keeps from now on.
+func (s *Session) SetLimits(limits Limits) { s.limits = limits }
+
 // ErrNotIPFIX is returned when a message can't be decoded as IPFIX or NetFlow v9 or v5
 // at all.
 var ErrNotIPFIX = errors.New("ipfix: not an IPFIX or NetFlow v9 or v5 message")

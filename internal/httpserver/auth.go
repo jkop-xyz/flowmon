@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
 	"github.com/jkop-xyz/flowmon/internal/auth"
@@ -44,8 +45,27 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 // unavailableMessage explains an App Store outage to someone trying to log in.
 const unavailableMessage = "The App Store isn't answering, so logins can't be checked right now. Flowmon is still collecting Flows."
 
+// busyMessage answers a password check that came while too many others were running.
+const busyMessage = "Flowmon is busy checking other passwords; try again in a moment."
+
 func errorJSON(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// passwordRefused answers a password auth.CheckPassword didn't accept; wrong is the
+// message for a wrong one.
+func passwordRefused(w http.ResponseWriter, err error, wrong string) {
+	var rl auth.RateLimitError
+	switch {
+	case errors.As(err, &rl):
+		w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
+		errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
+	case errors.Is(err, auth.ErrBusy):
+		w.Header().Set("Retry-After", "1")
+		errorJSON(w, http.StatusServiceUnavailable, busyMessage)
+	default:
+		errorJSON(w, http.StatusForbidden, wrong)
+	}
 }
 
 type userJSON struct {
@@ -83,22 +103,9 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 	if opts.Setup == nil || opts.Auth == nil {
 		return
 	}
-	limited := func(w http.ResponseWriter, r *http.Request) bool {
-		ip := opts.Auth.Proxies().ClientIP(r).String()
-		if ok, wait := opts.Auth.IPLimiter.Allowed(ip, opts.Now()); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
-			return true
-		}
-		return false
-	}
-	failed := func(r *http.Request) {
-		opts.Auth.IPLimiter.Fail(opts.Auth.Proxies().ClientIP(r).String(), opts.Now())
-	}
-	setupError := func(w http.ResponseWriter, r *http.Request, err error) {
+	setupError := func(w http.ResponseWriter, err error) {
 		switch {
 		case errors.Is(err, setup.ErrBadToken):
-			failed(r)
 			errorJSON(w, http.StatusForbidden, "wrong setup token: copy it from Flowmon's logs")
 		case errors.Is(err, setup.ErrWrongStep), errors.Is(err, setup.ErrLocked):
 			errorJSON(w, http.StatusConflict, strings.TrimPrefix(err.Error(), "setup: "))
@@ -109,6 +116,33 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			// They never contain the password.
 			errorJSON(w, http.StatusBadRequest, err.Error())
 		}
+	}
+	// Wrong setup tokens count against the client's source, on a limiter of their own
+	// so they never hold up a login.
+	setupLimiter := auth.NewLimiter(10, 15*time.Minute)
+	// setupStep runs one step of setup and reports whether it succeeded, having
+	// answered the request if not. Once setup is done there is nothing to guess, so
+	// nothing is run or counted.
+	setupStep := func(w http.ResponseWriter, r *http.Request, run func() error) bool {
+		if opts.Setup.Done(r.Context()) {
+			errorJSON(w, http.StatusConflict, "setup is already done")
+			return false
+		}
+		src, now := opts.Auth.Source(r), opts.Now()
+		if ok, wait := setupLimiter.Reserve(src, now); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			errorJSON(w, http.StatusTooManyRequests, "too many failed attempts; try again later")
+			return false
+		}
+		err := run()
+		if !errors.Is(err, setup.ErrBadToken) {
+			setupLimiter.Refund(src, now)
+		}
+		if err != nil {
+			setupError(w, err)
+			return false
+		}
+		return true
 	}
 
 	mux.HandleFunc("GET /api/setup/status", func(w http.ResponseWriter, r *http.Request) {
@@ -127,22 +161,14 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 	}
 	mux.HandleFunc("POST /api/setup/database/test", func(w http.ResponseWriter, r *http.Request) {
 		var req databaseRequest
-		if limited(w, r) || !readJSON(w, r, &req) {
-			return
-		}
-		if err := opts.Setup.TestDatabase(r.Context(), req.Token, req.Database); err != nil {
-			setupError(w, r, err)
+		if !readJSON(w, r, &req) || !setupStep(w, r, func() error { return opts.Setup.TestDatabase(r.Context(), req.Token, req.Database) }) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/setup/database", func(w http.ResponseWriter, r *http.Request) {
 		var req databaseRequest
-		if limited(w, r) || !readJSON(w, r, &req) {
-			return
-		}
-		if err := opts.Setup.ConfigureDatabase(r.Context(), req.Token, req.Database); err != nil {
-			setupError(w, r, err)
+		if !readJSON(w, r, &req) || !setupStep(w, r, func() error { return opts.Setup.ConfigureDatabase(r.Context(), req.Token, req.Database) }) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -153,11 +179,9 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			Username string `json:"username"`
 			Password string `json:"password"`
 		}
-		if limited(w, r) || !readJSON(w, r, &req) {
-			return
-		}
-		if err := opts.Setup.CreateAdmin(r.Context(), w, r, req.Token, req.Username, req.Password); err != nil {
-			setupError(w, r, err)
+		if !readJSON(w, r, &req) || !setupStep(w, r, func() error {
+			return opts.Setup.CreateAdmin(r.Context(), w, r, req.Token, req.Username, req.Password)
+		}) {
 			return
 		}
 		opts.audit.record(r, appstore.AuditEntry{Username: strings.ToLower(strings.TrimSpace(req.Username)), Action: "setup admin",
@@ -184,12 +208,19 @@ func registerAuth(mux *http.ServeMux, opts Options) {
 			opts.audit.record(r, appstore.AuditEntry{UserID: user.ID, Username: user.Username, Action: "auth login", Summary: "signed in with a password"})
 			writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, user))
 		case errors.As(err, &rl):
-			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "blocked: too many failed sign-ins"})
+			// The failure that started the block was recorded; refusals during it aren't.
 			w.Header().Set("Retry-After", strconv.Itoa(int(rl.RetryAfter.Seconds())+1))
 			errorJSON(w, http.StatusTooManyRequests, "too many failed logins; try again later")
 		case errors.Is(err, auth.ErrBadCredentials):
-			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: "wrong username or password"})
+			summary := "wrong username or password"
+			if errors.Is(err, auth.ErrLockedOut) {
+				summary += "; further attempts refused for a while"
+			}
+			opts.audit.record(r, appstore.AuditEntry{Username: req.Username, Action: "auth login", Outcome: appstore.AuditFailed, Summary: summary})
 			errorJSON(w, http.StatusUnauthorized, "wrong username or password")
+		case errors.Is(err, auth.ErrBusy):
+			w.Header().Set("Retry-After", "1")
+			errorJSON(w, http.StatusServiceUnavailable, busyMessage)
 		case errors.Is(err, auth.ErrNoStore):
 			errorJSON(w, http.StatusServiceUnavailable, "the App Store isn't available")
 		case errors.Is(err, auth.ErrUnavailable):

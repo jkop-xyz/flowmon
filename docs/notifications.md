@@ -4,7 +4,11 @@ Reference for Notification Channels. Set them up under Notifications → Channel
 
 A Channel's settings are stored in the Flow Store, and its secrets are sealed with `secret.key` in the data directory. If that key changes, its Channels turn off until you enter their secrets again. The API never returns a secret, only which ones are set.
 
-Every request has the header `User-Agent: flowmon/<version>` and a 10 second timeout. A failing far end shows in Flowmon as its status and the start of its answer, such as `ntfy: 401 Unauthorized: {"code":40101,"http":401,"error":"unauthorized"}`.
+A stored secret goes only where it was entered for. If you change where a Channel connects (its URL, server, SMTP host, port, security or certificate check), enter its secrets again or remove them, both to save and to send a test.
+
+The Channels tab and `GET /api/notifications/channels` show a Channel's settings and last test only to users who can change Rules or Channels (`rules:write` or `channels:write`). Anyone else sees only each Channel's name, kind and whether it is on. In the same way, Activity (`GET /api/notifications/events`) and the Reports list (`GET /api/notifications/reports`) show each delivery's state to everyone, but the far end's answer (`error`) only to those users.
+
+Every request has the header `User-Agent: flowmon/<version>` and a 10 second timeout. A failing far end shows in Flowmon as its status and the start of its answer, such as `ntfy: 401 Unauthorized: {"code":40101,"http":401,"error":"unauthorized"}`. A personal Channel's error gives only the far end's status, such as `ntfy: 401 Unauthorized`, or says that the message couldn't be delivered when nothing answered (see [Users as Recipients](#users-as-recipients)).
 
 ## Links and the Public URL
 
@@ -15,7 +19,7 @@ A message links to the Flowmon page it is about, built from the Public URL (Sett
 | Setting | Meaning |
 |---|---|
 | Server | Your ntfy server, default `https://ntfy.sh` |
-| Topic | 1 to 64 letters, digits, `-` or `_` |
+| Topic | Secret, because anyone who knows a topic on a public server can read it. 1 to 64 letters, digits, `-` or `_`. Through the API it goes in `secrets`. A `topic` sent in `settings` and not in `secrets` is still taken as the secret, as entered; this form is deprecated and will be removed in a later release |
 | Access token | Secret. Sent as `Authorization: Bearer <token>` |
 | Username, Password | Secret password. Sent as HTTP Basic. Use a token or a login, not both |
 
@@ -177,14 +181,14 @@ An empty part keeps the built-in text. **Reset to default** removes the Rule's o
 | `bytes` | A number of bytes as `1.5 GB` |
 | `rate` | Bytes per second as `8 Mbit/s` |
 | `duration` | Seconds, or a duration, as `12 minutes` |
-| `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout follows, `{{time .X "15:04"}}` |
+| `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout of at most 64 characters follows, `{{time .X "15:04"}}` |
 | `link` | The address of a Flowmon path, `{{link "/exporters"}}`; empty without a Public URL |
 
-Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, and `range` works only over a list placeholder such as `.Lines`, never over a number.
+Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, `range` works only over a list placeholder such as `.Lines`, never over a number, and a `range` can't be inside another `range`. What the functions make, written or not, is limited to four times the message's length limit.
 
 - **A bad template is refused on save**, with the problem and its line, such as `the body: body:2: unclosed action`. Flowmon checks it by filling it in with the kind's example data, so a field that doesn't exist is caught.
 - **A message is never lost to a template.** If the Rule's template fails when the Event happens, for instance because it writes nothing, Flowmon sends the built-in message and Activity shows a note under it.
-- **Templates are limited.** A title is at most 500 characters and a body 4000, a template may write at most 1000 and 8000 bytes, and it is cut off after 250 ms.
+- **Templates are limited.** A title is at most 500 characters and a body 4000, a template may write at most 1000 and 8000 bytes, its `range` actions may go through 500 list items in all, and it is cut off after 250 ms. At most two users' templates run at once; one that can't start within 250 ms fails. Built-in messages never wait for users' templates. The strings that `print`, `printf`, `println`, `html`, `js` and `urlquery` make in one title or body may add up to four times its write limit, written or not; past that the template fails with "the message is too long".
 - The webhook's `event.data` is unchanged: it never depends on the template.
 
 ## Your own Rules
@@ -244,6 +248,8 @@ A Rule or Report can name users as well as Channels. A user is reached the way t
 
 - **Their own Channels.** Any kind except email (ntfy, webhook, Discord, Telegram, Gotify). Only the owner and admins see them: they are not in the Channels tab, the Activity log shows only "alice via ntfy", and every API route looks Channels up by owner.
 - **Their email address**, through the SMTP Channel an admin picks on the Channels tab ("Send users' email through"). The message goes to the user's address, never to the Channel's own addresses. The user has to switch it on; an address alone isn't consent.
+
+A personal Channel reaches only addresses on the internet, because any user can set one up. Flowmon checks the address it connects to, after DNS, and refuses loopback, private, link-local, shared (`100.64.0.0/10`), IETF protocol (`192.0.0.0/24`), benchmarking (`198.18.0.0/15`), reserved, unique local, site-local, Teredo, multicast and unspecified addresses, and an IPv4-compatible, 6to4 or well-known NAT64 (`64:ff9b::/96`) address whose IPv4 address is one of those. It refuses every local-use NAT64 (`64:ff9b:1::/48`) and IPv4-translated (`::ffff:0:0:0/96`) address. It can't tell that a public address is Flowmon's own host or the router's WAN address reached through hairpin NAT, so those aren't refused. It follows no redirect and uses no proxy. When a personal Channel's far end answers with an error, Flowmon shows its status, such as `ntfy: 401 Unauthorized`, but not what it wrote. When nothing answers, it says only that the message couldn't be delivered. For a service on your own network, such as a self-hosted ntfy, an admin adds a shared Channel, which has none of these limits. Personal Channels and the email address can't be added or changed with an API token.
 
 A user who is named but has neither gets nothing. The Rules tab marks them "(no settings)" and says so; the Activity log records "the user has no notification settings". A disabled user gets nothing either, including messages queued before they were disabled. A user can turn one Rule off for themselves (profile, or the "Tell me" switch on the Rule); the others still get it. Reports have no such switch.
 
