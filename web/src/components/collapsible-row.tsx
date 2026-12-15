@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useId, useState, type ReactNode } from "react"
 import { Link, useLocation } from "react-router"
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -93,16 +93,22 @@ export function CollapsibleRow({
   children?: ReactNode
 }) {
   const { hash, key } = useLocation()
-  const pointed = hashTargets(hash, id, holds) || targeted
+  const hashed = hashTargets(hash, id, holds)
   const [choice, setChoice] = useState<RowChoice>(null)
-  // Each navigation that points at the row opens it, also after it was closed by hand.
-  const [pointedBy, setPointedBy] = useState("")
-  const pointer = pointed ? key : ""
-  if (pointer !== pointedBy) {
-    setPointedBy(pointer)
-    if (pointer) setChoice(true)
+  // A navigation to the row's hash opens it, also after it was closed by hand and also
+  // when the hash is the same. A pick (`targeted`) opens it only as it starts pointing at the row.
+  const [seen, setSeen] = useState({ hashKey: "", targeted: false })
+  const hashKey = hashed ? key : ""
+  if (hashKey !== seen.hashKey || targeted !== seen.targeted) {
+    setSeen({ hashKey, targeted })
+    if ((hashKey && hashKey !== seen.hashKey) || (targeted && !seen.targeted)) setChoice(true)
   }
-  const open = rowOpen(choice, attention, pointed)
+  const open = rowOpen(choice, attention, hashed || targeted)
+  // Once opened, the content stays mounted while closed, so typed input survives closing.
+  const [opened, setOpened] = useState(false)
+  if (open && !opened) setOpened(true)
+  const names = useId()
+  const describedBy = [subtitle && `${names}-subtitle`, summary && `${names}-summary`].filter(Boolean).join(" ")
   const small = size === "sm"
   return (
     <Collapsible
@@ -119,7 +125,10 @@ export function CollapsibleRow({
           small ? "px-3 py-2" : "px-4 py-3",
         )}
       >
-        <CollapsibleTrigger className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left outline-none after:absolute after:inset-0 after:content-['']">
+        <CollapsibleTrigger
+          aria-labelledby={`${names}-title`}
+          aria-describedby={describedBy || undefined}
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left outline-none after:absolute after:inset-0 after:content-['']">
           {icon && (
             <span
               aria-hidden
@@ -132,12 +141,12 @@ export function CollapsibleRow({
             </span>
           )}
           <span className="min-w-32 flex-1">
-            <span className={cn("block truncate font-medium", small && "text-sm")}>{title}</span>
-            {subtitle && <span className="block truncate text-sm text-muted-foreground">{subtitle}</span>}
+            <span id={`${names}-title`} className={cn("block truncate font-medium", small && "text-sm")}>{title}</span>
+            {subtitle && <span id={`${names}-subtitle`} className="block truncate text-sm text-muted-foreground">{subtitle}</span>}
           </span>
           {summary && (
             // On a phone the summary drops under the name, in line with it.
-            <span className={cn("shrink-0 max-sm:w-full", icon && !small && "max-sm:pl-11")}>{summary}</span>
+            <span id={`${names}-summary`} className={cn("shrink-0 max-sm:w-full", icon && !small && "max-sm:pl-11")}>{summary}</span>
           )}
         </CollapsibleTrigger>
         {action && <div className="relative z-10 shrink-0">{action}</div>}
@@ -147,7 +156,8 @@ export function CollapsibleRow({
         />
       </div>
       <CollapsibleContent
-        className={cn("flex flex-col gap-3 pb-4", small ? "px-3 pt-1" : icon ? "pr-4 pl-15" : "px-4", "max-sm:pl-4")}
+        forceMount={opened || undefined}
+        className={cn("flex flex-col gap-3 pb-4 data-[state=closed]:hidden", small ? "px-3 pt-1" : icon ? "pr-4 pl-15" : "px-4", "max-sm:pl-4")}
       >
         {children}
       </CollapsibleContent>

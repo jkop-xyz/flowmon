@@ -59,7 +59,13 @@ export function SourcesPage() {
           <RowList>
             {section.exporters && <ExportersRow />}
             {section.kinds.map((k) => (
-              <SourceKindRow key={k.name} kind={k} sources={sources.filter((s) => s.kind === k.name)} now={now} />
+              <SourceKindRow
+                key={k.name}
+                kind={k}
+                kindNames={kinds.map((x) => x.name)}
+                sources={sources.filter((s) => s.kind === k.name)}
+                now={now}
+              />
             ))}
           </RowList>
         </section>

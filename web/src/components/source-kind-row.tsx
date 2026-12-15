@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { Link, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 
 import { CollapsibleRow, RowHelp, RowList, RowStatus } from "@/components/collapsible-row"
 import { Field, FormActions, FormError, TimeAgo } from "@/components/page"
@@ -43,6 +43,7 @@ import {
   kindPlural,
   kindSubtitle,
   kindSummary,
+  pickedLocation,
   sourceEndpoint,
   sourceNote,
   sourcesKey,
@@ -80,26 +81,35 @@ const stateDot: Record<SourceHealth["state"], string> = {
  * ?<kind>=<id> in the URL picks a source (a link from another page); "new" opens the add form.
  * Without sources:write it only shows them.
  */
-export function SourceKindRow({ kind, sources, now }: { kind: SourceKind; sources: DataSource[]; now: number }) {
+export function SourceKindRow({
+  kind,
+  kindNames,
+  sources,
+  now,
+}: {
+  kind: SourceKind
+  /** Every kind on the page: a pick in one kind clears the picks of the others. */
+  kindNames: string[]
+  sources: DataSource[]
+  now: number
+}) {
   const canWrite = useCan("sources:write")
-  const [params, setParams] = useSearchParams()
-  // A remount resets the form after Cancel.
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  // A new key remounts the forms, which resets them (Cancel, saving). Closing the row does not.
   const [formKey, setFormKey] = useState(0)
   // A key Flowmon just made is shown once, then forgotten.
   const [issued, setIssued] = useState<{ id: string; name: string; key: string }>()
   const picked = params.get(kind.name)
   const adding = canWrite && picked === "new"
   const pick = (id: string | null) => {
-    const next = new URLSearchParams(params)
-    if (id) next.set(kind.name, id)
-    else next.delete(kind.name)
-    setParams(next, { replace: true })
+    navigate(pickedLocation(params, kindNames, kind.name, id), { replace: true })
     setFormKey((n) => n + 1)
   }
   // Adding again, with the form already there, keeps what was typed and only brings the row back.
   const add = () => {
     if (!adding) return pick("new")
-    setParams(new URLSearchParams(params), { replace: true })
+    navigate(pickedLocation(params, kindNames, kind.name, "new"), { replace: true })
   }
   const showIssued = (saved?: DataSource) => {
     const key = saved?.generated && Object.values(saved.generated)[0]

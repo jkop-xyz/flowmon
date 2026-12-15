@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MemoryRouter } from "react-router"
+import { Link, MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { CollectorStatus, DataSource, ExporterStatus, SourceKind } from "@/lib/api"
@@ -33,7 +33,7 @@ const source = (id: string, k: string, name: string, state: DataSource["health"]
   created: ago(9999),
   secretsSet: [],
   locked: false,
-  health: { state, since: ago(600), lastSuccess: ago(state === "failing" ? 2520 : 5) },
+  health: { state, since: ago(600), lastSuccess: ago(state === "failing" ? 42 * 60 + 18 : 5) },
 })
 const exporter = (approval: ExporterStatus["approval"]) =>
   ({
@@ -81,6 +81,10 @@ function renderPage(url: string, sources: DataSource[], exporters: ExporterStatu
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
+        <nav>
+          <Link to="/sources?syslog=s1&exporter=198.51.100.1">filter</Link>
+          <Link to="/sources#kind-adguard">again</Link>
+        </nav>
         <SourcesPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -186,5 +190,52 @@ describe("Sources page rows", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add AdGuard Home" }))
     // One click on + Add opens the row once; it must not also toggle it shut.
     expect(isOpen(/^AdGuard Home/)).toBe(true)
+  })
+
+  it("keeps a row closed that was closed by hand when another row's Add is clicked", async () => {
+    renderPage("/sources", healthy)
+    await userEvent.click(screen.getByRole("button", { name: "Add Syslog" }))
+    expect(isOpen(/^Syslog/)).toBe(true)
+    await userEvent.click(trigger(/^Syslog/))
+    await userEvent.click(screen.getByRole("button", { name: "Add AdGuard Home" }))
+    expect(isOpen(/^AdGuard Home/)).toBe(true)
+    expect(isOpen(/^Syslog/)).toBe(false)
+    expect(screen.getAllByText(/^New /)).toHaveLength(1)
+  })
+
+  it("keeps a picked row closed through a navigation that doesn't point at it", async () => {
+    renderPage("/sources?syslog=s1", healthy)
+    expect(isOpen(/^Syslog/)).toBe(true)
+    await userEvent.click(trigger(/^Syslog/))
+    expect(isOpen(/^Syslog/)).toBe(false)
+    await userEvent.click(screen.getByRole("link", { name: "filter" }))
+    expect(isOpen(/^Syslog/)).toBe(false)
+  })
+
+  it("reopens and scrolls again when the same hash is followed again", async () => {
+    renderPage("/sources#kind-adguard", healthy)
+    await userEvent.click(trigger(/^AdGuard Home/))
+    expect(isOpen(/^AdGuard Home/)).toBe(false)
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    await userEvent.click(screen.getByRole("link", { name: "again" }))
+    expect(isOpen(/^AdGuard Home/)).toBe(true)
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+  })
+
+  it("keeps what was typed in the add form while the row is closed", async () => {
+    renderPage("/sources", healthy)
+    await userEvent.click(screen.getByRole("button", { name: "Add Syslog" }))
+    const name = screen.getByLabelText("Name")
+    await userEvent.clear(name)
+    await userEvent.type(name, "Core router")
+    await userEvent.click(trigger(/^Syslog/))
+    expect(isOpen(/^Syslog/)).toBe(false)
+    await userEvent.click(trigger(/^Syslog/))
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Core router")
+  })
+
+  it("names a row by its title alone", () => {
+    renderPage("/sources", healthy)
+    expect(screen.getByRole("button", { name: "Syslog" })).toBeTruthy()
   })
 })

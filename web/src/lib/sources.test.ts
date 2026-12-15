@@ -83,8 +83,12 @@ describe("sourceNote", () => {
     expect(sourceNote(s, NOW)).toEqual({ text: "now · 20 new", tone: "ok" })
   })
   it("says how long a failing source has been quiet", () => {
-    const s = source("failing", { health: { state: "failing", since: ago(3000), lastSuccess: ago(42 * 60) } })
+    const s = source("failing", { health: { state: "failing", since: ago(3000), lastSuccess: ago(42 * 60 + 18) } })
     expect(sourceNote(s, NOW)).toEqual({ text: "No lines for 42 min", tone: "failing" })
+  })
+  it("counts whole hours once the quiet spell passes two", () => {
+    const s = source("failing", { health: { state: "failing", since: ago(9000), lastSuccess: ago(3 * 3600 + 1500) } })
+    expect(sourceNote(s, NOW).text).toBe("No lines for 3 h")
   })
   it("still reads when nothing ever arrived", () => {
     expect(sourceNote(source("failing"), NOW).text).toBe("Failing")

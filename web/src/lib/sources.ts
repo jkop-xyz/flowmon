@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { fetchSources, type DataSource, type ExporterStatus, type SourceKind } from "@/lib/api"
-import { formatAgo, formatSeconds } from "@/lib/format"
+import { formatAgo } from "@/lib/format"
 
 export const sourcesKey = ["sources"]
 
@@ -21,6 +21,19 @@ export const kindAnchor = (kind: string) => `kind-${kind}`
 export function sourcesLink(kind: string, source?: string) {
   const query = source ? `?${new URLSearchParams({ [kind]: source })}` : ""
   return `/sources${query}#${kindAnchor(kind)}`
+}
+
+/**
+ * The URL that points at one source of a kind (or "new" for its add form), or at none: one
+ * pointer, so the picks of the other kinds go. Other params stay. A pick comes with the
+ * kind's `#kind-…` hash, so it opens the row; clearing one doesn't.
+ */
+export function pickedLocation(search: URLSearchParams, kinds: string[], kind: string, id: string | null) {
+  const next = new URLSearchParams(search)
+  for (const k of kinds) next.delete(k)
+  if (id) next.set(kind, id)
+  const query = next.toString()
+  return { search: query && `?${query}`, hash: id ? `#${kindAnchor(kind)}` : "" }
 }
 
 /** How a row's state reads: the dot, and the colour of its text. */
@@ -88,6 +101,11 @@ const idleNouns: Record<string, string> = {
   otlp: "lines",
 }
 
+/** A quiet spell in whole units: "42 min" below two hours, "3 h" above. */
+function formatQuiet(seconds: number) {
+  return seconds < 7200 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`
+}
+
 /** When a source last got something, on its row: "9 s ago · 20 new", "No lines for 42 min". */
 export function sourceNote(s: DataSource, now: number): RowSummary {
   const h = s.health
@@ -95,7 +113,7 @@ export function sourceNote(s: DataSource, now: number): RowSummary {
     case "failing":
       return {
         text: h.lastSuccess
-          ? `No ${idleNouns[s.kind] ?? "data"} for ${formatSeconds(Math.max(0, now - new Date(h.lastSuccess).getTime()) / 1000)}`
+          ? `No ${idleNouns[s.kind] ?? "data"} for ${formatQuiet(Math.max(0, now - new Date(h.lastSuccess).getTime()) / 1000)}`
           : "Failing",
         tone: "failing",
       }
@@ -149,13 +167,12 @@ const docs = (file: string) => `https://github.com/jkop-xyz/flowmon/blob/main/do
 
 /** The page in the repository's docs that explains a kind. */
 export const kindDocs: Record<string, string> = {
-  adguard: docs("configuration.md"),
-  snmp: docs("mikrotik-setup.md"),
-  syslog: docs("logs.md"),
-  journal: docs("logs.md"),
-  otlp: docs("logs.md"),
+  adguard: docs("deploy.md#dns-from-adguard-home"),
+  snmp: docs("mikrotik-setup.md#5-snmp-optional-recommended"),
+  syslog: docs("logs.md#syslog-routers-nas-boxes-and-other-devices"),
+  journal: docs("logs.md#journal-podman-servers-and-systemd-hosts"),
+  otlp: docs("logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps"),
 }
-
 
 const subtitles: Record<string, string> = {
   adguard: "Every DNS lookup, which Device asked, and what was blocked",

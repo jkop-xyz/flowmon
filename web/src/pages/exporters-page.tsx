@@ -227,51 +227,51 @@ function ExporterRow({ exporter, now }: { exporter: ExporterStatus; now: number 
         <AuditHistoryLink filter={{ target: exporter.address }} />
       </div>
       {/* The same sections in the same order for every Exporter. */}
-        {!approved && (
-          <WriteGate permission="exporters:write">
-            <ApprovalPanel exporter={exporter} />
-          </WriteGate>
+      {!approved && (
+        <WriteGate permission="exporters:write">
+          <ApprovalPanel exporter={exporter} />
+        </WriteGate>
+      )}
+      {exporter.findings.length > 0 && <Findings findings={exporter.findings} />}
+
+      <Section>
+        <SectionHeading title="Traffic" aside="Since Flowmon started" />
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <Stat label="Datagrams" value={formatNumber(exporter.datagrams)} />
+          <Stat label="Messages decoded" value={formatNumber(exporter.messages)} />
+          <Stat label="Flows decoded" value={formatNumber(exporter.records)} />
+          <Stat label="Export data received" value={formatBytes(exporter.bytes)} />
+        </div>
+      </Section>
+
+      {exporter.timing && <Timing timing={exporter.timing} />}
+      {exporter.deviations.length > 0 && <Deviations deviations={exporter.deviations} now={now} />}
+      {approved && (
+        <WriteGate permission="exporters:write">
+          <CountingSection
+            key={`${exporter.role}|${(exporter.subnets ?? []).join(",")}|${exporter.multiplePoints}`}
+            exporter={exporter}
+          />
+          <SamplingSection key={exporter.samplingRate} exporter={exporter} />
+          <InterfacesSection address={exporter.address} />
+          <ClassificationHistory address={exporter.address} />
+        </WriteGate>
+      )}
+      {approved && <SNMPSection address={exporter.address} />}
+
+      <Section>
+        <SectionHeading title="Templates" />
+        {exporter.templates.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No Templates received yet.</p>
+        ) : (
+          exporter.templates.map((t) => <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />)
         )}
-        {exporter.findings.length > 0 && <Findings findings={exporter.findings} />}
-
-        <Section>
-          <SectionHeading title="Traffic" aside="Since Flowmon started" />
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Stat label="Datagrams" value={formatNumber(exporter.datagrams)} />
-            <Stat label="Messages decoded" value={formatNumber(exporter.messages)} />
-            <Stat label="Flows decoded" value={formatNumber(exporter.records)} />
-            <Stat label="Export data received" value={formatBytes(exporter.bytes)} />
-          </div>
-        </Section>
-
-        {exporter.timing && <Timing timing={exporter.timing} />}
-        {exporter.deviations.length > 0 && <Deviations deviations={exporter.deviations} now={now} />}
-        {approved && (
-          <WriteGate permission="exporters:write">
-            <CountingSection
-              key={`${exporter.role}|${(exporter.subnets ?? []).join(",")}|${exporter.multiplePoints}`}
-              exporter={exporter}
-            />
-            <SamplingSection key={exporter.samplingRate} exporter={exporter} />
-            <InterfacesSection address={exporter.address} />
-            <ClassificationHistory address={exporter.address} />
-          </WriteGate>
+        {exporter.templateCount > exporter.templates.length && (
+          <p className="text-sm text-muted-foreground">
+            Showing {formatNumber(exporter.templates.length)} of {formatNumber(exporter.templateCount)} Templates.
+          </p>
         )}
-        {approved && <SNMPSection address={exporter.address} />}
-
-        <Section>
-          <SectionHeading title="Templates" />
-          {exporter.templates.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Templates received yet.</p>
-          ) : (
-            exporter.templates.map((t) => <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />)
-          )}
-          {exporter.templateCount > exporter.templates.length && (
-            <p className="text-sm text-muted-foreground">
-              Showing {formatNumber(exporter.templates.length)} of {formatNumber(exporter.templateCount)} Templates.
-            </p>
-          )}
-        </Section>
+      </Section>
     </CollapsibleRow>
   )
 }
