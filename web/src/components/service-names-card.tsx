@@ -51,11 +51,13 @@ export function ServiceNamesCard() {
       className="gap-4"
     >
       {editing !== null && (
-        <ServiceNameForm
-          key={editing === "new" ? "new" : serviceKey(editing.protocol, editing.port)}
-          existing={editing === "new" ? undefined : editing}
-          onDone={() => setEditing(null)}
-        />
+        <Section sub title={editing === "new" ? "Add service name" : "Edit service name"}>
+          <ServiceNameForm
+            key={editing === "new" ? "new" : serviceKey(editing.protocol, editing.port)}
+            existing={editing === "new" ? undefined : editing}
+            onDone={() => setEditing(null)}
+          />
+        </Section>
       )}
       {query.isPending ? (
         <SectionSkeleton rows={2} />
@@ -132,7 +134,7 @@ function ServiceNameForm({ existing, onDone }: { existing?: UserServiceName; onD
     save.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-[8rem_10rem_1fr]">
         <Field id="service-port" label="Port">
           <Input

@@ -729,7 +729,7 @@ function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; 
     save.mutate(name.trim())
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-3">
       <Field id={`device-name-${mac}`} label="Name" hint="Shown instead of its address's name or vendor, at every address it uses.">
         <Input
           id={`device-name-${mac}`}

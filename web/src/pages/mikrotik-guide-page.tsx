@@ -40,7 +40,7 @@ function Where({ menu, cli }: { menu: string; cli: string }) {
 
 function Settings({ rows }: { rows: [string, ReactNode, ReactNode][] }) {
   return (
-    <div className="rounded-lg border">
+    <div className="overflow-x-auto">
       <Table>
         <TableHeader>
           <TableRow>

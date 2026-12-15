@@ -49,13 +49,15 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
     >
       {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
       {creating && (
-        <CreateTokenForm
-          own={permissions}
-          onDone={(i) => {
-            setCreating(false)
-            if (i) setIssued(i)
-          }}
-        />
+        <Section sub title="Add token">
+          <CreateTokenForm
+            own={permissions}
+            onDone={(i) => {
+              setCreating(false)
+              if (i) setIssued(i)
+            }}
+          />
+        </Section>
       )}
       {query.isPending ? (
         <SectionSkeleton rows={2} />
@@ -131,7 +133,7 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
   const toggle = (p: Permission, on: boolean) => setPicked(own.filter((q) => (q === p ? on : picked.includes(q))))
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
         <Field id="token-name" label="Name" hint="What it is for, such as Home Assistant.">
           <Input

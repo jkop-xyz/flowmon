@@ -255,7 +255,7 @@ function ConfirmForm({ kind, onDone, onCancel }: { kind: "disable" | "codes"; on
     run.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-4">
       {kind === "disable" && (
         <Field id="two-factor-password" label="Password">
           <Input

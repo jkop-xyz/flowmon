@@ -52,9 +52,27 @@ describe("layout rule", () => {
     expect(wrong).toEqual([])
   })
 
-  it("draws no figure of its own: label over value is a Stat", () => {
-    const own = files.filter((f) => /^(?:export )?function (?:Stat|Figure|Counter|Metric)\(/m.test(f.text)).map((f) => f.name)
-    // Overview's Figure and LoadFigure wrap the strip variant of Stat.
-    expect(own.filter((n) => n !== "components/stat.tsx" && n !== "pages/overview-page.tsx")).toEqual([])
+  it("has no sheet, button or heading that says New Thing", () => {
+    // "New Rule" in JSX text or a string; lower-case words such as "New password" are labels.
+    const newThing = /(?:>|["`])New [A-Z]\w*/g
+    const wrong = files.flatMap((f) => [...f.text.matchAll(newThing)].map((m) => `${f.name}: ${m[0]}`))
+    expect(wrong).toEqual([])
+  })
+
+  it("draws a figure only through Stat: its value styling lives in stat.tsx", () => {
+    // Label over a semibold, tabular value is the Stat. Another file doing it is a second stat component.
+    const own = files
+      .filter((f) => f.name !== "components/stat.tsx")
+      .filter((f) => /(?:font-semibold[^"`]*tabular-nums|tabular-nums[^"`]*font-semibold)/.test(f.text))
+      .map((f) => f.name)
+    expect(own).toEqual([])
+  })
+
+  it("boxes no form and draws no dashed frame: an add or edit form is flat, headed by a Section sub", () => {
+    const boxedForm = /<form\b[^>]*className="[^"]*\b(?:border|rounded-\w+)\b/
+    const wrong = files
+      .filter((f) => boxedForm.test(f.text) || (/border-dashed/.test(f.text) && !/traffic-chart|ui\/chart/.test(f.name)))
+      .map((f) => f.name)
+    expect(wrong).toEqual([])
   })
 })

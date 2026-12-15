@@ -1,11 +1,33 @@
 import * as React from "react"
 import { cn } from "cn"
 
+/**
+ * The table scrolls sideways when it is wider than its column. A phone has no visible
+ * scrollbar, so the right edge fades out while more is waiting off screen.
+ */
 function Table({ className, ...props }: React.ComponentProps<"table">) {
+  const container = React.useRef<HTMLDivElement>(null)
+  const [more, setMore] = React.useState(false)
+  React.useEffect(() => {
+    const el = container.current
+    if (!el) return
+    const update = () => setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+    update()
+    el.addEventListener("scroll", update, { passive: true })
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update)
+    observer?.observe(el)
+    if (el.firstElementChild) observer?.observe(el.firstElementChild)
+    return () => {
+      el.removeEventListener("scroll", update)
+      observer?.disconnect()
+    }
+  }, [])
   return (
     <div
+      ref={container}
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      data-more={more || undefined}
+      className="relative w-full overflow-x-auto data-[more]:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]"
     >
       <table
         data-slot="table"

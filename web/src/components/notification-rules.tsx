@@ -151,7 +151,7 @@ function RuleCard({
 
 /**
  * The Rules tab: the Rules as sentences, each with an on/off switch, the Channels it tells,
- * its cooldown and when it last fired, and New Rule to make one from a Rule Template.
+ * its cooldown and when it last fired, and Add Rule to make one from a Rule Template.
  * Wrapped in a WriteGate by the page, so a user who can't change Rules sees them with every
  * control disabled.
  */

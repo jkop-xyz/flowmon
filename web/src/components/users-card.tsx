@@ -72,12 +72,14 @@ export function UsersCard() {
         </Alert>
       )}
       {form === "add" && (
-        <AddUserForm
-          onDone={(i) => {
-            setForm(null)
-            if (i) setIssued(i)
-          }}
-        />
+        <Section sub title="Add user">
+          <AddUserForm
+            onDone={(i) => {
+              setForm(null)
+              if (i) setIssued(i)
+            }}
+          />
+        </Section>
       )}
       {form !== null && form !== "add" && (
         <ResetPasswordForm
@@ -311,7 +313,7 @@ function AddUserForm({ onDone }: { onDone: (issued?: Issued) => void }) {
     save.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-[1fr_10rem_1fr]">
         <Field id="new-username" label="Username" hint="Letters, digits, dots, dashes and underscores.">
           <Input
@@ -368,7 +370,7 @@ function ResetPasswordForm({ user, onDone }: { user: Account; onDone: (issued?: 
     save.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-4">
       <OneTimePasswordField id="reset-one-time" value={password} onChange={setPassword} />
       <p className="text-xs text-muted-foreground">
         {user.username} is signed out everywhere and must change this password at their next sign-in.

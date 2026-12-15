@@ -219,7 +219,11 @@ function HostLabelsCard() {
       )}
       className="gap-4"
     >
-      {adding && <LabelForm onDone={() => setAdding(false)} />}
+      {adding && (
+        <Section sub title="Add label">
+          <LabelForm onDone={() => setAdding(false)} />
+        </Section>
+      )}
       {labels.isPending ? (
         <SectionSkeleton rows={3} />
       ) : labels.isError ? (

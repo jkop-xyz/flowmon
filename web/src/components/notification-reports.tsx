@@ -412,7 +412,7 @@ export function ReportsTab() {
       <Sheet open={editing !== null && (editing === "new" || !!edited)} onOpenChange={(o) => !o && setEditing(null)}>
         <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
           <SheetHeader>
-            <SheetTitle>{edited ? "Edit Report" : "New Report"}</SheetTitle>
+            <SheetTitle>{edited ? "Edit Report" : "Add Report"}</SheetTitle>
             <SheetDescription>{edited ? edited.schedule : "What to send, when, and to whom."}</SheetDescription>
           </SheetHeader>
           {editing !== null && (

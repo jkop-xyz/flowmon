@@ -83,11 +83,13 @@ export function StorageEnginesCard() {
               <ConnectionRow key={c.id} connection={c} engines={query.data.engines} />
             ))}
             {adding && (
-              <AddConnection
-                engines={query.data.engines}
-                locked={query.data.connections.filter((c) => c.fromEnv).map((c) => c.engine)}
-                onDone={() => setAdding(false)}
-              />
+              <Section sub title="Add connection">
+                <AddConnection
+                  engines={query.data.engines}
+                  locked={query.data.connections.filter((c) => c.fromEnv).map((c) => c.engine)}
+                  onDone={() => setAdding(false)}
+                />
+              </Section>
             )}
           </Section>
         </>
@@ -303,7 +305,7 @@ function AddConnection({
     )
   }
   return (
-    <div className="flex flex-col gap-4 rounded-lg border border-dashed border-ring p-4">
+    <div className="flex flex-col gap-4">
       {available.length > 1 && (
         <Field id="storage-engine" label="Engine">
           <Select value={engineName} onValueChange={setEngineName}>

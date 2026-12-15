@@ -6,6 +6,7 @@ import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
 import { interfaceTone, sourceStatus } from "@/lib/status"
+import { Stat, StatGrid } from "@/components/stat"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -255,16 +256,6 @@ function sensors(metrics: HealthMetrics) {
     .sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind) || a.name.localeCompare(b.name))
 }
 
-function Reading({ label, value, detail }: { label: string; value: string; detail?: string }) {
-  return (
-    <div className="rounded-lg bg-muted px-3 py-2">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="text-lg font-semibold tabular-nums">{value}</div>
-      {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
-    </div>
-  )
-}
-
 const percentFormat = (v: number) => `${v.toFixed(0)} %`
 
 /** Device Health: the latest readings, and CPU, memory and temperatures over the range with restarts marked. */
@@ -315,31 +306,31 @@ function HealthCard({ device }: { device: SNMPDevice }) {
         {!m ? (
           <p className="text-sm text-muted-foreground">No readings yet: they appear after the first poll.</p>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <StatGrid className="sm:grid-cols-3 lg:grid-cols-6">
             {m.uptime !== undefined && (
-              <Reading
+              <Stat
                 label="Up for"
                 value={formatUptime(m.uptime)}
-                detail={device.health?.boot ? `since ${formatDateTime(device.health.boot)}` : undefined}
+                footer={device.health?.boot && <span className="text-muted-foreground">since {formatDateTime(device.health.boot)}</span>}
               />
             )}
-            {m.cpu !== undefined && <Reading label="CPU" value={percentFormat(m.cpu)} />}
+            {m.cpu !== undefined && <Stat label="CPU" value={percentFormat(m.cpu)} />}
             {m.memory_total ? (
-              <Reading
+              <Stat
                 label="Memory"
                 value={percentFormat((100 * (m.memory_used ?? 0)) / m.memory_total)}
-                detail={`${formatBytes(m.memory_used ?? 0)} of ${formatBytes(m.memory_total)}`}
+                footer={<span className="text-muted-foreground">{formatBytes(m.memory_used ?? 0)} of {formatBytes(m.memory_total)}</span>}
               />
             ) : null}
             {sensors(m).map((s) => (
-              <Reading
+              <Stat
                 key={s.key}
                 label={sensorLabel(s.name)}
                 value={`${s.value.toFixed(sensorUnits[s.kind].digits)} ${sensorUnits[s.kind].unit}`}
               />
             ))}
-            {m.wifi_clients !== undefined && <Reading label="Wi-Fi clients" value={formatNumber(m.wifi_clients)} />}
-          </div>
+            {m.wifi_clients !== undefined && <Stat label="Wi-Fi clients" value={formatNumber(m.wifi_clients)} />}
+          </StatGrid>
         )}
         {m && m.cpu === undefined && !m.memory_total && (
           <p className="text-sm text-muted-foreground">

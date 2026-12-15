@@ -28,7 +28,7 @@ export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix
   }
   const id = label?.id ?? "new"
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={`label-name-${id}`} label="Name">
           <Input

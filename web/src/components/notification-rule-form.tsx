@@ -184,7 +184,7 @@ export function RuleSheet({
     <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         <SheetHeader>
-          <SheetTitle>{rule ? "Edit Rule" : "New Rule"}</SheetTitle>
+          <SheetTitle>{rule ? "Edit Rule" : "Add Rule"}</SheetTitle>
           <SheetDescription>{rule ? rule.sentence : "Pick a Rule Template, then fill in its sentence."}</SheetDescription>
         </SheetHeader>
         {template && (

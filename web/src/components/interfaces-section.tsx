@@ -122,7 +122,7 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
           This Exporter's Flows carry no interface numbers, so it can only be classified by address.
         </p>
       ) : (
-        <div className="rounded-lg border">
+        <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>

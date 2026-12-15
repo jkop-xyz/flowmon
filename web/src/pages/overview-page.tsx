@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { DomainsCard } from "@/components/domains-card"
 import { useDomainsShown } from "@/lib/domains"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Stat } from "@/components/stat"
+import { Meter, meterWarnAbove, Stat } from "@/components/stat"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   fetchBandwidth,
@@ -535,7 +535,7 @@ function Figures({ wan }: { wan?: WANLoad }) {
   )
 }
 
-/** A rate now against the line's speed, with a meter that warns above 80 %. */
+/** A rate now against the line's speed, with the shared Meter. */
 function LoadFigure({ label, color, bps, line, lineSet }: { label: string; color: string; bps?: number; line: number; lineSet: boolean }) {
   const share = bps !== undefined ? lineShare(bps, line) : undefined
   return (
@@ -552,13 +552,8 @@ function LoadFigure({ label, color, bps, line, lineSet }: { label: string; color
       footer={
         share !== undefined && (
           <div className="flex flex-col gap-1">
-            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-              <div
-                className={cn("h-full rounded-full", share > 0.8 ? "bg-warning" : "")}
-                style={{ width: `${Math.min(100, share * 100)}%`, background: share > 0.8 ? undefined : color }}
-              />
-            </div>
-            <span className={cn("text-muted-foreground tabular-nums", share > 0.8 && "font-medium text-warning-foreground")}>
+            <Meter share={share} color={color} />
+            <span className={cn("text-muted-foreground tabular-nums", share > meterWarnAbove && "font-medium text-warning-foreground")}>
               {(share * 100).toFixed(0)} % of the {formatBitsPerSecond(line)} {lineSet ? "line" : "port"}
             </span>
           </div>

@@ -39,13 +39,21 @@ export function Stat({
   )
 }
 
-/** How full a capped store is: the Stat's footer. Warns above 90 % and fails at the cap. */
-export function Meter({ share }: { share: number }) {
+/** A meter warns above this share of its cap (a store, the WAN line) and fails at the cap. */
+export const meterWarnAbove = 0.9
+
+/**
+ * How full something with a cap is, as the Stat's footer. `color` is the fill while it is
+ * fine (a series colour, or the action colour); it turns to warning and then destructive.
+ */
+export function Meter({ share, color }: { share: number; color?: string }) {
+  const alarm = share >= 1 ? "bg-destructive" : share > meterWarnAbove ? "bg-warning" : undefined
+  const fill = alarm ?? (color ? "" : "bg-primary")
   return (
     <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
       <div
-        className={cn("h-full rounded-full", share >= 1 ? "bg-destructive" : share > 0.9 ? "bg-warning" : "bg-primary")}
-        style={{ width: `${share * 100}%` }}
+        className={cn("h-full rounded-full", fill)}
+        style={{ width: `${Math.min(1, share) * 100}%`, background: alarm ? undefined : color }}
       />
     </div>
   )

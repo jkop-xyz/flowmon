@@ -95,7 +95,7 @@ export function ClassificationGuidePage() {
         title="A worked example"
         description="A home router with a fibre uplink, an IPv6 tunnel, a VLAN for smart-home devices and WireGuard."
       >
-        <div className="rounded-lg border">
+        <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
