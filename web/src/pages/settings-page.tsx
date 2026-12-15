@@ -14,7 +14,6 @@ import { useCan } from "@/hooks/use-can"
 import { Page, QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { type GeoIPDatabase, type GeoIPStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -128,23 +127,19 @@ export function AuditSettings() {
 export function GeoIPCard() {
   const query = useGeoIP()
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>GeoIP databases</CardTitle>
-        <CardDescription>
-          Each Remote IP's country and ASN Owner are looked up when its Flow is stored, and kept with it.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-6">
-        {query.isPending ? (
-          <SectionSkeleton rows={2} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the GeoIP status" error={query.error} />
-        ) : (
-          <GeoIPDetails status={query.data} now={query.dataUpdatedAt} />
-        )}
-      </CardContent>
-    </Card>
+    <Section
+      title="GeoIP databases"
+      description="Each Remote IP's country and ASN Owner are looked up when its Flow is stored, and kept with it."
+      className="gap-6"
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={2} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the GeoIP status" error={query.error} />
+      ) : (
+        <GeoIPDetails status={query.data} now={query.dataUpdatedAt} />
+      )}
+    </Section>
   )
 }
 
@@ -152,7 +147,7 @@ function GeoIPDetails({ status, now }: { status: GeoIPStatus; now: number }) {
   const problems = status.databases.filter((d) => d.error)
   return (
     <>
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>

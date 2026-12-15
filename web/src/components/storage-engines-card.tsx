@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CircleCheck, CircleX, Database, Lock, Plus, Trash2 } from "lucide-react"
+import { CircleCheck, CircleX, Lock, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { AddButton } from "@/components/add-button"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -45,60 +45,56 @@ export function StorageEnginesCard() {
   const [adding, setAdding] = useState(false)
   const stores = engineStores(status.data)
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Database className="size-4" />
-          Storage engines
-        </CardTitle>
-        <CardDescription>
+    <Section
+      title="Storage engines"
+      description={
+        <>
           The Flow Store and the Log Store keep their data in the built-in DuckDB until a store is moved. Connect an
           external engine here, then move a store to it and back. Connecting doesn't move anything.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-6">
-        <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
-          {stores.map((s) => (
-            <div key={s.name} className="contents">
-              <dt className="text-muted-foreground">{s.name}</dt>
-              <dd>{s.engine}</dd>
-            </div>
+        </>
+      }
+      className="gap-6"
+    >
+      <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+        {stores.map((s) => (
+          <div key={s.name} className="contents">
+            <dt className="text-muted-foreground">{s.name}</dt>
+            <dd>{s.engine}</dd>
+          </div>
+        ))}
+      </dl>
+      {query.isPending ? (
+        <SectionSkeleton rows={2} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the connections" error={query.error} />
+      ) : (
+        <>
+          {query.data.stores.map((m) => (
+            <StoreMovePanel key={m.store} move={m} connections={query.data.connections} engines={query.data.engines} />
           ))}
-        </dl>
-        {query.isPending ? (
-          <SectionSkeleton rows={2} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the connections" error={query.error} />
-        ) : (
-          <>
-            {query.data.stores.map((m) => (
-              <StoreMovePanel key={m.store} move={m} connections={query.data.connections} engines={query.data.engines} />
+          <Section
+            sub
+            title="Connections"
+            action={!adding && <AddButton noun="connection" onClick={() => setAdding(true)} />}
+            className="gap-2"
+          >
+            {query.data.connections.length === 0 && <p className="text-sm text-muted-foreground">None yet.</p>}
+            {query.data.connections.map((c) => (
+              <ConnectionRow key={c.id} connection={c} engines={query.data.engines} />
             ))}
-            <div className="flex flex-col gap-2">
-              <h3 className="text-sm font-medium">Connections</h3>
-              {query.data.connections.length === 0 && <p className="text-sm text-muted-foreground">None yet.</p>}
-              {query.data.connections.map((c) => (
-                <ConnectionRow key={c.id} connection={c} engines={query.data.engines} />
-              ))}
-            </div>
-            {adding ? (
-              <AddConnection
-                engines={query.data.engines}
-                locked={query.data.connections.filter((c) => c.fromEnv).map((c) => c.engine)}
-                onDone={() => setAdding(false)}
-              />
-            ) : (
-              <div>
-                <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-                  <Plus />
-                  Add connection
-                </Button>
-              </div>
+            {adding && (
+              <Section sub title="Add connection">
+                <AddConnection
+                  engines={query.data.engines}
+                  locked={query.data.connections.filter((c) => c.fromEnv).map((c) => c.engine)}
+                  onDone={() => setAdding(false)}
+                />
+              </Section>
             )}
-          </>
-        )}
-      </CardContent>
-    </Card>
+          </Section>
+        </>
+      )}
+    </Section>
   )
 }
 
@@ -309,7 +305,7 @@ function AddConnection({
     )
   }
   return (
-    <div className="flex flex-col gap-4 rounded-lg border border-dashed border-ring p-4">
+    <div className="flex flex-col gap-4">
       {available.length > 1 && (
         <Field id="storage-engine" label="Engine">
           <Select value={engineName} onValueChange={setEngineName}>

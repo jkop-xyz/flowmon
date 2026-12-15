@@ -17,7 +17,11 @@ import { cn } from "@/lib/utils"
  * Shared building blocks, so every screen uses the same widths, headings, fields,
  * errors and times:
  * - Every page is a Page: one width, one gap.
- * - Sections inside a card start with a SectionHeading.
+ * - Cards are for dashboard tiles. Every other part of a page is a Section: a heading with a
+ *   hairline above, on the page background, with at most one level of rows and no box inside
+ *   a row. A page's create button goes in Page's actions and a section's add in its action,
+ *   both an AddButton. Figures are Stats.
+ * - Inside a Section, a part with its own heading starts with a SectionHeading.
  * - Form fields are Fields (label text-sm, gap-2). Form buttons are right aligned,
  *   secondary before primary (FormActions); size "sm" inside app cards, the default size
  *   on the full-screen login and setup forms.
@@ -109,16 +113,43 @@ export function WriteGate({ permission, children }: { permission: Permission; ch
   )
 }
 
-export function Section({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={cn("flex flex-col gap-3", className)}>{children}</section>
-}
-
-export function Stat({ label, value }: { label: string; value: ReactNode }) {
+/**
+ * A part of a page that is not a dashboard tile: list, table and settings pages put these
+ * straight on the page background (cards are for dashboard tiles only). With a title it gets
+ * a hairline above and a heading, with an optional description and the section's add button
+ * at the right end of the heading row. sub is a part inside a section or an open row: a
+ * smaller heading with no hairline. Without a title it has no heading or hairline: the
+ * first section of a page leaves it out when the page's own title already names it.
+ */
+export function Section({
+  title,
+  description,
+  action,
+  sub,
+  children,
+  className,
+}: {
+  title?: ReactNode
+  description?: ReactNode
+  action?: ReactNode
+  sub?: boolean
+  children?: ReactNode
+  className?: string
+}) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-lg border p-3">
-      <span className="truncate text-xs text-muted-foreground">{label}</span>
-      <span className="truncate text-lg font-semibold tabular-nums">{value}</span>
-    </div>
+    <section className={cn("flex flex-col gap-3", title !== undefined && !sub && "border-t pt-4", className)}>
+      {(title !== undefined || description || action) && (
+        <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-col gap-1">
+            {title !== undefined &&
+              (sub ? <h3 className="text-sm font-medium">{title}</h3> : <h2 className="text-base font-medium">{title}</h2>)}
+            {description && <div className="max-w-[80ch] text-sm text-muted-foreground">{description}</div>}
+          </div>
+          {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+        </header>
+      )}
+      {children}
+    </section>
   )
 }
 

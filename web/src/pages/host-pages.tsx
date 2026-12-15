@@ -1,16 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Pencil, Plus, Tag, Trash2, X } from "lucide-react"
+import { Pencil, Plus, Tag, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
-import { Link, useLocation, useParams, useSearchParams } from "react-router"
+import { Link, useLocation, useParams } from "react-router"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
+import { LabelForm } from "@/components/host-label-form"
 import { BarList, BarRow } from "@/components/bar-list"
+import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
 import { HostLink } from "@/components/host"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
-import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, Stat, TimeAgo } from "@/components/page"
+import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Stat, StatGrid } from "@/components/stat"
 import { CoverageNote, RemoteIPLink } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
 import { ServicePort } from "@/components/service-port"
@@ -23,449 +26,22 @@ import { useCan } from "@/hooks/use-can"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import {
-  fetchDevice,
-  fetchFirstSeen,
-  fetchDevicesAt,
-  fetchQuietDevices,
-  setDeviceLabel,
-  mergeDevice,
-  splitDevice,
-  createHostLabel,
-  deleteHostLabel,
-  fetchHostRemoteIPs,
-  fetchHostSummary,
-  fetchHostTraffic,
-  fetchTop,
-  updateHostLabel,
-  type HostItem,
-  type HostLabel,
-  type Device,
-  type FirstSeen,
-  type HostName,
-} from "@/lib/api"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevice, splitDevice, deleteHostLabel, fetchHostRemoteIPs, fetchHostSummary, fetchHostTraffic, type HostItem, type Device, type FirstSeen, type HostName } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { formatBytes, formatNumber } from "@/lib/format"
-import { hostPath, useHostLabels, useHostNames } from "@/lib/hosts"
-import { deviceLabelsKey, macMatches, useDeviceLabels } from "@/lib/devices"
+import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
+import { hostPath, useHostLabels, useHostNames, useLabelInvalidation } from "@/lib/hosts"
+import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
 import { useReverseDNS } from "@/lib/reverse-dns"
 import { serviceKey, useServiceNames } from "@/lib/services"
-import { sortRows, useSort, type Sort } from "@/lib/sort"
+import { sortRows, useSort } from "@/lib/sort"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
   { key: "receivedBps", label: "Received", color: "var(--chart-1)" },
   { key: "sentBps", label: "Sent", color: "var(--chart-2)" },
 ]
-
-/** After a label changes, every Host Name and host grouping on screen may be stale. */
-function useLabelInvalidation() {
-  const client = useQueryClient()
-  return () => {
-    for (const key of ["host-labels", "host-names", "top", "host-summary", "host-traffic", "host-remote-ips"]) {
-      void client.invalidateQueries({ queryKey: [key] })
-    }
-  }
-}
-
-/**
- * Byte columns keep one width, so the name column takes the spare room and the numbers
- * stay together instead of spreading to the card's edge (#72).
- */
-const numberColumn = "w-28"
-
-function BytesCells({ item }: { item: { receivedBytes: number; sentBytes: number; totalBytes: number } }) {
-  return (
-    <>
-      <TableCell className={`${numberColumn} text-right tabular-nums`}>{formatBytes(item.receivedBytes)}</TableCell>
-      <TableCell className={`${numberColumn} text-right tabular-nums`}>{formatBytes(item.sentBytes)}</TableCell>
-      <TableCell className={`${numberColumn} text-right tabular-nums`}>{formatBytes(item.totalBytes)}</TableCell>
-    </>
-  )
-}
-
-type BytesColumn = "received" | "sent" | "total"
-
-function BytesHeads<K extends string>({ sort, onSort }: { sort: Sort<K | BytesColumn>; onSort: (k: K | BytesColumn) => void }) {
-  return (
-    <>
-      <SortableHead column="received" sort={sort} onSort={onSort} numeric className={numberColumn}>
-        Received
-      </SortableHead>
-      <SortableHead column="sent" sort={sort} onSort={onSort} numeric className={numberColumn}>
-        Sent
-      </SortableHead>
-      <SortableHead column="total" sort={sort} onSort={onSort} numeric className={numberColumn}>
-        Total
-      </SortableHead>
-    </>
-  )
-}
-
-/** A row's bytes for a BytesColumn. */
-function bytesOf(item: { receivedBytes: number; sentBytes: number; totalBytes: number }, column: string) {
-  return column === "received" ? item.receivedBytes : column === "sent" ? item.sentBytes : item.totalBytes
-}
-
-function DataTable({ head, children }: { head: ReactNode; children: ReactNode }) {
-  return (
-    <div className="overflow-x-auto rounded-lg border">
-      <Table>
-        <TableHeader>
-          <TableRow>{head}</TableRow>
-        </TableHeader>
-        <TableBody>{children}</TableBody>
-      </Table>
-    </div>
-  )
-}
-
-export function LocalHostsPage() {
-  const { range } = useTimeRange()
-  const { exporter } = useExporterFilter()
-  // By Device unless the page asks for addresses (?by=address). The search box's "show all" fills the filter (?q=).
-  const [params, setParams] = useSearchParams()
-  const qParam = params.get("q") ?? ""
-  const [filter, setFilter] = useState(qParam)
-  // The search box's "show all" can land here when the page is already open: follow ?q=.
-  const [seenQ, setSeenQ] = useState(qParam)
-  if (seenQ !== qParam) {
-    setSeenQ(qParam)
-    setFilter(qParam)
-  }
-  const dimension = params.get("by") === "address" ? "hosts" : "devices"
-  const setBy = (by: "device" | "address") =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        if (by === "address") next.set("by", "address")
-        else next.delete("by")
-        return next
-      },
-      { replace: true },
-    )
-  const query = useQuery({
-    queryKey: ["top", dimension, range.value, exporter, "all"],
-    queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal, 300),
-    refetchInterval: 60_000,
-    placeholderData: (previous) => previous,
-  })
-  const quiet = useQuery({
-    queryKey: ["quiet-devices", range.value],
-    queryFn: ({ signal }) => fetchQuietDevices(resolveRange(range), signal),
-    enabled: dimension === "devices" && !exporter,
-    refetchInterval: 60_000,
-    placeholderData: (previous) => previous,
-  })
-  const items = query.data?.result.items ?? []
-  const names = useHostNames([...items.map((i) => i.host ?? ""), ...(quiet.data?.devices ?? []).map((d) => d.address)])
-  const deviceLabels = useDeviceLabels()
-  const [sort, onSort] = useSort<"host" | BytesColumn>({ key: "total", asc: false }, ["host"])
-  const needle = filter.trim().toLowerCase()
-  const filtered = needle
-    ? items.filter(
-        (i) =>
-          i.host?.toLowerCase().includes(needle) ||
-          macMatches(i.mac, needle) ||
-          (i.mac && deviceLabels[i.mac]?.toLowerCase().includes(needle)) ||
-          i.vendor?.toLowerCase().includes(needle) ||
-          names[i.host ?? ""]?.name?.toLowerCase().includes(needle),
-      )
-    : items
-  const quietShown =
-    dimension === "devices" && !exporter
-      ? (quiet.data?.devices ?? []).filter(
-          (d) =>
-            !items.some((i) => i.mac === d.mac) &&
-            (!needle ||
-              d.address.includes(needle) ||
-              macMatches(d.mac, needle) ||
-              deviceLabels[d.mac]?.toLowerCase().includes(needle) ||
-              d.vendor?.toLowerCase().includes(needle)),
-        )
-      : []
-  const shown = sortRows(
-    filtered,
-    (i) => (sort.key === "host" ? ((i.mac && deviceLabels[i.mac]) || names[i.host ?? ""]?.name || i.host) : bytesOf(i, sort.key)),
-    sort.asc,
-  )
-
-  return (
-    <Page>
-      <Card>
-        <CardHeader>
-          <CardTitle>{dimension === "devices" ? "Devices" : "Local Hosts"}</CardTitle>
-          <CardDescription>
-            The busiest Local Hosts by bytes sent and received, {range.phrase}, including Internal traffic.{" "}
-            {dimension === "devices"
-              ? "By Device: the addresses one MAC used count as one, named by the address it used last. Traffic without a known MAC, such as traffic from before Flowmon knew Devices, counts by address, or by Host Label prefix."
-              : "By address: each address on its own, except that the addresses in a Host Label's prefix count as one."}
-          </CardDescription>
-          <CardAction className="flex flex-wrap items-center justify-end gap-2">
-            <div className="flex rounded-md border p-0.5" role="group" aria-label="List by">
-              {(["device", "address"] as const).map((by) => (
-                <Button
-                  key={by}
-                  size="sm"
-                  variant={(by === "device") === (dimension === "devices") ? "secondary" : "ghost"}
-                  className="h-7"
-                  aria-pressed={(by === "device") === (dimension === "devices")}
-                  onClick={() => setBy(by)}
-                >
-                  {by === "device" ? "By Device" : "By address"}
-                </Button>
-              ))}
-            </div>
-            <Input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter by name, address or MAC"
-              aria-label="Filter Local Hosts"
-              className="h-8 w-48 sm:w-64"
-            />
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          {query.isPending ? (
-            <SectionSkeleton rows={8} />
-          ) : query.isError ? (
-            <QueryError title="Couldn't load Local Hosts" error={query.error} />
-          ) : items.length === 0 && quietShown.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Flows in this time range yet.</p>
-          ) : shown.length === 0 && quietShown.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Local Host matches “{filter.trim()}”.</p>
-          ) : (
-            <DataTable
-              head={
-                <>
-                  <SortableHead column="host" sort={sort} onSort={onSort}>
-                    {dimension === "devices" ? "Device" : "Local Host"}
-                  </SortableHead>
-                  {dimension === "devices" && <TableHead className="w-32">Last seen</TableHead>}
-                  <BytesHeads sort={sort} onSort={onSort} />
-                </>
-              }
-            >
-              {shown.map((it) => (
-                <TableRow key={`${it.mac}/${it.host}`}>
-                  <TableCell className="max-w-80">
-                    <HostLink
-                      host={it.host ?? ""}
-                      name={names[it.host ?? ""]}
-                      exporterHost={it.localIsExporterHost}
-                      addresses={it.addresses}
-                      device={
-                        it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac, label: deviceLabels[it.mac] } : undefined
-                      }
-                    />
-                  </TableCell>
-                  {dimension === "devices" && (
-                    <TableCell className="text-sm text-muted-foreground">
-                      {it.lastSeen ? <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} /> : "–"}
-                    </TableCell>
-                  )}
-                  <BytesCells item={it} />
-                </TableRow>
-              ))}
-              {quietShown.map((d) => (
-                <TableRow key={`quiet/${d.mac}`}>
-                  <TableCell className="max-w-80">
-                    <HostLink
-                      host={d.address}
-                      name={names[d.address]}
-                      device={{ mac: d.mac, vendor: d.vendor, privateMac: d.privateMac, label: deviceLabels[d.mac] }}
-                    />
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    <TimeAgo iso={d.lastSeen} now={quiet.dataUpdatedAt} />
-                  </TableCell>
-                  <TableCell colSpan={3} className="text-right text-sm text-muted-foreground">
-                    No traffic seen, only on the network
-                  </TableCell>
-                </TableRow>
-              ))}
-            </DataTable>
-          )}
-        </CardContent>
-      </Card>
-      <HostLabelsCard />
-    </Page>
-  )
-}
-
-/** Every Host Label, with a form to add one. */
-function HostLabelsCard() {
-  const canLabel = useCan("labels:write")
-  const labels = useHostLabels()
-  const [adding, setAdding] = useState(false)
-  const [sort, onSort] = useSort<"name" | "prefix" | "changed">({ key: "name", asc: true }, ["name", "prefix"])
-  const rows = sortRows(
-    labels.data?.labels ?? [],
-    (l) => (sort.key === "name" ? l.name : sort.key === "prefix" ? l.prefix : new Date(l.updatedAt).getTime()),
-    sort.asc,
-  )
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Host Labels</CardTitle>
-        <CardDescription>
-          Name a Local Host, or a prefix so that a host's rotating addresses count as one Local Host. A Host Label wins over
-          reverse DNS; the longest matching prefix wins over a shorter one.
-        </CardDescription>
-        {!adding && canLabel && (
-          <CardAction>
-            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-              <Plus />
-              Add label
-            </Button>
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {adding && <LabelForm onDone={() => setAdding(false)} />}
-        {labels.isPending ? (
-          <SectionSkeleton rows={3} />
-        ) : labels.isError ? (
-          <QueryError title="Couldn't load Host Labels" error={labels.error} />
-        ) : labels.data.labels.length === 0 ? (
-          !adding && <p className="text-sm text-muted-foreground">No Host Labels yet.</p>
-        ) : (
-          <DataTable
-            head={
-              <>
-                <SortableHead column="name" sort={sort} onSort={onSort}>
-                  Name
-                </SortableHead>
-                <SortableHead column="prefix" sort={sort} onSort={onSort}>
-                  Address or prefix
-                </SortableHead>
-                <SortableHead column="changed" sort={sort} onSort={onSort}>
-                  Changed
-                </SortableHead>
-                <TableHead className="w-0" />
-              </>
-            }
-          >
-            {rows.map((l) => (
-              <LabelRow key={l.id} label={l} now={labels.dataUpdatedAt} />
-            ))}
-          </DataTable>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function LabelRow({ label, now }: { label: HostLabel; now: number }) {
-  const canLabel = useCan("labels:write")
-  const { search } = useLocation()
-  const [editing, setEditing] = useState(false)
-  const invalidate = useLabelInvalidation()
-  const remove = useMutation({ mutationFn: () => deleteHostLabel(label.id), onSuccess: invalidate })
-  if (editing) {
-    return (
-      <TableRow>
-        <TableCell colSpan={4}>
-          <LabelForm label={label} onDone={() => setEditing(false)} />
-        </TableCell>
-      </TableRow>
-    )
-  }
-  return (
-    <TableRow>
-      <TableCell className="max-w-64 truncate" title={label.name}>
-        {label.name}
-      </TableCell>
-      <TableCell>
-        <Link to={{ pathname: hostPath(label.prefix), search }} className="font-mono text-ident underline-offset-4 hover:underline">
-          {label.prefix}
-        </Link>
-      </TableCell>
-      <TableCell className="text-muted-foreground">
-        <TimeAgo iso={label.updatedAt} now={now} />
-      </TableCell>
-      <TableCell>
-        <div className={canLabel ? "flex justify-end gap-1" : "hidden"}>
-          <Button size="icon-sm" variant="ghost" aria-label={`Edit ${label.name}`} onClick={() => setEditing(true)}>
-            <Pencil />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Remove ${label.name}`}
-            disabled={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            <Trash2 />
-          </Button>
-        </div>
-        <FormError error={remove.error} />
-      </TableCell>
-    </TableRow>
-  )
-}
-
-/** Adds a Host Label, or changes one. */
-function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix?: string; onDone: () => void }) {
-  const [name, setName] = useState(label?.name ?? "")
-  const [target, setTarget] = useState(label?.prefix ?? prefix ?? "")
-  const invalidate = useLabelInvalidation()
-  const save = useMutation({
-    mutationFn: () => {
-      const body = { prefix: target.trim(), name: name.trim() }
-      return label ? updateHostLabel(label.id, body) : createHostLabel(body)
-    },
-    onSuccess: () => {
-      invalidate()
-      onDone()
-    },
-  })
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    save.mutate()
-  }
-  const id = label?.id ?? "new"
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={`label-name-${id}`} label="Name">
-          <Input
-            id={`label-name-${id}`}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={64}
-            placeholder="e.g. Living room TV"
-            autoFocus
-          />
-        </Field>
-        <Field
-          id={`label-prefix-${id}`}
-          label="Address or prefix"
-          hint="An address names one host; a prefix such as 2001:db8:1:2::/64 makes its addresses one Local Host."
-        >
-          <Input
-            id={`label-prefix-${id}`}
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            placeholder="e.g. 192.168.88.20 or fd00::/64"
-            className="font-mono"
-          />
-        </Field>
-      </div>
-      <FormError error={save.error} />
-      <FormActions>
-        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button type="submit" size="sm" disabled={save.isPending || !name.trim() || !target.trim()}>
-          {label ? "Save" : "Add label"}
-        </Button>
-      </FormActions>
-    </form>
-  )
-}
 
 export function LocalHostPage() {
   const host = useParams()["*"] ?? ""
@@ -532,13 +108,13 @@ function HostBody({ host }: { host: string }) {
           ) : summary.isError ? (
             <QueryError title={`Couldn't load ${host}`} error={summary.error} />
           ) : (
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            <StatGrid className="sm:grid-cols-5">
               <Stat label="Received" value={formatBytes(summary.data.result.receivedBytes)} />
               <Stat label="Sent" value={formatBytes(summary.data.result.sentBytes)} />
               <Stat label="With Remote IPs" value={formatBytes(summary.data.result.remoteBytes)} />
               <Stat label="Internal" value={formatBytes(summary.data.result.internalBytes)} />
               <Stat label="Flows" value={formatNumber(Math.round(summary.data.result.flows))} />
-            </div>
+            </StatGrid>
           )}
           {traffic.isPending ? (
             <Skeleton className="h-72 w-full" />
@@ -1153,7 +729,7 @@ function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; 
     save.mutate(name.trim())
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-3">
       <Field id={`device-name-${mac}`} label="Name" hint="Shown instead of its address's name or vendor, at every address it uses.">
         <Input
           id={`device-name-${mac}`}

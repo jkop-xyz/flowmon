@@ -2,9 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { EnvLock } from "@/components/collection-settings"
-import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { fetchSSOSettings, saveSSOSettings, type SSOSettings } from "@/lib/sso"
@@ -13,24 +12,23 @@ import { fetchSSOSettings, saveSSOSettings, type SSOSettings } from "@/lib/sso"
 export function SSOSettingsCard() {
   const query = useQuery({ queryKey: ["sso-settings"], queryFn: ({ signal }) => fetchSSOSettings(signal) })
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Single sign-on</CardTitle>
-        <CardDescription>
+    <Section
+      title="Single sign-on"
+      description={
+        <>
           Let people sign in with the identity provider you already run (Authentik, Authelia, Keycloak, Pocket ID,
           Zitadel, Google, ...) and its two-factor sign-in. Passwords keep working next to it.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={4} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the single sign-on settings" error={query.error} />
-        ) : (
-          <SSOForm settings={query.data} />
-        )}
-      </CardContent>
-    </Card>
+        </>
+      }
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={4} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the single sign-on settings" error={query.error} />
+      ) : (
+        <SSOForm settings={query.data} />
+      )}
+    </Section>
   )
 }
 

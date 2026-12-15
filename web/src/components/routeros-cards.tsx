@@ -1,7 +1,6 @@
-import { ExternalLink, Router, ShieldAlert } from "lucide-react"
+import { ExternalLink } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
 import { QueryError } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -23,10 +22,7 @@ export function RouterOSCard({ devices }: { devices: DeviceSoftware[] }) {
   return (
     <Card className="min-w-0 gap-4">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="exporters" icon={Router} />
-          RouterOS
-        </CardTitle>
+        <CardTitle>RouterOS</CardTitle>
         <CardDescription>Installed, and the newest on each device's update channel.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-sm">
@@ -107,10 +103,7 @@ export function SecurityNoticesCard({ data }: { data: RouterOSOverview }) {
   return (
     <Card className="min-w-0 gap-4">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="exporters" icon={ShieldAlert} />
-          Security notices
-        </CardTitle>
+        <CardTitle>Security notices</CardTitle>
         <CardDescription>
           {released
             ? `${newer} since RouterOS ${released.version} came out (${formatDate(released.at)}): read them to see whether they affect you.`

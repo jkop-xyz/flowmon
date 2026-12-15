@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Bell, CircleCheck, CircleX, Plus, Send, Trash2 } from "lucide-react"
+import { Bell, CircleCheck, CircleX, Send, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
-import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { AddButton } from "@/components/add-button"
+import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
 import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -59,15 +60,10 @@ export function ChannelsTab() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-        <p className="max-w-prose text-sm text-muted-foreground">
-          Where messages go. Each Channel has its own Send test button, so you know it works before a Rule needs it.
-        </p>
-        <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}>
-          <Plus />
-          Add Channel
-        </Button>
-      </div>
+      <Section
+        description="Where messages go. Each Channel has its own Send test button, so you know it works before a Rule needs it."
+        action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
+      />
       {publicUrlMissing && (
         <p className="text-sm text-muted-foreground">
           No Public URL is set, so messages go without links.{" "}
@@ -81,19 +77,14 @@ export function ChannelsTab() {
         <EmptyState
           icon={Bell}
           title="No Channels yet"
-          action={
-            <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
-              <Plus />
-              Add a Channel
-            </Button>
-          }
+          action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
         >
           <p>Add an ntfy topic or a webhook, then send it a test message.</p>
         </EmptyState>
       ) : !full ? (
         <ul className="flex flex-col gap-3">
           {channels.data.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-4 text-card-foreground">
+            <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-4">
               <span className="font-medium">{c.name}</span>
               <Badge variant="secondary">{c.kindName}</Badge>
               {!c.enabled && <Badge variant="outline">Off</Badge>}
@@ -103,7 +94,7 @@ export function ChannelsTab() {
       ) : (
         <ul className="flex flex-col gap-3">
           {channels.data.map((c) => (
-            <li key={c.id} className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground">
+            <li key={c.id} className="flex flex-col gap-3 rounded-lg border p-4">
               <div className="flex items-start gap-3">
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -480,7 +471,7 @@ function UserEmailChannel({ channels }: { channels: Channel[] }) {
   if (smtp.length === 0 || chosen.isPending) return null
   const value = chosen.data?.channel ?? ""
   return (
-    <div className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground">
+    <div className="flex flex-col gap-2 rounded-lg border p-4">
       <label htmlFor="user-email-channel" className="text-sm font-medium">
         Send users' email through
       </label>

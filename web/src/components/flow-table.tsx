@@ -203,7 +203,7 @@ export function FlowTable({
   })
 
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto">
       <Table>
         <TableHeader>
           {table.getHeaderGroups().map((group) => (
@@ -360,7 +360,7 @@ function FlowDetailView({ d }: { d: FlowDetail }) {
         {d.fieldsError ? (
           <p className="text-sm text-destructive">The stored fields can't be read: {d.fieldsError}</p>
         ) : (
-          <div className="overflow-x-auto rounded-lg border">
+          <div className="overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>

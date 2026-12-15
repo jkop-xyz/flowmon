@@ -120,7 +120,7 @@ function ReconciliationTable({ address }: { address: string }) {
                   </AlertDescription>
                 </Alert>
               )}
-              <div className="rounded-lg border">
+              <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>

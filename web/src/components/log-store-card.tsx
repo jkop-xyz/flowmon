@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query"
-import { AlertTriangle, ScrollText } from "lucide-react"
+import { AlertTriangle } from "lucide-react"
 import { Link } from "react-router"
 
-import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Meter, Stat, StatGrid } from "@/components/stat"
+import { QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fetchLogStore, type LogStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
 import { engineName } from "@/lib/stores"
@@ -13,26 +13,19 @@ import { engineName } from "@/lib/stores"
 export function LogStoreCard() {
   const query = useQuery({ queryKey: ["log-store"], queryFn: ({ signal }) => fetchLogStore(signal), refetchInterval: 30_000 })
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ScrollText className="size-4" />
-          Log Store
-        </CardTitle>
-        <CardDescription>
-          Log Lines from your servers and apps, in a file of their own so a burst of logs never slows down Flows.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-6">
-        {query.isPending ? (
-          <SectionSkeleton rows={3} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the Log Store's status" error={query.error} />
-        ) : (
-          <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />
-        )}
-      </CardContent>
-    </Card>
+    <Section
+      title="Log Store"
+      description="Log Lines from your servers and apps, in a file of their own so a burst of logs never slows down Flows."
+      className="gap-6"
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={3} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the Log Store's status" error={query.error} />
+      ) : (
+        <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />
+      )}
+    </Section>
   )
 }
 
@@ -86,39 +79,25 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         </Alert>
       )}
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-4">
-        <Stat label="Data">
-          {formatBytes(info.usedBytes)}
-          {info.maxBytes > 0 && <span className="text-muted-foreground"> of {formatBytes(info.maxBytes)}</span>}
-          {info.maxBytes > 0 && (
-            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <div
-                className={`h-full rounded-full ${share >= 1 ? "bg-destructive" : share > 0.9 ? "bg-warning" : "bg-primary"}`}
-                style={{ width: `${share * 100}%` }}
-              />
-            </div>
-          )}
-        </Stat>
+      <StatGrid>
+        <Stat
+          label="Data"
+          value={formatBytes(info.usedBytes)}
+          detail={info.maxBytes > 0 && <>of {formatBytes(info.maxBytes)}</>}
+          footer={info.maxBytes > 0 && <Meter share={share} />}
+        />
         <Stat
           label="File on disk"
           title="Space freed by dropped days is reused before the file grows, so the file can be larger than the data."
-        >
-          {formatBytes(info.fileBytes)}
-        </Stat>
-        <Stat label="Logs">
-          {info.oldestDay ? (
-            <>
-              {info.days} {info.days === 1 ? "day" : "days"}
-              <span className="text-muted-foreground"> since {dayFormat.format(new Date(info.oldestDay))}</span>
-            </>
-          ) : (
-            "none yet"
-          )}
-        </Stat>
-        <Stat label="Engine" title="Where the Log Store keeps Log Lines.">
-          {engineName(info.engine)}
-        </Stat>
-      </dl>
+          value={formatBytes(info.fileBytes)}
+        />
+        <Stat
+          label="Logs"
+          value={info.oldestDay ? `${info.days} ${info.days === 1 ? "day" : "days"}` : "none yet"}
+          detail={info.oldestDay && <>since {dayFormat.format(new Date(info.oldestDay))}</>}
+        />
+        <Stat label="Engine" title="Where the Log Store keeps Log Lines." value={engineName(info.engine)} />
+      </StatGrid>
       <p className="text-xs text-muted-foreground">
         Logs are kept {info.retentionDays} {info.retentionDays === 1 ? "day" : "days"}, set under{" "}
         <Link to="/settings/retention" className="underline underline-offset-4">
@@ -185,14 +164,5 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         </p>
       </div>
     </>
-  )
-}
-
-function Stat({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col" title={title}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="tabular-nums">{children}</dd>
-    </div>
   )
 }

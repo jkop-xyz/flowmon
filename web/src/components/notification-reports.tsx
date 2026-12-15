@@ -2,8 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, CalendarClock, Eye, Pencil, Plus, Send, Trash2, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { AddButton } from "@/components/add-button"
 import { ChannelPicker } from "@/components/notification-pickers"
-import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -275,7 +276,7 @@ function ReportCard({
     id.startsWith("user:") ? (users.find((u) => userRecipient(u.id) === id)?.username ?? "a deleted user") : (channels.find((c) => c.id === id)?.name ?? "Deleted channel"),
   )
   return (
-    <li className={cn("flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground", !report.enabled && "opacity-80")}>
+    <li className={cn("flex flex-col gap-3 rounded-lg border p-4", !report.enabled && "opacity-80")}>
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -375,16 +376,10 @@ export function ReportsTab() {
   const edited = reports.data.find((r) => r.id === editing)
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-        <p className="max-w-prose text-sm text-muted-foreground">
-          A summary that arrives on a schedule, such as last week's WAN usage and the busiest Devices every Monday morning. Email gets the full Report with a
-          chart; other Channels get a short version with a link to the period in Flowmon.
-        </p>
-        <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}>
-          <Plus />
-          New Report
-        </Button>
-      </div>
+      <Section
+        description="A summary that arrives on a schedule, such as last week's WAN usage and the busiest Devices every Monday morning. Email gets the full Report with a chart; other Channels get a short version with a link to the period in Flowmon."
+        action={<AddButton noun="Report" onClick={() => setEditing("new")} />}
+      />
       {(save.isError || remove.isError) && (
         <Alert variant="destructive">
           <AlertDescription>{(save.error ?? remove.error)?.message}</AlertDescription>
@@ -417,7 +412,7 @@ export function ReportsTab() {
       <Sheet open={editing !== null && (editing === "new" || !!edited)} onOpenChange={(o) => !o && setEditing(null)}>
         <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
           <SheetHeader>
-            <SheetTitle>{edited ? "Edit Report" : "New Report"}</SheetTitle>
+            <SheetTitle>{edited ? "Edit Report" : "Add Report"}</SheetTitle>
             <SheetDescription>{edited ? edited.schedule : "What to send, when, and to whom."}</SheetDescription>
           </SheetHeader>
           {editing !== null && (

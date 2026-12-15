@@ -1,8 +1,7 @@
-import { ChartArea } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
+import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart } from "@/components/traffic-chart"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -39,7 +38,7 @@ function lineSpeed(down: number, up: number) {
 }
 
 /** Download or upload over the range: the bytes moved, and either the average rate and the highest step or the busiest bucket. */
-function UsageTile({
+function UsageStat({
   direction,
   wan,
   view,
@@ -89,16 +88,16 @@ function UsageTile({
       "No data"
     )
   return (
-    <div className="rounded-md border px-3 py-2.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+    <Stat
+      label={
+        <span className="flex items-center gap-2">
           <span className="size-2 rounded-full" style={{ background: down ? "var(--chart-1)" : "var(--chart-2)" }} />
           {down ? "Downloaded" : "Uploaded"}
         </span>
-        <span className="text-xl font-semibold tabular-nums">{formatBytes(bytes)}</span>
-      </div>
-      <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{meta}</p>
-    </div>
+      }
+      value={formatBytes(bytes)}
+      footer={<span className="text-muted-foreground tabular-nums">{meta}</span>}
+    />
   )
 }
 
@@ -128,10 +127,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="overview" icon={ChartArea} />
-          WAN load
-        </CardTitle>
+        <CardTitle>WAN load</CardTitle>
         <CardDescription>
           {names}, from its counters each minute, {range.phrase}
           {view === "data" && `, per ${unit.name}`}.{" "}
@@ -166,9 +162,9 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="grid gap-2.5 sm:grid-cols-2">
+        <StatGrid className="sm:grid-cols-2">
           {(["in", "out"] as const).map((direction) => (
-            <UsageTile
+            <UsageStat
               key={direction}
               direction={direction}
               wan={wan}
@@ -178,7 +174,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               rangeMs={range.ms}
             />
           ))}
-        </div>
+        </StatGrid>
         <div className="flex min-w-0 flex-col gap-2">
           {view === "speed" ? (
             <TrafficChart

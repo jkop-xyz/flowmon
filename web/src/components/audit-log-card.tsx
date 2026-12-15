@@ -3,10 +3,9 @@ import { Download, History, KeyRound } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link, useLocation } from "react-router"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -69,100 +68,100 @@ export function AuditLogCard() {
   const set = <K extends keyof AuditFilters>(key: K, value: AuditFilters[K]) => setDraft((d) => ({ ...d, [key]: value }))
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Audit log</CardTitle>
-        <CardDescription>
+    <Section
+      title="Audit log"
+      description={
+        <>
           Every change made through Flowmon, each sign-in and each failed one: who did it, from where, and what changed.
           Secret values are never recorded.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <form onSubmit={search} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field id="audit-user" label="User">
-            <Input id="audit-user" value={draft.user} onChange={(e) => set("user", e.target.value)} placeholder="Any" autoComplete="off" />
-          </Field>
-          <Field id="audit-action" label="Action">
-            <Input id="audit-action" value={draft.action} onChange={(e) => set("action", e.target.value)} placeholder="e.g. approve, auth login…" autoComplete="off" />
-          </Field>
-          <Field id="audit-target" label="Target">
-            <Input id="audit-target" value={draft.target} onChange={(e) => set("target", e.target.value)} placeholder="An address, MAC or user" autoComplete="off" />
-          </Field>
-          <Field label="Time range">
-            <Select value={draft.range} onValueChange={(v) => set("range", v as AuditRange)}>
-              <SelectTrigger aria-label="Time range" className="w-full">
-                <SelectValue>{auditRanges.find((r) => r.value === draft.range)?.label}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {auditRanges.map((r) => (
-                  <SelectItem key={r.value} value={r.value}>
-                    {r.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <div className="sm:col-span-2 lg:col-span-4">
-            <FormActions>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setDraft(emptyAuditFilters)
-                  setApplied(emptyAuditFilters)
-                  setAsOf(Date.now())
-                }}
-              >
-                Clear
-              </Button>
-              <a href={auditExportURL(applied, asOf)} download className={buttonVariants({ variant: "outline", size: "sm" })}>
-                <Download />
-                Export CSV
-              </a>
-              <Button type="submit" size="sm">
-                Search
-              </Button>
-            </FormActions>
-          </div>
-        </form>
-
-        {query.isPending ? (
-          <SectionSkeleton rows={4} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the audit log" error={query.error} />
-        ) : entries.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing recorded matches.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>When</TableHead>
-                  <TableHead>Who</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead>Target</TableHead>
-                  <TableHead>What changed</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {entries.map((e) => (
-                  <AuditRow key={e.id} entry={e} now={query.dataUpdatedAt} />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-        {query.hasNextPage && (
-          <div>
-            <Button size="sm" variant="outline" onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage}>
-              Load more
+        </>
+      }
+      className="gap-4"
+    >
+      <form onSubmit={search} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field id="audit-user" label="User">
+          <Input id="audit-user" value={draft.user} onChange={(e) => set("user", e.target.value)} placeholder="Any" autoComplete="off" />
+        </Field>
+        <Field id="audit-action" label="Action">
+          <Input id="audit-action" value={draft.action} onChange={(e) => set("action", e.target.value)} placeholder="e.g. approve, auth login…" autoComplete="off" />
+        </Field>
+        <Field id="audit-target" label="Target">
+          <Input id="audit-target" value={draft.target} onChange={(e) => set("target", e.target.value)} placeholder="An address, MAC or user" autoComplete="off" />
+        </Field>
+        <Field label="Time range">
+          <Select value={draft.range} onValueChange={(v) => set("range", v as AuditRange)}>
+            <SelectTrigger aria-label="Time range" className="w-full">
+              <SelectValue>{auditRanges.find((r) => r.value === draft.range)?.label}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {auditRanges.map((r) => (
+                <SelectItem key={r.value} value={r.value}>
+                  {r.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <div className="sm:col-span-2 lg:col-span-4">
+          <FormActions>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setDraft(emptyAuditFilters)
+                setApplied(emptyAuditFilters)
+                setAsOf(Date.now())
+              }}
+            >
+              Clear
             </Button>
-          </div>
-        )}
-        {retentionDays !== undefined && <RetentionLine days={retentionDays} />}
-      </CardContent>
-    </Card>
+            <a href={auditExportURL(applied, asOf)} download className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <Download />
+              Export CSV
+            </a>
+            <Button type="submit" size="sm">
+              Search
+            </Button>
+          </FormActions>
+        </div>
+      </form>
+
+      {query.isPending ? (
+        <SectionSkeleton rows={4} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the audit log" error={query.error} />
+      ) : entries.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nothing recorded matches.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>When</TableHead>
+                <TableHead>Who</TableHead>
+                <TableHead>Action</TableHead>
+                <TableHead>Target</TableHead>
+                <TableHead>What changed</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entries.map((e) => (
+                <AuditRow key={e.id} entry={e} now={query.dataUpdatedAt} />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      {query.hasNextPage && (
+        <div>
+          <Button size="sm" variant="outline" onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+            Load more
+          </Button>
+        </div>
+      )}
+      {retentionDays !== undefined && <RetentionLine days={retentionDays} />}
+    </Section>
   )
 }
 

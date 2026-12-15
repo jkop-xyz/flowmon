@@ -7,9 +7,8 @@ import { LogGroups } from "@/components/log-groups"
 import { ActiveFilters, LogFilters } from "@/components/log-filters"
 import { LogSessionSheet } from "@/components/log-session-sheet"
 import { LogTable, type LineActions } from "@/components/log-table"
-import { QueryError, SectionSkeleton } from "@/components/page"
+import { QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useLogTail } from "@/hooks/use-log-tail"
 import { pendingCount } from "@/lib/log-tail"
 import { formatDateTime, formatNumber } from "@/lib/format"
@@ -110,74 +109,74 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWh
 
   return (
     <>
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1.5">
-            <CardTitle>Log lines</CardTitle>
-            <CardDescription>
-              {tailing ? "Live: new lines that match, as they arrive. The time range doesn't apply." : <>Newest first, {range.phrase}. Click a line for its message and every field.</>}
-            </CardDescription>
-          </div>
-          {downloadAs && (
+      <Section
+        title="Log lines"
+        description={
+          <>
+            {tailing ? "Live: new lines that match, as they arrive. The time range doesn't apply." : <>Newest first, {range.phrase}. Click a line for its message and every field.</>}
+          </>
+        }
+        action={
+          downloadAs && (
             <Button size="sm" variant="outline" disabled={shown.length === 0} onClick={() => download(downloadAs, shown)}>
               <Download />
               Download
             </Button>
-          )}
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <LogFilters
-            view={view}
-            facets={facets.data}
-            sourceNames={sourceNames}
-            tailOn={tailing}
-            onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
-            onChange={apply}
-            hide={hide}
-            labels={labels}
+          )
+        }
+        className="gap-4"
+      >
+        <LogFilters
+          view={view}
+          facets={facets.data}
+          sourceNames={sourceNames}
+          tailOn={tailing}
+          onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
+          onChange={apply}
+          hide={hide}
+          labels={labels}
+        />
+        <ActiveFilters view={view} onChange={apply} />
+        {tailing ? (
+          <TailView
+            tail={tail}
+            connected={connected}
+            onPause={() => dispatch({ type: "pause" })}
+            onResume={() => dispatch({ type: "resume" })}
+            actions={actions}
+            hideHost={hideHost}
           />
-          <ActiveFilters view={view} onChange={apply} />
-          {tailing ? (
-            <TailView
-              tail={tail}
-              connected={connected}
-              onPause={() => dispatch({ type: "pause" })}
-              onResume={() => dispatch({ type: "resume" })}
-              actions={actions}
-              hideHost={hideHost}
-            />
-          ) : view.group ? (
-            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} hideHost={hideHost} />
-          ) : lines.isPending ? (
-            <SectionSkeleton rows={10} />
-          ) : lines.isError ? (
-            <QueryError title="Couldn't load log lines" error={lines.error} />
-          ) : all.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
-          ) : (
-            <>
-              <LogTable lines={all} actions={actions} hideHost={hideHost} />
-              <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
-                <span className="tabular-nums">
-                  {formatNumber(all.length)} lines shown · {formatNumber(last?.scanned ?? 0)} searched
-                </span>
-                {lines.hasNextPage && (
-                  <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>
-                    Load more
-                  </Button>
-                )}
-              </div>
-              {cutShort.has("regexRange") && searched && (
-                <p className="text-xs text-muted-foreground">
-                  A regex searches at most the newest 24 hours: here {formatDateTime(searched.from)} to {formatDateTime(searched.to)}.
-                </p>
+        ) : view.group ? (
+          <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} hideHost={hideHost} />
+        ) : lines.isPending ? (
+          <SectionSkeleton rows={10} />
+        ) : lines.isError ? (
+          <QueryError title="Couldn't load log lines" error={lines.error} />
+        ) : all.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
+        ) : (
+          <>
+            <LogTable lines={all} actions={actions} hideHost={hideHost} />
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+              <span className="tabular-nums">
+                {formatNumber(all.length)} lines shown · {formatNumber(last?.scanned ?? 0)} searched
+              </span>
+              {lines.hasNextPage && (
+                <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>
+                  Load more
+                </Button>
               )}
-              {cutShort.has("timeout") && <p className="text-xs text-muted-foreground">The search ran out of time. Load more continues it.</p>}
-              {notes?.(cutShort)}
-            </>
-          )}
-        </CardContent>
-      </Card>
+            </div>
+            {cutShort.has("regexRange") && searched && (
+              <p className="text-xs text-muted-foreground">
+                A regex searches at most the newest 24 hours: here {formatDateTime(searched.from)} to {formatDateTime(searched.to)}.
+              </p>
+            )}
+            {cutShort.has("timeout") && <p className="text-xs text-muted-foreground">The search ran out of time. Load more continues it.</p>}
+            {notes?.(cutShort)}
+          </>
+        )}
+      </Section>
       {view.session && <LogSessionSheet api={api} spanId={view.session} actions={actions} onClose={() => setView({ ...view, session: "" })} />}
     </>
   )

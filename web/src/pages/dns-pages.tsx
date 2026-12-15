@@ -4,8 +4,9 @@ import type { ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
 import { HostLink } from "@/components/host"
-import { Page, QueryError, SectionSkeleton, Stat, TimeAgo } from "@/components/page"
+import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { RemoteIPLink } from "@/components/remote"
+import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -66,12 +67,12 @@ function DNSOff() {
 /** The totals; oneHost leaves out how many Local Hosts asked, always one on a host's page. */
 function Totals({ s, oneHost = false }: { s: DNSSummary; oneHost?: boolean }) {
   return (
-    <div className={oneHost ? "grid grid-cols-3 gap-3" : "grid grid-cols-2 gap-3 md:grid-cols-4"}>
+    <StatGrid className={oneHost ? "sm:grid-cols-3" : undefined}>
       <Stat label="Lookups" value={formatNumber(s.queries)} />
       <Stat label="Blocked" value={formatNumber(s.blocked)} />
       <Stat label="Block rate" value={blockRate(s)} />
       {!oneHost && <Stat label="Local Hosts asking" value={formatNumber(s.clients)} />}
-    </div>
+    </StatGrid>
   )
 }
 
@@ -174,7 +175,8 @@ function ClientTable({ clients }: { clients: DNSClient[] }) {
   )
 }
 
-function Section({
+/** A dashboard tile: a titled card around one table. */
+function Tile({
   title,
   description,
   children,
@@ -253,16 +255,16 @@ export function DNSPage() {
         </CardContent>
       </Card>
       <div className="grid items-start gap-6 lg:grid-cols-2">
-        <Section title="Top domains" description="The most looked-up Registrable Domains.">
+        <Tile title="Top domains" description="The most looked-up Registrable Domains.">
           <NameTable names={s.topNames} empty="No lookups in this time range." />
-        </Section>
-        <Section title="Top blocked" description="The Registrable Domains blocked most often.">
+        </Tile>
+        <Tile title="Top blocked" description="The Registrable Domains blocked most often.">
           <NameTable names={s.topBlocked} empty="Nothing was blocked in this time range." blockedColumn={false} />
-        </Section>
-        <Section title="Who asks" description="The Local Hosts making the most lookups.">
+        </Tile>
+        <Tile title="Who asks" description="The Local Hosts making the most lookups.">
           <ClientTable clients={s.topClients} />
-        </Section>
-        <Section
+        </Tile>
+        <Tile
           title="Upstreams"
           description="How fast the DNS server's upstreams answered the lookups it didn't answer from its cache."
         >
@@ -294,7 +296,7 @@ export function DNSPage() {
               </Table>
             </div>
           )}
-        </Section>
+        </Tile>
       </div>
     </Page>
   )
@@ -338,13 +340,13 @@ export function DNSDomainPage() {
             </CardContent>
           </Card>
           <div className="grid items-start gap-6 lg:grid-cols-2">
-            <Section title="Names" description="The full names looked up.">
+            <Tile title="Names" description="The full names looked up.">
               <NameTable names={query.data.result.topNames} empty="Not looked up in this time range." />
-            </Section>
-            <Section title="Who looked it up" description="The Local Hosts that asked.">
+            </Tile>
+            <Tile title="Who looked it up" description="The Local Hosts that asked.">
               <ClientTable clients={query.data.result.topClients} />
-            </Section>
-            <Section title="Answers" description="The addresses it was answered with, when not blocked.">
+            </Tile>
+            <Tile title="Answers" description="The addresses it was answered with, when not blocked.">
               {(query.data.result.answers ?? []).length === 0 ? (
                 <p className="text-sm text-muted-foreground">No addresses in this time range.</p>
               ) : (
@@ -376,7 +378,7 @@ export function DNSDomainPage() {
                   </Table>
                 </div>
               )}
-            </Section>
+            </Tile>
           </div>
         </>
       )}

@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatDateTime, formatNumber } from "@/lib/format"
@@ -25,24 +24,23 @@ import {
 export function SystemLogLevelCard() {
   const query = useQuery({ queryKey: systemLogLevelKey, queryFn: ({ signal }) => fetchSystemLogLevel(signal), refetchInterval: 15_000 })
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Log level</CardTitle>
-        <CardDescription>
+    <Section
+      title="Log level"
+      description={
+        <>
           Turn on Debug to troubleshoot without restarting Flowmon. It goes back to the level Flowmon started with by itself, so debug logging isn't left on by mistake. The change
           applies to the container's own log (<code className="font-mono">docker logs</code>) too, and goes in the audit log.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={2} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the log level" error={query.error} />
-        ) : (
-          <LevelDetails state={query.data} />
-        )}
-      </CardContent>
-    </Card>
+        </>
+      }
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={2} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the log level" error={query.error} />
+      ) : (
+        <LevelDetails state={query.data} />
+      )}
+    </Section>
   )
 }
 

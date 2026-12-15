@@ -7,7 +7,8 @@ import { ClassificationHistory } from "@/components/classification-history"
 import { InterfacesSection } from "@/components/interfaces-section"
 import { CollectorCard } from "@/components/collector-card"
 import { CountingSection } from "@/components/counting-section"
-import { EmptyState, QueryError, Section, SectionHeading, Stat, TimeAgo, WriteGate } from "@/components/page"
+import { EmptyState, QueryError, Section, TimeAgo, WriteGate } from "@/components/page"
+import { Stat, StatGrid } from "@/components/stat"
 import { SamplingSection } from "@/components/sampling-section"
 import { SNMPSection } from "@/components/snmp-section"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -243,14 +244,13 @@ function ExporterRow({ exporter, now, noWan }: { exporter: ExporterStatus; now: 
       )}
       {exporter.findings.length > 0 && <Findings findings={exporter.findings} />}
 
-      <Section>
-        <SectionHeading title="Traffic" aside="Since Flowmon started" />
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <Section sub title="Traffic" description="Since Flowmon started">
+        <StatGrid>
           <Stat label="Datagrams" value={formatNumber(exporter.datagrams)} />
           <Stat label="Messages decoded" value={formatNumber(exporter.messages)} />
           <Stat label="Flows decoded" value={formatNumber(exporter.records)} />
           <Stat label="Export data received" value={formatBytes(exporter.bytes)} />
-        </div>
+        </StatGrid>
       </Section>
 
       {exporter.timing && <Timing timing={exporter.timing} />}
@@ -268,12 +268,15 @@ function ExporterRow({ exporter, now, noWan }: { exporter: ExporterStatus; now: 
       )}
       {approved && <SNMPSection address={exporter.address} />}
 
-      <Section>
-        <SectionHeading title="Templates" />
+      <Section sub title="Templates">
         {exporter.templates.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Templates received yet.</p>
         ) : (
-          exporter.templates.map((t) => <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />)
+          <div className="flex flex-col divide-y border-y">
+            {exporter.templates.map((t) => (
+              <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />
+            ))}
+          </div>
         )}
         {exporter.templateCount > exporter.templates.length && (
           <p className="text-sm text-muted-foreground">
@@ -307,9 +310,8 @@ function Timing({ timing }: { timing: TimingStatus }) {
         ? `${formatSeconds(offset)} behind`
         : `${formatSeconds(-offset)} ahead`
   return (
-    <Section>
-      <SectionHeading title="Timing" />
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+    <Section sub title="Timing">
+      <StatGrid>
         <Stat label="Exporter clock vs Flowmon" value={clock} />
         <Stat label="Flow end to export (median)" value={formatSeconds(timing.exportLagSeconds)} />
         <Stat label="Watermark" value={formatSeconds(timing.watermarkSeconds)} />
@@ -317,7 +319,7 @@ function Timing({ timing }: { timing: TimingStatus }) {
           label="Flows with estimated times"
           value={`${formatNumber(timing.estimatedTimeFlows)} of ${formatNumber(timing.flows)}`}
         />
-      </div>
+      </StatGrid>
       {timing.findings.length > 0 && <Findings findings={timing.findings} />}
     </Section>
   )
@@ -325,9 +327,8 @@ function Timing({ timing }: { timing: TimingStatus }) {
 
 function Deviations({ deviations, now }: { deviations: DeviationStatus[]; now: number }) {
   return (
-    <Section>
-      <SectionHeading title="Deviations and drops" />
-      <div className="rounded-lg border">
+    <Section sub title="Deviations and drops">
+      <div className="overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>
@@ -361,7 +362,7 @@ function TemplateRow({ template, now }: { template: TemplateStatus; now: number 
   const warnings = template.findings.filter((f) => f.severity === "warning").length
 
   return (
-    <Collapsible className="rounded-lg border">
+    <Collapsible>
       <CollapsibleTrigger className="group flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left text-sm hover:bg-muted/50">
         <ChevronRight className="size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
         <span className="font-medium whitespace-nowrap">
@@ -391,9 +392,9 @@ function TemplateRow({ template, now }: { template: TemplateStatus; now: number 
           </span>
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-3 border-t p-3">
+      <CollapsibleContent className="flex flex-col gap-3 px-3 pt-1 pb-3">
         {template.findings.length > 0 && <Findings findings={template.findings} />}
-        <div className="rounded-lg border">
+        <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
