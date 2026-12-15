@@ -53,7 +53,7 @@ function CommandInput({ className, ...props }: React.ComponentProps<"input">) {
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
-        className={cn("h-12 w-full min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm", className)}
+        className={cn("h-12 w-full min-w-0 bg-transparent text-base outline-none placeholder:text-placeholder md:text-sm", className)}
         {...props}
       />
     </div>

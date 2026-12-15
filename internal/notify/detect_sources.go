@@ -7,7 +7,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 )
 
-// SourcesDetector reports a Data Source that keeps failing and, later, works again.
+// SourcesDetector reports a Data Source that keeps failing and, later, is healthy again.
 type SourcesDetector struct {
 	State StateStore
 	Emit  Emitter

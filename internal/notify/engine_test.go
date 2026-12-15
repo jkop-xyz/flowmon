@@ -645,7 +645,7 @@ func TestSourceUnhealthyAndRecoveredAreTransitionsNotStates(t *testing.T) {
 	src.Health = datasource.Health{State: datasource.StateOK, Since: r.clock.Now()}
 	check(time.Minute)
 	check(time.Minute)
-	eq(t, good.titles(), []string{`AdGuard Home source "Home" is failing`, `AdGuard Home source "Home" works again`})
+	eq(t, good.titles(), []string{`AdGuard Home source "Home" is failing`, `AdGuard Home source "Home" is healthy again`})
 
 	// One that fails and is then switched off is forgotten without a "recovered".
 	src.Health = datasource.Health{State: datasource.StateFailing, Since: r.clock.Now(), Error: "x"}

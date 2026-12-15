@@ -51,7 +51,7 @@ export function CountingFields({
           <Input
             id={`${idPrefix}-subnets`}
             className="font-mono"
-            placeholder="10.0.20.0/24, fd00:20::/64"
+            placeholder="e.g. 10.0.20.0/24, fd00:20::/64"
             value={subnetsText}
             onChange={(e) => onSubnetsText(e.target.value)}
           />

@@ -361,7 +361,7 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
         <div className="grid gap-4 sm:grid-cols-6">
           <div className="sm:col-span-4">
             <Field id="pg-host" label="Host">
-              <Input id="pg-host" value={pg.host} onChange={set("host")} placeholder="postgres.lan" required />
+              <Input id="pg-host" value={pg.host} onChange={set("host")} placeholder="e.g. postgres.lan" required />
             </Field>
           </div>
           <div className="sm:col-span-2">

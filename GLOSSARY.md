@@ -39,7 +39,7 @@ _Avoid_: sample ratio, sampling interval (the IPFIX element names vary)
 A description an Exporter sends of the field layout of its later Flows. Flows can't be read without it.
 
 **Data Source** _(v2)_:
-A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page. Kinds are grouped there by category: **Enrichment** (what adds context to Flows, such as DNS lookups and device health) and **Logs** (log lines).
+A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page, one of **Healthy**, **Failing**, **Waiting** or **Off**, the same words everywhere (Overview, Rule messages). Kinds sit there under the sections **DNS** (AdGuard Home), **Network** (SNMP), **Enrichment** (what else adds context to Flows) and **Logs** (log lines), below **Flows**, which holds the Exporters. The page header counts Exporters and Data Sources apart, and how many Data Sources fail.
 _Avoid_: Integration, plugin, input
 
 **Notification Channel** _(v2)_:

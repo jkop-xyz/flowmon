@@ -103,7 +103,7 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
                 id="maxmind-account"
                 inputMode="numeric"
                 autoComplete="off"
-                placeholder="123456"
+                placeholder="e.g. 123456"
                 value={accountId}
                 onChange={(e) => setAccountId(e.target.value)}
               />

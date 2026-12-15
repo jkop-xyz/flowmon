@@ -72,7 +72,7 @@ export function SettingsLayout() {
                     className={({ isActive }) =>
                       cn(
                         "flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-sm hover:bg-muted",
-                        isActive && "bg-area-tint font-medium text-area-ink hover:bg-area-tint",
+                        isActive && "bg-accent font-medium hover:bg-accent",
                       )
                     }
                   >

@@ -74,7 +74,7 @@ export function SearchBox() {
       <button
         type="button"
         onClick={show}
-        className="hidden h-8 w-full max-w-72 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:flex dark:bg-input/30"
+        className="hidden h-8 w-full max-w-72 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted sm:flex dark:bg-input/30"
       >
         <SearchIcon className="size-4 shrink-0" aria-hidden />
         <span className="flex-1 truncate text-left">{placeholder}</span>

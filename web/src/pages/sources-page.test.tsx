@@ -127,7 +127,10 @@ describe("Sources page rows", () => {
   it("summarises the page and each kind", () => {
     renderPage("/sources", [...healthy, source("s2", "syslog", "NAS", "failing")])
     expect(screen.getByText("1 failing", { exact: true })).toBeTruthy()
-    expect(within(trigger(/^Syslog/)).getByText("1 failing · 1 collecting")).toBeTruthy()
+    const header = screen.getByText("1 failing", { exact: true }).closest("p")!
+    expect(header.textContent).toContain("1 Exporter")
+    expect(header.textContent).toContain("3 Data Sources")
+    expect(within(trigger(/^Syslog/)).getByText("1 failing · 1 healthy")).toBeTruthy()
     expect(within(trigger(/^SNMP devices/)).getByText("None yet")).toBeTruthy()
   })
 
@@ -267,7 +270,7 @@ describe("Exporters row", () => {
 
   it("counts a waiting Exporter in the page header, where it said '0 sources'", () => {
     renderPage("/sources", healthy, [exporter("pending")])
-    const header = screen.getByText("sources").closest("p")!
+    const header = screen.getByText("0 failing").closest("p")!
     expect(within(header).getByText("1 waiting for approval")).toBeTruthy()
   })
 

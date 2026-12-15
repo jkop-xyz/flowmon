@@ -16,8 +16,9 @@ import {
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 
-import { CollapsibleRow, RowHelp, RowList, RowStatus } from "@/components/collapsible-row"
+import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
 import { Field, FormActions, FormError, TimeAgo } from "@/components/page"
+import { NamedStatus, Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -31,12 +32,12 @@ import {
   testSource,
   updateSource,
   type DataSource,
-  type SourceHealth,
   type SourceInput,
   type SourceField,
   type SourceKind,
 } from "@/lib/api"
 import { useCan } from "@/hooks/use-can"
+import { sourceStatus, statusWords } from "@/lib/status"
 import {
   kindAnchor,
   kindDocs,
@@ -48,7 +49,6 @@ import {
   sourceNote,
   sourcesKey,
 } from "@/lib/sources"
-import { cn } from "@/lib/utils"
 
 /** A select's value for "none": Radix selects can't hold an empty string. */
 const NONE = "__none__"
@@ -59,20 +59,6 @@ const kindIcons: Record<string, typeof Database> = {
   syslog: ScrollText,
   journal: SquareTerminal,
   otlp: Activity,
-}
-
-const stateLabels: Record<SourceHealth["state"], string> = {
-  disabled: "Off",
-  starting: "Starting",
-  ok: "Collecting",
-  failing: "Failing",
-}
-
-const stateDot: Record<SourceHealth["state"], string> = {
-  disabled: "bg-muted-foreground/40",
-  starting: "bg-muted-foreground",
-  ok: "bg-emerald-600",
-  failing: "bg-destructive",
 }
 
 /**
@@ -124,7 +110,7 @@ export function SourceKindRow({
       icon={<Icon />}
       title={kindPlural(kind)}
       subtitle={kindSubtitle(kind)}
-      summary={<RowStatus tone={summary.tone}>{summary.text}</RowStatus>}
+      summary={<Status tone={summary.tone} label={summary.text} />}
       action={
         canWrite && (
           <Button size="sm" variant="outline" aria-label={`Add ${kind.title}`} onClick={add}>
@@ -168,7 +154,6 @@ export function SourceKindRow({
                 size="sm"
                 title={
                   <span className="flex items-center gap-2">
-                    <span aria-hidden className={cn("size-2 shrink-0 rounded-full", stateDot[s.health.state])} />
                     {s.name}
                     {s.locked && (
                       <Lock
@@ -179,11 +164,7 @@ export function SourceKindRow({
                   </span>
                 }
                 subtitle={<span className="font-mono text-xs">{sourceEndpoint(s, kind)}</span>}
-                summary={
-                  <RowStatus tone={note.tone} dot={false}>
-                    {note.text}
-                  </RowStatus>
-                }
+                summary={<NamedStatus status={note.status} detail={note.detail} />}
                 targeted={s.id === picked}
               >
                 <SourceDetails source={s} kind={kind} now={now} />
@@ -233,7 +214,7 @@ function SourceDetails({ source: s, kind, now }: { source: DataSource; kind: Sou
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
         <dt className="text-muted-foreground">State</dt>
         <dd>
-          {stateLabels[h.state]} since <TimeAgo iso={h.since} now={now} />
+          {statusWords[sourceStatus[h.state]].word} since <TimeAgo iso={h.since} now={now} />
         </dd>
         {h.lastSuccess ? (
           <>
@@ -408,7 +389,7 @@ function SourceForm({
           }
         >
           {test.data.ok ? (
-            <CircleCheck className="size-4 shrink-0 text-area" />
+            <CircleCheck className="size-4 shrink-0 text-success" />
           ) : (
             <CircleX className="size-4 shrink-0" />
           )}

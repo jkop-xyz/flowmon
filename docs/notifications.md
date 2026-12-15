@@ -128,7 +128,7 @@ Rules say what to watch and whom to tell. Ten are built in: the seven in this ta
 |---|---|
 | New Device | A Device is seen for the first time. The Devices known when Flowmon first looked don't count, a Private Address merged into a known Device doesn't count, and a Private Address waits 11 minutes for that merge |
 | Flows stopped or resumed | Approved Exporters sent no Flows for `FLOWMON_NO_FLOWS_WARNING` (the banner's condition), and when one arrives again |
-| Data Source unhealthy or recovered | A Data Source has been failing for 2 minutes, and when it works again |
+| Data Source unhealthy or recovered | A Data Source has been failing for 2 minutes, and when it is healthy again |
 | DNS that bypasses AdGuard Home | A Device sends DNS (port 53, or 853) to a server that isn't an AdGuard Home Data Source or an Exporter. Needs an AdGuard Home source. Reported again only after the Device stopped using that server for a day |
 | New ASN Owner or country | A Device talks to an ASN Owner or a country it never has. Several from one Device within 10 minutes go out as one message. Off until you switch it on |
 | New Registrable Domain | A Device uses a Registrable Domain it never has. Off until you switch it on; phones and laptops make it noisy |

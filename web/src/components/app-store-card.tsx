@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Database } from "lucide-react"
 
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
-import { Badge } from "@/components/ui/badge"
+import { NamedStatus } from "@/components/status"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { appStoreNames, fetchStatus } from "@/lib/api"
 
@@ -33,11 +33,12 @@ export function AppStoreCard() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{appStoreNames[s.driver]}</span>
               {s.available ? (
-                <Badge variant="secondary">Answering</Badge>
+                <NamedStatus status="healthy" />
               ) : (
-                <Badge variant="destructive">
-                  Not answering{s.since && <> since <TimeAgo iso={s.since} now={query.dataUpdatedAt} /></>}
-                </Badge>
+                <NamedStatus
+                  status="failing"
+                  detail={s.since && <>since <TimeAgo iso={s.since} now={query.dataUpdatedAt} /></>}
+                />
               )}
             </div>
             {s.location && <code className="font-mono text-ident break-all text-muted-foreground">{s.location}</code>}

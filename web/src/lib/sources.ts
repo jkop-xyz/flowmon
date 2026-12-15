@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { fetchSources, type DataSource, type ExporterStatus, type SourceKind } from "@/lib/api"
 import { formatAgo } from "@/lib/format"
+import { sourceStatus, statusWords, type StatusName, type Tone } from "@/lib/status"
 
 export const sourcesKey = ["sources"]
 
@@ -36,27 +37,20 @@ export function pickedLocation(search: URLSearchParams, kinds: string[], kind: s
   return { search: query && `?${query}`, hash: id ? `#${kindAnchor(kind)}` : "" }
 }
 
-/** How a row's state reads: the dot, and the colour of its text. */
-export type Tone = "ok" | "warning" | "failing" | "idle"
-
 export type RowSummary = { text: string; tone: Tone }
 
-/** The health of one kind in a few words: "2 collecting", "1 failing · 1 collecting", "None yet". */
+/** The health of one kind in a few words: "2 healthy", "1 failing · 1 healthy", "None yet". */
 export function kindSummary(sources: DataSource[]): RowSummary {
   const count = (state: DataSource["health"]["state"]) => sources.filter((s) => s.health.state === state).length
   const failing = count("failing")
-  const collecting = count("ok")
-  const parts = [
-    { n: failing, label: "failing" },
-    { n: collecting, label: "collecting" },
-    { n: count("starting"), label: "starting" },
-    { n: count("disabled"), label: "off" },
-  ]
+  const healthy = count("ok")
+  const parts = (["failing", "ok", "starting", "disabled"] as const)
+    .map((state) => ({ n: count(state), word: statusWords[sourceStatus[state]].word.toLowerCase() }))
     .filter(({ n }) => n > 0)
-    .map(({ n, label }) => `${n} ${label}`)
+    .map(({ n, word }) => `${n} ${word}`)
   return {
     text: parts.length > 0 ? parts.join(" · ") : "None yet",
-    tone: failing > 0 ? "failing" : collecting > 0 ? "ok" : "idle",
+    tone: failing > 0 ? "failing" : healthy > 0 ? "ok" : "idle",
   }
 }
 
@@ -82,14 +76,11 @@ export function exportersSummary(exporters: ExporterStatus[], now: number, noWan
   }
 }
 
-/** The page summary: everything Flowmon takes data from (Data Sources and approved Exporters), and what is working. */
-export function sourceTotals(sources: DataSource[], exporters: ExporterStatus[], now: number) {
-  const approved = exporters.filter((e) => e.approval === "approved")
+/** The page summary: how many approved Exporters and Data Sources there are. An Exporter is not a Data Source, so they are counted apart. */
+export function sourceTotals(sources: DataSource[], exporters: ExporterStatus[]) {
   return {
-    sources: sources.length + approved.length,
-    collecting:
-      sources.filter((s) => s.health.state === "ok").length + approved.filter((e) => isReceiving(e, now)).length,
-    failing: sources.filter((s) => s.health.state === "failing").length,
+    exporters: exporters.filter((e) => e.approval === "approved").length,
+    dataSources: sources.length,
   }
 }
 
@@ -107,26 +98,25 @@ function formatQuiet(seconds: number) {
   return seconds < 7200 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`
 }
 
-/** When a source last got something, on its row: "9 s ago · 20 new", "No lines for 42 min". */
-export function sourceNote(s: DataSource, now: number): RowSummary {
+/** A source's state on its row: a shared status word and, after it, when it last got something ("9 s ago · 20 new", "No lines for 42 min"). */
+export function sourceNote(s: DataSource, now: number): { status: StatusName; detail?: string } {
   const h = s.health
+  const status = sourceStatus[h.state]
   switch (h.state) {
     case "failing":
       return {
-        text: h.lastSuccess
+        status,
+        detail: h.lastSuccess
           ? `No ${idleNouns[s.kind] ?? "data"} for ${formatQuiet(Math.max(0, now - new Date(h.lastSuccess).getTime()) / 1000)}`
-          : "Failing",
-        tone: "failing",
+          : undefined,
       }
     case "ok":
       return {
-        text: [h.lastSuccess ? formatAgo(h.lastSuccess, now) : "Collecting", h.detail].filter(Boolean).join(" · "),
-        tone: "ok",
+        status,
+        detail: [h.lastSuccess && formatAgo(h.lastSuccess, now), h.detail].filter(Boolean).join(" · ") || undefined,
       }
-    case "starting":
-      return { text: "Starting", tone: "idle" }
-    case "disabled":
-      return { text: "Off", tone: "idle" }
+    default:
+      return { status }
   }
 }
 

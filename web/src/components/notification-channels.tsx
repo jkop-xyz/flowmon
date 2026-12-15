@@ -172,7 +172,7 @@ export function LastTest({ channel: c, now, sending }: { channel: Channel; now: 
   if (!t) return <p className="text-sm text-muted-foreground">Not tested since Flowmon started.</p>
   return (
     <p className={`flex min-w-0 items-start gap-2 text-sm ${t.ok ? "" : "text-destructive"}`}>
-      {t.ok ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-area" /> : <CircleX className="mt-0.5 size-4 shrink-0" />}
+      {t.ok ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" /> : <CircleX className="mt-0.5 size-4 shrink-0" />}
       <span className="min-w-0 break-words">
         {t.ok ? "Test sent" : t.message} <span className="text-muted-foreground">· <TimeAgo iso={t.at} now={now} /></span>
       </span>
@@ -425,7 +425,7 @@ function ChannelForm({
         {test.data && (
           <p className={`flex items-start gap-2 text-sm ${test.data.ok ? "" : "text-destructive"}`}>
             {test.data.ok ? (
-              <CircleCheck className="mt-0.5 size-4 shrink-0 text-area" />
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
             ) : (
               <CircleX className="mt-0.5 size-4 shrink-0" />
             )}

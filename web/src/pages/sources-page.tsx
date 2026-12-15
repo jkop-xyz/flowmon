@@ -45,17 +45,22 @@ export function SourcesPage() {
 
   const { kinds, sources } = query.data
   const now = query.dataUpdatedAt
-  const totals = sourceTotals(sources, exporters.data?.exporters ?? [], now)
+  const totals = sourceTotals(sources, exporters.data?.exporters ?? [])
+  // The same list the banners and the sidebar count, so the three always agree.
+  const failing = ofKind(attention, "source-failing").length
   const waiting = ofKind(attention, "exporter-waiting").length
   const noWan = ofKind(attention, "exporter-no-wan").length
   return (
     <Page>
-      <p className="-mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+      <p className="-mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground [&>span+span]:before:mr-2 [&>span+span]:before:font-normal [&>span+span]:before:text-muted-foreground [&>span+span]:before:content-['·']">
         <span>
-          <b className="font-semibold text-foreground">{totals.sources}</b> {totals.sources === 1 ? "source" : "sources"}
+          <b className="font-semibold text-foreground">{totals.exporters}</b> {totals.exporters === 1 ? "Exporter" : "Exporters"}
         </span>
-        <span>{totals.collecting} collecting</span>
-        <span className={cn(totals.failing > 0 && "font-medium text-destructive")}>{totals.failing} failing</span>
+        <span>
+          <b className="font-semibold text-foreground">{totals.dataSources}</b>{" "}
+          {totals.dataSources === 1 ? "Data Source" : "Data Sources"}
+        </span>
+        <span className={cn(failing > 0 && "font-medium text-destructive")}>{failing} failing</span>
         {waiting > 0 && <span className="font-medium text-warning-foreground">{waiting} waiting for approval</span>}
         {noWan > 0 && <span className="font-medium text-warning-foreground">{noWan} without a WAN Interface</span>}
       </p>

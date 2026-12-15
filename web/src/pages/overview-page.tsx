@@ -520,12 +520,12 @@ function Figures({ wan }: { wan?: WANLoad }) {
         detail={bytes("outboundBps")}
         footer={
           <span className="flex flex-wrap gap-x-3">
-            <AreaLink area="hosts" to={{ pathname: "/hosts", search }}>
+            <NavTo to={{ pathname: "/hosts", search }}>
               {devices ?? "…"} Devices
-            </AreaLink>
-            <AreaLink area="remote" to={{ pathname: "/remote", search }}>
+            </NavTo>
+            <NavTo to={{ pathname: "/remote", search }}>
               {remoteLabel ?? "…"} Remote IPs
-            </AreaLink>
+            </NavTo>
           </span>
         }
       />,
@@ -534,15 +534,15 @@ function Figures({ wan }: { wan?: WANLoad }) {
     figures.push(
       <Figure key="rx" label={<Swatch color="var(--chart-1)">Received</Swatch>} value={bytes("inboundBps")} />,
       <Figure key="tx" label={<Swatch color="var(--chart-2)">Sent</Swatch>} value={bytes("outboundBps")} />,
-      <Figure key="hosts" label={<AreaLink area="hosts" to={{ pathname: "/hosts", search }}>Devices</AreaLink>} value={devices} />,
-      <Figure key="remotes" label={<AreaLink area="remote" to={{ pathname: "/remote", search }}>Remote IPs</AreaLink>} value={remoteLabel} />,
+      <Figure key="hosts" label={<NavTo to={{ pathname: "/hosts", search }}>Devices</NavTo>} value={devices} />,
+      <Figure key="remotes" label={<NavTo to={{ pathname: "/remote", search }}>Remote IPs</NavTo>} value={remoteLabel} />,
     )
   }
   if (d) {
     figures.push(
       <Figure
         key="dns"
-        label={<AreaLink area="dns" to={{ pathname: "/dns", search }}>DNS lookups</AreaLink>}
+        label={<NavTo to={{ pathname: "/dns", search }}>DNS lookups</NavTo>}
         value={formatNumber(d.queries)}
         detail={d.queries > 0 ? `${((100 * d.blocked) / d.queries).toFixed(1)} % blocked` : undefined}
       />,
@@ -626,9 +626,9 @@ function Swatch({ color, children }: { color: string; children: ReactNode }) {
   )
 }
 
-function AreaLink({ area, to, children }: { area: Area; to: { pathname: string; search: string }; children: ReactNode }) {
+function NavTo({ to, children }: { to: { pathname: string; search: string }; children: ReactNode }) {
   return (
-    <Link data-area={area} to={to} className="font-medium text-area-ink underline-offset-4 hover:underline">
+    <Link to={to} className="font-medium underline underline-offset-4">
       {children} →
     </Link>
   )

@@ -14,7 +14,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { CollapsibleRow, RowHelp, RowList, RowStatus } from "@/components/collapsible-row"
+import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
+import { NamedStatus, Status } from "@/components/status"
+import { statusWords } from "@/lib/status"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
@@ -119,7 +121,7 @@ export function ExportersRow() {
   return (
     <CollapsibleRow
       {...row}
-      summary={<RowStatus tone={summary.tone}>{summary.text}</RowStatus>}
+      summary={<Status tone={summary.tone} label={summary.text} />}
       attention={summary.tone === "warning"}
     >
       <RowHelp href="/guide/mikrotik">
@@ -178,12 +180,12 @@ const roleLabels: Record<string, string> = { edge: "Edge", internal: "Internal" 
 function ApprovalBadge({ exporter, receiving }: { exporter: ExporterStatus; receiving: boolean }) {
   switch (exporter.approval) {
     case "pending":
-      return <Badge variant="warning">Waiting for approval</Badge>
+      return <Status tone="warning" label={`${statusWords.waiting.word} for approval`} />
     case "ignored":
-      return <Badge variant="secondary">Ignored</Badge>
+      return <Status tone="idle" label="Ignored" />
   }
-  if (!exporter.seen) return <Badge variant="secondary">Not seen yet</Badge>
-  return <Badge variant={receiving ? "default" : "secondary"}>{receiving ? "Receiving" : "Silent"}</Badge>
+  if (!exporter.seen) return <NamedStatus status="waiting" detail="not seen yet" />
+  return <NamedStatus status={receiving ? "healthy" : "silent"} />
 }
 
 function ExporterRow({ exporter, now, noWan }: { exporter: ExporterStatus; now: number; noWan: boolean }) {

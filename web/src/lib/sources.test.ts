@@ -37,17 +37,17 @@ describe("kindSummary", () => {
   it("says None yet without sources", () => {
     expect(kindSummary([])).toEqual({ text: "None yet", tone: "idle" })
   })
-  it("counts what is collecting", () => {
-    expect(kindSummary([source("ok"), source("ok")])).toEqual({ text: "2 collecting", tone: "ok" })
+  it("counts what is healthy", () => {
+    expect(kindSummary([source("ok"), source("ok")])).toEqual({ text: "2 healthy", tone: "ok" })
   })
   it("puts failing first, in the failing tone", () => {
     expect(kindSummary([source("ok"), source("failing")])).toEqual({
-      text: "1 failing · 1 collecting",
+      text: "1 failing · 1 healthy",
       tone: "failing",
     })
   })
   it("names the other states", () => {
-    expect(kindSummary([source("starting"), source("disabled")])).toEqual({ text: "1 starting · 1 off", tone: "idle" })
+    expect(kindSummary([source("starting"), source("disabled")])).toEqual({ text: "1 waiting · 1 off", tone: "idle" })
   })
 })
 
@@ -70,29 +70,30 @@ describe("exportersSummary", () => {
 })
 
 describe("sourceTotals", () => {
-  it("counts sources and approved Exporters, collecting and failing", () => {
+  it("counts approved Exporters and Data Sources apart", () => {
     const sources = [source("ok"), source("failing"), source("starting")]
     const exporters = [exporter("approved"), exporter("approved", 600), exporter("pending"), exporter("ignored")]
-    expect(sourceTotals(sources, exporters, NOW)).toEqual({ sources: 5, collecting: 2, failing: 1 })
+    expect(sourceTotals(sources, exporters)).toEqual({ exporters: 2, dataSources: 3 })
   })
 })
 
 describe("sourceNote", () => {
-  it("says how long ago a collecting source got something", () => {
+  it("says how long ago a healthy source got something", () => {
     const s = source("ok", { health: { state: "ok", since: ago(900), lastSuccess: ago(0), detail: "20 new" } })
-    expect(sourceNote(s, NOW)).toEqual({ text: "now · 20 new", tone: "ok" })
+    expect(sourceNote(s, NOW)).toEqual({ status: "healthy", detail: "now · 20 new" })
   })
   it("says how long a failing source has been quiet", () => {
     const s = source("failing", { health: { state: "failing", since: ago(3000), lastSuccess: ago(42 * 60 + 18) } })
-    expect(sourceNote(s, NOW)).toEqual({ text: "No lines for 42 min", tone: "failing" })
+    expect(sourceNote(s, NOW)).toEqual({ status: "failing", detail: "No lines for 42 min" })
   })
   it("counts whole hours once the quiet spell passes two", () => {
     const s = source("failing", { health: { state: "failing", since: ago(9000), lastSuccess: ago(3 * 3600 + 1500) } })
-    expect(sourceNote(s, NOW).text).toBe("No lines for 3 h")
+    expect(sourceNote(s, NOW).detail).toBe("No lines for 3 h")
   })
   it("still reads when nothing ever arrived", () => {
-    expect(sourceNote(source("failing"), NOW).text).toBe("Failing")
-    expect(sourceNote(source("disabled"), NOW).text).toBe("Off")
+    expect(sourceNote(source("failing"), NOW)).toEqual({ status: "failing", detail: undefined })
+    expect(sourceNote(source("disabled"), NOW)).toEqual({ status: "off" })
+    expect(sourceNote(source("starting"), NOW)).toEqual({ status: "waiting" })
   })
 })
 

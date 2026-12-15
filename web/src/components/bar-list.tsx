@@ -21,6 +21,7 @@ export function BarRow({
   estimated,
   format = formatBytes,
   parts = ["Received", "Sent"],
+  colors = ["var(--chart-1)", "var(--chart-2)"],
 }: {
   label: ReactNode
   total: number
@@ -33,6 +34,8 @@ export function BarRow({
   format?: (n: number) => string
   /** The names of the bar's two parts, for their tooltips. */
   parts?: [string, string]
+  /** The bar's two colours: traffic's blue and orange unless the parts are something else. */
+  colors?: [string, string]
 }) {
   const width = max > 0 ? Math.max(2, (total / max) * 100) : 0
   return (
@@ -48,8 +51,8 @@ export function BarRow({
         </span>
       </div>
       <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" style={{ width: `${width}%` }}>
-        <div className="h-full bg-chart-1" style={{ flexGrow: received }} title={`${parts[0]} ${format(received)}`} />
-        <div className="h-full bg-chart-2" style={{ flexGrow: sent }} title={`${parts[1]} ${format(sent)}`} />
+        <div className="h-full" style={{ flexGrow: received, background: colors[0] }} title={`${parts[0]} ${format(received)}`} />
+        <div className="h-full" style={{ flexGrow: sent, background: colors[1] }} title={`${parts[1]} ${format(sent)}`} />
       </div>
     </li>
   )

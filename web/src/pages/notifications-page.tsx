@@ -45,8 +45,8 @@ export function NotificationsPage() {
             to={{ pathname: `/notifications/${t.id}`, search }}
             className={({ isActive }) =>
               cn(
-                "shrink-0 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground",
-                isActive && "border-area font-medium text-foreground",
+                "shrink-0 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-offset-[-2px]",
+                isActive && "border-primary font-medium text-foreground",
               )
             }
           >

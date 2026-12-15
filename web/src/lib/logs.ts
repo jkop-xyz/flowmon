@@ -216,15 +216,20 @@ export function lineOrigin(line: LogLine): string {
   return line.unit || line.app
 }
 
-/** How each severity is drawn: its badge and the stripe at the start of its row. */
+const severeBadge = "border-destructive/50 bg-destructive/20 font-semibold text-destructive"
+
+/**
+ * How each severity is drawn: its badge and the stripe at the start of its row. The scale runs
+ * grey (debug, notice), blue (info), amber (warning), red (error, then the severe three).
+ */
 export const severityStyle: Record<SeverityName, { badge: string; stripe: string }> = {
-  emergency: { badge: "border-red-600/40 bg-red-600/15 text-red-800 dark:text-red-300", stripe: "border-l-red-600" },
-  alert: { badge: "border-red-600/40 bg-red-600/15 text-red-800 dark:text-red-300", stripe: "border-l-red-600" },
-  critical: { badge: "border-red-600/40 bg-red-600/15 text-red-800 dark:text-red-300", stripe: "border-l-red-600" },
-  error: { badge: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400", stripe: "border-l-red-500" },
-  warning: { badge: "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300", stripe: "border-l-amber-500" },
-  notice: { badge: "border-teal-600/30 bg-teal-600/10 text-teal-800 dark:text-teal-300", stripe: "border-l-teal-600" },
-  info: { badge: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300", stripe: "border-l-blue-500" },
+  emergency: { badge: severeBadge, stripe: "border-l-destructive" },
+  alert: { badge: severeBadge, stripe: "border-l-destructive" },
+  critical: { badge: severeBadge, stripe: "border-l-destructive" },
+  error: { badge: "border-destructive/30 bg-destructive/10 text-destructive", stripe: "border-l-destructive/70" },
+  warning: { badge: "border-warning/40 bg-warning/15 text-warning-foreground", stripe: "border-l-warning" },
+  info: { badge: "border-info/30 bg-info/10 text-info-foreground", stripe: "border-l-info" },
+  notice: { badge: "border-border bg-muted text-foreground", stripe: "border-l-muted-foreground/50" },
   debug: { badge: "border-border bg-muted text-muted-foreground", stripe: "border-l-transparent" },
 }
 

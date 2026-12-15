@@ -232,7 +232,7 @@ function Outcome({ result }: { result: StorageTestResult }) {
   const ok = result.outcome === "ok"
   return (
     <p className={ok ? "flex items-center gap-2 text-sm" : "flex items-center gap-2 text-sm text-destructive"}>
-      {ok ? <CircleCheck className="size-4 shrink-0 text-area" /> : <CircleX className="size-4 shrink-0" />}
+      {ok ? <CircleCheck className="size-4 shrink-0 text-success" /> : <CircleX className="size-4 shrink-0" />}
       {result.message}
     </p>
   )
