@@ -42,12 +42,14 @@ export type AttentionInputs = {
 
 const exporterLink = (address: string) => `/sources#${exporterId(address)}`
 
-/** An approved Exporter that sorts Flows by Interface Role has no WAN Interface marked, so they fall back to addresses. */
+/** Whether Flows from this Exporter are sorted by Interface Role, so its Interfaces decide what counts as WAN. */
+const sortsByInterface = (e: ExporterStatus) =>
+  e.approval === "approved" && e.role === "edge" && e.classificationMode === "interface"
+
+/** An Exporter that sorts Flows by Interface Role has no WAN Interface marked, so they fall back to addresses. */
 function lacksWan(e: ExporterStatus, interfaces?: InterfacesResponse) {
   return (
-    e.approval === "approved" &&
-    e.role === "edge" &&
-    e.classificationMode === "interface" &&
+    sortsByInterface(e) &&
     !!interfaces?.hasInterfaceNumbers &&
     !interfaces.interfaces.some((i) => i.role === "wan")
   )
@@ -104,7 +106,7 @@ export function ofKind<K extends AttentionKind>(items: AttentionItem[], kind: K)
 export function useAttention() {
   const exporters = useExporters().data?.exporters
   const sources = useSources().data?.sources
-  const sortedByInterface = (exporters ?? []).filter((e) => e.approval === "approved" && e.classificationMode === "interface")
+  const sortedByInterface = (exporters ?? []).filter(sortsByInterface)
   const loaded = useQueries({
     queries: sortedByInterface.map((e) => ({
       queryKey: ["interfaces", e.address],

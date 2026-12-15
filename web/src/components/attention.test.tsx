@@ -8,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AppSidebar } from "@/components/app-sidebar"
 import { ConfirmProvider } from "@/components/confirm-dialog"
-import { ExporterActions } from "@/components/exporter-approval"
+import { ApprovalPanel, ExporterActions } from "@/components/exporter-approval"
 import { StatusBanners } from "@/components/status-banners"
+import { useConfirm } from "@/hooks/use-confirm"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { DataSource, ExporterStatus } from "@/lib/api"
@@ -137,5 +138,80 @@ describe("Ignore and Forget", () => {
     await menu("Receive again", "ignored")
     expect(screen.queryByRole("alertdialog")).toBeNull()
     await waitFor(() => expect(posted()).toContain("POST /api/exporters/198.51.100.1/receive"))
+  })
+})
+
+describe("Ignore text", () => {
+  it("tells the truth about a waiting Exporter: nothing saved, approve or forget to take it back", async () => {
+    renderWith(<ApprovalPanel exporter={{ ...exporter("198.51.100.1", "pending", "edge-router"), templates: [] }} />)
+    await userEvent.click(screen.getByRole("button", { name: "Ignore" }))
+    const dialog = screen.getByRole("alertdialog", { name: "Ignore edge-router?" })
+    expect(dialog.textContent).toMatch(/drops everything edge-router sends without decoding/)
+    expect(dialog.textContent).toMatch(/settings you filled in above aren't saved/)
+    expect(dialog.textContent).toMatch(/Approve or Forget it later/)
+    expect(dialog.textContent).not.toMatch(/brings it back as it was/)
+  })
+
+  it("promises Receive again only for an approved Exporter", async () => {
+    renderWith(<ExporterActions exporter={exporter("198.51.100.1", "approved", "edge-router")} />)
+    await userEvent.click(screen.getByRole("button", { name: "Exporter actions" }))
+    await userEvent.click(screen.getByRole("menuitem", { name: "Ignore this Exporter" }))
+    expect(screen.getByRole("alertdialog").textContent).toMatch(/Receive again.*brings it back as it was/)
+  })
+})
+
+describe("confirm dialog behaviour", () => {
+  const open = async () => {
+    renderWith(<ExporterActions exporter={exporter("198.51.100.1", "approved", "edge-router")} />)
+    const trigger = screen.getByRole("button", { name: "Exporter actions" })
+    await userEvent.click(trigger)
+    await userEvent.click(screen.getByRole("menuitem", { name: "Ignore this Exporter" }))
+    return trigger
+  }
+
+  it("returns focus to the Actions trigger after Cancel", async () => {
+    const trigger = await open()
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it("returns focus to the Actions trigger after confirming", async () => {
+    const trigger = await open()
+    await userEvent.click(screen.getByRole("button", { name: "Ignore edge-router" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it("resolves the first question false when a second one replaces it", async () => {
+    const answers: boolean[] = []
+    function Asker() {
+      const confirm = useConfirm()
+      const ask = (title: string) => void confirm({ title, body: title, confirmLabel: "Yes" }).then((ok) => answers.push(ok))
+      return (
+        <button
+          onClick={() => {
+            ask("First?")
+            ask("Second?")
+          }}
+        >
+          ask
+        </button>
+      )
+    }
+    renderWith(<Asker />)
+    await userEvent.click(screen.getByRole("button", { name: "ask" }))
+    await waitFor(() => expect(answers).toEqual([false]))
+    expect(screen.getByRole("alertdialog", { name: "Second?" })).toBeTruthy()
+  })
+})
+
+describe("menu failures", () => {
+  it("shows the error next to the menu when Receive again fails", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "disk full" }), { status: 500 }))
+    renderWith(<ExporterActions exporter={exporter("198.51.100.1", "ignored", "edge-router")} />)
+    await userEvent.click(screen.getByRole("button", { name: "Exporter actions" }))
+    await userEvent.click(screen.getByRole("menuitem", { name: "Receive again" }))
+    expect((await screen.findByRole("alert")).textContent).toMatch(/disk full|500|error/i)
   })
 })

@@ -51,12 +51,18 @@ function useDecisions(exporter: ExporterStatus) {
     askIgnore: async () => {
       const ok = await confirm({
         title: `Ignore ${name}?`,
-        body: (
-          <p>
-            {name}'s Flows will be dropped until you receive them again. Its name and settings are kept, so{" "}
-            <b>Receive again</b> in its menu brings it back as it was.
-          </p>
-        ),
+        body:
+          exporter.approval === "pending" ? (
+            <p>
+              Flowmon drops everything {name} sends without decoding it. The settings you filled in above aren't saved.
+              Approve or Forget it later to take it back.
+            </p>
+          ) : (
+            <p>
+              {name}'s Flows will be dropped until you receive them again. Its name and settings are kept, so{" "}
+              <b>Receive again</b> in its menu brings it back as it was.
+            </p>
+          ),
         confirmLabel: `Ignore ${name}`,
         destructive: true,
       })
@@ -118,7 +124,7 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
       <p className="text-sm text-muted-foreground">
         {pending
           ? `Flowmon keeps its Templates but drops its Flows until you approve it (${formatNumber(exporter.pendingDroppedRecords)} dropped so far). Only approve addresses you recognise: anyone who can reach the collector port can send data.`
-          : `Its datagrams are dropped without decoding (${formatNumber(exporter.ignoredDatagrams)} so far). Receive again takes it back with the name and settings it had. Approve sets them anew.`}
+          : `Its datagrams are dropped without decoding (${formatNumber(exporter.ignoredDatagrams)} so far). Receive again takes it back with the settings it had (an Edge router classified by address, if it was never approved). Approve sets them anew.`}
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={`name-${exporter.address}`} label="Name">
@@ -169,25 +175,33 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
 
 /** Menu for an approved or ignored Exporter. */
 export function ExporterActions({ exporter }: { exporter: ExporterStatus }) {
-  const { receive, askIgnore, askForget } = useDecisions(exporter)
+  const { ignore, forget, receive, askIgnore, askForget } = useDecisions(exporter)
+  const error = ignore.error ?? forget.error ?? receive.error
   const allowed = useCan("exporters:write")
   if (exporter.approval === "pending" || !allowed) return null
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Exporter actions">
-          <MoreHorizontal />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {exporter.approval === "approved" && (
-          <DropdownMenuItem onSelect={() => void askIgnore()}>Ignore this Exporter</DropdownMenuItem>
-        )}
-        {exporter.approval === "ignored" && (
-          <DropdownMenuItem onSelect={() => receive.mutate()}>Receive again</DropdownMenuItem>
-        )}
-        <DropdownMenuItem onSelect={() => void askForget()}>Forget (ask for approval again)</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <div className="ml-auto flex items-center gap-2">
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error.message}
+        </p>
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Exporter actions">
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {exporter.approval === "approved" && (
+            <DropdownMenuItem onSelect={() => void askIgnore()}>Ignore this Exporter</DropdownMenuItem>
+          )}
+          {exporter.approval === "ignored" && (
+            <DropdownMenuItem onSelect={() => receive.mutate()}>Receive again</DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => void askForget()}>Forget (ask for approval again)</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   )
 }
