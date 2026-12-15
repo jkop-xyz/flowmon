@@ -32,7 +32,7 @@ func infoOf(k Kind) KindInfo {
 	if info.Push {
 		info.Fields = append(info.Fields[:len(info.Fields):len(info.Fields)], Field{
 			Key: QuietAfterKey, Label: "Quiet after", Type: FieldText, Default: DefaultQuietAfter,
-			Help: "How long without a line before this Source turns unhealthy and the \"Data Source unhealthy\" Rule fires: 30m, 2h, 1d. \"never\" for a sender that is quiet by nature. At least 1m."})
+			Help: "How long without a line before this Source turns failing and the \"Data Source failing\" Rule fires: 30m, 2h, 1d. \"never\" for a sender that is quiet by nature. At least 1m."})
 	}
 	return info
 }

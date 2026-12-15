@@ -25,7 +25,7 @@ const DefaultSourceFailureWait = 2 * time.Minute
 
 const sourceStatePrefix = "source:"
 
-// Check emits Data Source unhealthy for a Source that has been failing for After, and
+// Check emits Data Source failing for a Source that has been failing for After, and
 // Data Source recovered when it is OK again. A Source that was switched off or deleted
 // while unhealthy is forgotten without a message.
 func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {

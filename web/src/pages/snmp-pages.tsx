@@ -5,7 +5,7 @@ import { Link, useLocation, useParams } from "react-router"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
-import { sourceStatus } from "@/lib/status"
+import { interfaceTone, sourceStatus } from "@/lib/status"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -140,7 +140,7 @@ export function SNMPDevicePage() {
                           {i.alias && <span className="block truncate text-xs text-muted-foreground">{i.alias}</span>}
                         </TableCell>
                         <TableCell>
-                          <Status tone={i.up ? "ok" : "failing"} label={i.up ? "Up" : "Down"} />
+                          <Status tone={interfaceTone(i)} label={i.up ? "Up" : "Down"} />
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {i.speed ? formatBitsPerSecond(i.speed) : "–"}
@@ -355,7 +355,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               points={usage}
               series={[
                 { key: "cpu", label: "CPU", color: "var(--chart-4)" },
-                { key: "memory", label: "Memory", color: "var(--chart-3)" },
+                { key: "memory", label: "Memory", color: "var(--chart-5)" },
               ]}
               stepSeconds={query.data!.stepSeconds}
               rangeMs={rangeMs}

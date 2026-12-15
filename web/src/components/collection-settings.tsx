@@ -92,6 +92,7 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
                 <Button
                   size="icon-xs"
                   variant="ghost"
+                  className="focus-visible:outline-offset-[-2px]"
                   aria-label={`Remove ${p}`}
                   disabled={nets.length === 1}
                   onClick={() => setNets(nets.filter((n) => n !== p))}

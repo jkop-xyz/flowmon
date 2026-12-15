@@ -24,3 +24,12 @@ export const sourceStatus = {
   starting: "waiting",
   disabled: "off",
 } as const satisfies Record<SourceHealth["state"], StatusName>
+
+/**
+ * How an interface is drawn. A down interface is a problem only when someone described it:
+ * an unused port is down all the time. The same rule as the Overview's interface problems
+ * (`InterfaceProblem.down`, decided in `internal/httpserver/overview.go`).
+ */
+export function interfaceTone(i: { up: boolean; alias?: string }): Tone {
+  return i.up ? "ok" : i.alias ? "failing" : "idle"
+}

@@ -410,7 +410,7 @@ func TestReportSectionsReadTheEventLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"New Devices (1)", "Camera", "**New Device**: 1", "**Data Source unhealthy or recovered**: 3",
+		"New Devices (1)", "Camera", "**New Device**: 1", "**Data Source failing or recovered**: 3",
 		"**Data Source AdGuard** for 30 minutes", "**Data Source AdGuard** for 1 hour, from Sun 6 Dec 23:00, still the case",
 		"**192.0.2.10**: 2 GB (down 1.5 GB, up 500 MB)", "**Example Net (AS64500)**: 2 GB", "**DE**: 2 GB",
 	} {

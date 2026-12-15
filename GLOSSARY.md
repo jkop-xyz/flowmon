@@ -255,7 +255,7 @@ A Data Source kind that receives logs over OTLP/HTTP at `/otlp/v1/logs`, from St
 _Avoid_: OpenTelemetry source, collector
 
 **Quiet after** _(logs)_:
-The setting every log Data Source has for how long it may receive no line before it turns unhealthy, 30 minutes unless changed, or "never" for a sender that is quiet by nature. A timer in the Data Source framework checks every second, so the Source reads "No lines for 42 minutes" while the sender is silent, and recovers on the next line. The "Data Source unhealthy" Rule reports it like any other failure. A Source that never received a line counts from when it started.
+The setting every log Data Source has for how long it may receive no line before it turns unhealthy, 30 minutes unless changed, or "never" for a sender that is quiet by nature. A timer in the Data Source framework checks every second, so the Source reads "No lines for 42 minutes" while the sender is silent, and recovers on the next line. The "Data Source failing" Rule reports it like any other failure. A Source that never received a line counts from when it started.
 _Avoid_: Silence alert, heartbeat
 
 **Sender time** _(logs)_:

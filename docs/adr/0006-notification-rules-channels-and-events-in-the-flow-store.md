@@ -6,7 +6,7 @@ Flowmon reaches out for the first time: it tells you when a Device appears, when
 
 ## Why the Flow Store
 
-ADR 0001 keeps what collection needs out of the App Store, so collection keeps working when SQLite or Postgres is down. Notifications are the same case, and a stronger one: "Flows stopped" and "Data Source unhealthy" are the messages you most need when something is broken, and a broken App Store is one of the things that breaks. Detecting, recording and sending must not wait for it.
+ADR 0001 keeps what collection needs out of the App Store, so collection keeps working when SQLite or Postgres is down. Notifications are the same case, and a stronger one: "Flows stopped" and "Data Source failing" are the messages you most need when something is broken, and a broken App Store is one of the things that breaks. Detecting, recording and sending must not wait for it.
 
 The cost is that Rules, Channels and Events are lost with `flows.duckdb` and aren't shared between instances. The Flow Store backup covers them. Channel secrets are sealed with `secret.key`, as Data Source secrets are.
 
