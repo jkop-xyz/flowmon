@@ -11,7 +11,18 @@ export function AppStoreCard() {
   return (
     <Section
       title="App Store"
-      description="Accounts, sessions, Host Labels and Service Names. Flows and the settings above are in the Flow Store, below."
+      description="Accounts, sessions, Host Labels and Service Names."
+      hint={
+        <>
+          <p>Flows and the settings above are in the Flow Store, below.</p>
+          {s?.driver && (
+            <p>
+              {s.driver === "sqlite" && "Kept in the data directory next to the Flow Store, and backed up with it. "}
+              It was chosen at first-run setup or by <code className="font-mono">FLOWMON_DATABASE_URL</code>.
+            </p>
+          )}
+        </>
+      }
       className="text-sm"
     >
       {query.isPending ? (
@@ -34,12 +45,11 @@ export function AppStoreCard() {
             )}
           </div>
           {s.location && <code className="font-mono text-ident break-all text-muted-foreground">{s.location}</code>}
-          <p className="text-xs text-muted-foreground">
-            {s.driver === "sqlite"
-              ? "Kept in the data directory next to the Flow Store, and backed up with it."
-              : "Back it up with your PostgreSQL backups: the Flow Store backup doesn't include it."}{" "}
-            It was chosen at first-run setup or by <code className="font-mono">FLOWMON_DATABASE_URL</code>.
-          </p>
+          {s.driver !== "sqlite" && (
+            <p className="text-xs text-muted-foreground">
+              Back it up with your PostgreSQL backups: the Flow Store backup doesn't include it.
+            </p>
+          )}
         </>
       )}
     </Section>

@@ -53,7 +53,8 @@ export function UsersCard() {
   return (
     <Section
       title="Users"
-      description="Who can sign in to Flowmon. A new user gets a one-time password and chooses their own at first sign-in."
+      description="Who can sign in to Flowmon."
+      hint="A new user gets a one-time password and chooses their own at first sign-in."
       action={form === null && (
         <AddButton noun="user" onClick={() => setForm("add")} />
       )}

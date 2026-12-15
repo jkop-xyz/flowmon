@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
+import { InfoHint } from "@/components/info-hint"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
@@ -102,11 +103,13 @@ export function SNMPDevicePage() {
       {d.wifi.length > 0 && <WifiCard device={d} now={query.dataUpdatedAt} />}
       <Card>
         <CardHeader>
-          <CardTitle>Interfaces</CardTitle>
-          <CardDescription>
-            Each interface's latest minute, how full it is against its speed, and the last hour's errors and discards.
-            Pick one to chart it.
-          </CardDescription>
+          <CardTitle className="flex items-center gap-1.5">
+            Interfaces
+            <InfoHint title="Interfaces">
+              Each interface's latest minute, how full it is against its speed, and the last hour's errors and discards.
+            </InfoHint>
+          </CardTitle>
+          <CardDescription>Pick one to chart it.</CardDescription>
         </CardHeader>
         <CardContent>
           {d.interfaces.length === 0 ? (
@@ -291,16 +294,16 @@ function HealthCard({ device }: { device: SNMPDevice }) {
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           Health
+          <InfoHint title="Health">
+            Uptime, CPU and memory from HOST-RESOURCES-MIB, and on MikroTik its sensors and Wi-Fi clients.
+          </InfoHint>
           {restarts.length > 0 && (
             <Badge variant="warning">
               Restarted {restarts.length === 1 ? "" : `${restarts.length} times `}{range.window ? "in " : "in the "}{range.phrase}
             </Badge>
           )}
         </CardTitle>
-        <CardDescription>
-          What the device reports about itself each minute: uptime, CPU and memory from HOST-RESOURCES-MIB, and on
-          MikroTik its sensors and Wi-Fi clients.
-        </CardDescription>
+        <CardDescription>What the device reports about itself each minute.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
         {!m ? (
@@ -394,8 +397,7 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
       <CardHeader>
         <CardTitle>Wi-Fi clients</CardTitle>
         <CardDescription>
-          Stations registered to its wireless interfaces at the last poll, strongest signal first. Signal under −70 dBm
-          is weak.
+          Stations on its wireless interfaces at the last poll, strongest first. Under −70 dBm is weak.
         </CardDescription>
       </CardHeader>
       <CardContent>

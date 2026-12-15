@@ -3,6 +3,7 @@ import { Pencil, Plus, Tag, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
+import { InfoHint } from "@/components/info-hint"
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { LabelForm } from "@/components/host-label-form"
 import { BarList, BarRow } from "@/components/bar-list"
@@ -641,11 +642,14 @@ function FirstSeenCard({ mac }: { mac: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>First seen</CardTitle>
-        <CardDescription>
-          The first time this Device talked to an ASN Owner or country, used a Registrable Domain, or received traffic on a
-          Service Port, newest first. Flowmon notices these a few minutes after they happen.
-        </CardDescription>
+        <CardTitle className="flex items-center gap-1.5">
+          First seen
+          <InfoHint title="First seen">
+            The first time this Device talked to an ASN Owner or country, used a Registrable Domain, or received traffic on a
+            Service Port. Flowmon notices these a few minutes after they happen.
+          </InfoHint>
+        </CardTitle>
+        <CardDescription>What this Device did for the first time, newest first.</CardDescription>
       </CardHeader>
       <CardContent>
         {query.isPending ? (

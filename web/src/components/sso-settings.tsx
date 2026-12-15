@@ -14,12 +14,8 @@ export function SSOSettingsCard() {
   return (
     <Section
       title="Single sign-on"
-      description={
-        <>
-          Let people sign in with the identity provider you already run (Authentik, Authelia, Keycloak, Pocket ID,
-          Zitadel, Google, ...) and its two-factor sign-in. Passwords keep working next to it.
-        </>
-      }
+      description="Let people sign in with the identity provider you already run."
+      hint="Authentik, Authelia, Keycloak, Pocket ID, Zitadel, Google and the like, with their two-factor sign-in. Passwords keep working next to it."
     >
       {query.isPending ? (
         <SectionSkeleton rows={4} />

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { ScrollText } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
+import { InfoHint } from "@/components/info-hint"
 import { SeverityBadge } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
@@ -91,12 +92,19 @@ export function RemoteIPLogsCard({ ip }: { ip: string }) {
   if (!allowed || count.isError) return null
   const n = count.data?.count
   const atLeast = count.data?.cutShort.includes("timeout") ? "at least " : ""
+  const mentions =
+    n === undefined ? "Counting" : `${atLeast}${formatNumber(n)} ${n === 1 && !atLeast ? "line mentions" : "lines mention"}`
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Log lines</CardTitle>
+        <CardTitle className="flex items-center gap-1.5">
+          Log lines
+          <InfoHint title="Log lines">
+            A line counts when this address is its sender, is in a field that holds an IP, or is in the message.
+          </InfoHint>
+        </CardTitle>
         <CardDescription>
-          {n === undefined ? "Counting" : `${atLeast}${formatNumber(n)} ${n === 1 && !atLeast ? "line mentions" : "lines mention"}`} this address as a sender, in a field that holds an IP or in the message, {range.phrase}.
+          {mentions} this address, {range.phrase}.
         </CardDescription>
         {n !== undefined && n > 0 && (
           <CardAction>

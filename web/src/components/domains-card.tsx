@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
+import { InfoHint } from "@/components/info-hint"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DomainItem, type DomainResult } from "@/lib/api"
@@ -19,10 +20,11 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle>Domains</CardTitle>
-        <CardDescription>
-          {host ? "The sites it talked to" : "The busiest sites"}, by the names looked up in DNS, grouped by Registrable Domain.
-        </CardDescription>
+        <CardTitle className="flex items-center gap-1.5">
+          Domains
+          <InfoHint title="Domains">Counted by the names looked up in DNS, grouped by Registrable Domain.</InfoHint>
+        </CardTitle>
+        <CardDescription>{host ? "The sites it talked to." : "The busiest sites."}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {query.isPending ? (

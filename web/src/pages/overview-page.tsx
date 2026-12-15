@@ -3,6 +3,7 @@ import { Pencil } from "lucide-react"
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
+import { InfoHint } from "@/components/info-hint"
 import { OverviewEditor, type EditorSection } from "@/components/overview-editor"
 import { Button } from "@/components/ui/button"
 import { DomainsCard } from "@/components/domains-card"
@@ -134,7 +135,8 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
           dimension="devices"
           title="Devices"
           what="Devices"
-          description="The busiest Devices by bytes sent and received, including Internal traffic. Traffic without a known MAC counts by address, or by Host Label prefix."
+          description="The busiest Devices."
+          hint="By bytes sent and received, including Internal traffic. Traffic without a known MAC counts by address, or by Host Label prefix."
           action={
             <Link to={{ pathname: "/hosts", search }} className="text-sm underline-offset-4 hover:underline">
               All Devices
@@ -146,7 +148,8 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
           dimension="remotes"
           title="Remote IPs"
           what="Remote IPs"
-          description="The busiest addresses on the internet side, by bytes sent and received."
+          description="The busiest addresses on the internet side."
+          hint="Ranked by bytes sent and received."
           action={
             <Link to={{ pathname: "/remote", search }} className="text-sm underline-offset-4 hover:underline">
               All Remote IPs
@@ -170,7 +173,6 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
           what="ASN Owners"
           description="The organisations announcing the Remote IPs."
           mono={false}
-          footer={<GeoIPNote />}
         />
         <TopCard
           dimension="ports"
@@ -280,7 +282,7 @@ export function OverviewPage() {
       ))}
       {incomplete && shown.some(({ id }) => id === "top" || id === "internet") && (
         <p className="text-xs text-muted-foreground">
-          The chart and lists include the last few minutes, which are incomplete: Flows for them may still arrive.
+          The lists include the last few minutes, which are incomplete: Flows for them may still arrive.
         </p>
       )}
     </Page>
@@ -295,11 +297,15 @@ function BandwidthCard() {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>Bandwidth</CardTitle>
+        <CardTitle className="flex items-center gap-1.5">
+          Bandwidth
+          <InfoHint title="Bandwidth">
+            Each Flow is spread over its duration. With an SNMP source on the router and a WAN Interface marked, this
+            shows the router's own counters instead.
+          </InfoHint>
+        </CardTitle>
         <CardDescription>
-          Traffic crossing the boundary between your Local Networks and the internet, {range.phrase}. Each
-          Flow is spread over its duration. With an SNMP source on the router and a WAN Interface marked, this shows
-          the router's own counters instead.
+          Traffic between your Local Networks and the internet, {range.phrase}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col">
@@ -367,10 +373,11 @@ function CountriesCard({ className }: { className?: string }) {
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle>Countries</CardTitle>
-        <CardDescription>
-          Where Remote IPs are, by bytes sent and received. Shades are on a log scale; hover a country for its numbers.
-        </CardDescription>
+        <CardTitle className="flex items-center gap-1.5">
+          Countries
+          <InfoHint title="Countries">Shades are on a log scale; hover a country for its numbers.</InfoHint>
+        </CardTitle>
+        <CardDescription>Where Remote IPs are, by bytes sent and received.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {countries.isPending ? (
@@ -409,6 +416,7 @@ function TopCard({
   title,
   what,
   description,
+  hint,
   mono = true,
   footer,
   action,
@@ -420,6 +428,8 @@ function TopCard({
   /** How errors name the list, e.g. "Service Ports". */
   what: string
   description: string
+  /** The rest of the explanation, behind an (i). */
+  hint?: string
   /** Addresses and ports read best in a monospace font; names don't. */
   mono?: boolean
   footer?: ReactNode
@@ -434,7 +444,10 @@ function TopCard({
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle className="flex items-center gap-1.5">
+          {title}
+          {hint && <InfoHint title={title}>{hint}</InfoHint>}
+        </CardTitle>
         <CardDescription>{description}</CardDescription>
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>

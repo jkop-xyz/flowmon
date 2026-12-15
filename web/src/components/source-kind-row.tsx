@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { IssuedKey, ReceiveAddress } from "@/components/source-receive"
+import { cn } from "@/lib/utils"
 import {
   createSource,
   deleteSource,
@@ -108,11 +109,11 @@ export function SourceKindRow({
       targeted={adding || sources.some((s) => s.id === picked)}
     >
       {docs ? (
-        <RowHelp href={docs} external>
+        <RowHelp href={docs} external full={sources.length === 0}>
           {kind.description}
         </RowHelp>
       ) : (
-        <p className="line-clamp-2 max-w-3xl text-sm text-muted-foreground">{kind.description}</p>
+        <p className={cn("max-w-3xl text-sm text-muted-foreground", sources.length > 0 && "line-clamp-2")}>{kind.description}</p>
       )}
       {adding && (
         <Section sub title={`Add ${kind.title}`}>

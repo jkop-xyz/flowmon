@@ -88,7 +88,8 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
       <Section
         sub
         title={self ? "Your Channels" : `${n.username}'s Channels`}
-        description={<>Visible only to {self ? "you" : "them"} and to admins. A Rule that names {who} sends to each one that is on.</>}
+        description={<>Visible only to {self ? "you" : "them"} and to admins.</>}
+        hint={<>A Rule that names {who} sends to each one that is on.</>}
         action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
       >
         {n.channels.length === 0 ? (
@@ -186,7 +187,8 @@ export function UserNotificationsCard() {
   return (
     <Section
       title="Notifications"
-      description="When a Rule or Report names you, Flowmon sends to the Channels and email address you set up here. Others who are named still get theirs."
+      description="How Rules and Reports that name you reach you: the Channels and email address you set up here."
+      hint="Others that a Rule or Report names still get their own messages."
     >
       <UserNotificationsPanel api={myNotifications} self />
     </Section>

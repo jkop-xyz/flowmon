@@ -81,12 +81,9 @@ export function FlowExplorerPage() {
   return (
     <Page className="max-w-none">
       <Section
-        description={
-          <>
-            Raw Flows, {range.phrase}. Filter, sort by a column, and click a Flow for every field the Exporter
-            sent.
-          </>
-        }
+        description={<>Raw Flows, {range.phrase}.</>}
+        hintLabel="Flow Explorer"
+        hint="Filter, sort by a column, and click a Flow for every field the Exporter sent."
         className="gap-4"
       >
         <FilterForm key={filterKeys.map((k) => filters[k]).join("|")} filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
