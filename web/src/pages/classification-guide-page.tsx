@@ -1,7 +1,6 @@
 import type { ReactNode } from "react"
 
-import { Page } from "@/components/page"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Page, Section } from "@/components/page"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { ClassificationMode, InterfaceRole } from "@/lib/api"
 import {
@@ -16,13 +15,13 @@ import {
 
 function Topic({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-        {description && <CardDescription>{description}</CardDescription>}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-sm">{children}</CardContent>
-    </Card>
+    <Section
+      title={title}
+      description={description}
+      className="text-sm"
+    >
+      {children}
+    </Section>
   )
 }
 

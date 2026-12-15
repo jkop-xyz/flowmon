@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Pencil, Plus, Trash2 } from "lucide-react"
+import { Pencil, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { AddButton } from "@/components/add-button"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -37,84 +37,79 @@ export function ServiceNamesCard() {
   })
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Service Names</CardTitle>
-        <CardDescription>
+    <Section
+      title="Service Names"
+      description={
+        <>
           Service Ports are named from the IANA registry, such as 443/tcp https. Name your own services here, such as 8006
           proxmox; your names win.
-        </CardDescription>
-        {editing === null && (
-          <CardAction>
-            <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
-              <Plus />
-              Add name
-            </Button>
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {editing !== null && (
-          <ServiceNameForm
-            key={editing === "new" ? "new" : serviceKey(editing.protocol, editing.port)}
-            existing={editing === "new" ? undefined : editing}
-            onDone={() => setEditing(null)}
-          />
-        )}
-        {query.isPending ? (
-          <SectionSkeleton rows={2} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load your Service Names" error={query.error} />
-        ) : names.length === 0 ? (
-          editing === null && <p className="text-sm text-muted-foreground">You haven't named any ports yet.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Port</TableHead>
-                  <TableHead>Your name</TableHead>
-                  <TableHead>IANA name</TableHead>
-                  <TableHead>Changed</TableHead>
-                  <TableHead className="w-0" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {names.map((n) => (
-                    <TableRow key={serviceKey(n.protocol, n.port)}>
-                      <TableCell className="font-mono text-ident">{portLabel(n)}</TableCell>
-                      <TableCell className="max-w-48 truncate" title={n.name}>
-                        {n.name}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{n.ianaName ?? "—"}</TableCell>
-                      <TableCell className="text-muted-foreground">
-                        <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex justify-end gap-1">
-                          <Button size="icon-sm" variant="ghost" aria-label={`Rename ${portLabel(n)}`} onClick={() => setEditing(n)}>
-                            <Pencil />
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={`Remove the name of ${portLabel(n)}`}
-                            disabled={remove.isPending}
-                            onClick={() => remove.mutate(n)}
-                          >
-                            <Trash2 />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-        <FormError error={remove.error} />
-      </CardContent>
-    </Card>
+        </>
+      }
+      action={editing === null && (
+        <AddButton noun="name" onClick={() => setEditing("new")} />
+      )}
+      className="gap-4"
+    >
+      {editing !== null && (
+        <ServiceNameForm
+          key={editing === "new" ? "new" : serviceKey(editing.protocol, editing.port)}
+          existing={editing === "new" ? undefined : editing}
+          onDone={() => setEditing(null)}
+        />
+      )}
+      {query.isPending ? (
+        <SectionSkeleton rows={2} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load your Service Names" error={query.error} />
+      ) : names.length === 0 ? (
+        editing === null && <p className="text-sm text-muted-foreground">You haven't named any ports yet.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Port</TableHead>
+                <TableHead>Your name</TableHead>
+                <TableHead>IANA name</TableHead>
+                <TableHead>Changed</TableHead>
+                <TableHead className="w-0" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {names.map((n) => (
+                  <TableRow key={serviceKey(n.protocol, n.port)}>
+                    <TableCell className="font-mono text-ident">{portLabel(n)}</TableCell>
+                    <TableCell className="max-w-48 truncate" title={n.name}>
+                      {n.name}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{n.ianaName ?? "—"}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-1">
+                        <Button size="icon-sm" variant="ghost" aria-label={`Rename ${portLabel(n)}`} onClick={() => setEditing(n)}>
+                          <Pencil />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={`Remove the name of ${portLabel(n)}`}
+                          disabled={remove.isPending}
+                          onClick={() => remove.mutate(n)}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      <FormError error={remove.error} />
+    </Section>
   )
 }
 

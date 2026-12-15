@@ -2,11 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Copy, Download } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react"
 
-import { Field, FormActions, FormError } from "@/components/page"
+import { Field, FormActions, FormError, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { encodeQr, qrPath } from "@/lib/qr"
 import {
@@ -181,58 +180,63 @@ export function TwoFactorCard() {
   const low = status.enabled && status.recoveryCodesLeft <= 3
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <Section
+      title={
+        <>
           Two-factor sign-in
           {status.enabled && <Badge variant="secondary">On</Badge>}
-        </CardTitle>
-        <CardDescription>
+        </>
+      }
+      description={
+        <>
           {status.enabled
             ? "Signing in with your password also asks for a code from your authenticator app."
             : "Ask for a code from an authenticator app as well as your password."}
-        </CardDescription>
-        {panel === null && status.available && (
-          <CardAction className="flex gap-2">
-            {status.enabled ? (
-              <>
-                <Button size="sm" variant="outline" onClick={() => setPanel("codes")}>
-                  New recovery codes
-                </Button>
-                {!status.required && (
-                  <Button size="sm" variant="outline" onClick={() => setPanel("disable")}>
-                    Turn off
-                  </Button>
-                )}
-              </>
-            ) : (
-              <Button size="sm" variant="outline" onClick={() => setPanel("setup")}>
-                Set up
+        </>
+      }
+      action={
+        panel === null &&
+        status.available && (
+          <>
+          {status.enabled ? (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setPanel("codes")}>
+                New recovery codes
               </Button>
-            )}
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {!status.available && (
-          <p className="text-sm text-muted-foreground">
-            Two-factor sign-in isn't available: Flowmon has no key to seal the secret with.
-          </p>
-        )}
-        {status.enabled && panel === null && (
-          <p className="text-sm text-muted-foreground">
-            <span className={low ? "font-medium text-destructive" : undefined}>
-              {status.recoveryCodesLeft} of 10 recovery codes left.
-            </span>{" "}
-            {low && "Make new ones before you run out. "}
-            {status.required && "An admin requires two-factor sign-in for your account, so it can't be turned off."}
-          </p>
-        )}
-        {panel === "setup" && <TwoFactorSetup onDone={refresh} onCancel={() => setPanel(null)} />}
-        {panel === "disable" && <ConfirmForm kind="disable" onDone={refresh} onCancel={() => setPanel(null)} />}
-        {panel === "codes" && <ConfirmForm kind="codes" onDone={refresh} onCancel={() => setPanel(null)} />}
-      </CardContent>
-    </Card>
+              {!status.required && (
+                <Button size="sm" variant="outline" onClick={() => setPanel("disable")}>
+                  Turn off
+                </Button>
+              )}
+            </>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setPanel("setup")}>
+              Set up
+            </Button>
+          )}
+          </>
+        )
+      }
+      className="gap-4"
+    >
+      {!status.available && (
+        <p className="text-sm text-muted-foreground">
+          Two-factor sign-in isn't available: Flowmon has no key to seal the secret with.
+        </p>
+      )}
+      {status.enabled && panel === null && (
+        <p className="text-sm text-muted-foreground">
+          <span className={low ? "font-medium text-destructive" : undefined}>
+            {status.recoveryCodesLeft} of 10 recovery codes left.
+          </span>{" "}
+          {low && "Make new ones before you run out. "}
+          {status.required && "An admin requires two-factor sign-in for your account, so it can't be turned off."}
+        </p>
+      )}
+      {panel === "setup" && <TwoFactorSetup onDone={refresh} onCancel={() => setPanel(null)} />}
+      {panel === "disable" && <ConfirmForm kind="disable" onDone={refresh} onCancel={() => setPanel(null)} />}
+      {panel === "codes" && <ConfirmForm kind="codes" onDone={refresh} onCancel={() => setPanel(null)} />}
+    </Section>
   )
 }
 

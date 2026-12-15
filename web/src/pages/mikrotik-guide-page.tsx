@@ -2,9 +2,8 @@ import { AlertTriangle, ExternalLink } from "lucide-react"
 import { useEffect, type ReactNode } from "react"
 import { Link } from "react-router"
 
-import { Page } from "@/components/page"
+import { Page, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { offloadId } from "@/lib/anchors"
 import { classificationGuidePath } from "@/lib/classification-help"
@@ -76,15 +75,13 @@ function Step({
   children: ReactNode
 }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">
-          {n}. {title}
-        </CardTitle>
-        {description && <CardDescription>{description}</CardDescription>}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">{children}</CardContent>
-    </Card>
+    <Section
+      title={<>{n}. {title}</>}
+      description={description}
+      className="gap-4"
+    >
+      {children}
+    </Section>
   )
 }
 

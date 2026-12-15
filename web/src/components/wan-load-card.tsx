@@ -1,8 +1,6 @@
-import { ChartArea } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
 import { TrafficChart } from "@/components/traffic-chart"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -128,10 +126,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="overview" icon={ChartArea} />
-          WAN load
-        </CardTitle>
+        <CardTitle>WAN load</CardTitle>
         <CardDescription>
           {names}, from its counters each minute, {range.phrase}
           {view === "data" && `, per ${unit.name}`}.{" "}

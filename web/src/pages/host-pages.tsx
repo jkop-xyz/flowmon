@@ -3,6 +3,7 @@ import { Pencil, Plus, Tag, Trash2, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 import { Link, useLocation, useParams, useSearchParams } from "react-router"
 
+import { AddButton } from "@/components/add-button"
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { BarList, BarRow } from "@/components/bar-list"
 import { DomainsCard } from "@/components/domains-card"
@@ -10,7 +11,8 @@ import { HostDNSCard } from "@/pages/dns-pages"
 import { HostLink } from "@/components/host"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
-import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, Stat, TimeAgo } from "@/components/page"
+import { Field, FormActions, FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Stat, StatGrid } from "@/components/stat"
 import { CoverageNote, RemoteIPLink } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
 import { ServicePort } from "@/components/service-port"
@@ -111,7 +113,7 @@ function bytesOf(item: { receivedBytes: number; sentBytes: number; totalBytes: n
 
 function DataTable({ head, children }: { head: ReactNode; children: ReactNode }) {
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto">
       <Table>
         <TableHeader>
           <TableRow>{head}</TableRow>
@@ -194,16 +196,17 @@ export function LocalHostsPage() {
 
   return (
     <Page>
-      <Card>
-        <CardHeader>
-          <CardTitle>{dimension === "devices" ? "Devices" : "Local Hosts"}</CardTitle>
-          <CardDescription>
+      <Section
+        description={
+          <>
             The busiest Local Hosts by bytes sent and received, {range.phrase}, including Internal traffic.{" "}
             {dimension === "devices"
               ? "By Device: the addresses one MAC used count as one, named by the address it used last. Traffic without a known MAC, such as traffic from before Flowmon knew Devices, counts by address, or by Host Label prefix."
               : "By address: each address on its own, except that the addresses in a Host Label's prefix count as one."}
-          </CardDescription>
-          <CardAction className="flex flex-wrap items-center justify-end gap-2">
+          </>
+        }
+        action={
+          <>
             <div className="flex rounded-md border p-0.5" role="group" aria-label="List by">
               {(["device", "address"] as const).map((by) => (
                 <Button
@@ -225,71 +228,70 @@ export function LocalHostsPage() {
               aria-label="Filter Local Hosts"
               className="h-8 w-48 sm:w-64"
             />
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          {query.isPending ? (
-            <SectionSkeleton rows={8} />
-          ) : query.isError ? (
-            <QueryError title="Couldn't load Local Hosts" error={query.error} />
-          ) : items.length === 0 && quietShown.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Flows in this time range yet.</p>
-          ) : shown.length === 0 && quietShown.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Local Host matches “{filter.trim()}”.</p>
-          ) : (
-            <DataTable
-              head={
-                <>
-                  <SortableHead column="host" sort={sort} onSort={onSort}>
-                    {dimension === "devices" ? "Device" : "Local Host"}
-                  </SortableHead>
-                  {dimension === "devices" && <TableHead className="w-32">Last seen</TableHead>}
-                  <BytesHeads sort={sort} onSort={onSort} />
-                </>
-              }
-            >
-              {shown.map((it) => (
-                <TableRow key={`${it.mac}/${it.host}`}>
-                  <TableCell className="max-w-80">
-                    <HostLink
-                      host={it.host ?? ""}
-                      name={names[it.host ?? ""]}
-                      exporterHost={it.localIsExporterHost}
-                      addresses={it.addresses}
-                      device={
-                        it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac, label: deviceLabels[it.mac] } : undefined
-                      }
-                    />
-                  </TableCell>
-                  {dimension === "devices" && (
-                    <TableCell className="text-sm text-muted-foreground">
-                      {it.lastSeen ? <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} /> : "–"}
-                    </TableCell>
-                  )}
-                  <BytesCells item={it} />
-                </TableRow>
-              ))}
-              {quietShown.map((d) => (
-                <TableRow key={`quiet/${d.mac}`}>
-                  <TableCell className="max-w-80">
-                    <HostLink
-                      host={d.address}
-                      name={names[d.address]}
-                      device={{ mac: d.mac, vendor: d.vendor, privateMac: d.privateMac, label: deviceLabels[d.mac] }}
-                    />
-                  </TableCell>
+          </>
+        }
+      >
+        {query.isPending ? (
+          <SectionSkeleton rows={8} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load Local Hosts" error={query.error} />
+        ) : items.length === 0 && quietShown.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No Flows in this time range yet.</p>
+        ) : shown.length === 0 && quietShown.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No Local Host matches “{filter.trim()}”.</p>
+        ) : (
+          <DataTable
+            head={
+              <>
+                <SortableHead column="host" sort={sort} onSort={onSort}>
+                  {dimension === "devices" ? "Device" : "Local Host"}
+                </SortableHead>
+                {dimension === "devices" && <TableHead className="w-32">Last seen</TableHead>}
+                <BytesHeads sort={sort} onSort={onSort} />
+              </>
+            }
+          >
+            {shown.map((it) => (
+              <TableRow key={`${it.mac}/${it.host}`}>
+                <TableCell className="max-w-80">
+                  <HostLink
+                    host={it.host ?? ""}
+                    name={names[it.host ?? ""]}
+                    exporterHost={it.localIsExporterHost}
+                    addresses={it.addresses}
+                    device={
+                      it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac, label: deviceLabels[it.mac] } : undefined
+                    }
+                  />
+                </TableCell>
+                {dimension === "devices" && (
                   <TableCell className="text-sm text-muted-foreground">
-                    <TimeAgo iso={d.lastSeen} now={quiet.dataUpdatedAt} />
+                    {it.lastSeen ? <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} /> : "–"}
                   </TableCell>
-                  <TableCell colSpan={3} className="text-right text-sm text-muted-foreground">
-                    No traffic seen, only on the network
-                  </TableCell>
-                </TableRow>
-              ))}
-            </DataTable>
-          )}
-        </CardContent>
-      </Card>
+                )}
+                <BytesCells item={it} />
+              </TableRow>
+            ))}
+            {quietShown.map((d) => (
+              <TableRow key={`quiet/${d.mac}`}>
+                <TableCell className="max-w-80">
+                  <HostLink
+                    host={d.address}
+                    name={names[d.address]}
+                    device={{ mac: d.mac, vendor: d.vendor, privateMac: d.privateMac, label: deviceLabels[d.mac] }}
+                  />
+                </TableCell>
+                <TableCell className="text-sm text-muted-foreground">
+                  <TimeAgo iso={d.lastSeen} now={quiet.dataUpdatedAt} />
+                </TableCell>
+                <TableCell colSpan={3} className="text-right text-sm text-muted-foreground">
+                  No traffic seen, only on the network
+                </TableCell>
+              </TableRow>
+            ))}
+          </DataTable>
+        )}
+      </Section>
       <HostLabelsCard />
     </Page>
   )
@@ -307,54 +309,49 @@ function HostLabelsCard() {
     sort.asc,
   )
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Host Labels</CardTitle>
-        <CardDescription>
+    <Section
+      title="Host Labels"
+      description={
+        <>
           Name a Local Host, or a prefix so that a host's rotating addresses count as one Local Host. A Host Label wins over
           reverse DNS; the longest matching prefix wins over a shorter one.
-        </CardDescription>
-        {!adding && canLabel && (
-          <CardAction>
-            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-              <Plus />
-              Add label
-            </Button>
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {adding && <LabelForm onDone={() => setAdding(false)} />}
-        {labels.isPending ? (
-          <SectionSkeleton rows={3} />
-        ) : labels.isError ? (
-          <QueryError title="Couldn't load Host Labels" error={labels.error} />
-        ) : labels.data.labels.length === 0 ? (
-          !adding && <p className="text-sm text-muted-foreground">No Host Labels yet.</p>
-        ) : (
-          <DataTable
-            head={
-              <>
-                <SortableHead column="name" sort={sort} onSort={onSort}>
-                  Name
-                </SortableHead>
-                <SortableHead column="prefix" sort={sort} onSort={onSort}>
-                  Address or prefix
-                </SortableHead>
-                <SortableHead column="changed" sort={sort} onSort={onSort}>
-                  Changed
-                </SortableHead>
-                <TableHead className="w-0" />
-              </>
-            }
-          >
-            {rows.map((l) => (
-              <LabelRow key={l.id} label={l} now={labels.dataUpdatedAt} />
-            ))}
-          </DataTable>
-        )}
-      </CardContent>
-    </Card>
+        </>
+      }
+      action={!adding && canLabel && (
+        <AddButton noun="label" onClick={() => setAdding(true)} />
+      )}
+      className="gap-4"
+    >
+      {adding && <LabelForm onDone={() => setAdding(false)} />}
+      {labels.isPending ? (
+        <SectionSkeleton rows={3} />
+      ) : labels.isError ? (
+        <QueryError title="Couldn't load Host Labels" error={labels.error} />
+      ) : labels.data.labels.length === 0 ? (
+        !adding && <p className="text-sm text-muted-foreground">No Host Labels yet.</p>
+      ) : (
+        <DataTable
+          head={
+            <>
+              <SortableHead column="name" sort={sort} onSort={onSort}>
+                Name
+              </SortableHead>
+              <SortableHead column="prefix" sort={sort} onSort={onSort}>
+                Address or prefix
+              </SortableHead>
+              <SortableHead column="changed" sort={sort} onSort={onSort}>
+                Changed
+              </SortableHead>
+              <TableHead className="w-0" />
+            </>
+          }
+        >
+          {rows.map((l) => (
+            <LabelRow key={l.id} label={l} now={labels.dataUpdatedAt} />
+          ))}
+        </DataTable>
+      )}
+    </Section>
   )
 }
 
@@ -532,13 +529,13 @@ function HostBody({ host }: { host: string }) {
           ) : summary.isError ? (
             <QueryError title={`Couldn't load ${host}`} error={summary.error} />
           ) : (
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            <StatGrid className="sm:grid-cols-5">
               <Stat label="Received" value={formatBytes(summary.data.result.receivedBytes)} />
               <Stat label="Sent" value={formatBytes(summary.data.result.sentBytes)} />
               <Stat label="With Remote IPs" value={formatBytes(summary.data.result.remoteBytes)} />
               <Stat label="Internal" value={formatBytes(summary.data.result.internalBytes)} />
               <Stat label="Flows" value={formatNumber(Math.round(summary.data.result.flows))} />
-            </div>
+            </StatGrid>
           )}
           {traffic.isPending ? (
             <Skeleton className="h-72 w-full" />

@@ -5,9 +5,8 @@ import { useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router"
 
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
-import { Field, Page, QueryError, SectionSkeleton } from "@/components/page"
+import { Field, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { fetchExporterOptions, fetchFlows, type Direction, type FlowFilters, type FlowPage, type FlowSort } from "@/lib/api"
@@ -81,110 +80,109 @@ export function FlowExplorerPage() {
 
   return (
     <Page className="max-w-none">
-      <Card>
-        <CardHeader>
-          <CardTitle>Flow Explorer</CardTitle>
-          <CardDescription>
+      <Section
+        description={
+          <>
             Raw Flows, {range.phrase}. Filter, sort by a column, and click a Flow for every field the Exporter
             sent.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <FilterForm key={filterKeys.map((k) => filters[k]).join("|")} filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
-          <div className="flex flex-wrap items-center gap-1 text-sm">
-            <span className="mr-1 text-muted-foreground">Direction</span>
-            {directions.map((d) => {
-              const active = (filters.direction ?? "").split(",").filter(Boolean)
-              const on = active.includes(d)
-              const Icon = directionInfo[d].icon
-              return (
-                <Button
-                  key={d}
-                  size="sm"
-                  variant={on ? "secondary" : "ghost"}
-                  aria-pressed={on}
-                  onClick={() => {
-                    const next = on ? active.filter((x) => x !== d) : [...active, d]
-                    update({ direction: directions.filter((x) => next.includes(x)).join(","), page: 0 })
-                  }}
-                >
-                  <Icon className={directionInfo[d].className} />
-                  {directionInfo[d].label}
-                </Button>
-              )
-            })}
-          </div>
-          {query.data?.hostMatch && <HostMatchNote match={query.data.hostMatch} />}
-          {filters.device && (
-            <p className="text-sm text-muted-foreground">
-              Flows of the Device <span className="font-mono text-ident">{filters.device}</span>, at every address it used.
-            </p>
-          )}
-          {query.isPending ? (
-            <SectionSkeleton rows={10} />
-          ) : query.isError ? (
-            <QueryError title="Couldn't load Flows" error={query.error} />
-          ) : query.data.items.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {query.data.rawFrom ? "No raw Flows match in this time range." : "No raw Flows are kept yet."}
-            </p>
-          ) : (
-            <FlowTable
-              items={query.data.items}
-              sorting={sorting}
-              onSortingChange={(updater) => {
-                const next = typeof updater === "function" ? updater(sorting) : updater
-                const s = next[0]
-                if (s) update({ sort: s.id, order: s.desc ? undefined : "asc", page: 0 })
-              }}
-              onSelect={(f) => update({ flow: f.id })}
-              hidden={exporterColumnHidden ? ["exporter"] : []}
-            />
-          )}
-          {query.data && query.data.total > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-              <span className="text-muted-foreground tabular-nums">
-                {formatNumber(page * size + 1)}–{formatNumber(Math.min(total, (page + 1) * size))} of {formatNumber(total)} Flows
+          </>
+        }
+        className="gap-4"
+      >
+        <FilterForm key={filterKeys.map((k) => filters[k]).join("|")} filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
+        <div className="flex flex-wrap items-center gap-1 text-sm">
+          <span className="mr-1 text-muted-foreground">Direction</span>
+          {directions.map((d) => {
+            const active = (filters.direction ?? "").split(",").filter(Boolean)
+            const on = active.includes(d)
+            const Icon = directionInfo[d].icon
+            return (
+              <Button
+                key={d}
+                size="sm"
+                variant={on ? "secondary" : "ghost"}
+                aria-pressed={on}
+                onClick={() => {
+                  const next = on ? active.filter((x) => x !== d) : [...active, d]
+                  update({ direction: directions.filter((x) => next.includes(x)).join(","), page: 0 })
+                }}
+              >
+                <Icon className={directionInfo[d].className} />
+                {directionInfo[d].label}
+              </Button>
+            )
+          })}
+        </div>
+        {query.data?.hostMatch && <HostMatchNote match={query.data.hostMatch} />}
+        {filters.device && (
+          <p className="text-sm text-muted-foreground">
+            Flows of the Device <span className="font-mono text-ident">{filters.device}</span>, at every address it used.
+          </p>
+        )}
+        {query.isPending ? (
+          <SectionSkeleton rows={10} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load Flows" error={query.error} />
+        ) : query.data.items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            {query.data.rawFrom ? "No raw Flows match in this time range." : "No raw Flows are kept yet."}
+          </p>
+        ) : (
+          <FlowTable
+            items={query.data.items}
+            sorting={sorting}
+            onSortingChange={(updater) => {
+              const next = typeof updater === "function" ? updater(sorting) : updater
+              const s = next[0]
+              if (s) update({ sort: s.id, order: s.desc ? undefined : "asc", page: 0 })
+            }}
+            onSelect={(f) => update({ flow: f.id })}
+            hidden={exporterColumnHidden ? ["exporter"] : []}
+          />
+        )}
+        {query.data && query.data.total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <span className="text-muted-foreground tabular-nums">
+              {formatNumber(page * size + 1)}–{formatNumber(Math.min(total, (page + 1) * size))} of {formatNumber(total)} Flows
+            </span>
+            <div className="flex items-center gap-2">
+              <Select value={String(size)} onValueChange={(v) => update({ size: v === "100" ? undefined : v, page: 0 })}>
+                <SelectTrigger size="sm" aria-label="Flows per page">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {pageSizes.map((n) => (
+                    <SelectItem key={n} value={String(n)}>
+                      {n} per page
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button size="icon-sm" variant="outline" aria-label="Previous page" disabled={page === 0} onClick={() => update({ page: page - 1 })}>
+                <ChevronLeft />
+              </Button>
+              <span className="tabular-nums">
+                {formatNumber(page + 1)} / {formatNumber(pages)}
               </span>
-              <div className="flex items-center gap-2">
-                <Select value={String(size)} onValueChange={(v) => update({ size: v === "100" ? undefined : v, page: 0 })}>
-                  <SelectTrigger size="sm" aria-label="Flows per page">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {pageSizes.map((n) => (
-                      <SelectItem key={n} value={String(n)}>
-                        {n} per page
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button size="icon-sm" variant="outline" aria-label="Previous page" disabled={page === 0} onClick={() => update({ page: page - 1 })}>
-                  <ChevronLeft />
-                </Button>
-                <span className="tabular-nums">
-                  {formatNumber(page + 1)} / {formatNumber(pages)}
-                </span>
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label="Next page"
-                  disabled={page + 1 >= pages || (page + 1) * size > 100_000}
-                  onClick={() => update({ page: page + 1 })}
-                >
-                  <ChevronRight />
-                </Button>
-              </div>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="Next page"
+                disabled={page + 1 >= pages || (page + 1) * size > 100_000}
+                onClick={() => update({ page: page + 1 })}
+              >
+                <ChevronRight />
+              </Button>
             </div>
-          )}
-          {truncated && (
-            <p className="text-xs text-muted-foreground">
-              Raw Flows are only kept from {formatDateTime(query.data!.rawFrom!)}, so older Flows in this time range aren't
-              available.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        )}
+        {truncated && (
+          <p className="text-xs text-muted-foreground">
+            Raw Flows are only kept from {formatDateTime(query.data!.rawFrom!)}, so older Flows in this time range aren't
+            available.
+          </p>
+        )}
+      </Section>
       <FlowDetailSheet id={selected} onClose={() => update({ flow: undefined })} />
     </Page>
   )

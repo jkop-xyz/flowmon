@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
-import { AlertTriangle, Download, HardDrive } from "lucide-react"
+import { AlertTriangle, Download } from "lucide-react"
 
+import { Meter, Stat, StatGrid } from "@/components/stat"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fetchFlowStore, fetchSettings, flowStoreBackupURL, type FlowStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
 
@@ -13,28 +13,25 @@ import { formatBytes } from "@/lib/format"
 export function FlowStoreCard() {
   const query = useQuery({ queryKey: ["flow-store"], queryFn: ({ signal }) => fetchFlowStore(signal), refetchInterval: 60_000 })
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <HardDrive className="size-4" />
-          Flow Store
-        </CardTitle>
-        <CardDescription>
+    <Section
+      title="Flow Store"
+      description={
+        <>
           {query.data?.location
-            ? `Raw Flows and Rollups are in ${query.data.location}. Exporters, Interfaces and the settings above are in one DuckDB file.`
-            : "Raw Flows, Rollups, Exporters, Interfaces and the settings above, in one DuckDB file."}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-6">
-        {query.isPending ? (
-          <SectionSkeleton rows={3} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the Flow Store's status" error={query.error} />
-        ) : (
-          <FlowStoreDetails info={query.data} now={query.dataUpdatedAt} />
-        )}
-      </CardContent>
-    </Card>
+          ? `Raw Flows and Rollups are in ${query.data.location}. Exporters, Interfaces and the settings above are in one DuckDB file.`
+          : "Raw Flows, Rollups, Exporters, Interfaces and the settings above, in one DuckDB file."}
+        </>
+      }
+      className="gap-6"
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={3} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the Flow Store's status" error={query.error} />
+      ) : (
+        <FlowStoreDetails info={query.data} now={query.dataUpdatedAt} />
+      )}
+    </Section>
   )
 }
 
@@ -95,50 +92,38 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
         </Alert>
       )}
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-4">
-        <Stat label="Data">
-          {formatBytes(info.usedBytes)}
-          {info.maxBytes > 0 && <span className="text-muted-foreground"> of {formatBytes(info.maxBytes)}</span>}
-          {info.maxBytes > 0 && (
-            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <div
-                className={`h-full rounded-full ${share >= 1 ? "bg-destructive" : share > 0.9 ? "bg-warning" : "bg-primary"}`}
-                style={{ width: `${share * 100}%` }}
-              />
-            </div>
-          )}
-        </Stat>
+      <StatGrid>
+        <Stat
+          label="Data"
+          value={formatBytes(info.usedBytes)}
+          detail={info.maxBytes > 0 && <>of {formatBytes(info.maxBytes)}</>}
+          footer={info.maxBytes > 0 && <Meter share={share} />}
+        />
         {!external && (
           <Stat
             label="Files on disk"
             title="Space freed by dropped data is reused before the file grows, so the file can be larger than the data."
-          >
-            {formatBytes(info.fileBytes)}
-          </Stat>
+            value={formatBytes(info.fileBytes)}
+          />
         )}
-        <Stat label="Raw Flows">
-          {info.oldestRawDay ? (
-            <>
-              {info.rawDays} {info.rawDays === 1 ? "day" : "days"}
-              <span className="text-muted-foreground"> since {dayFormat.format(new Date(info.oldestRawDay))}</span>
-            </>
-          ) : (
-            "none yet"
-          )}
-        </Stat>
+        <Stat
+          label="Raw Flows"
+          value={info.oldestRawDay ? `${info.rawDays} ${info.rawDays === 1 ? "day" : "days"}` : "none yet"}
+          detail={info.oldestRawDay && <>since {dayFormat.format(new Date(info.oldestRawDay))}</>}
+        />
         {!external && (
           <Stat
             label="Memory"
             title="DuckDB's memory and threads: FLOWMON_FLOW_STORE_MEMORY_LIMIT and FLOWMON_FLOW_STORE_THREADS."
-          >
-            {formatBytes(info.memoryBytes)}
-            <span className="text-muted-foreground">
-              {" "}
-              of {info.memoryLimit}, {info.threads} {info.threads === 1 ? "thread" : "threads"}
-            </span>
-          </Stat>
+            value={formatBytes(info.memoryBytes)}
+            detail={
+              <>
+                of {info.memoryLimit}, {info.threads} {info.threads === 1 ? "thread" : "threads"}
+              </>
+            }
+          />
         )}
-      </dl>
+      </StatGrid>
       <p className="text-xs text-muted-foreground">
         {info.maxBytes > 0 ? (
           <>
@@ -204,14 +189,5 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
         </p>
       </Section>
     </>
-  )
-}
-
-function Stat({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col" title={title}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="tabular-nums">{children}</dd>
-    </div>
   )
 }

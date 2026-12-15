@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react"
+import { Check, Copy, KeyRound, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { AddButton } from "@/components/add-button"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -34,50 +34,45 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
   const revoke = useMutation({ mutationFn: (t: ApiToken) => revokeToken(t.id), onSuccess: refresh })
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>API tokens</CardTitle>
-        <CardDescription>
+    <Section
+      title="API tokens"
+      description={
+        <>
           For scripts, Home Assistant, Grafana and other tools. A token can do at most what you can, and stops when
           you are disabled or your role is lowered.
-        </CardDescription>
-        {!creating && (
-          <CardAction>
-            <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
-              <Plus />
-              Create token
-            </Button>
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
-        {creating && (
-          <CreateTokenForm
-            own={permissions}
-            onDone={(i) => {
-              setCreating(false)
-              if (i) setIssued(i)
-            }}
-          />
-        )}
-        {query.isPending ? (
-          <SectionSkeleton rows={2} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load your tokens" error={query.error} />
-        ) : (
-          <TokenTable
-            tokens={query.data.tokens}
-            now={query.dataUpdatedAt}
-            pending={revoke.isPending}
-            onRevoke={(t) => {
-              if (confirm(`Revoke "${t.name}"? Anything using it stops working at once.`)) revoke.mutate(t)
-            }}
-          />
-        )}
-        <FormError error={revoke.error} />
-      </CardContent>
-    </Card>
+        </>
+      }
+      action={!creating && (
+        <AddButton noun="token" onClick={() => setCreating(true)} />
+      )}
+      className="gap-4"
+    >
+      {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
+      {creating && (
+        <CreateTokenForm
+          own={permissions}
+          onDone={(i) => {
+            setCreating(false)
+            if (i) setIssued(i)
+          }}
+        />
+      )}
+      {query.isPending ? (
+        <SectionSkeleton rows={2} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load your tokens" error={query.error} />
+      ) : (
+        <TokenTable
+          tokens={query.data.tokens}
+          now={query.dataUpdatedAt}
+          pending={revoke.isPending}
+          onRevoke={(t) => {
+            if (confirm(`Revoke "${t.name}"? Anything using it stops working at once.`)) revoke.mutate(t)
+          }}
+        />
+      )}
+      <FormError error={revoke.error} />
+    </Section>
   )
 }
 
@@ -215,7 +210,7 @@ export function TokenTable({
 }) {
   if (tokens.length === 0) return <p className="text-sm text-muted-foreground">No API tokens.</p>
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="overflow-x-auto">
       <Table>
         <TableHeader>
           <TableRow>

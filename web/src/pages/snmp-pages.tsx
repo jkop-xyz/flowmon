@@ -111,7 +111,7 @@ export function SNMPDevicePage() {
           {d.interfaces.length === 0 ? (
             <p className="text-sm text-muted-foreground">No interfaces yet: they appear after the first poll.</p>
           ) : (
-            <div className="overflow-x-auto rounded-lg border">
+            <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -355,7 +355,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               points={usage}
               series={[
                 { key: "cpu", label: "CPU", color: "var(--chart-4)" },
-                { key: "memory", label: "Memory", color: "var(--chart-5)" },
+                { key: "memory", label: "Memory", color: "var(--chart-7)" },
               ]}
               stepSeconds={query.data!.stepSeconds}
               rangeMs={rangeMs}
@@ -408,7 +408,7 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="overflow-x-auto rounded-lg border">
+        <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>

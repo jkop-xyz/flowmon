@@ -1,23 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import {
-  Activity,
-  CircleCheck,
-  CircleX,
-  Database,
-  Lock,
-  Network,
-  Plus,
-  RefreshCw,
-  ScrollText,
-  ShieldCheck,
-  SquareTerminal,
-  Trash2,
-} from "lucide-react"
+import { Activity, CircleCheck, CircleX, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 
+import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
-import { Field, FormActions, FormError, TimeAgo } from "@/components/page"
+import { Field, FormActions, FormError, Section, TimeAgo } from "@/components/page"
 import { NamedStatus, Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -113,10 +101,7 @@ export function SourceKindRow({
       summary={<Status tone={summary.tone} label={summary.text} />}
       action={
         canWrite && (
-          <Button size="sm" variant="outline" aria-label={`Add ${kind.title}`} onClick={add}>
-            <Plus />
-            Add
-          </Button>
+          <AddButton short noun={kind.title} onClick={add} />
         )
       }
       attention={summary.tone === "failing"}
@@ -130,11 +115,7 @@ export function SourceKindRow({
         <p className="line-clamp-2 max-w-3xl text-sm text-muted-foreground">{kind.description}</p>
       )}
       {adding && (
-        <div className="rounded-lg border border-dashed border-ring p-4">
-          <p className="mb-3 flex items-center gap-2 text-sm font-medium">
-            <Plus className="size-4" />
-            New {kind.title}
-          </p>
+        <Section sub title={`Add ${kind.title}`}>
           <SourceForm
             key={`new/${formKey}`}
             kind={kind}
@@ -142,7 +123,7 @@ export function SourceKindRow({
             onIssued={showIssued}
             onCancel={() => pick(null)}
           />
-        </div>
+        </Section>
       )}
       {sources.length > 0 ? (
         <RowList>

@@ -1,9 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
-import { AlertTriangle, Cpu, Signpost, Users } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
 import { BarList, BarRow } from "@/components/bar-list"
 import { HostLink } from "@/components/host"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -32,10 +30,7 @@ export function UsageNowCard() {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="hosts" icon={Users} />
-          Who is using it now
-        </CardTitle>
+        <CardTitle>Who is using it now</CardTitle>
         <CardDescription>The Devices and domains behind the last 5 minutes' traffic with the internet.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -127,10 +122,7 @@ export function DeviceHealthCard({ devices, fetched }: { devices: DeviceHealthSu
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="exporters" icon={Cpu} />
-          Device health
-        </CardTitle>
+        <CardTitle>Device health</CardTitle>
         <CardDescription>What each SNMP device reports about itself, each minute.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-sm">
@@ -190,10 +182,7 @@ export function InterfaceProblemsCard({ problems }: { problems: InterfaceProblem
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="exporters" icon={AlertTriangle} />
-          Interface problems
-        </CardTitle>
+        <CardTitle>Interface problems</CardTitle>
         <CardDescription>Down interfaces, and errors or discards in the last hour.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -302,10 +291,7 @@ export function DNSOverviewCard() {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="dns" icon={Signpost} />
-          DNS
-        </CardTitle>
+        <CardTitle>DNS</CardTitle>
         <CardDescription>Lookups and blocks, {range.phrase}.</CardDescription>
         <CardAction>
           <Link to="/dns" className="text-sm underline-offset-4 hover:underline">

@@ -94,7 +94,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
       return next
     })
   return (
-    <li className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground">
+    <li className="flex flex-col gap-2 rounded-lg border p-4">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">

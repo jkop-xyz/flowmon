@@ -177,7 +177,7 @@ describe("Sources page rows", () => {
     expect(isOpen(/^SNMP devices/)).toBe(false)
     await userEvent.click(screen.getByRole("button", { name: "Add SNMP device" }))
     expect(isOpen(/^SNMP devices/)).toBe(true)
-    expect(screen.getByText("New SNMP device")).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Add SNMP device" })).toBeTruthy()
   })
 
   it("adds again to a row that was closed by hand", async () => {
@@ -214,7 +214,7 @@ describe("Sources page rows", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add AdGuard Home" }))
     expect(isOpen(/^AdGuard Home/)).toBe(true)
     expect(isOpen(/^Syslog/)).toBe(false)
-    expect(screen.getAllByText(/^New /)).toHaveLength(1)
+    expect(screen.getAllByRole("heading", { name: /^Add / })).toHaveLength(1)
   })
 
   it("keeps a picked row closed through a navigation that doesn't point at it", async () => {
@@ -277,22 +277,21 @@ describe("Exporters row", () => {
   it("puts the waiting Exporter's approval above the Collector", () => {
     renderPage("/sources", healthy, [exporter("pending")])
     const approve = screen.getByRole("button", { name: "Approve" })
-    const collector = screen.getByRole("button", { name: "Collector" })
+    const collector = screen.getByRole("heading", { name: "Collector" })
     expect(approve.compareDocumentPosition(collector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it("puts the setup instructions above the Collector while no Exporter exists", () => {
     renderPage("/sources#exporters", healthy, [])
     const guide = screen.getByRole("link", { name: "Open the MikroTik setup guide" })
-    const collector = screen.getByRole("button", { name: "Collector" })
+    const collector = screen.getByRole("heading", { name: "Collector" })
     expect(guide.compareDocumentPosition(collector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("shows the Collector as one health line that opens for the details", async () => {
+  it("shows the Collector as a plain sub-section: its health beside the heading, its details below", () => {
     renderPage("/sources#exporters", healthy)
-    expect(within(trigger(/^Collector/)).getByText("Nothing lost")).toBeTruthy()
-    expect(screen.queryByText("Listening on")).toBeNull()
-    await userEvent.click(trigger(/^Collector/))
+    const heading = screen.getByRole("heading", { name: "Collector" })
+    expect(within(heading.closest("header")!).getByText("Nothing lost")).toBeTruthy()
     expect(screen.getByText("Listening on")).toBeTruthy()
   })
 

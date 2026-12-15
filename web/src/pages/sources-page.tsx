@@ -2,7 +2,7 @@ import { useEffect } from "react"
 import { useLocation } from "react-router"
 
 import { RowList } from "@/components/collapsible-row"
-import { Page, QueryError, SectionSkeleton } from "@/components/page"
+import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { SourceKindRow } from "@/components/source-kind-row"
 import { ExportersRow } from "@/pages/exporters-page"
 import { ofKind, useAttention } from "@/lib/attention"
@@ -65,8 +65,7 @@ export function SourcesPage() {
         {noWan > 0 && <span className="font-medium text-warning-foreground">{noWan} without a WAN Interface</span>}
       </p>
       {sections(kinds).map((section) => (
-        <section key={section.title} className="flex flex-col gap-2">
-          <h2 className="px-0.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{section.title}</h2>
+        <Section key={section.title} title={section.title}>
           <RowList>
             {section.exporters && <ExportersRow />}
             {section.kinds.map((k) => (
@@ -79,7 +78,7 @@ export function SourcesPage() {
               />
             ))}
           </RowList>
-        </section>
+        </Section>
       ))}
     </Page>
   )

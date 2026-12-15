@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ListChecks, MessageSquareText, Pencil, Plus, Trash2 } from "lucide-react"
+import { ListChecks, MessageSquareText, Pencil, Trash2 } from "lucide-react"
 import { useState } from "react"
 
+import { AddButton } from "@/components/add-button"
 import { MessageSheet } from "@/components/notification-message-editor"
 import { ChannelPicker, CooldownSelect } from "@/components/notification-pickers"
 import { RuleSheet } from "@/components/notification-rule-form"
-import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { EmptyState, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -62,7 +63,7 @@ function RuleCard({
   const reachableUsers = users.filter((u) => rule.recipients.includes(userRecipient(u.id)) && !userNote(u))
   const namesMe = !!me && rule.recipients.includes(userRecipient(me.id))
   return (
-    <li className={cn("flex flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground", !rule.enabled && "opacity-80")}>
+    <li className={cn("flex flex-col gap-4 rounded-lg border p-4", !rule.enabled && "opacity-80")}>
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -188,15 +189,10 @@ export function RulesTab() {
   const messageRule = rules.data.find((r) => r.id === editingMessage)
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-        <p className="max-w-prose text-sm text-muted-foreground">
-          What Flowmon watches, and whom it tells. A Channel you add later isn't added to a Rule by itself: pick it here.
-        </p>
-        <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}>
-          <Plus />
-          New Rule
-        </Button>
-      </div>
+      <Section
+        description="What Flowmon watches, and whom it tells. A Channel you add later isn't added to a Rule by itself: pick it here."
+        action={<AddButton noun="Rule" onClick={() => setEditing("new")} />}
+      />
       {(save.isError || remove.isError || setTold.isError) && (
         <Alert variant="destructive">
           <AlertDescription>{(save.error ?? remove.error ?? setTold.error)?.message}</AlertDescription>

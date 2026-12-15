@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Plus, Send } from "lucide-react"
+import { Send } from "lucide-react"
 import { useState } from "react"
 
+import { AddButton } from "@/components/add-button"
 import { ChannelSheet, LastTest } from "@/components/notification-channels"
-import { FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -61,8 +61,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
         </Alert>
       )}
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Email</h3>
+      <Section sub title={"Email"} className="gap-2">
         <label className="flex items-center gap-3 text-sm">
           <Switch
             checked={n.email.use}
@@ -84,25 +83,20 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
             No SMTP Channel is chosen for users' email yet, so this does nothing until an admin picks one on the Channels tab.
           </p>
         )}
-      </section>
+      </Section>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex flex-col">
-            <h3 className="text-sm font-medium">{self ? "Your Channels" : `${n.username}'s Channels`}</h3>
-            <p className="text-sm text-muted-foreground">Visible only to {self ? "you" : "them"} and to admins. A Rule that names {who} sends to each one that is on.</p>
-          </div>
-          <Button size="sm" variant="outline" className="shrink-0" onClick={() => setEditing("new")}>
-            <Plus />
-            Add Channel
-          </Button>
-        </div>
+      <Section
+        sub
+        title={self ? "Your Channels" : `${n.username}'s Channels`}
+        description={<>Visible only to {self ? "you" : "them"} and to admins. A Rule that names {who} sends to each one that is on.</>}
+        action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
+      >
         {n.channels.length === 0 ? (
           <p className="text-sm text-muted-foreground">None yet. Add an ntfy topic or a webhook, then send it a test message.</p>
         ) : (
           <ul className="flex flex-col gap-3">
             {n.channels.map((c) => (
-              <li key={c.id} className="flex flex-col gap-3 rounded-xl border p-4">
+              <li key={c.id} className="flex flex-col gap-3 rounded-lg border p-4">
                 <div className="flex items-start gap-3">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -141,10 +135,9 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
           </ul>
         )}
         <FormError error={toggle.error ?? test.error} />
-      </section>
+      </Section>
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Rules that tell {who}</h3>
+      <Section sub title={<>Rules that tell {who}</>} className="gap-2">
         {naming.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Rule names {who} yet. An operator or admin picks users on the Rules tab.</p>
         ) : (
@@ -173,7 +166,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
           </ul>
         )}
         <FormError error={save.error} />
-      </section>
+      </Section>
 
       <ChannelSheet
         key={editing ?? "closed"}
@@ -191,17 +184,12 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
 /** Your notifications, on your profile. */
 export function UserNotificationsCard() {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Notifications</CardTitle>
-        <CardDescription>
-          When a Rule or Report names you, Flowmon sends to the Channels and email address you set up here. Others who are named still get theirs.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <UserNotificationsPanel api={myNotifications} self />
-      </CardContent>
-    </Card>
+    <Section
+      title="Notifications"
+      description="When a Rule or Report names you, Flowmon sends to the Channels and email address you set up here. Others who are named still get theirs."
+    >
+      <UserNotificationsPanel api={myNotifications} self />
+    </Section>
   )
 }
 

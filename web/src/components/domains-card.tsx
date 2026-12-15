@@ -1,8 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
-import { AtSign } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
 import { BarList, BarRow } from "@/components/bar-list"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -21,10 +19,7 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="explorer" icon={AtSign} />
-          Domains
-        </CardTitle>
+        <CardTitle>Domains</CardTitle>
         <CardDescription>
           {host ? "The sites it talked to" : "The busiest sites"}, by the names looked up in DNS, grouped by Registrable Domain.
         </CardDescription>

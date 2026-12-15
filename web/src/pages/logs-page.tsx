@@ -1,7 +1,8 @@
-import { Plus, ScrollText } from "lucide-react"
+import { ScrollText } from "lucide-react"
 import { useMemo } from "react"
 import { Link } from "react-router"
 
+import { AddButton } from "@/components/add-button"
 import { LogBrowser } from "@/components/log-browser"
 import { EmptyState, Page } from "@/components/page"
 import { Button } from "@/components/ui/button"
@@ -30,14 +31,7 @@ export function LogsPage() {
     <Page
       className="max-w-none"
       actions={
-        canAdd && (
-          <Button asChild size="sm" variant="outline">
-            <Link to={addLink}>
-              <Plus />
-              Add log sender
-            </Link>
-          </Button>
-        )
+        canAdd && <AddButton noun="log sender" to={addLink} />
       }
     >
       {canSeeSystem && (

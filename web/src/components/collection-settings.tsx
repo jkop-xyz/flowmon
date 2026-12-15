@@ -3,10 +3,9 @@ import { Lock, Plus, RotateCcw, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { fetchSettings, saveSettings, type Settings } from "@/lib/api"
 
@@ -37,24 +36,23 @@ export function EnvLock({ env }: { env: string }) {
 export function LocalNetworksCard() {
   const query = useSettings()
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Local Networks</CardTitle>
-        <CardDescription>
+    <Section
+      title="Local Networks"
+      description={
+        <>
           Addresses in these ranges are Local Hosts; everything else is a Remote IP. They decide each Flow's Direction, for
           Exporters that classify by address and for addresses the interfaces don't settle.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={3} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the settings" error={query.error} />
-        ) : (
-          <LocalNetworksForm key={query.data.localNetworks.value.join(",")} settings={query.data} />
-        )}
-      </CardContent>
-    </Card>
+        </>
+      }
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={3} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the settings" error={query.error} />
+      ) : (
+        <LocalNetworksForm key={query.data.localNetworks.value.join(",")} settings={query.data} />
+      )}
+    </Section>
   )
 }
 
@@ -169,26 +167,21 @@ const days = (seconds: number) => Math.round((seconds / 86400) * 100) / 100
 export function RetentionCard() {
   const query = useSettings()
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Retention</CardTitle>
-        <CardDescription>
-          How long each kind of data is kept. Older data is dropped a whole day (or month, for hour Rollups) at a time.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={3} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the settings" error={query.error} />
-        ) : (
-          <RetentionForm
-            key={retentionFields.map((f) => query.data.retention[f.key].seconds).join(",")}
-            settings={query.data}
-          />
-        )}
-      </CardContent>
-    </Card>
+    <Section
+      title="Retention"
+      description="How long each kind of data is kept. Older data is dropped a whole day (or month, for hour Rollups) at a time."
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={3} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the settings" error={query.error} />
+      ) : (
+        <RetentionForm
+          key={retentionFields.map((f) => query.data.retention[f.key].seconds).join(",")}
+          settings={query.data}
+        />
+      )}
+    </Section>
   )
 }
 
@@ -244,24 +237,23 @@ function RetentionForm({ settings }: { settings: Settings }) {
 export function InternetLineCard() {
   const query = useSettings()
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Internet line</CardTitle>
-        <CardDescription>
+    <Section
+      title="Internet line"
+      description={
+        <>
           Your line's download and upload speed, as your provider sells it. The Overview shows how full the line is
           against these, from the router's WAN Interface counters. Empty, it uses the interface's own speed.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={1} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the settings" error={query.error} />
-        ) : (
-          <InternetLineForm key={`${query.data.line.downBps}/${query.data.line.upBps}`} settings={query.data} />
-        )}
-      </CardContent>
-    </Card>
+        </>
+      }
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={1} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the settings" error={query.error} />
+      ) : (
+        <InternetLineForm key={`${query.data.line.downBps}/${query.data.line.upBps}`} settings={query.data} />
+      )}
+    </Section>
   )
 }
 
@@ -269,24 +261,23 @@ export function InternetLineCard() {
 export function PublicURLCard() {
   const query = useSettings()
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Public URL</CardTitle>
-        <CardDescription>
+    <Section
+      title="Public URL"
+      description={
+        <>
           The address you open Flowmon at, such as https://flowmon.example.net. Notifications link to it, so a tap on a
           message opens the right page. Empty, messages are sent without links.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={1} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the settings" error={query.error} />
-        ) : (
-          <PublicURLForm key={query.data.publicUrl.value} setting={query.data.publicUrl} />
-        )}
-      </CardContent>
-    </Card>
+        </>
+      }
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={1} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the settings" error={query.error} />
+      ) : (
+        <PublicURLForm key={query.data.publicUrl.value} setting={query.data.publicUrl} />
+      )}
+    </Section>
   )
 }
 
@@ -332,25 +323,24 @@ function PublicURLForm({ setting }: { setting: Settings["publicUrl"] }) {
 export function LearningPeriodCard() {
   const query = useSettings()
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Learning period</CardTitle>
-        <CardDescription>
+    <Section
+      title="Learning period"
+      description={
+        <>
           A new Flowmon sees everything for the first time, so for this long after its first Flows, first-time Events (a
           Device talking to a new ASN Owner, country or Registrable Domain, or receiving on a new Service Port) are recorded
           in Activity but not sent. A Flowmon that already holds history is past it. 0 sends them at once.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={1} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the settings" error={query.error} />
-        ) : (
-          <LearningPeriodForm key={query.data.learningDays} days={query.data.learningDays} />
-        )}
-      </CardContent>
-    </Card>
+        </>
+      }
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={1} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the settings" error={query.error} />
+      ) : (
+        <LearningPeriodForm key={query.data.learningDays} days={query.data.learningDays} />
+      )}
+    </Section>
   )
 }
 

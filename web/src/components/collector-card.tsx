@@ -1,7 +1,7 @@
-import { AlertTriangle, Radio } from "lucide-react"
+import { AlertTriangle } from "lucide-react"
 
-import { TimeAgo } from "@/components/page"
-import { CollapsibleRow, RowList } from "@/components/collapsible-row"
+import { Section, TimeAgo } from "@/components/page"
+import { Stat, StatGrid } from "@/components/stat"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -33,146 +33,133 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
         : { text: "Nothing lost", tone: "ok" }
 
   return (
-    <RowList>
-      <CollapsibleRow
-        size="sm"
-        icon={<Radio />}
-        title="Collector"
-        subtitle={
-          <>
-            {status.lastAccepted ? (
-              <>
-                Last Flows <TimeAgo iso={status.lastAccepted} now={now} />
-                {status.lastAcceptedFrom && <> from {status.lastAcceptedFrom}</>}
-              </>
-            ) : (
-              "No Flows from an approved Exporter since Flowmon started"
-            )}
-            {" · "}running since <TimeAgo iso={status.started} now={now} />
-          </>
-        }
-        summary={<Status tone={health.tone} label={health.text} />}
-        attention={health.tone === "warning"}
-      >
-        {kernelDrops > 0 && (
-          <Alert variant="warning">
-            <AlertTriangle />
-            <AlertTitle>The kernel dropped {formatNumber(kernelDrops)} datagrams</AlertTitle>
-            <AlertDescription>
-              They arrived faster than Flowmon read them and the socket's receive buffer was full, so their Flows are
-              missing. Raise <code className="font-mono">net.core.rmem_max</code> on the host (see the deploy guide), or
-              give the container <code className="font-mono">CAP_NET_ADMIN</code> so Flowmon can force a larger buffer.
-            </AlertDescription>
-          </Alert>
-        )}
-        {listeners.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Not listening: no collector addresses are configured.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Listening on</TableHead>
-                  <TableHead className="text-right">Datagrams</TableHead>
-                  <TableHead className="text-right">Dropped by the kernel</TableHead>
-                  <TableHead className="text-right">Receive buffer</TableHead>
+    <Section
+      sub
+      title="Collector"
+      description={
+        <>
+          {status.lastAccepted ? (
+            <>
+              Last Flows <TimeAgo iso={status.lastAccepted} now={now} />
+              {status.lastAcceptedFrom && <> from {status.lastAcceptedFrom}</>}
+            </>
+          ) : (
+            "No Flows from an approved Exporter since Flowmon started"
+          )}
+          {" · "}running since <TimeAgo iso={status.started} now={now} />
+        </>
+      }
+      action={<Status tone={health.tone} label={health.text} />}
+    >
+      {kernelDrops > 0 && (
+        <Alert variant="warning">
+          <AlertTriangle />
+          <AlertTitle>The kernel dropped {formatNumber(kernelDrops)} datagrams</AlertTitle>
+          <AlertDescription>
+            They arrived faster than Flowmon read them and the socket's receive buffer was full, so their Flows are
+            missing. Raise <code className="font-mono">net.core.rmem_max</code> on the host (see the deploy guide), or
+            give the container <code className="font-mono">CAP_NET_ADMIN</code> so Flowmon can force a larger buffer.
+          </AlertDescription>
+        </Alert>
+      )}
+      {listeners.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Not listening: no collector addresses are configured.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Listening on</TableHead>
+                <TableHead className="text-right">Datagrams</TableHead>
+                <TableHead className="text-right">Dropped by the kernel</TableHead>
+                <TableHead className="text-right">Receive buffer</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {listeners.map((l) => (
+                <TableRow key={l.address}>
+                  <TableCell className="font-mono text-ident">{l.address}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNumber(l.datagrams)}</TableCell>
+                  <TableCell className={`text-right tabular-nums ${l.kernelDrops > 0 ? "text-destructive" : ""}`}>
+                    {l.dropsCounted ? formatNumber(l.kernelDrops) : "not reported"}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums" title={`Asked for ${formatBytes(l.requestedBuffer)}`}>
+                    {l.grantedBuffer ? formatBytes(l.grantedBuffer) : "unknown"}
+                    {l.grantedBuffer > 0 && l.grantedBuffer < l.requestedBuffer && (
+                      <span className="text-muted-foreground"> of {formatBytes(l.requestedBuffer)}</span>
+                    )}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {listeners.map((l) => (
-                  <TableRow key={l.address}>
-                    <TableCell className="font-mono text-ident">{l.address}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(l.datagrams)}</TableCell>
-                    <TableCell className={`text-right tabular-nums ${l.kernelDrops > 0 ? "text-destructive" : ""}`}>
-                      {l.dropsCounted ? formatNumber(l.kernelDrops) : "not reported"}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums" title={`Asked for ${formatBytes(l.requestedBuffer)}`}>
-                      {l.grantedBuffer ? formatBytes(l.grantedBuffer) : "unknown"}
-                      {l.grantedBuffer > 0 && l.grantedBuffer < l.requestedBuffer && (
-                        <span className="text-muted-foreground"> of {formatBytes(l.requestedBuffer)}</span>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-        {capped.length > 0 && kernelDrops === 0 && (
-          <p className="text-xs text-muted-foreground">
-            The kernel granted a smaller receive buffer than Flowmon asked for (it caps it at{" "}
-            <code className="font-mono">net.core.rmem_max</code>). That's fine while nothing is dropped; bursts from a busy
-            router may need more.
-          </p>
-        )}
-        {pipeline && (
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-4">
-            <Counter label="Flows stored" value={formatNumber(pipeline.written)} />
-            <Counter
-              label="Dropped: write queue full"
-              value={formatNumber(pipeline.dropped)}
-              bad={pipeline.dropped > 0}
-              title="Flows arrived faster than the Flow Store could write them."
-            />
-            <Counter
-              label="Dropped: too late"
-              value={formatNumber(pipeline.late)}
-              bad={pipeline.late > 0}
-              title="Flows that arrived more than 2 hours past their Watermark. Check the Exporter's clock."
-            />
-            <Counter
-              label="Dropped: dated ahead"
-              value={formatNumber(pipeline.future)}
-              bad={pipeline.future > 0}
-              title="Flows dated more than 14 hours ahead of when they arrived. Check the clocks on the Exporter and on the Flowmon host."
-            />
-            <Counter
-              label="Failed writes"
-              value={formatNumber(pipeline.writeErrors)}
-              bad={pipeline.writeErrors > 0}
-              title="Batches the Flow Store refused; the log says why."
-            />
-            <Counter
-              label="Waiting to be written"
-              value={`${formatNumber(pipeline.queued)} of ${formatNumber(pipeline.queueCapacity)}`}
-            />
-            <Counter
-              label="Without addresses"
-              value={formatNumber(pipeline.noAddresses)}
-              title="Records with no source or destination address, which can't be stored as Flows."
-            />
-            <Counter label="Options records" value={formatNumber(pipeline.optionsRecords)} title="Metadata, such as interface names." />
-            <Counter
-              label="NAT events"
-              value={formatNumber(pipeline.natEvents)}
-              title="NAT sessions being created and deleted. Not traffic, so not Flows; they tell Flowmon the router's WAN address."
-            />
-            <Counter
-              label="Last written"
-              value={pipeline.lastWrite ? <TimeAgo iso={pipeline.lastWrite} now={now} /> : "never"}
-            />
-          </dl>
-        )}
-        {flowmonDrops === 0 && kernelDrops === 0 && pipeline && pipeline.late === 0 && (
-          <p className="text-xs text-muted-foreground">Nothing has been lost since Flowmon started.</p>
-        )}
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      {capped.length > 0 && kernelDrops === 0 && (
         <p className="text-xs text-muted-foreground">
-          The collector starts with Flowmon, so it is set with environment variables:{" "}
-          <code className="font-mono text-ident">FLOWMON_FLOW_UDP_ADDRS</code> (the addresses it listens on),{" "}
-          <code className="font-mono text-ident">FLOWMON_UDP_RECEIVE_BUFFER_MB</code>, and which Exporters it accepts,{" "}
-          <code className="font-mono text-ident">FLOWMON_EXPORTER_AUTO_ACCEPT</code> and{" "}
-          <code className="font-mono text-ident">FLOWMON_EXPORTER_ALLOWLIST</code>.
+          The kernel granted a smaller receive buffer than Flowmon asked for (it caps it at{" "}
+          <code className="font-mono">net.core.rmem_max</code>). That's fine while nothing is dropped; bursts from a busy
+          router may need more.
         </p>
-      </CollapsibleRow>
-    </RowList>
-  )
-}
-
-function Counter({ label, value, bad, title }: { label: string; value: React.ReactNode; bad?: boolean; title?: string }) {
-  return (
-    <div className="flex min-w-0 flex-col" title={title}>
-      <dt className="truncate text-xs text-muted-foreground">{label}</dt>
-      <dd className={`tabular-nums ${bad ? "text-destructive" : ""}`}>{value}</dd>
-    </div>
+      )}
+      {pipeline && (
+        <StatGrid>
+          <Stat label="Flows stored" value={formatNumber(pipeline.written)} />
+          <Stat
+            label="Dropped: write queue full"
+            value={formatNumber(pipeline.dropped)}
+            bad={pipeline.dropped > 0}
+            title="Flows arrived faster than the Flow Store could write them."
+          />
+          <Stat
+            label="Dropped: too late"
+            value={formatNumber(pipeline.late)}
+            bad={pipeline.late > 0}
+            title="Flows that arrived more than 2 hours past their Watermark. Check the Exporter's clock."
+          />
+          <Stat
+            label="Dropped: dated ahead"
+            value={formatNumber(pipeline.future)}
+            bad={pipeline.future > 0}
+            title="Flows dated more than 14 hours ahead of when they arrived. Check the clocks on the Exporter and on the Flowmon host."
+          />
+          <Stat
+            label="Failed writes"
+            value={formatNumber(pipeline.writeErrors)}
+            bad={pipeline.writeErrors > 0}
+            title="Batches the Flow Store refused; the log says why."
+          />
+          <Stat
+            label="Waiting to be written"
+            value={`${formatNumber(pipeline.queued)} of ${formatNumber(pipeline.queueCapacity)}`}
+          />
+          <Stat
+            label="Without addresses"
+            value={formatNumber(pipeline.noAddresses)}
+            title="Records with no source or destination address, which can't be stored as Flows."
+          />
+          <Stat label="Options records" value={formatNumber(pipeline.optionsRecords)} title="Metadata, such as interface names." />
+          <Stat
+            label="NAT events"
+            value={formatNumber(pipeline.natEvents)}
+            title="NAT sessions being created and deleted. Not traffic, so not Flows; they tell Flowmon the router's WAN address."
+          />
+          <Stat
+            label="Last written"
+            value={pipeline.lastWrite ? <TimeAgo iso={pipeline.lastWrite} now={now} /> : "never"}
+          />
+        </StatGrid>
+      )}
+      {flowmonDrops === 0 && kernelDrops === 0 && pipeline && pipeline.late === 0 && (
+        <p className="text-xs text-muted-foreground">Nothing has been lost since Flowmon started.</p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        The collector starts with Flowmon, so it is set with environment variables:{" "}
+        <code className="font-mono text-ident">FLOWMON_FLOW_UDP_ADDRS</code> (the addresses it listens on),{" "}
+        <code className="font-mono text-ident">FLOWMON_UDP_RECEIVE_BUFFER_MB</code>, and which Exporters it accepts,{" "}
+        <code className="font-mono text-ident">FLOWMON_EXPORTER_AUTO_ACCEPT</code> and{" "}
+        <code className="font-mono text-ident">FLOWMON_EXPORTER_ALLOWLIST</code>.
+      </p>
+    </Section>
   )
 }

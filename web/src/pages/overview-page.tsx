@@ -1,14 +1,14 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
-import { Building2, ChartArea, Earth, Globe, Layers, Monitor, Pencil, Plug, type LucideIcon } from "lucide-react"
+import { Pencil } from "lucide-react"
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
 import { OverviewEditor, type EditorSection } from "@/components/overview-editor"
 import { Button } from "@/components/ui/button"
 import { DomainsCard } from "@/components/domains-card"
 import { useDomainsShown } from "@/lib/domains"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Stat } from "@/components/stat"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   fetchBandwidth,
@@ -37,7 +37,6 @@ import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { formatBitsPerSecond, formatBytes, formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
-import type { Area } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 import { overviewLayoutKey, resolveLayout, type OverviewSectionId } from "@/lib/overview-layout"
 
@@ -133,8 +132,6 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
       <div className={cn("grid gap-6", showDomains ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         <TopCard
           dimension="devices"
-          area="hosts"
-          icon={Monitor}
           title="Devices"
           what="Devices"
           description="The busiest Devices by bytes sent and received, including Internal traffic. Traffic without a known MAC counts by address, or by Host Label prefix."
@@ -147,8 +144,6 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
         {showDomains && <DomainsCard />}
         <TopCard
           dimension="remotes"
-          area="remote"
-          icon={Globe}
           title="Remote IPs"
           what="Remote IPs"
           description="The busiest addresses on the internet side, by bytes sent and received."
@@ -171,8 +166,6 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
         <CountriesCard className="lg:col-span-3 3xl:col-span-2" />
         <TopCard
           dimension="asns"
-          area="remote"
-          icon={Building2}
           title="ASN Owners"
           what="ASN Owners"
           description="The organisations announcing the Remote IPs."
@@ -181,16 +174,12 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
         />
         <TopCard
           dimension="ports"
-          area="explorer"
-          icon={Plug}
           title="Service Ports"
           what="Service Ports"
           description="The busiest Service Ports, as Network Totals."
         />
         <TopCard
           dimension="protocols"
-          area="explorer"
-          icon={Layers}
           title="Protocols"
           what="protocols"
           description="The busiest IP protocols, as Network Totals."
@@ -306,10 +295,7 @@ function BandwidthCard() {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="overview" icon={ChartArea} />
-          Bandwidth
-        </CardTitle>
+        <CardTitle>Bandwidth</CardTitle>
         <CardDescription>
           Traffic crossing the boundary between your Local Networks and the internet, {range.phrase}. Each
           Flow is spread over its duration. With an SNMP source on the router and a WAN Interface marked, this shows
@@ -381,10 +367,7 @@ function CountriesCard({ className }: { className?: string }) {
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="remote" icon={Earth} />
-          Countries
-        </CardTitle>
+        <CardTitle>Countries</CardTitle>
         <CardDescription>
           Where Remote IPs are, by bytes sent and received. Shades are on a log scale; hover a country for its numbers.
         </CardDescription>
@@ -423,8 +406,6 @@ function CardFooterNote({ children }: { children: ReactNode }) {
 
 function TopCard({
   dimension,
-  area,
-  icon,
   title,
   what,
   description,
@@ -435,9 +416,6 @@ function TopCard({
 }: {
   className?: string
   dimension: TopDimension
-  /** The area its rows lead to, which colours the title's chip. */
-  area: Area
-  icon: LucideIcon
   title: string
   /** How errors name the list, e.g. "Service Ports". */
   what: string
@@ -456,10 +434,7 @@ function TopCard({
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area={area} icon={icon} />
-          {title}
-        </CardTitle>
+        <CardTitle>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>
@@ -549,14 +524,14 @@ function Figures({ wan }: { wan?: WANLoad }) {
     )
   }
   return (
-    <div
+    <dl
       className={cn(
         "grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border",
         figures.length === 3 ? "lg:grid-cols-3" : figures.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-5",
       )}
     >
       {figures}
-    </div>
+    </dl>
   )
 }
 
@@ -564,29 +539,32 @@ function Figures({ wan }: { wan?: WANLoad }) {
 function LoadFigure({ label, color, bps, line, lineSet }: { label: string; color: string; bps?: number; line: number; lineSet: boolean }) {
   const share = bps !== undefined ? lineShare(bps, line) : undefined
   return (
-    <div className="flex flex-col gap-1 bg-card px-5 py-4">
-      <span className="text-xs text-muted-foreground">
-        <Swatch color={color}>{label}</Swatch>
-      </span>
-      {bps === undefined ? (
-        <span className="text-sm text-muted-foreground">No recent counters</span>
-      ) : (
-        <span className="text-2xl font-semibold tracking-tight whitespace-nowrap tabular-nums">{formatBitsPerSecond(bps)}</span>
-      )}
-      {share !== undefined && (
-        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className={cn("h-full rounded-full", share > 0.8 ? "bg-warning" : "")}
-            style={{ width: `${Math.min(100, share * 100)}%`, background: share > 0.8 ? undefined : color }}
-          />
-        </div>
-      )}
-      {share !== undefined && (
-        <span className={cn("text-xs text-muted-foreground tabular-nums", share > 0.8 && "font-medium text-warning-foreground")}>
-          {(share * 100).toFixed(0)} % of the {formatBitsPerSecond(line)} {lineSet ? "line" : "port"}
-        </span>
-      )}
-    </div>
+    <Stat
+      variant="strip"
+      label={<Swatch color={color}>{label}</Swatch>}
+      value={
+        bps === undefined ? (
+          <span className="text-sm font-normal text-muted-foreground">No recent counters</span>
+        ) : (
+          <span className="whitespace-nowrap">{formatBitsPerSecond(bps)}</span>
+        )
+      }
+      footer={
+        share !== undefined && (
+          <div className="flex flex-col gap-1">
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full", share > 0.8 ? "bg-warning" : "")}
+                style={{ width: `${Math.min(100, share * 100)}%`, background: share > 0.8 ? undefined : color }}
+              />
+            </div>
+            <span className={cn("text-muted-foreground tabular-nums", share > 0.8 && "font-medium text-warning-foreground")}>
+              {(share * 100).toFixed(0)} % of the {formatBitsPerSecond(line)} {lineSet ? "line" : "port"}
+            </span>
+          </div>
+        )
+      }
+    />
   )
 }
 
@@ -602,18 +580,13 @@ function Figure({
   footer?: ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-1 bg-card px-5 py-4">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      {value === undefined ? (
-        <Skeleton className="h-8 w-24" />
-      ) : (
-        <span className="text-2xl font-semibold tracking-tight tabular-nums">
-          {value}
-          {detail && <span className="text-sm font-normal text-muted-foreground"> · {detail}</span>}
-        </span>
-      )}
-      {footer && <span className="text-xs">{footer}</span>}
-    </div>
+    <Stat
+      variant="strip"
+      label={label}
+      value={value === undefined ? <Skeleton className="h-8 w-24" /> : value}
+      detail={value !== undefined && detail && `· ${detail}`}
+      footer={footer}
+    />
   )
 }
 
