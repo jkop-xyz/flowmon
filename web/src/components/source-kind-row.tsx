@@ -1,13 +1,25 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { CircleCheck, CircleX, Lock, Plus, RefreshCw, Trash2 } from "lucide-react"
+import {
+  Activity,
+  CircleCheck,
+  CircleX,
+  Database,
+  Lock,
+  Network,
+  Plus,
+  RefreshCw,
+  ScrollText,
+  ShieldCheck,
+  SquareTerminal,
+  Trash2,
+} from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { Link, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { CollapsibleRow, RowHelp, RowList, RowStatus } from "@/components/collapsible-row"
+import { Field, FormActions, FormError, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -25,147 +37,28 @@ import {
   type SourceKind,
 } from "@/lib/api"
 import { useCan } from "@/hooks/use-can"
-import { kindAnchor, kindPlural, sourcesKey, useSources } from "@/lib/sources"
+import {
+  kindAnchor,
+  kindDocs,
+  kindPlural,
+  kindSubtitle,
+  kindSummary,
+  pickedLocation,
+  sourceEndpoint,
+  sourceNote,
+  sourcesKey,
+} from "@/lib/sources"
 import { cn } from "@/lib/utils"
 
 /** A select's value for "none": Radix selects can't hold an empty string. */
 const NONE = "__none__"
 
-const stateDot: Record<SourceHealth["state"], string> = {
-  disabled: "bg-muted-foreground/40",
-  starting: "bg-muted-foreground",
-  ok: "bg-emerald-600",
-  failing: "bg-destructive",
-}
-
-/**
- * The sources of one kind, such as every AdGuard Home: a list beside the selected one's status and settings.
- * ?<kind>=<id> in the URL picks which one is shown (the Sources page holds a panel per kind); "new" opens the add form.
- * Without sources:write it only shows them.
- */
-export function SourceKindPanel({ kindName }: { kindName: string }) {
-  const query = useSources()
-  const canWrite = useCan("sources:write")
-  const [params, setParams] = useSearchParams()
-  // A remount resets the form after Cancel.
-  const [formKey, setFormKey] = useState(0)
-  // A key Flowmon just made is shown once, then forgotten.
-  const [issued, setIssued] = useState<{ id: string; name: string; key: string }>()
-  if (query.isPending) return <SectionSkeleton rows={3} />
-  if (query.isError) return <QueryError title="Couldn't load the Data Sources" error={query.error} />
-  const kind = query.data.kinds.find((k) => k.name === kindName)
-  if (!kind)
-    return <QueryError title="No such kind of Data Source" error={new Error(`Flowmon doesn't know "${kindName}".`)} />
-  const sources = query.data.sources.filter((s) => s.kind === kindName)
-  const picked = params.get(kindName)
-  const adding = canWrite && picked === "new"
-  const selected = adding ? undefined : (sources.find((s) => s.id === picked) ?? sources[0])
-  const pick = (id: string | null) => {
-    const next = new URLSearchParams(params)
-    if (id) next.set(kindName, id)
-    else next.delete(kindName)
-    setParams(next, { replace: true })
-    setFormKey((n) => n + 1)
-  }
-  const now = query.dataUpdatedAt
-  const showIssued = (saved?: DataSource) => {
-    const key = saved?.generated && Object.values(saved.generated)[0]
-    if (saved && key) setIssued({ id: saved.id, name: saved.name, key })
-  }
-  return (
-    <section id={kindAnchor(kind.name)} className="flex scroll-mt-4 flex-col gap-4">
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
-        <div className="min-w-0">
-          <h3 className="text-lg font-semibold">{kindPlural(kind)}</h3>
-          <p className="max-w-3xl text-sm text-muted-foreground">{kind.description}</p>
-        </div>
-        {canWrite && !adding && (
-          <Button size="sm" className="shrink-0" onClick={() => pick("new")}>
-            <Plus />
-            Add {kind.title}
-          </Button>
-        )}
-      </div>
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        {(sources.length > 0 || adding) && (
-          <div className="flex flex-col gap-2">
-            {sources.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => pick(s.id)}
-                className={cn(
-                  "flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5 text-left transition-colors hover:bg-muted",
-                  s.id === selected?.id && "border-ring ring-1 ring-ring",
-                )}
-              >
-                <span className={cn("size-2 shrink-0 rounded-full", stateDot[s.health.state])} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 truncate font-medium">
-                    {s.name}
-                    {s.locked && (
-                      <Lock
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                        aria-label="Set by environment variables"
-                      />
-                    )}
-                  </span>
-                  <span className="block truncate font-mono text-xs text-muted-foreground">
-                    {s.settings.url || s.settings.address}
-                  </span>
-                </span>
-                <span
-                  className={cn("text-xs", s.health.state === "failing" ? "text-destructive" : "text-muted-foreground")}
-                >
-                  {stateLabels[s.health.state]}
-                </span>
-              </button>
-            ))}
-            {adding && (
-              <div className="flex items-center gap-3 rounded-lg border border-dashed border-ring px-3 py-2.5 text-sm">
-                <Plus className="size-4" />
-                New {kind.title}
-              </div>
-            )}
-          </div>
-        )}
-        <Card className={sources.length === 0 && !adding ? "lg:col-span-2" : undefined}>
-          <CardContent className="flex flex-col gap-4">
-            {selected ? (
-              <>
-                <SourceRow source={selected} kind={kind} now={now} />
-                {issued?.id === selected.id && (
-                  <IssuedKey name={issued.name} secret={issued.key} kind={kind} onDone={() => setIssued(undefined)} />
-                )}
-                {canWrite && !selected.locked && (
-                  <SourceForm
-                    key={`${selected.id}/${formKey}`}
-                    kind={kind}
-                    source={selected}
-                    onDone={(saved) => pick(saved?.id ?? null)}
-                    onIssued={showIssued}
-                    onCancel={() => setFormKey((n) => n + 1)}
-                  />
-                )}
-              </>
-            ) : adding ? (
-              <SourceForm
-                key={`new/${formKey}`}
-                kind={kind}
-                onDone={(saved) => pick(saved?.id ?? null)}
-                onIssued={showIssued}
-                onCancel={() => pick(null)}
-              />
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                None yet.{canWrite && ` Use Add ${kind.title} to start collecting from one.`}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    </section>
-  )
+const kindIcons: Record<string, typeof Database> = {
+  adguard: ShieldCheck,
+  snmp: Network,
+  syslog: ScrollText,
+  journal: SquareTerminal,
+  otlp: Activity,
 }
 
 const stateLabels: Record<SourceHealth["state"], string> = {
@@ -175,50 +68,183 @@ const stateLabels: Record<SourceHealth["state"], string> = {
   failing: "Failing",
 }
 
-function SourceRow({ source: s, kind, now }: { source: DataSource; kind?: SourceKind; now: number }) {
+const stateDot: Record<SourceHealth["state"], string> = {
+  disabled: "bg-muted-foreground/40",
+  starting: "bg-muted-foreground",
+  ok: "bg-emerald-600",
+  failing: "bg-destructive",
+}
+
+/**
+ * The sources of one kind, such as every AdGuard Home, as a row: closed until opened, open by itself while one fails.
+ * Each source is a row inside it, and opening one shows its status and settings.
+ * ?<kind>=<id> in the URL picks a source (a link from another page); "new" opens the add form.
+ * Without sources:write it only shows them.
+ */
+export function SourceKindRow({
+  kind,
+  kindNames,
+  sources,
+  now,
+}: {
+  kind: SourceKind
+  /** Every kind on the page: a pick in one kind clears the picks of the others. */
+  kindNames: string[]
+  sources: DataSource[]
+  now: number
+}) {
+  const canWrite = useCan("sources:write")
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  // A new key remounts the forms, which resets them (Cancel, saving). Closing the row does not.
+  const [formKey, setFormKey] = useState(0)
+  // A key Flowmon just made is shown once, then forgotten.
+  const [issued, setIssued] = useState<{ id: string; name: string; key: string }>()
+  const picked = params.get(kind.name)
+  const adding = canWrite && picked === "new"
+  const pick = (id: string | null) => {
+    navigate(pickedLocation(params, kindNames, kind.name, id), { replace: true })
+    setFormKey((n) => n + 1)
+  }
+  // Adding again, with the form already there, keeps what was typed and only brings the row back.
+  const add = () => {
+    if (!adding) return pick("new")
+    navigate(pickedLocation(params, kindNames, kind.name, "new"), { replace: true })
+  }
+  const showIssued = (saved?: DataSource) => {
+    const key = saved?.generated && Object.values(saved.generated)[0]
+    if (saved && key) setIssued({ id: saved.id, name: saved.name, key })
+  }
+  const summary = kindSummary(sources)
+  const Icon = kindIcons[kind.name] ?? Database
+  const docs = kindDocs[kind.name]
+  return (
+    <CollapsibleRow
+      id={kindAnchor(kind.name)}
+      icon={<Icon />}
+      title={kindPlural(kind)}
+      subtitle={kindSubtitle(kind)}
+      summary={<RowStatus tone={summary.tone}>{summary.text}</RowStatus>}
+      action={
+        canWrite && (
+          <Button size="sm" variant="outline" aria-label={`Add ${kind.title}`} onClick={add}>
+            <Plus />
+            Add
+          </Button>
+        )
+      }
+      attention={summary.tone === "failing"}
+      targeted={adding || sources.some((s) => s.id === picked)}
+    >
+      {docs ? (
+        <RowHelp href={docs} external>
+          {kind.description}
+        </RowHelp>
+      ) : (
+        <p className="line-clamp-2 max-w-3xl text-sm text-muted-foreground">{kind.description}</p>
+      )}
+      {adding && (
+        <div className="rounded-lg border border-dashed border-ring p-4">
+          <p className="mb-3 flex items-center gap-2 text-sm font-medium">
+            <Plus className="size-4" />
+            New {kind.title}
+          </p>
+          <SourceForm
+            key={`new/${formKey}`}
+            kind={kind}
+            onDone={(saved) => pick(saved?.id ?? null)}
+            onIssued={showIssued}
+            onCancel={() => pick(null)}
+          />
+        </div>
+      )}
+      {sources.length > 0 ? (
+        <RowList>
+          {sources.map((s) => {
+            const note = sourceNote(s, now)
+            return (
+              <CollapsibleRow
+                key={s.id}
+                size="sm"
+                title={
+                  <span className="flex items-center gap-2">
+                    <span aria-hidden className={cn("size-2 shrink-0 rounded-full", stateDot[s.health.state])} />
+                    {s.name}
+                    {s.locked && (
+                      <Lock
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-label="Set by environment variables"
+                      />
+                    )}
+                  </span>
+                }
+                subtitle={<span className="font-mono text-xs">{sourceEndpoint(s, kind)}</span>}
+                summary={
+                  <RowStatus tone={note.tone} dot={false}>
+                    {note.text}
+                  </RowStatus>
+                }
+                targeted={s.id === picked}
+              >
+                <SourceDetails source={s} kind={kind} now={now} />
+                {issued?.id === s.id && (
+                  <IssuedKey name={issued.name} secret={issued.key} kind={kind} onDone={() => setIssued(undefined)} />
+                )}
+                {canWrite && !s.locked && (
+                  <SourceForm
+                    key={`${s.id}/${formKey}`}
+                    kind={kind}
+                    source={s}
+                    onDone={(saved) => pick(saved?.id ?? null)}
+                    onIssued={showIssued}
+                    onCancel={() => setFormKey((n) => n + 1)}
+                  />
+                )}
+              </CollapsibleRow>
+            )
+          })}
+        </RowList>
+      ) : (
+        !adding && (
+          <p className="text-sm text-muted-foreground">None yet.{canWrite && " Use Add to start collecting from one."}</p>
+        )
+      )}
+    </CollapsibleRow>
+  )
+}
+
+/** What a source reports about itself: where it is, since when, the last success and error. */
+function SourceDetails({ source: s, kind, now }: { source: DataSource; kind: SourceKind; now: number }) {
   const h = s.health
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{s.name}</span>
-        {s.name !== (kind?.title ?? s.kind) && (
-          <span className="text-sm text-muted-foreground">{kind?.title ?? s.kind}</span>
-        )}
-        <Badge variant={h.state === "failing" ? "destructive" : h.state === "ok" ? "default" : "secondary"}>
-          {stateLabels[h.state]}
-        </Badge>
-        <span className="text-xs text-muted-foreground">
-          since <TimeAgo iso={h.since} now={now} />
+      {s.locked && (
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Lock className="size-3.5" />
+          Set by <code className="font-mono">FLOWMON_SOURCE_*</code>, so it can't be changed here.
         </span>
-        {s.locked && (
-          <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Lock className="size-3.5" />
-            Set by <code className="font-mono">FLOWMON_SOURCE_*</code>, so it can't be changed here.
-          </span>
-        )}
-      </div>
-      {(s.settings.url || s.settings.address) && (
-        <p className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="font-mono text-ident">{s.settings.url || s.settings.address}</span>
-          {s.kind === "snmp" && (
-            <Link to={`/snmp/${s.id}`} className="underline underline-offset-4">
-              Interfaces and health
-            </Link>
-          )}
-        </p>
       )}
-      {kind?.receivePath && <ReceiveAddress kind={kind} />}
+      {s.kind === "snmp" && (
+        <Link to={`/snmp/${s.id}`} className="w-fit text-sm underline underline-offset-4">
+          Interfaces and health
+        </Link>
+      )}
+      {kind.receivePath && <ReceiveAddress kind={kind} />}
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+        <dt className="text-muted-foreground">State</dt>
+        <dd>
+          {stateLabels[h.state]} since <TimeAgo iso={h.since} now={now} />
+        </dd>
         {h.lastSuccess ? (
           <>
-            <dt className="text-muted-foreground">{kind?.successLabel ?? "Last success"}</dt>
+            <dt className="text-muted-foreground">{kind.successLabel ?? "Last success"}</dt>
             <dd>
               <TimeAgo iso={h.lastSuccess} now={now} />
               {h.detail && <span className="text-muted-foreground"> · {h.detail}</span>}
             </dd>
           </>
         ) : (
-          kind?.successLabel && (
+          kind.successLabel && (
             <>
               <dt className="text-muted-foreground">{kind.successLabel}</dt>
               <dd className="text-muted-foreground">Nothing yet</dd>

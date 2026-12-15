@@ -13,8 +13,8 @@ import { SNMPSection } from "@/components/snmp-section"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { CollapsibleRow, RowHelp, RowList, RowStatus } from "@/components/collapsible-row"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
@@ -26,12 +26,10 @@ import {
 } from "@/lib/api"
 import { modeHelp } from "@/lib/classification-help"
 import { useExporters } from "@/lib/exporters"
-import { exporterId, exportersAnchor } from "@/lib/anchors"
+import { classificationHistoryId, exporterId, exportersAnchor } from "@/lib/anchors"
+import { exportersSummary, isReceiving } from "@/lib/sources"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber, formatSeconds } from "@/lib/format"
-
-/** An Exporter counts as receiving if it sent something in the last two minutes. */
-const RECEIVING_WINDOW_MS = 2 * 60 * 1000
 
 const deviationLabels: Record<string, string> = {
   short_message: "Message shorter than a header",
@@ -64,38 +62,61 @@ function deviationLabel(kind: string) {
   return deviationLabels[kind] ?? kind.replaceAll("_", " ")
 }
 
-/** The Exporters part of the Sources page: the Collector, then each Exporter. */
-export function ExportersSection() {
+/** Hashes of things inside the Exporters row: an Exporter and its classification history. */
+const insideExporters = (hash: string) =>
+  [exporterId(""), classificationHistoryId("")].some((prefix) => hash.startsWith(`#${prefix}`))
+
+/**
+ * The Exporters row of the Sources page: the Collector, then each Exporter as a row of its own.
+ * It opens by itself while an Exporter waits for approval.
+ */
+export function ExportersRow() {
   const { exporter: selected } = useExporterFilter()
   const query = useExporters()
+  const row = {
+    id: exportersAnchor,
+    icon: <Cable />,
+    title: "Exporters",
+    subtitle: "Routers and switches sending IPFIX or NetFlow",
+    holds: insideExporters,
+  }
 
   if (query.isPending) {
     return (
-      <ExportersFrame>
+      <CollapsibleRow {...row}>
         <Skeleton className="h-6 w-72" />
         <Skeleton className="h-48 w-full" />
-      </ExportersFrame>
+      </CollapsibleRow>
     )
   }
   if (query.isError) {
     return (
-      <ExportersFrame>
+      <CollapsibleRow {...row} attention>
         <QueryError title="Couldn't load Exporters" error={query.error} />
-      </ExportersFrame>
+      </CollapsibleRow>
     )
   }
 
   const { droppedOverExporterLimit, maxExporters, droppedOverPendingLimit, maxPending } = query.data
+  // "Now" is when the data was fetched, so relative times and the receiving badge are
+  // consistent with the snapshot and rendering stays pure.
+  const now = query.dataUpdatedAt
+  const summary = exportersSummary(query.data.exporters, now)
   // Pending Exporters first: they need a decision.
   const exporters = query.data.exporters
     .filter((e) => !selected || e.address === selected)
     .sort((a, b) => Number(b.approval === "pending") - Number(a.approval === "pending"))
-  // "Now" is when the data was fetched, so relative times and the receiving badge are
-  // consistent with the snapshot and rendering stays pure.
-  const now = query.dataUpdatedAt
 
   return (
-    <ExportersFrame>
+    <CollapsibleRow
+      {...row}
+      summary={<RowStatus tone={summary.tone}>{summary.text}</RowStatus>}
+      attention={summary.tone === "warning"}
+    >
+      <RowHelp href="/guide/mikrotik">
+        An Exporter appears here as soon as its first packet arrives, with every Template it sends. Collector health and
+        the UDP buffer are below.
+      </RowHelp>
       <CollectorCard status={query.data} now={now} />
 
       {droppedOverExporterLimit > 0 && (
@@ -136,23 +157,13 @@ export function ExportersSection() {
           </p>
         </EmptyState>
       ) : (
-        // Side by side on wide screens: each card is a full page of its own.
-        <div className="grid items-start gap-6 4xl:grid-cols-2">
+        <RowList>
           {exporters.map((exporter) => (
-            <ExporterCard key={exporter.address} exporter={exporter} now={now} />
+            <ExporterRow key={exporter.address} exporter={exporter} now={now} />
           ))}
-        </div>
+        </RowList>
       )}
-    </ExportersFrame>
-  )
-}
-
-function ExportersFrame({ children }: { children: React.ReactNode }) {
-  return (
-    <section id={exportersAnchor} className="flex scroll-mt-4 flex-col gap-6">
-      <h2 className="text-xl font-semibold">Exporters</h2>
-      {children}
-    </section>
+    </CollapsibleRow>
   )
 }
 
@@ -169,92 +180,99 @@ function ApprovalBadge({ exporter, receiving }: { exporter: ExporterStatus; rece
   return <Badge variant={receiving ? "default" : "secondary"}>{receiving ? "Receiving" : "Silent"}</Badge>
 }
 
-function ExporterCard({ exporter, now }: { exporter: ExporterStatus; now: number }) {
-  const receiving = now - new Date(exporter.lastSeen).getTime() < RECEIVING_WINDOW_MS
+function ExporterRow({ exporter, now }: { exporter: ExporterStatus; now: number }) {
+  const receiving = isReceiving(exporter, now)
   const domains = exporter.observationDomains ?? []
   const approved = exporter.approval === "approved"
 
   return (
-    <Card id={exporterId(exporter.address)} className="scroll-mt-4">
-      <CardHeader>
-        <div className="flex flex-wrap items-center gap-2">
-          <CardTitle className="min-w-0 break-all">
-            {exporter.name && <span className="mr-2">{exporter.name}</span>}
-            <span className={exporter.name ? "font-mono text-muted-foreground" : "font-mono"}>{exporter.address}</span>
-          </CardTitle>
+    <CollapsibleRow
+      id={exporterId(exporter.address)}
+      holds={(hash) => hash === `#${classificationHistoryId(exporter.address)}`}
+      size="sm"
+      title={
+        <span className="break-all">
+          {exporter.name && <span className="mr-2">{exporter.name}</span>}
+          <span className={exporter.name ? "font-mono text-muted-foreground" : "font-mono"}>{exporter.address}</span>
+        </span>
+      }
+      subtitle={
+        exporter.seen ? (
+          <>
+            Last seen <TimeAgo iso={exporter.lastSeen} now={now} />
+            {" · "}from <span className="font-mono">{exporter.lastSource}</span>
+            {domains.length > 0 && <> · Observation Domain {domains.join(", ")}</>}
+          </>
+        ) : exporter.approval === "ignored" ? (
+          "Not heard from recently"
+        ) : (
+          "Not heard from since Flowmon started"
+        )
+      }
+      summary={
+        <span className="flex items-center gap-2">
           <ApprovalBadge exporter={exporter} receiving={receiving} />
           {approved && (
-            <Badge variant="outline">
+            <Badge variant="outline" className="max-sm:hidden">
               {roleLabels[exporter.role] ?? exporter.role}
               {exporter.role !== "internal" && <> · {exporter.classificationMode && modeHelp[exporter.classificationMode].label}</>}
             </Badge>
           )}
-          <ExporterActions exporter={exporter} />
-          <AuditHistoryLink filter={{ target: exporter.address }} />
-        </div>
-        <CardDescription>
-          {exporter.seen ? (
-            <>
-              Last seen <TimeAgo iso={exporter.lastSeen} now={now} />
-              {" · "}from <span className="font-mono">{exporter.lastSource}</span>
-              {domains.length > 0 && <> · Observation Domain {domains.join(", ")}</>}
-            </>
-          ) : exporter.approval === "ignored" ? (
-            "Not heard from recently"
-          ) : (
-            "Not heard from since Flowmon started"
-          )}
-        </CardDescription>
-      </CardHeader>
+        </span>
+      }
+      action={<ExporterActions exporter={exporter} />}
+      attention={exporter.approval === "pending"}
+    >
+      <div className="self-start">
+        <AuditHistoryLink filter={{ target: exporter.address }} />
+      </div>
       {/* The same sections in the same order for every Exporter. */}
-      <CardContent className="flex flex-col gap-6">
-        {!approved && (
-          <WriteGate permission="exporters:write">
-            <ApprovalPanel exporter={exporter} />
-          </WriteGate>
+      {!approved && (
+        <WriteGate permission="exporters:write">
+          <ApprovalPanel exporter={exporter} />
+        </WriteGate>
+      )}
+      {exporter.findings.length > 0 && <Findings findings={exporter.findings} />}
+
+      <Section>
+        <SectionHeading title="Traffic" aside="Since Flowmon started" />
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <Stat label="Datagrams" value={formatNumber(exporter.datagrams)} />
+          <Stat label="Messages decoded" value={formatNumber(exporter.messages)} />
+          <Stat label="Flows decoded" value={formatNumber(exporter.records)} />
+          <Stat label="Export data received" value={formatBytes(exporter.bytes)} />
+        </div>
+      </Section>
+
+      {exporter.timing && <Timing timing={exporter.timing} />}
+      {exporter.deviations.length > 0 && <Deviations deviations={exporter.deviations} now={now} />}
+      {approved && (
+        <WriteGate permission="exporters:write">
+          <CountingSection
+            key={`${exporter.role}|${(exporter.subnets ?? []).join(",")}|${exporter.multiplePoints}`}
+            exporter={exporter}
+          />
+          <SamplingSection key={exporter.samplingRate} exporter={exporter} />
+          <InterfacesSection address={exporter.address} />
+          <ClassificationHistory address={exporter.address} />
+        </WriteGate>
+      )}
+      {approved && <SNMPSection address={exporter.address} />}
+
+      <Section>
+        <SectionHeading title="Templates" />
+        {exporter.templates.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No Templates received yet.</p>
+        ) : (
+          exporter.templates.map((t) => <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />)
         )}
-        {exporter.findings.length > 0 && <Findings findings={exporter.findings} />}
-
-        <Section>
-          <SectionHeading title="Traffic" aside="Since Flowmon started" />
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Stat label="Datagrams" value={formatNumber(exporter.datagrams)} />
-            <Stat label="Messages decoded" value={formatNumber(exporter.messages)} />
-            <Stat label="Flows decoded" value={formatNumber(exporter.records)} />
-            <Stat label="Export data received" value={formatBytes(exporter.bytes)} />
-          </div>
-        </Section>
-
-        {exporter.timing && <Timing timing={exporter.timing} />}
-        {exporter.deviations.length > 0 && <Deviations deviations={exporter.deviations} now={now} />}
-        {approved && (
-          <WriteGate permission="exporters:write">
-            <CountingSection
-              key={`${exporter.role}|${(exporter.subnets ?? []).join(",")}|${exporter.multiplePoints}`}
-              exporter={exporter}
-            />
-            <SamplingSection key={exporter.samplingRate} exporter={exporter} />
-            <InterfacesSection address={exporter.address} />
-            <ClassificationHistory address={exporter.address} />
-          </WriteGate>
+        {exporter.templateCount > exporter.templates.length && (
+          <p className="text-sm text-muted-foreground">
+            Showing {formatNumber(exporter.templates.length)} of {formatNumber(exporter.templateCount)} Templates.
+          </p>
         )}
-        {approved && <SNMPSection address={exporter.address} />}
-
-        <Section>
-          <SectionHeading title="Templates" />
-          {exporter.templates.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No Templates received yet.</p>
-          ) : (
-            exporter.templates.map((t) => <TemplateRow key={`${t.observationDomain}/${t.id}`} template={t} now={now} />)
-          )}
-          {exporter.templateCount > exporter.templates.length && (
-            <p className="text-sm text-muted-foreground">
-              Showing {formatNumber(exporter.templates.length)} of {formatNumber(exporter.templateCount)} Templates.
-            </p>
-          )}
-        </Section>
-      </CardContent>
-    </Card>
+      </Section>
+    </CollapsibleRow>
   )
 }
 
