@@ -76,3 +76,90 @@ describe("layout rule", () => {
     expect(wrong).toEqual([])
   })
 })
+
+/**
+ * Explanations on demand: a card or section keeps one short line of description and the rest
+ * goes behind an InfoHint (the `hint` of a Section or CollapsibleRow). 100 characters is one
+ * line at the description's 80ch width in the page font (about 95 characters of prose); more
+ * than that runs to a second line on a phone and pushes the data down.
+ */
+const maxDescription = 100
+
+/** Where the whole text has to be read at once: first run and the sign-in screens. Empty states aren't descriptions. */
+const longDescriptions: Record<string, string> = {
+  "pages/auth-pages.tsx": "sign-in, setup and password screens: a new operator reads every word before the first login",
+}
+
+/** Roughly how long a `{...}` is on screen: its longest string (the longest branch of a condition), or 12 characters for a value. */
+function expressionLength(expr: string): number {
+  const literals = [...expr.matchAll(/"([^"]*)"|`([^`]*)`|'([^']*)'/g)].map((m) => (m[1] ?? m[2] ?? m[3]).length)
+  return Math.max(12, ...literals)
+}
+
+/** Roughly how many characters a description shows: JSX tags drop out, an expression counts as above. */
+function shownLength(src: string): number {
+  let out = 0
+  let depth = 0
+  let expr = ""
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]
+    if (depth === 0 && c === "<") {
+      i = src.indexOf(">", i)
+      if (i < 0) break
+    } else if (c === "{") {
+      depth++
+      if (depth > 1) expr += c
+    } else if (c === "}") {
+      depth--
+      if (depth === 0) {
+        out += expressionLength(expr)
+        expr = ""
+      } else expr += c
+    } else if (depth > 0) expr += c
+    else out += 1
+  }
+  return out
+}
+
+function descriptions(text: string): string[] {
+  const found: string[] = []
+  for (const m of text.matchAll(/\bdescription=(?:"([^"]*)"|\{)/g)) {
+    if (m[1] !== undefined) {
+      found.push(m[1])
+      continue
+    }
+    let depth = 1
+    let i = m.index! + m[0].length
+    const start = i
+    for (; i < text.length && depth > 0; i++) depth += text[i] === "{" ? 1 : text[i] === "}" ? -1 : 0
+    const inner = text.slice(start, i - 1)
+    // A fragment is JSX text; anything else is one expression.
+    found.push(inner.trimStart().startsWith("<") ? inner : `{${inner}}`)
+  }
+  for (const m of text.matchAll(/<CardDescription\b[^>]*>([\s\S]*?)<\/CardDescription>/g)) found.push(m[1])
+  return found
+}
+
+const shown = (d: string) => shownLength(d.replace(/\s+/g, " "))
+
+describe("explanations on demand", () => {
+  it(`keeps every description to ${maxDescription} characters: the rest is an InfoHint`, () => {
+    const long = files
+      .filter((f) => !(f.name in longDescriptions))
+      .flatMap((f) =>
+        descriptions(f.text)
+          .map((d) => ({ d: d.replace(/\s+/g, " "), n: shown(d) }))
+          .filter((x) => x.n > maxDescription)
+          .map((x) => `${f.name} (${x.n}): ${x.d.slice(0, 60)}`),
+      )
+    expect(long).toEqual([])
+  })
+
+  it("keeps every long-description exception alive", () => {
+    const stale = Object.keys(longDescriptions).filter((name) => {
+      const f = files.find((x) => x.name === name)
+      return !f || !descriptions(f.text).some((d) => shown(d) > maxDescription)
+    })
+    expect(stale).toEqual([])
+  })
+})

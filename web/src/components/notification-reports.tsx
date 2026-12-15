@@ -377,7 +377,8 @@ export function ReportsTab() {
   return (
     <div className="flex flex-col gap-4">
       <Section
-        description="A summary that arrives on a schedule, such as last week's WAN usage and the busiest Devices every Monday morning. Email gets the full Report with a chart; other Channels get a short version with a link to the period in Flowmon."
+        description="A summary that arrives on a schedule, such as last week's WAN usage."
+        hint="Such as the busiest Devices every Monday morning. Email gets the full Report with a chart; other Channels get a short version with a link to the period in Flowmon."
         action={<AddButton noun="Report" onClick={() => setEditing("new")} />}
       />
       {(save.isError || remove.isError) && (

@@ -36,12 +36,8 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
   return (
     <Section
       title="API tokens"
-      description={
-        <>
-          For scripts, Home Assistant, Grafana and other tools. A token can do at most what you can, and stops when
-          you are disabled or your role is lowered.
-        </>
-      }
+      description="For scripts, Home Assistant, Grafana and other tools."
+      hint="A token can do at most what you can, and stops when you are disabled or your role is lowered."
       action={!creating && (
         <AddButton noun="token" onClick={() => setCreating(true)} />
       )}

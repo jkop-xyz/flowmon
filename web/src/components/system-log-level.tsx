@@ -26,9 +26,10 @@ export function SystemLogLevelCard() {
   return (
     <Section
       title="Log level"
-      description={
+      description="Turn on Debug to troubleshoot without restarting Flowmon."
+      hint={
         <>
-          Turn on Debug to troubleshoot without restarting Flowmon. It goes back to the level Flowmon started with by itself, so debug logging isn't left on by mistake. The change
+          It goes back to the level Flowmon started with by itself, so debug logging isn't left on by mistake. The change
           applies to the container's own log (<code className="font-mono">docker logs</code>) too, and goes in the audit log.
         </>
       }

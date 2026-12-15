@@ -47,12 +47,8 @@ export function StorageEnginesCard() {
   return (
     <Section
       title="Storage engines"
-      description={
-        <>
-          The Flow Store and the Log Store keep their data in the built-in DuckDB until a store is moved. Connect an
-          external engine here, then move a store to it and back. Connecting doesn't move anything.
-        </>
-      }
+      description="The stores keep their data in the built-in DuckDB until one is moved."
+      hint="Connect an external engine here, then move a store to it and back. Connecting doesn't move anything."
       className="gap-6"
     >
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">

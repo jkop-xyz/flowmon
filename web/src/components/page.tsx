@@ -3,6 +3,7 @@ import type React from "react"
 import type { ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
 
+import { InfoHint, type DocsTarget } from "@/components/info-hint"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -68,7 +69,7 @@ function PageTitle({ actions }: { actions?: ReactNode }) {
   // back to, so back is the page above it, with the same time range and Exporter.
   const first = key === "default"
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {parent && (
         <Button
           variant="ghost"
@@ -85,7 +86,8 @@ function PageTitle({ actions }: { actions?: ReactNode }) {
         <Icon className="size-5" />
       </span>
       <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">{title}</h1>
-      {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
+      {/* The actions wrap under the title when the row is too narrow, instead of squeezing it. */}
+      {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
@@ -120,32 +122,54 @@ export function WriteGate({ permission, children }: { permission: Permission; ch
  * at the right end of the heading row. sub is a part inside a section or an open row: a
  * smaller heading with no hairline. Without a title it has no heading or hairline: the
  * first section of a page leaves it out when the page's own title already names it.
+ * The description is one short line; the rest of an explanation is the `hint`, an (i) by the
+ * title (InfoHint). Below lg (not md: the sidebar leaves a 464 px column at 768) the header's actions stack under the title.
  */
 export function Section({
   title,
   description,
+  hint,
+  hintDocs,
   action,
   sub,
   children,
   className,
 }: {
   title?: ReactNode
+  /** One short line: layout-rules.test.ts holds it to 100 characters. Anything longer is the hint. */
   description?: ReactNode
+  /** The rest of the explanation, in an (i) beside the title. The `title` has to be a string for it. */
+  hint?: ReactNode
+  hintDocs?: DocsTarget
   action?: ReactNode
   sub?: boolean
   children?: ReactNode
   className?: string
 }) {
+  const Heading = sub ? "h3" : "h2"
+  const info = hint && (
+    <InfoHint title={typeof title === "string" ? title : "this section"} docs={hintDocs}>
+      {hint}
+    </InfoHint>
+  )
   return (
     <section className={cn("flex flex-col gap-3", title !== undefined && !sub && "border-t pt-4", className)}>
-      {(title !== undefined || description || action) && (
-        <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      {(title !== undefined || description || action || info) && (
+        <header className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between lg:gap-x-4">
           <div className="flex min-w-0 flex-col gap-1">
-            {title !== undefined &&
-              (sub ? <h3 className="text-sm font-medium">{title}</h3> : <h2 className="text-base font-medium">{title}</h2>)}
-            {description && <div className="max-w-[80ch] text-sm text-muted-foreground">{description}</div>}
+            {title !== undefined && (
+              <Heading className={cn("flex items-center gap-1.5 font-medium", sub ? "text-sm" : "text-base")}>
+                {title}
+                {info}
+              </Heading>
+            )}
+            {(description || (title === undefined && info)) && (
+              <div className="max-w-[80ch] text-sm text-muted-foreground">
+                {description} {title === undefined && info}
+              </div>
+            )}
           </div>
-          {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+          {action && <div className="flex flex-wrap items-center gap-2 lg:shrink-0">{action}</div>}
         </header>
       )}
       {children}

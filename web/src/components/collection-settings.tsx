@@ -38,10 +38,21 @@ export function LocalNetworksCard() {
   return (
     <Section
       title="Local Networks"
-      description={
+      description="Addresses in these ranges are Local Hosts; everything else is a Remote IP."
+      hint={
         <>
-          Addresses in these ranges are Local Hosts; everything else is a Remote IP. They decide each Flow's Direction, for
-          Exporters that classify by address and for addresses the interfaces don't settle.
+          <p>
+            They decide each Flow's Direction, for Exporters that classify by address and for addresses the interfaces don't
+            settle.
+          </p>
+          <p>
+            Changes apply to Flows from now on, and charts mark when. To classify stored Flows again, reprocess an Exporter
+            on the{" "}
+            <Link to="/sources" className="underline underline-offset-4">
+              Sources
+            </Link>{" "}
+            page.
+          </p>
         </>
       }
     >
@@ -122,14 +133,6 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
             </div>
             {addError && <p className="text-sm text-destructive">{addError}</p>}
           </form>
-          <p className="text-xs text-muted-foreground">
-            Changes apply to Flows from now on, and charts mark when. To classify stored Flows again, reprocess an Exporter
-            on the{" "}
-            <Link to="/sources" className="underline underline-offset-4">
-              Sources
-            </Link>{" "}
-            page.
-          </p>
           <FormError error={save.error} />
           <FormActions>
             {!isDefault && (
@@ -169,7 +172,24 @@ export function RetentionCard() {
   return (
     <Section
       title="Retention"
-      description="How long each kind of data is kept. Older data is dropped a whole day (or month, for hour Rollups) at a time."
+      description="How long each kind of data is kept."
+      hint={
+        <>
+          <dl className="flex flex-col gap-1.5">
+            {retentionFields.map((f) => (
+              <div key={f.key}>
+                <dt className="font-medium">{f.label}</dt>
+                <dd className="text-muted-foreground">{f.hint}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            Older data is dropped a whole day (or month, for hour Rollups) at a time. Shortening retention drops older data
+            at the next cleanup, within ten minutes. Raw Flows take by far the most disk. Logs are kept in the Log Store,
+            which has a disk budget of its own.
+          </p>
+        </>
+      }
     >
       {query.isPending ? (
         <SectionSkeleton rows={3} />
@@ -200,7 +220,7 @@ function RetentionForm({ settings }: { settings: Settings }) {
         {retentionFields.map((f) => {
           const s = settings.retention[f.key]
           return (
-            <Field key={f.key} id={`retention-${f.key}`} label={`${f.label} (days)`} hint={s.locked ? <EnvLock env={s.env} /> : f.hint}>
+            <Field key={f.key} id={`retention-${f.key}`} label={`${f.label} (days)`} hint={s.locked ? <EnvLock env={s.env} /> : undefined}>
               <Input
                 id={`retention-${f.key}`}
                 type="number"
@@ -215,9 +235,6 @@ function RetentionForm({ settings }: { settings: Settings }) {
           )
         })}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Shortening retention drops older data at the next cleanup, within ten minutes. Raw Flows take by far the most disk. Logs are kept in the Log Store, which has a disk budget of its own.
-      </p>
       <FormError error={save.error} />
       <FormActions>
         {changed.length > 0 && (
@@ -239,12 +256,8 @@ export function InternetLineCard() {
   return (
     <Section
       title="Internet line"
-      description={
-        <>
-          Your line's download and upload speed, as your provider sells it. The Overview shows how full the line is
-          against these, from the router's WAN Interface counters. Empty, it uses the interface's own speed.
-        </>
-      }
+      description="Your line's download and upload speed, as your provider sells it."
+      hint="The Overview shows how full the line is against these, from the router's WAN Interface counters. Empty, it uses the interface's own speed."
     >
       {query.isPending ? (
         <SectionSkeleton rows={1} />
@@ -263,12 +276,8 @@ export function PublicURLCard() {
   return (
     <Section
       title="Public URL"
-      description={
-        <>
-          The address you open Flowmon at, such as https://flowmon.example.net. Notifications link to it, so a tap on a
-          message opens the right page. Empty, messages are sent without links.
-        </>
-      }
+      description="The address you open Flowmon at, such as https://flowmon.example.net."
+      hint="Notifications link to it, so a tap on a message opens the right page. Empty, messages are sent without links."
     >
       {query.isPending ? (
         <SectionSkeleton rows={1} />
@@ -325,13 +334,8 @@ export function LearningPeriodCard() {
   return (
     <Section
       title="Learning period"
-      description={
-        <>
-          A new Flowmon sees everything for the first time, so for this long after its first Flows, first-time Events (a
-          Device talking to a new ASN Owner, country or Registrable Domain, or receiving on a new Service Port) are recorded
-          in Activity but not sent. A Flowmon that already holds history is past it. 0 sends them at once.
-        </>
-      }
+      description="How long a new Flowmon records first-time Events in Activity without sending them."
+      hint="A new Flowmon sees everything for the first time, so for this long after its first Flows, first-time Events (a Device talking to a new ASN Owner, country or Registrable Domain, or receiving on a new Service Port) are recorded in Activity but not sent. A Flowmon that already holds history is past it. 0 sends them at once."
     >
       {query.isPending ? (
         <SectionSkeleton rows={1} />

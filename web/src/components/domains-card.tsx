@@ -1,3 +1,4 @@
+import { InfoHint } from "@/components/info-hint"
 import { useQuery } from "@tanstack/react-query"
 import { Link, useLocation } from "react-router"
 
@@ -19,10 +20,11 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle>Domains</CardTitle>
-        <CardDescription>
-          {host ? "The sites it talked to" : "The busiest sites"}, by the names looked up in DNS, grouped by Registrable Domain.
-        </CardDescription>
+        <CardTitle className="flex items-center gap-1.5">
+          Domains
+          <InfoHint title="Domains">Counted by the names looked up in DNS, grouped by Registrable Domain.</InfoHint>
+        </CardTitle>
+        <CardDescription>{host ? "The sites it talked to." : "The busiest sites."}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {query.isPending ? (

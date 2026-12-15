@@ -70,12 +70,8 @@ export function AuditLogCard() {
   return (
     <Section
       title="Audit log"
-      description={
-        <>
-          Every change made through Flowmon, each sign-in and each failed one: who did it, from where, and what changed.
-          Secret values are never recorded.
-        </>
-      }
+      description="Every change made through Flowmon, each sign-in and each failed one."
+      hint="It shows who did it, from where, and what changed. Secret values are never recorded."
       className="gap-4"
     >
       <form onSubmit={search} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

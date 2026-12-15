@@ -61,7 +61,8 @@ export function ChannelsTab() {
   return (
     <div className="flex flex-col gap-4">
       <Section
-        description="Where messages go. Each Channel has its own Send test button, so you know it works before a Rule needs it."
+        description="Where messages go."
+        hint="Each Channel has its own Send test button, so you know it works before a Rule needs it."
         action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
       />
       {publicUrlMissing && (

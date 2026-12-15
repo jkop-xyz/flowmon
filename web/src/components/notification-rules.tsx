@@ -27,7 +27,6 @@ import {
   type UserNotifications,
 } from "@/lib/api"
 import { userNote } from "@/lib/channels"
-import { cooldownLabel } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
 const rulesKey = ["notification-rules"]
@@ -114,12 +113,6 @@ function RuleCard({
           Cooldown
         </span>
         <CooldownSelect id={`${rule.id}-cooldown`} value={rule.cooldownSeconds} onChange={(cooldownSeconds) => save({ cooldownSeconds })} disabled={saving} />
-        <span className="min-w-0 basis-full text-muted-foreground sm:flex-1 sm:basis-0">
-          {rule.cooldownSeconds === 0
-            ? "Every Event is sent."
-            : `After it tells you about something, it stays quiet about that thing for ${cooldownLabel(rule.cooldownSeconds)}.`}
-          {rule.batches && " Several within 10 minutes go out as one message."}
-        </span>
       </div>
       {rule.problem && (
         <Alert variant="warning">
@@ -190,7 +183,16 @@ export function RulesTab() {
   return (
     <div className="flex flex-col gap-4">
       <Section
-        description="What Flowmon watches, and whom it tells. A Channel you add later isn't added to a Rule by itself: pick it here."
+        description="What Flowmon watches, and whom it tells."
+        hint={
+          <>
+            <p>A Channel you add later isn't added to a Rule by itself: pick it here.</p>
+            <p>
+              Cooldown: after a Rule tells you about something, it stays quiet about that thing for this long. 0 sends
+              every Event. Several Events within 10 minutes go out as one message for Rules that batch.
+            </p>
+          </>
+        }
         action={<AddButton noun="Rule" onClick={() => setEditing("new")} />}
       />
       {(save.isError || remove.isError || setTold.isError) && (

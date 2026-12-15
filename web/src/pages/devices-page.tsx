@@ -94,9 +94,10 @@ export function LocalHostsPage() {
   return (
     <Page>
       <Section
-        description={
+        description={<>The busiest Local Hosts by bytes sent and received, {range.phrase}.</>}
+        hint={
           <>
-            The busiest Local Hosts by bytes sent and received, {range.phrase}, including Internal traffic.{" "}
+            Includes Internal traffic.{" "}
             {dimension === "devices"
               ? "By Device: the addresses one MAC used count as one, named by the address it used last. Traffic without a known MAC, such as traffic from before Flowmon knew Devices, counts by address, or by Host Label prefix."
               : "By address: each address on its own, except that the addresses in a Host Label's prefix count as one."}
@@ -208,12 +209,8 @@ function HostLabelsCard() {
   return (
     <Section
       title="Host Labels"
-      description={
-        <>
-          Name a Local Host, or a prefix so that a host's rotating addresses count as one Local Host. A Host Label wins over
-          reverse DNS; the longest matching prefix wins over a shorter one.
-        </>
-      }
+      description="Name a Local Host, or a prefix so that its rotating addresses count as one."
+      hint="A Host Label wins over reverse DNS; the longest matching prefix wins over a shorter one."
       action={!adding && canLabel && (
         <AddButton noun="label" onClick={() => setAdding(true)} />
       )}
@@ -229,7 +226,12 @@ function HostLabelsCard() {
       ) : labels.isError ? (
         <QueryError title="Couldn't load Host Labels" error={labels.error} />
       ) : labels.data.labels.length === 0 ? (
-        !adding && <p className="text-sm text-muted-foreground">No Host Labels yet.</p>
+        !adding && (
+          <p className="text-sm text-muted-foreground">
+            No Host Labels yet. Name a Local Host, or a prefix so that a host's rotating addresses count as one Local Host. A
+            Host Label wins over reverse DNS; the longest matching prefix wins over a shorter one.
+          </p>
+        )
       ) : (
         <DataTable
           head={

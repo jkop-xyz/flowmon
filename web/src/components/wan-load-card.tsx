@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router"
 
+import { InfoHint } from "@/components/info-hint"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart } from "@/components/traffic-chart"
 import { Button } from "@/components/ui/button"
@@ -127,16 +128,24 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>WAN load</CardTitle>
+        <CardTitle className="flex items-center gap-1.5">
+          WAN load
+          <InfoHint title="WAN load">
+            From the interface's counters, each minute.
+            {view !== "data" &&
+              (limits.length > 0
+                ? " Dashed: your line's speed."
+                : wan.line.fromSetting
+                  ? ` Scaled to the traffic, well below your line's ${lineSpeed(wan.line.downBps, wan.line.upBps)}.`
+                  : "")}
+          </InfoHint>
+        </CardTitle>
         <CardDescription>
-          {names}, from its counters each minute, {range.phrase}
-          {view === "data" && `, per ${unit.name}`}.{" "}
-          {view === "data" ? null : limits.length > 0 ? (
-            "Dashed: your line's speed."
-          ) : wan.line.fromSetting ? (
-            `Scaled to the traffic, well below your line's ${lineSpeed(wan.line.downBps, wan.line.upBps)}.`
-          ) : (
+          {names}, {range.phrase}
+          {view === "data" && `, per ${unit.name}`}.
+          {view !== "data" && limits.length === 0 && !wan.line.fromSetting && (
             <>
+              {" "}
               <Link to="/settings/internet-line" className="underline underline-offset-4">
                 Set your line's speed
               </Link>{" "}

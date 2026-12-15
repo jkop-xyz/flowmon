@@ -1,26 +1,31 @@
 import { ChevronRight } from "lucide-react"
 import { useId, useState, type ReactNode } from "react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { DocsLink, InfoHint, type DocsTarget } from "@/components/info-hint"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { hashTargets, rowOpen, type RowChoice } from "@/lib/rows"
 import { cn } from "@/lib/utils"
 
-/** The text at the top of an open row, cut to two lines, with a link to the docs (a path inside Flowmon, or `external`). */
-export function RowHelp({ children, href, external }: { children: ReactNode; href: string; external?: boolean }) {
-  const link = "shrink-0 text-sm underline underline-offset-4"
+/**
+ * The text at the top of an open row, cut to two lines, with a link to the docs (a path inside Flowmon,
+ * or `external`). `full` shows all of it, for a row with nothing in it yet.
+ */
+export function RowHelp({
+  children,
+  href,
+  external,
+  full,
+}: {
+  children: ReactNode
+  href: string
+  external?: boolean
+  full?: boolean
+}) {
   return (
     <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
-      <span className="line-clamp-2 max-w-3xl">{children}</span>
-      {external ? (
-        <a href={href} target="_blank" rel="noreferrer" className={link}>
-          Docs
-        </a>
-      ) : (
-        <Link to={href} className={link}>
-          Docs
-        </Link>
-      )}
+      <span className={cn("max-w-3xl", !full && "line-clamp-2")}>{children}</span>
+      <DocsLink href={href} external={external} />
     </p>
   )
 }
@@ -45,6 +50,8 @@ export function CollapsibleRow({
   subtitle,
   summary,
   action,
+  hint,
+  hintDocs,
   attention = false,
   targeted = false,
   holds,
@@ -59,6 +66,9 @@ export function CollapsibleRow({
   summary?: ReactNode
   /** On the right of the summary, such as "+ Add". Clicking it doesn't open or close the row. */
   action?: ReactNode
+  /** More about the row, in an (i) before the action. The `title` has to be a string for it. */
+  hint?: ReactNode
+  hintDocs?: DocsTarget
   /** The row needs a look (something fails, waits for approval): it opens by itself. */
   attention?: boolean
   /** Something else points at the row, such as an item picked in the URL. */
@@ -126,6 +136,13 @@ export function CollapsibleRow({
             <span id={`${names}-summary`} className={cn("shrink-0 max-sm:w-full", icon && !small && "max-sm:pl-11")}>{summary}</span>
           )}
         </CollapsibleTrigger>
+        {hint && (
+          <div className="relative z-10 shrink-0">
+            <InfoHint title={typeof title === "string" ? title : "this row"} docs={hintDocs}>
+              {hint}
+            </InfoHint>
+          </div>
+        )}
         {action && <div className="relative z-10 shrink-0">{action}</div>}
         <ChevronRight
           aria-hidden

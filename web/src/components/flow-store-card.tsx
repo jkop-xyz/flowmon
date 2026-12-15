@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle, Download } from "lucide-react"
 
 import { Meter, Stat, StatGrid } from "@/components/stat"
-import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
+import { QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -15,11 +15,11 @@ export function FlowStoreCard() {
   return (
     <Section
       title="Flow Store"
-      description={
+      description={query.data?.location ? `Raw Flows and Rollups are in ${query.data.location}.` : "Raw Flows, Rollups, Exporters and Interfaces."}
+      hint={
         <>
-          {query.data?.location
-          ? `Raw Flows and Rollups are in ${query.data.location}. Exporters, Interfaces and the settings above are in one DuckDB file.`
-          : "Raw Flows, Rollups, Exporters, Interfaces and the settings above, in one DuckDB file."}
+          <p>Exporters, Interfaces and the settings above are in one DuckDB file with the Flows.</p>
+          {query.data && <FlowStoreNote info={query.data} />}
         </>
       }
       className="gap-6"
@@ -32,6 +32,32 @@ export function FlowStoreCard() {
         <FlowStoreDetails info={query.data} now={query.dataUpdatedAt} />
       )}
     </Section>
+  )
+}
+
+/** What the size cap and the memory settings mean, behind the section's (i). */
+function FlowStoreNote({ info }: { info: FlowStoreInfo }) {
+  const external = !!info.location
+  return (
+    <p>
+      {info.maxBytes > 0 ? (
+        <>
+          Capped by <code className="font-mono">FLOWMON_FLOW_STORE_MAX_GB</code>: past the cap, the oldest raw days are
+          dropped first, then minute Rollups older than a day. Hour Rollups are never dropped.
+        </>
+      ) : (
+        <>
+          No size cap. Set <code className="font-mono">FLOWMON_FLOW_STORE_MAX_GB</code> to keep the Flow Store under a
+          size by dropping the oldest raw days early.
+        </>
+      )}{" "}
+      {!external && (
+        <>
+          Memory and threads are set by <code className="font-mono">FLOWMON_FLOW_STORE_MEMORY_LIMIT</code> and{" "}
+          <code className="font-mono">FLOWMON_FLOW_STORE_THREADS</code>.
+        </>
+      )}
+      </p>
   )
 }
 
@@ -144,35 +170,27 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
         )}
       </p>
 
-      <Section>
-        <SectionHeading
-          title="Backup"
-          aside={
-            canBackup && (
-              <Button asChild size="sm" variant="outline">
-                <a href={flowStoreBackupURL} download>
-                  <Download />
-                  Download a backup
-                </a>
-              </Button>
-            )
-          }
-        />
-        <p className="text-sm text-muted-foreground">
-          A consistent copy of the Flow Store, taken while collection keeps running. It needs about{" "}
-          {formatBytes(info.usedBytes)} free next to the Flow Store while it's taken, and can take a while to start
-          downloading. To restore, stop Flowmon, replace <code className="font-mono text-ident break-all">{info.path}</code> with the
-          downloaded file, delete <code className="font-mono text-ident break-all">{info.path}.wal</code> if it exists, and start
-          Flowmon. Accounts, Host Labels and Service Names live in the App Store and are backed up separately.
-          {external && (
-            <>
-              {" "}
-              Raw Flows and Rollups are in {info.location}, not in this file: back them up with the engine's own backup.
-            </>
-          )}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {info.backupToken ? (
+      <Section
+        sub
+        title="Backup"
+        description="A consistent copy of the Flow Store, taken while collection keeps running."
+        hint={
+          <>
+            <p>
+              It needs about {formatBytes(info.usedBytes)} free next to the Flow Store while it's taken, and can take a while
+              to start downloading. To restore, stop Flowmon, replace{" "}
+              <code className="font-mono text-ident break-all">{info.path}</code> with the downloaded file, delete{" "}
+              <code className="font-mono text-ident break-all">{info.path}.wal</code> if it exists, and start Flowmon.
+              Accounts, Host Labels and Service Names live in the App Store and are backed up separately.
+              {external && (
+                <>
+                  {" "}
+                  Raw Flows and Rollups are in {info.location}, not in this file: back them up with the engine's own backup.
+                </>
+              )}
+            </p>
+            <p>
+              {info.backupToken ? (
             <>
               Scripts can download it with the token from <code className="font-mono text-ident">FLOWMON_BACKUP_TOKEN</code>:{" "}
               <code className="font-mono text-ident break-all">
@@ -186,8 +204,20 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
               bearer token.
             </>
           )}
-        </p>
-      </Section>
+            </p>
+          </>
+        }
+        action={
+          canBackup && (
+            <Button asChild size="sm" variant="outline">
+              <a href={flowStoreBackupURL} download>
+                <Download />
+                Download a backup
+              </a>
+            </Button>
+          )
+        }
+      />
     </>
   )
 }

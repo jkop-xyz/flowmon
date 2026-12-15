@@ -39,12 +39,8 @@ export function ServiceNamesCard() {
   return (
     <Section
       title="Service Names"
-      description={
-        <>
-          Service Ports are named from the IANA registry, such as 443/tcp https. Name your own services here, such as 8006
-          proxmox; your names win.
-        </>
-      }
+      description="Service Ports are named from the IANA registry, such as 443/tcp https."
+      hint="Name your own services here, such as 8006 proxmox; your names win."
       action={editing === null && (
         <AddButton noun="name" onClick={() => setEditing("new")} />
       )}

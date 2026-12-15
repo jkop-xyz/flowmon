@@ -15,7 +15,13 @@ export function LogStoreCard() {
   return (
     <Section
       title="Log Store"
-      description="Log Lines from your servers and apps, in a file of their own so a burst of logs never slows down Flows."
+      description="Log Lines from your servers and apps, in a file of their own."
+      hint={
+        <>
+          <p>A separate file means a burst of logs never slows down Flows.</p>
+          {query.data && <LogStoreNote info={query.data} />}
+        </>
+      }
       className="gap-6"
     >
       {query.isPending ? (
@@ -26,6 +32,41 @@ export function LogStoreCard() {
         <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />
       )}
     </Section>
+  )
+}
+
+/** The retention, the disk budget and where the file is, behind the section's (i). */
+function LogStoreNote({ info }: { info: LogStoreInfo }) {
+  return (
+    <p>
+      Logs are kept {info.retentionDays} {info.retentionDays === 1 ? "day" : "days"}, set under{" "}
+      <Link to="/settings/retention" className="underline underline-offset-4">
+        Retention
+      </Link>
+      .{" "}
+      {info.maxBytes > 0 ? (
+        <>
+          Capped by <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code>: past the budget, the oldest day is dropped
+          first. Today's logs are never dropped.
+        </>
+      ) : (
+        <>
+          No disk budget. Set <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code> to keep the Log Store under a size
+          by dropping the oldest days early.
+        </>
+      )}{" "}
+      {info.path ? (
+        <>
+          The file is <code className="font-mono text-ident break-all">{info.path}</code>; back it up with the rest of the data
+          volume.
+        </>
+      ) : (
+        <>
+          It is kept in <span className="font-medium text-foreground">{info.location}</span>; back it up there, not with the
+          data volume.
+        </>
+      )}
+      </p>
   )
 }
 
@@ -98,36 +139,6 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         />
         <Stat label="Engine" title="Where the Log Store keeps Log Lines." value={engineName(info.engine)} />
       </StatGrid>
-      <p className="text-xs text-muted-foreground">
-        Logs are kept {info.retentionDays} {info.retentionDays === 1 ? "day" : "days"}, set under{" "}
-        <Link to="/settings/retention" className="underline underline-offset-4">
-          Retention
-        </Link>
-        .{" "}
-        {info.maxBytes > 0 ? (
-          <>
-            Capped by <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code>: past the budget, the oldest day is dropped
-            first. Today's logs are never dropped.
-          </>
-        ) : (
-          <>
-            No disk budget. Set <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code> to keep the Log Store under a size
-            by dropping the oldest days early.
-          </>
-        )}{" "}
-        {info.path ? (
-          <>
-            The file is <code className="font-mono text-ident break-all">{info.path}</code>; back it up with the rest of the data
-            volume.
-          </>
-        ) : (
-          <>
-            It is kept in <span className="font-medium text-foreground">{info.location}</span>; back it up there, not with the
-            data volume.
-          </>
-        )}
-      </p>
-
       <div className="flex flex-col gap-2">
         <h3 className="text-sm font-medium">Since Flowmon started</h3>
         {info.sources.length === 0 ? (
