@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event"
 import { Link, MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { CollectorStatus, DataSource, ExporterStatus, SourceKind } from "@/lib/api"
+import { ConfirmProvider } from "@/components/confirm-dialog"
+import type { CollectorStatus, DataSource, InterfacesResponse, ExporterStatus, SourceKind } from "@/lib/api"
 import { SourcesPage } from "./sources-page"
 
 const field = (key: string, label: string) => ({ key, label, type: "text" as const })
@@ -63,7 +64,9 @@ const exporter = (approval: ExporterStatus["approval"]) =>
     records: 0,
   }) as unknown as ExporterStatus
 const collector = (exporters: ExporterStatus[]): CollectorStatus => ({
-  listeners: [],
+  listeners: [
+    { address: "0.0.0.0:2055", datagrams: 10, kernelDrops: 0, dropsCounted: true, requestedBuffer: 1 << 20, grantedBuffer: 1 << 20 },
+  ],
   started: ago(99999),
   droppedOverExporterLimit: 0,
   maxExporters: 64,
@@ -73,8 +76,14 @@ const collector = (exporters: ExporterStatus[]): CollectorStatus => ({
   exporters,
 })
 
-function renderPage(url: string, sources: DataSource[], exporters: ExporterStatus[] = [exporter("approved")]) {
+function renderPage(
+  url: string,
+  sources: DataSource[],
+  exporters: ExporterStatus[] = [exporter("approved")],
+  interfaces: InterfacesResponse | undefined = undefined,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+  if (interfaces) client.setQueryData(["interfaces", "198.51.100.1"], interfaces)
   client.setQueryData(["sources"], { kinds, sources })
   client.setQueryData(["exporters"], collector(exporters))
   client.setQueryData(["session"], { username: "test", permissions: ["sources:write", "exporters:write"] })
@@ -85,7 +94,9 @@ function renderPage(url: string, sources: DataSource[], exporters: ExporterStatu
           <Link to="/sources?syslog=s1&exporter=198.51.100.1">filter</Link>
           <Link to="/sources#kind-adguard">again</Link>
         </nav>
-        <SourcesPage />
+        <ConfirmProvider>
+          <SourcesPage />
+        </ConfirmProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -237,5 +248,67 @@ describe("Sources page rows", () => {
   it("names a row by its title alone", () => {
     renderPage("/sources", healthy)
     expect(screen.getByRole("button", { name: "Syslog" })).toBeTruthy()
+  })
+})
+
+describe("Exporters row", () => {
+  const healthy: DataSource[] = []
+  const ifaces = (role: string): InterfacesResponse =>
+    ({
+      classificationMode: "interface",
+      hasInterfaceNumbers: true,
+      changes: [],
+      reprocess: { running: false },
+      interfaces: [
+        { index: 1, name: "ether1", role, flowsIn: 0, flowsOut: 0 },
+        { index: 2, name: "", role: "", flowsIn: 0, flowsOut: 0 },
+      ],
+    }) as unknown as InterfacesResponse
+
+  it("counts a waiting Exporter in the page header, where it said '0 sources'", () => {
+    renderPage("/sources", healthy, [exporter("pending")])
+    const header = screen.getByText("sources").closest("p")!
+    expect(within(header).getByText("1 waiting for approval")).toBeTruthy()
+  })
+
+  it("puts the waiting Exporter's approval above the Collector", () => {
+    renderPage("/sources", healthy, [exporter("pending")])
+    const approve = screen.getByRole("button", { name: "Approve" })
+    const collector = screen.getByRole("button", { name: "Collector" })
+    expect(approve.compareDocumentPosition(collector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("puts the setup instructions above the Collector while no Exporter exists", () => {
+    renderPage("/sources#exporters", healthy, [])
+    const guide = screen.getByRole("link", { name: "Open the MikroTik setup guide" })
+    const collector = screen.getByRole("button", { name: "Collector" })
+    expect(guide.compareDocumentPosition(collector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("shows the Collector as one health line that opens for the details", async () => {
+    renderPage("/sources#exporters", healthy)
+    expect(within(trigger(/^Collector/)).getByText("Nothing lost")).toBeTruthy()
+    expect(screen.queryByText("Listening on")).toBeNull()
+    await userEvent.click(trigger(/^Collector/))
+    expect(screen.getByText("Listening on")).toBeTruthy()
+  })
+
+  it("marks an approved Exporter that sorts by Interface with none marked WAN", () => {
+    renderPage("/sources#exporters", healthy, [exporter("approved")], ifaces(""))
+    expect(screen.getByText("No WAN Interface marked")).toBeTruthy()
+    expect(screen.getByText("1 without a WAN Interface")).toBeTruthy()
+  })
+
+  it("has no such mark once an Interface is WAN", () => {
+    renderPage("/sources#exporters", healthy, [exporter("approved")], ifaces("wan"))
+    expect(screen.queryByText("No WAN Interface marked")).toBeNull()
+  })
+
+  it("says why an unnamed Interface can't take a role", async () => {
+    renderPage("/sources#exporter-198.51.100.1", healthy, [exporter("approved")], ifaces(""))
+    const role = screen.getByRole("combobox", { name: "Role of interface 2" })
+    expect(role.hasAttribute("disabled")).toBe(true)
+    expect(within(role).getByText("Name it first")).toBeTruthy()
+    expect(within(screen.getByRole("combobox", { name: "Role of interface 1" })).getByText("No role")).toBeTruthy()
   })
 })

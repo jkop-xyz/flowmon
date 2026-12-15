@@ -67,17 +67,18 @@ export function isReceiving(e: Pick<ExporterStatus, "lastSeen">, now: number) {
   return now - new Date(e.lastSeen).getTime() < RECEIVING_WINDOW_MS
 }
 
-/** The Exporters row in a few words: how many are approved and how many wait for a decision. */
-export function exportersSummary(exporters: ExporterStatus[], now: number): RowSummary {
+/** The Exporters row in a few words: how many are approved, how many wait for a decision, and how many have no WAN Interface marked. */
+export function exportersSummary(exporters: ExporterStatus[], now: number, noWan = 0): RowSummary {
   const approved = exporters.filter((e) => e.approval === "approved")
   const waiting = exporters.filter((e) => e.approval === "pending").length
   const parts = [
     approved.length > 0 && `${approved.length} approved`,
     waiting > 0 && `${waiting} waiting for approval`,
+    noWan > 0 && `${noWan} without a WAN Interface`,
   ].filter(Boolean)
   return {
     text: parts.length > 0 ? parts.join(" · ") : "None yet",
-    tone: waiting > 0 ? "warning" : approved.some((e) => isReceiving(e, now)) ? "ok" : "idle",
+    tone: waiting > 0 || noWan > 0 ? "warning" : approved.some((e) => isReceiving(e, now)) ? "ok" : "idle",
   }
 }
 

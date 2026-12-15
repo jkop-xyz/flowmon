@@ -1,12 +1,12 @@
 import { AlertTriangle, Radio } from "lucide-react"
-import { Link } from "react-router"
 
 import { TimeAgo } from "@/components/page"
+import { CollapsibleRow, RowList, RowStatus } from "@/components/collapsible-row"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { CollectorStatus } from "@/lib/api"
 import { formatBytes, formatNumber } from "@/lib/format"
+import type { RowSummary } from "@/lib/sources"
 
 /**
  * Whether collection is losing data: what each socket received and the kernel dropped,
@@ -18,31 +18,41 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
   const capped = listeners.filter((l) => l.grantedBuffer > 0 && l.grantedBuffer < l.requestedBuffer)
   const flowmonDrops = pipeline ? pipeline.dropped + pipeline.writeErrors : 0
 
+  const lost =
+    kernelDrops > 0
+      ? `The kernel dropped ${formatNumber(kernelDrops)} datagrams`
+      : flowmonDrops > 0
+        ? `Dropped ${formatNumber(flowmonDrops)} Flows`
+        : ""
+  const health: RowSummary =
+    listeners.length === 0
+      ? { text: "Not listening", tone: "warning" }
+      : lost
+        ? { text: lost, tone: "warning" }
+        : { text: "Nothing lost", tone: "ok" }
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Radio className="size-4" />
-          Collector
-        </CardTitle>
-        <CardDescription>
-          {status.lastAccepted ? (
-            <>
-              Last Flows <TimeAgo iso={status.lastAccepted} now={now} />
-              {status.lastAcceptedFrom && <> from {status.lastAcceptedFrom}</>}.{" "}
-            </>
-          ) : (
-            "No Flows from an approved Exporter since Flowmon started. "
-          )}
-          Running since <TimeAgo iso={status.started} now={now} />.
-        </CardDescription>
-        <CardAction>
-          <Link to="/guide/mikrotik" className="text-sm underline-offset-4 hover:underline">
-            MikroTik setup guide
-          </Link>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+    <RowList>
+      <CollapsibleRow
+        size="sm"
+        icon={<Radio />}
+        title="Collector"
+        subtitle={
+          <>
+            {status.lastAccepted ? (
+              <>
+                Last Flows <TimeAgo iso={status.lastAccepted} now={now} />
+                {status.lastAcceptedFrom && <> from {status.lastAcceptedFrom}</>}
+              </>
+            ) : (
+              "No Flows from an approved Exporter since Flowmon started"
+            )}
+            {" · "}running since <TimeAgo iso={status.started} now={now} />
+          </>
+        }
+        summary={<RowStatus tone={health.tone}>{health.text}</RowStatus>}
+        attention={health.tone === "warning"}
+      >
         {kernelDrops > 0 && (
           <Alert variant="warning">
             <AlertTriangle />
@@ -152,8 +162,8 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
           <code className="font-mono text-ident">FLOWMON_EXPORTER_AUTO_ACCEPT</code> and{" "}
           <code className="font-mono text-ident">FLOWMON_EXPORTER_ALLOWLIST</code>.
         </p>
-      </CardContent>
-    </Card>
+      </CollapsibleRow>
+    </RowList>
   )
 }
 

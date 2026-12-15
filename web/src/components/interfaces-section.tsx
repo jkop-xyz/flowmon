@@ -255,7 +255,8 @@ function InterfaceRow({
       </TableCell>
       <TableCell>
         <Select
-          value={role || NO_ROLE}
+          // An empty value shows the placeholder, which says why an unnamed Interface can't take a role.
+          value={iface.name ? role || NO_ROLE : ""}
           disabled={!iface.name}
           onValueChange={(v) => onRole(v === NO_ROLE ? "" : (v as InterfaceRole))}
         >

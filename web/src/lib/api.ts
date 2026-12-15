@@ -376,6 +376,10 @@ export const approveExporter = (address: string, req: ApprovalRequest) =>
 export const ignoreExporter = (address: string) =>
   postJSON<unknown>(`/api/exporters/${encodeURIComponent(address)}/ignore`, {})
 
+/** Takes an ignored Exporter back with the name and settings it had. */
+export const receiveExporter = (address: string) =>
+  postJSON<unknown>(`/api/exporters/${encodeURIComponent(address)}/receive`, {})
+
 export async function forgetExporter(address: string) {
   const response = await fetch(`/api/exporters/${encodeURIComponent(address)}`, { method: "DELETE" })
   if (!response.ok) throw new ApiError(response.status, "couldn't forget the Exporter")

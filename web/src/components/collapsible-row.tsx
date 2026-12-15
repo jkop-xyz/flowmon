@@ -19,7 +19,7 @@ export function RowStatus({ tone, dot = true, children }: { tone: Tone; dot?: bo
   return (
     <span
       className={cn(
-        "flex items-center gap-1.5 text-sm whitespace-nowrap",
+        "flex items-center gap-1.5 text-sm sm:whitespace-nowrap",
         tone === "failing" ? "text-destructive" : "text-muted-foreground",
       )}
     >

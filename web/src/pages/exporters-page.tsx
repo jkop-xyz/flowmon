@@ -25,6 +25,7 @@ import {
   type TimingStatus,
 } from "@/lib/api"
 import { modeHelp } from "@/lib/classification-help"
+import { ofKind, useAttention } from "@/lib/attention"
 import { useExporters } from "@/lib/exporters"
 import { classificationHistoryId, exporterId, exportersAnchor } from "@/lib/anchors"
 import { exportersSummary, isReceiving } from "@/lib/sources"
@@ -73,6 +74,7 @@ const insideExporters = (hash: string) =>
 export function ExportersRow() {
   const { exporter: selected } = useExporterFilter()
   const query = useExporters()
+  const noWan = new Set(ofKind(useAttention(), "exporter-no-wan").map((i) => i.address))
   const row = {
     id: exportersAnchor,
     icon: <Cable />,
@@ -101,11 +103,18 @@ export function ExportersRow() {
   // "Now" is when the data was fetched, so relative times and the receiving badge are
   // consistent with the snapshot and rendering stays pure.
   const now = query.dataUpdatedAt
-  const summary = exportersSummary(query.data.exporters, now)
-  // Pending Exporters first: they need a decision.
-  const exporters = query.data.exporters
-    .filter((e) => !selected || e.address === selected)
-    .sort((a, b) => Number(b.approval === "pending") - Number(a.approval === "pending"))
+  const summary = exportersSummary(query.data.exporters, now, noWan.size)
+  const shown = query.data.exporters.filter((e) => !selected || e.address === selected)
+  // A waiting Exporter needs a decision, so it sits above the Collector; the rest follow it.
+  const waiting = shown.filter((e) => e.approval === "pending")
+  const decided = shown.filter((e) => e.approval !== "pending")
+  const rows = (list: ExporterStatus[]) => (
+    <RowList>
+      {list.map((exporter) => (
+        <ExporterRow key={exporter.address} exporter={exporter} now={now} noWan={noWan.has(exporter.address)} />
+      ))}
+    </RowList>
+  )
 
   return (
     <CollapsibleRow
@@ -117,6 +126,24 @@ export function ExportersRow() {
         An Exporter appears here as soon as its first packet arrives, with every Template it sends. Collector health and
         the UDP buffer are below.
       </RowHelp>
+      {shown.length === 0 && (
+        <EmptyState
+          icon={Cable}
+          title="No Exporters yet"
+          action={
+            <Button asChild size="sm" variant="outline">
+              <Link to="/guide/mikrotik">Open the MikroTik setup guide</Link>
+            </Button>
+          }
+        >
+          <p>
+            Point your router's flow export (IPFIX, NetFlow v9 or v5) at this host, on one of the ports under Collector below. An Exporter appears here as
+            soon as its first packet arrives, with every Template it sends.
+          </p>
+        </EmptyState>
+      )}
+      {waiting.length > 0 && rows(waiting)}
+
       <CollectorCard status={query.data} now={now} />
 
       {droppedOverExporterLimit > 0 && (
@@ -141,28 +168,7 @@ export function ExportersRow() {
         </Alert>
       )}
 
-      {exporters.length === 0 ? (
-        <EmptyState
-          icon={Cable}
-          title="No Exporters yet"
-          action={
-            <Button asChild size="sm" variant="outline">
-              <Link to="/guide/mikrotik">Open the MikroTik setup guide</Link>
-            </Button>
-          }
-        >
-          <p>
-            Point your router's flow export (IPFIX, NetFlow v9 or v5) at this host, on one of the ports above. An Exporter appears here as
-            soon as its first packet arrives, with every Template it sends.
-          </p>
-        </EmptyState>
-      ) : (
-        <RowList>
-          {exporters.map((exporter) => (
-            <ExporterRow key={exporter.address} exporter={exporter} now={now} />
-          ))}
-        </RowList>
-      )}
+      {decided.length > 0 && rows(decided)}
     </CollapsibleRow>
   )
 }
@@ -180,7 +186,7 @@ function ApprovalBadge({ exporter, receiving }: { exporter: ExporterStatus; rece
   return <Badge variant={receiving ? "default" : "secondary"}>{receiving ? "Receiving" : "Silent"}</Badge>
 }
 
-function ExporterRow({ exporter, now }: { exporter: ExporterStatus; now: number }) {
+function ExporterRow({ exporter, now, noWan }: { exporter: ExporterStatus; now: number; noWan: boolean }) {
   const receiving = isReceiving(exporter, now)
   const domains = exporter.observationDomains ?? []
   const approved = exporter.approval === "approved"
@@ -212,6 +218,7 @@ function ExporterRow({ exporter, now }: { exporter: ExporterStatus; now: number 
       summary={
         <span className="flex items-center gap-2">
           <ApprovalBadge exporter={exporter} receiving={receiving} />
+          {noWan && <Badge variant="warning">No WAN Interface marked</Badge>}
           {approved && (
             <Badge variant="outline" className="max-sm:hidden">
               {roleLabels[exporter.role] ?? exporter.role}
