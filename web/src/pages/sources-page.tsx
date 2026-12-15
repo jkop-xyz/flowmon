@@ -1,77 +1,69 @@
 import { useEffect } from "react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
-import { Page } from "@/components/page"
-import { SourceKindPanel } from "@/components/source-kind-panel"
-import { ExportersSection } from "@/pages/exporters-page"
+import { RowList } from "@/components/collapsible-row"
+import { Page, QueryError, SectionSkeleton } from "@/components/page"
+import { SourceKindRow } from "@/components/source-kind-row"
+import { ExportersRow } from "@/pages/exporters-page"
 import { useExporters } from "@/lib/exporters"
-import { exporterId, exportersAnchor } from "@/lib/anchors"
-import { type DataSource, type SourceKind } from "@/lib/api"
-import { categories, kindAnchor, kindPlural, useSources } from "@/lib/sources"
+import { decodeHash } from "@/lib/rows"
+import { classificationHistoryId, exporterId, exportersAnchor } from "@/lib/anchors"
+import { kindAnchor, sections, sourceTotals, useSources } from "@/lib/sources"
 import { cn } from "@/lib/utils"
 
-/** Kinds under the heading of their category, in the order of `categories`; a heading without kinds is left out. */
-function groupKinds(kinds: SourceKind[]) {
-  return categories
-    .map((c) => ({ ...c, kinds: kinds.filter((k) => k.category === c.name) }))
-    .filter((c) => c.kinds.length > 0)
-}
-
-/** The worst state among sources: any failing one, else any still starting, else fine. */
-function worst(sources: DataSource[]) {
-  const states = sources.map((s) => s.health.state)
-  return states.includes("failing") ? "bg-destructive" : states.includes("starting") ? "bg-muted-foreground" : "bg-emerald-600"
-}
-
 /**
- * Is everything still sending? Exporters first, then every Data Source under the heading of
- * its kind's category. The row of links jumps to a section, with a dot for the worst health in it.
+ * Is everything still sending? One row for the Exporters and one per kind of Data Source, under
+ * a heading each. Rows are closed unless one needs a look or a link points at it.
  */
 export function SourcesPage() {
   const query = useSources()
-  const groups = groupKinds(query.data?.kinds ?? [])
-  const sources = query.data?.sources ?? []
   const exporters = useExporters()
-  // Sections move as the Exporters and the list load, so a link to an Exporter or a kind scrolls once both have.
-  const { hash } = useLocation()
+  // Rows move as the Exporters and the list load, so a link to a row scrolls once both have.
+  const { hash, key } = useLocation()
   const loaded = query.isSuccess && !exporters.isPending
   useEffect(() => {
-    const anchored = [kindAnchor(""), exporterId(""), exportersAnchor].some((prefix) => hash.startsWith(`#${prefix}`))
-    if (loaded && anchored) document.getElementById(hash.slice(1))?.scrollIntoView()
-  }, [hash, loaded])
+    const anchored = [kindAnchor(""), exporterId(""), classificationHistoryId(""), exportersAnchor].some((prefix) =>
+      hash.startsWith(`#${prefix}`),
+    )
+    if (loaded && anchored) document.getElementById(decodeHash(hash).slice(1))?.scrollIntoView()
+  }, [hash, key, loaded])
+
+  if (query.isPending)
+    return (
+      <Page>
+        <SectionSkeleton rows={5} />
+      </Page>
+    )
+  if (query.isError)
+    return (
+      <Page>
+        <QueryError title="Couldn't load the Data Sources" error={query.error} />
+      </Page>
+    )
+
+  const { kinds, sources } = query.data
+  const now = query.dataUpdatedAt
+  const totals = sourceTotals(sources, exporters.data?.exporters ?? [], now)
   return (
     <Page>
-      <nav aria-label="Jump to" className="-mt-2 flex flex-wrap gap-1.5 text-sm">
-        <JumpLink to={`#${exportersAnchor}`}>Exporters</JumpLink>
-        {groups
-          .flatMap((g) => g.kinds)
-          .map((k) => {
-            const own = sources.filter((s) => s.kind === k.name)
-            return (
-              <JumpLink key={k.name} to={`#${kindAnchor(k.name)}`} dot={own.length > 0 ? worst(own) : undefined}>
-                {kindPlural(k)}
-              </JumpLink>
-            )
-          })}
-      </nav>
-      <ExportersSection />
-      {groups.map((g) => (
-        <section key={g.name} className="flex flex-col gap-6">
-          <h2 className="text-xl font-semibold">{g.title}</h2>
-          {g.kinds.map((k) => (
-            <SourceKindPanel key={k.name} kindName={k.name} />
-          ))}
+      <p className="-mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        <span>
+          <b className="font-semibold text-foreground">{totals.sources}</b> {totals.sources === 1 ? "source" : "sources"}
+        </span>
+        <span>{totals.collecting} collecting</span>
+        <span className={cn(totals.failing > 0 && "font-medium text-destructive")}>{totals.failing} failing</span>
+      </p>
+      {sections(kinds).map((section) => (
+        <section key={section.title} className="flex flex-col gap-2">
+          <h2 className="px-0.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{section.title}</h2>
+          <RowList>
+            {section.exporters && <ExportersRow />}
+            {section.kinds.map((k) => (
+              <SourceKindRow key={k.name} kind={k} sources={sources.filter((s) => s.kind === k.name)} now={now} />
+            ))}
+          </RowList>
         </section>
       ))}
     </Page>
-  )
-}
-
-function JumpLink({ to, dot, children }: { to: string; dot?: string; children: React.ReactNode }) {
-  return (
-    <Link to={to} className="flex items-center gap-1.5 rounded-full border px-3 py-1 hover:bg-muted">
-      {dot && <span className={cn("size-2 rounded-full", dot)} />}
-      {children}
-    </Link>
   )
 }
