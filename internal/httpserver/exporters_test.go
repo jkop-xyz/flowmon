@@ -66,6 +66,18 @@ func TestExporterApprovalEndpoints(t *testing.T) {
 	if e := status(); e.Approval != "ignored" {
 		t.Errorf("after ignore: %+v", e)
 	}
+	if w := c.do("POST", "/api/exporters/192.168.88.1/receive", ""); w.Code != http.StatusOK {
+		t.Errorf("receive again: %d %s", w.Code, w.Body.String())
+	}
+	if e := status(); e.Approval != "approved" || e.Name != "MikroTik" || e.Role != "edge" {
+		t.Errorf("after receive again, settings kept: %+v", e)
+	}
+	if w := c.do("POST", "/api/exporters/192.168.88.1/receive", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("receive an approved Exporter: %d", w.Code)
+	}
+	if w := c.do("POST", "/api/exporters/192.168.88.1/ignore", ""); w.Code != http.StatusOK {
+		t.Errorf("ignore again: %d", w.Code)
+	}
 	if w := c.do("DELETE", "/api/exporters/192.168.88.1", ""); w.Code != http.StatusOK {
 		t.Errorf("forget: %d", w.Code)
 	}

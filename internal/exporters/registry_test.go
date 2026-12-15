@@ -81,11 +81,22 @@ func TestNewExportersArePendingUntilApproved(t *testing.T) {
 		t.Errorf("after reload %+v %v", c, ok)
 	}
 
+	before := c
 	if _, err := r.Ignore(ctx, router, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if s := r.Status(router); s != StatusIgnored {
 		t.Errorf("status %s", s)
+	}
+	// Receiving again keeps what the Exporter was approved with.
+	if c, err := r.Receive(ctx, router, "admin"); err != nil || c.Status != StatusApproved || c.Name != before.Name || c.Role != before.Role || c.ClassificationMode != before.ClassificationMode {
+		t.Errorf("receive again: %+v %v, had %+v", c, err, before)
+	}
+	if _, err := r.Receive(ctx, router, "admin"); !errors.Is(err, ErrNotIgnored) {
+		t.Errorf("receive an approved Exporter: %v", err)
+	}
+	if _, err := r.Ignore(ctx, router, "admin"); err != nil {
+		t.Fatal(err)
 	}
 	if err := r.Forget(ctx, router); err != nil {
 		t.Fatal(err)

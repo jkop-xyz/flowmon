@@ -113,7 +113,7 @@ func registerExporters(rt *router, opts Options) {
 		switch {
 		case errors.Is(err, exporters.ErrUnsupportedRole), errors.Is(err, exporters.ErrUnsupportedMode), errors.Is(err, exporters.ErrNameTooLong),
 			errors.Is(err, exporters.ErrNoSubnets), errors.Is(err, exporters.ErrBroadSubnet), errors.Is(err, exporters.ErrTooManySubnets),
-			errors.Is(err, exporters.ErrNotApproved):
+			errors.Is(err, exporters.ErrNotApproved), errors.Is(err, exporters.ErrNotIgnored):
 			errorJSON(w, http.StatusBadRequest, err.Error()[len("exporters: "):])
 		case err != nil:
 			opts.Logger.Error("saving exporter decision", "err", err)
@@ -163,6 +163,17 @@ func registerExporters(rt *router, opts Options) {
 		c, err := reg.Ignore(r.Context(), a, currentUser(r.Context()))
 		if err == nil {
 			opts.Logger.Info("exporter ignored", "exporter", a.String(), "by", c.DecidedBy)
+		}
+		decided(w, c, err)
+	})
+	rt.handle(auth.ExportersWrite, "POST /api/exporters/{address}/receive", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := address(w, r)
+		if !ok {
+			return
+		}
+		c, err := reg.Receive(r.Context(), a, currentUser(r.Context()))
+		if err == nil {
+			opts.Logger.Info("exporter received again", "exporter", a.String(), "by", c.DecidedBy)
 		}
 		decided(w, c, err)
 	})

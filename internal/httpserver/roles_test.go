@@ -39,6 +39,7 @@ var writePermissions = map[string]auth.Permission{
 	"DELETE /api/exporters/{address}/classification-changes":     auth.ExportersWrite,
 	"PUT /api/exporters/{address}/counting":                      auth.ExportersWrite,
 	"POST /api/exporters/{address}/ignore":                       auth.ExportersWrite,
+	"POST /api/exporters/{address}/receive":                      auth.ExportersWrite,
 	"PUT /api/exporters/{address}/interfaces/{index}":            auth.ExportersWrite,
 	"POST /api/exporters/{address}/reprocess":                    auth.ExportersWrite,
 	"PUT /api/exporters/{address}/sampling":                      auth.ExportersWrite,

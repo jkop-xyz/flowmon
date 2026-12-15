@@ -362,6 +362,20 @@ func (r *Registry) Ignore(ctx context.Context, addr netip.Addr, by string) (Conf
 	return r.decide(ctx, c)
 }
 
+// ErrNotIgnored says Receive was asked for an Exporter that isn't ignored.
+var ErrNotIgnored = errors.New("exporters: the Exporter isn't ignored")
+
+// Receive takes an ignored Exporter back as approved, with the name, role, subnets and
+// Classification Mode it had when it was ignored.
+func (r *Registry) Receive(ctx context.Context, addr netip.Addr, by string) (Config, error) {
+	c, ok := r.Config(addr)
+	if !ok || c.Status != StatusIgnored {
+		return Config{}, ErrNotIgnored
+	}
+	c.Status, c.DecidedBy = StatusApproved, by
+	return r.decide(ctx, c)
+}
+
 // Forget removes the decision, so the Exporter is pending again.
 func (r *Registry) Forget(ctx context.Context, addr netip.Addr) error {
 	addr = addr.Unmap()
