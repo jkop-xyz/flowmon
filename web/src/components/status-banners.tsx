@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import { DatabaseZap, HardDrive, Unplug } from "lucide-react"
+import { DatabaseZap, HardDrive, ShieldQuestion, Unplug } from "lucide-react"
 import { Link } from "react-router"
 
 import { pageWidth, TimeAgo } from "@/components/page"
@@ -7,6 +7,7 @@ import { useCan } from "@/hooks/use-can"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchStatus, type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
+import { ofKind, useAttention, type AttentionItem } from "@/lib/attention"
 import { formatBytes, formatSeconds } from "@/lib/format"
 
 /** Warnings above every page: the App Store is down, Flows stopped arriving, or the Flow Store outgrew its cap. */
@@ -18,12 +19,39 @@ export function StatusBanners() {
   })
   const { appStore, collection, flowStore } = query.data ?? {}
   const now = query.dataUpdatedAt
+  const waiting = ofKind(useAttention(), "exporter-waiting")
   return (
     <>
+      {waiting.length > 0 && <WaitingBanner waiting={waiting} />}
       {collection?.quiet && <QuietBanner c={collection} now={now} />}
       {appStore?.configured && !appStore.available && <AppStoreBanner store={appStore} now={now} />}
       {flowStore?.overCap && <OverCapBanner s={flowStore} />}
     </>
+  )
+}
+
+/** A router Flowmon drops Flows from until someone approves it. People who can approve get a link to do it. */
+function WaitingBanner({ waiting }: { waiting: Extract<AttentionItem, { kind: "exporter-waiting" }>[] }) {
+  const canApprove = useCan("exporters:write")
+  const [first] = waiting
+  return (
+    <Alert variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
+      <ShieldQuestion />
+      <AlertTitle>
+        {waiting.length === 1
+          ? `${first.subject} is waiting for approval`
+          : `${waiting.length} routers are waiting for approval`}
+      </AlertTitle>
+      <AlertDescription>
+        <p>
+          {waiting.length === 1 ? "Its" : "Their"} Flows are dropped until {canApprove ? "you approve" : "an administrator approves"}{" "}
+          {waiting.length === 1 ? "it" : "them"}.{" "}
+          <Link to={first.href} className="font-medium underline underline-offset-4">
+            {canApprove ? "Review" : "See"}
+          </Link>
+        </p>
+      </AlertDescription>
+    </Alert>
   )
 }
 

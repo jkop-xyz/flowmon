@@ -6,6 +6,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router"
 import "./index.css"
 import { AppLayout } from "@/components/app-layout"
 import { AuthGate } from "@/components/auth-gate"
+import { ConfirmProvider } from "@/components/confirm-dialog"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ApiError } from "@/lib/api"
@@ -62,6 +63,7 @@ createRoot(document.getElementById("root")!).render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
+          <ConfirmProvider>
           <AuthGate>
             <BrowserRouter>
               <Routes>
@@ -108,6 +110,7 @@ createRoot(document.getElementById("root")!).render(
               </Routes>
             </BrowserRouter>
           </AuthGate>
+          </ConfirmProvider>
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>

@@ -17,6 +17,7 @@ import {
   SidebarSeparator,
 } from "@/components/ui/sidebar"
 import { useSession } from "@/hooks/use-can"
+import { useAttention } from "@/lib/attention"
 import { navGroups, routeMeta, visibleNavItems } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 
@@ -25,6 +26,7 @@ export function AppSidebar() {
   const { pathname, search } = useLocation()
   const active = routeMeta(pathname).activePath
   const items = visibleNavItems(useSession()?.permissions ?? [])
+  const needAttention = useAttention().length
 
   return (
     <Sidebar collapsible="icon">
@@ -74,6 +76,14 @@ export function AppSidebar() {
                     </NavLink>
                   </SidebarMenuButton>
                   {!item.ready && <SidebarMenuBadge className="text-muted-foreground">Soon</SidebarMenuBadge>}
+                  {item.path === "/sources" && needAttention > 0 && (
+                    <SidebarMenuBadge
+                      aria-label={`${needAttention} ${needAttention === 1 ? "thing needs" : "things need"} attention`}
+                      className="bg-warning/15 text-warning-foreground dark:bg-warning/20 peer-hover/menu-button:text-warning-foreground peer-data-active/menu-button:text-warning-foreground"
+                    >
+                      {needAttention}
+                    </SidebarMenuBadge>
+                  )}
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
