@@ -449,7 +449,7 @@ function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix?: stri
             id={`label-prefix-${id}`}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
-            placeholder="192.168.88.20 or fd00::/64"
+            placeholder="e.g. 192.168.88.20 or fd00::/64"
             className="font-mono"
           />
         </Field>

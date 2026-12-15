@@ -43,7 +43,7 @@ var sections = []SectionInfo{
 	{SectionDomains, "Top Registrable Domains", "The top 10. Left out when no DNS Data Source exists.", false},
 	{SectionNew, "New this period", "New Devices, and what Devices did for the first time.", false},
 	{SectionNotifications, "Notifications sent", "How many Events each Rule recorded.", false},
-	{SectionHealth, "Health", "How long Flows stopped and Data Sources were unhealthy.", false},
+	{SectionHealth, "Health", "How long Flows stopped and Data Sources were failing.", false},
 }
 
 // Sections lists the sections a Report can hold.
@@ -581,7 +581,7 @@ func (r *Reports) healthSection(ctx context.Context, p Period) (partOut, error) 
 		eps = append(eps, episode{Name: nameOf[key], Start: start, End: p.To, Open: true})
 	}
 	if len(eps) == 0 {
-		return partOut{"## Health\n\nNo Exporter or Data Source was silent or unhealthy.", "**Health**: all well."}, nil
+		return partOut{"## Health\n\nNo Exporter or Data Source was silent or failing.", "**Health**: all well."}, nil
 	}
 	slices.SortStableFunc(eps, func(a, b episode) int { return a.Start.Compare(b.Start) })
 	var lines []string

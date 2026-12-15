@@ -92,6 +92,7 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
                 <Button
                   size="icon-xs"
                   variant="ghost"
+                  className="focus-visible:outline-offset-[-2px]"
                   aria-label={`Remove ${p}`}
                   disabled={nets.length === 1}
                   onClick={() => setNets(nets.filter((n) => n !== p))}
@@ -304,7 +305,7 @@ function PublicURLForm({ setting }: { setting: Settings["publicUrl"] }) {
           id="public-url"
           type="url"
           className="font-mono"
-          placeholder="https://flowmon.example.net"
+          placeholder="e.g. https://flowmon.example.net"
           disabled={setting.locked}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -411,7 +412,7 @@ function InternetLineForm({ settings }: { settings: Settings }) {
             type="number"
             min={0}
             step="any"
-            placeholder="500"
+            placeholder="e.g. 500"
             value={values.down}
             onChange={(e) => setValues({ ...values, down: e.target.value })}
           />
@@ -422,7 +423,7 @@ function InternetLineForm({ settings }: { settings: Settings }) {
             type="number"
             min={0}
             step="any"
-            placeholder="100"
+            placeholder="e.g. 100"
             value={values.up}
             onChange={(e) => setValues({ ...values, up: e.target.value })}
           />

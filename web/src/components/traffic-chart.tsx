@@ -184,7 +184,7 @@ export function TrafficChart<K extends string>({
   return (
     <div
       className={cn(
-        "relative w-full min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+        "relative w-full min-w-0 rounded-md",
         fill && "flex flex-1 flex-col",
         onSelect && "select-none",
       )}

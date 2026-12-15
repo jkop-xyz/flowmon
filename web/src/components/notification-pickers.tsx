@@ -37,7 +37,7 @@ export function ChannelPicker({
   const chip = (pressed: boolean) =>
     cn(
       "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-      pressed ? "border-area bg-area/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+      pressed ? "border-primary bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
     )
   const silent = users.filter((u) => set.has(userRecipient(u.id)) && userNote(u))
   const blind = logs ? users.filter((u) => set.has(userRecipient(u.id)) && !u.readsLogs) : []

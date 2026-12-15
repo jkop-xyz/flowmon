@@ -90,7 +90,7 @@ function AccountCard({ profile, now }: { profile: Profile; now: number }) {
                 save.reset()
                 setEmail(e.target.value)
               }}
-              placeholder="you@example.org"
+              placeholder="e.g. you@example.org"
             />
           </Field>
           <FormError error={save.error} />

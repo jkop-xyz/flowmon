@@ -62,7 +62,7 @@ export function AppSidebar() {
                     isActive={active === item.path}
                     tooltip={item.ready ? item.title : `${item.title} (coming soon)`}
                     className={cn(
-                      "h-10 hover:bg-area-tint hover:text-area-ink data-[active=true]:bg-area-tint data-[active=true]:text-area-ink group-data-[collapsible=icon]:p-1!",
+                      "h-10 group-data-[collapsible=icon]:p-1!",
                       !item.ready && "text-muted-foreground",
                     )}
                   >

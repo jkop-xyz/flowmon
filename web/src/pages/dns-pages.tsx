@@ -13,14 +13,15 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { fetchDNS, fetchDNSServers, type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
+import { dnsColors } from "@/lib/chart-colors"
 import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import { useHostNames } from "@/lib/hosts"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 const series: TrafficSeries<"queries" | "blocked">[] = [
-  { key: "queries", label: "Lookups", color: "var(--chart-1)" },
-  { key: "blocked", label: "Blocked", color: "var(--chart-2)" },
+  { key: "queries", label: "Lookups", color: dnsColors.lookups },
+  { key: "blocked", label: "Blocked", color: dnsColors.blocked },
 ]
 
 const perMinute = (v: number) => `${v < 10 ? v.toFixed(1) : formatNumber(Math.round(v))}/min`
@@ -427,7 +428,7 @@ function DNSServers({ host }: { host: string }) {
                 <TableCell>{s.port === 853 ? "DNS over TLS" : "DNS"}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatNumber(s.flows)}</TableCell>
                 <TableCell>
-                  <Badge variant={s.kind === "other" ? "destructive" : "secondary"}>{serverKinds[s.kind]}</Badge>
+                  <Badge variant="secondary">{serverKinds[s.kind]}</Badge>
                 </TableCell>
               </TableRow>
             ))}

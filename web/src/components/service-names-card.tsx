@@ -145,7 +145,7 @@ function ServiceNameForm({ existing, onDone }: { existing?: UserServiceName; onD
             inputMode="numeric"
             value={port}
             onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))}
-            placeholder="8006"
+            placeholder="e.g. 8006"
             disabled={!!existing}
             className="font-mono"
             autoFocus={!existing}

@@ -212,23 +212,23 @@ function FilterForm({ filters, onApply }: { filters: FlowFilters; onApply: (f: F
         />
       </Field>
       <Field id="f-remote" label="Remote IP">
-        <Input id="f-remote" value={draft.remote} onChange={set("remote")} placeholder="1.1.1.1" className="font-mono" />
+        <Input id="f-remote" value={draft.remote} onChange={set("remote")} placeholder="e.g. 1.1.1.1" className="font-mono" />
       </Field>
       <Field id="f-domain" label="Domain">
         <Input
           id="f-domain"
           value={draft.domain}
           onChange={set("domain")}
-          placeholder="bbc.co.uk"
+          placeholder="e.g. bbc.co.uk"
           title="A name looked up in DNS: Flows to it and its subdomains. - for Flows nobody looked up."
           className="font-mono"
         />
       </Field>
       <Field id="f-asn" label="ASN">
-        <Input id="f-asn" inputMode="numeric" value={draft.asn} onChange={set("asn")} placeholder="15169" />
+        <Input id="f-asn" inputMode="numeric" value={draft.asn} onChange={set("asn")} placeholder="e.g. 15169" />
       </Field>
       <Field id="f-country" label="Country">
-        <Input id="f-country" value={draft.country} onChange={set("country")} placeholder="DE" maxLength={2} />
+        <Input id="f-country" value={draft.country} onChange={set("country")} placeholder="e.g. DE" maxLength={2} />
       </Field>
       <Field id="f-protocol" label="Protocol">
         <Select value={draft.protocol || ANY} onValueChange={(v) => setDraft({ ...draft, protocol: v === ANY ? "" : v })}>
@@ -246,7 +246,7 @@ function FilterForm({ filters, onApply }: { filters: FlowFilters; onApply: (f: F
         </Select>
       </Field>
       <Field id="f-port" label="Port">
-        <Input id="f-port" inputMode="numeric" value={draft.port} onChange={set("port")} placeholder="443" />
+        <Input id="f-port" inputMode="numeric" value={draft.port} onChange={set("port")} placeholder="e.g. 443" />
       </Field>
       <div className="flex items-end gap-2">
         <Button type="submit" size="sm">

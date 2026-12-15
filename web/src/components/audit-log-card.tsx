@@ -83,7 +83,7 @@ export function AuditLogCard() {
             <Input id="audit-user" value={draft.user} onChange={(e) => set("user", e.target.value)} placeholder="Any" autoComplete="off" />
           </Field>
           <Field id="audit-action" label="Action">
-            <Input id="audit-action" value={draft.action} onChange={(e) => set("action", e.target.value)} placeholder="approve, auth login…" autoComplete="off" />
+            <Input id="audit-action" value={draft.action} onChange={(e) => set("action", e.target.value)} placeholder="e.g. approve, auth login…" autoComplete="off" />
           </Field>
           <Field id="audit-target" label="Target">
             <Input id="audit-target" value={draft.target} onChange={(e) => set("target", e.target.value)} placeholder="An address, MAC or user" autoComplete="off" />

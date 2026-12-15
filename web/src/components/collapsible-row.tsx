@@ -4,30 +4,7 @@ import { Link, useLocation } from "react-router"
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { hashTargets, rowOpen, type RowChoice } from "@/lib/rows"
-import type { Tone } from "@/lib/sources"
 import { cn } from "@/lib/utils"
-
-const toneDot: Record<Tone, string> = {
-  ok: "bg-emerald-600",
-  warning: "bg-amber-500",
-  failing: "bg-destructive",
-  idle: "bg-muted-foreground/50",
-}
-
-/** A state in a row's summary slot: a dot and a few words, in the failing colour while failing. */
-export function RowStatus({ tone, dot = true, children }: { tone: Tone; dot?: boolean; children: ReactNode }) {
-  return (
-    <span
-      className={cn(
-        "flex items-center gap-1.5 text-sm sm:whitespace-nowrap",
-        tone === "failing" ? "text-destructive" : "text-muted-foreground",
-      )}
-    >
-      {dot && <span aria-hidden className={cn("size-2 shrink-0 rounded-full", toneDot[tone])} />}
-      {children}
-    </span>
-  )
-}
 
 /** The text at the top of an open row, cut to two lines, with a link to the docs (a path inside Flowmon, or `external`). */
 export function RowHelp({ children, href, external }: { children: ReactNode; href: string; external?: boolean }) {

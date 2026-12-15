@@ -39,7 +39,7 @@ function Delivery({ d, now }: { d: NotificationDelivery; now: number }) {
   let text: React.ReactNode
   switch (d.state) {
     case "sent":
-      icon = <CircleCheck className="size-4 text-area" />
+      icon = <CircleCheck className="size-4 text-success" />
       text = <>sent {d.sentAt ? <TimeAgo iso={d.sentAt} now={now} /> : null}{d.batch ? " with an earlier message" : ""}</>
       break
     case "failed":

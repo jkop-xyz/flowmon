@@ -128,7 +128,7 @@ Rules say what to watch and whom to tell. Ten are built in: the seven in this ta
 |---|---|
 | New Device | A Device is seen for the first time. The Devices known when Flowmon first looked don't count, a Private Address merged into a known Device doesn't count, and a Private Address waits 11 minutes for that merge |
 | Flows stopped or resumed | Approved Exporters sent no Flows for `FLOWMON_NO_FLOWS_WARNING` (the banner's condition), and when one arrives again |
-| Data Source unhealthy or recovered | A Data Source has been failing for 2 minutes, and when it works again |
+| Data Source failing or recovered | A Data Source has been failing for 2 minutes, and when it is healthy again |
 | DNS that bypasses AdGuard Home | A Device sends DNS (port 53, or 853) to a server that isn't an AdGuard Home Data Source or an Exporter. Needs an AdGuard Home source. Reported again only after the Device stopped using that server for a day |
 | New ASN Owner or country | A Device talks to an ASN Owner or a country it never has. Several from one Device within 10 minutes go out as one message. Off until you switch it on |
 | New Registrable Domain | A Device uses a Registrable Domain it never has. Off until you switch it on; phones and laptops make it noisy |
@@ -218,7 +218,7 @@ Two things read the WAN from SNMP Interface Counters instead of Flows, the same 
 
 Without a WAN Interface, or without a line speed for Line busy, the Rule's card says so and the Rule records nothing.
 
-Not covered by these templates: a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source unhealthy" Rules cover it.
+Not covered by these templates: a silent Exporter or Data Source. The built-in "Flows stopped" and "Data Source failing" Rules cover it.
 
 ### Log lines
 
@@ -252,7 +252,7 @@ Notifications → Reports → **New Report** makes a summary that arrives on a s
 | Busiest Devices, countries, ASN Owners, Domains | The same Rollup queries as the Overview and Devices pages, traffic with the internet, top 10 |
 | New this period | New Device and first-time Events recorded in the period, including ones a learning period kept from being sent |
 | Notifications sent | Events recorded per Rule |
-| Health | Flows stopped and Data Source unhealthy Events in the period, paired with their recoveries, and for how long. Flows stopped is about all Exporters together, as the Rule is |
+| Health | Flows stopped and Data Source failing Events in the period, paired with their recoveries, and for how long. Flows stopped is about all Exporters together, as the Rule is |
 
 - **Restarts and missed Reports**: the end of the last period a Report started is stored, so a Report is never sent twice for a period. If Flowmon was down at the Report's time, it sends the latest period once when it starts, not one per missed period. A newly made or switched-on Report doesn't send periods from before.
 - **Watermark**: a Report waits until the Watermark has passed the end of its period, so Rollups are final.

@@ -134,12 +134,12 @@ var flowsStoppedTemplate = RuleTemplate{
 
 var sourceUnhealthyTemplate = RuleTemplate{
 	ID:       TemplateSourceUnhealthy,
-	Name:     "Data Source unhealthy or recovered",
-	Sentence: "When a Data Source keeps failing, and again when it works.",
+	Name:     "Data Source failing or recovered",
+	Sentence: "When a Data Source keeps failing, and again when it is healthy.",
 	Builtin:  true,
 	Enabled:  true,
 	Kinds: []EventKind{{
-		Kind: KindSourceUnhealthy, Label: "Data Source unhealthy", Priority: High, Tags: []string{"warning"},
+		Kind: KindSourceUnhealthy, Label: "Data Source failing", Priority: High, Tags: []string{"warning"},
 		Message: MessageTemplate{
 			Title: `{{.Kind}} source "{{.Name}}" is failing`,
 			Body:  `{{.Kind}} source "{{.Name}}" can't be read: {{.Error}}`,
@@ -148,8 +148,8 @@ var sourceUnhealthyTemplate = RuleTemplate{
 	}, {
 		Kind: KindSourceRecovered, Label: "Data Source recovered", Recovery: true, Priority: Normal, Tags: []string{"white_check_mark"},
 		Message: MessageTemplate{
-			Title: `{{.Kind}} source "{{.Name}}" works again`,
-			Body:  `{{.Kind}} source "{{.Name}}" was failing for {{.Down}} and works again.`,
+			Title: `{{.Kind}} source "{{.Name}}" is healthy again`,
+			Body:  `{{.Kind}} source "{{.Name}}" was failing for {{.Down}} and is healthy again.`,
 		},
 		Sample: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Down: "12 minutes"},
 	}},

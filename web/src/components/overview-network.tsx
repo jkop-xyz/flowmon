@@ -8,10 +8,12 @@ import { BarList, BarRow } from "@/components/bar-list"
 import { HostLink } from "@/components/host"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart } from "@/components/traffic-chart"
+import { NamedStatus, Status } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DeviceHealthSummary, type DNSName, type InterfaceProblem } from "@/lib/api"
+import { dnsColors } from "@/lib/chart-colors"
 import { useDeviceLabels } from "@/lib/devices"
 import { formatBitsPerSecond, formatNumber } from "@/lib/format"
 import { useHostNames } from "@/lib/hosts"
@@ -164,7 +166,7 @@ function DeviceLine({ d, fetched }: { d: DeviceHealthSummary; fetched: number })
   if (m.wifi_clients !== undefined) parts.push({ value: `${formatNumber(m.wifi_clients)} Wi-Fi clients` })
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
-      {d.state === "failing" && <Badge variant="destructive">Not answering</Badge>}
+      {d.state === "failing" && <NamedStatus status="failing" />}
       {d.restarts.length > 0 && (
         <Badge variant="warning">
           Restarted <TimeAgo iso={d.restarts[0]} now={fetched} />
@@ -212,7 +214,7 @@ export function InterfaceProblemsCard({ problems }: { problems: InterfaceProblem
                   {p.alias && <span className="block truncate text-xs text-muted-foreground">{p.alias}</span>}
                 </span>
                 <span className="flex shrink-0 flex-wrap justify-end gap-1">
-                  {p.down && <Badge variant="destructive">Down</Badge>}
+                  {p.down && <Status tone="failing" label="Down" />}
                   {p.errors > 0 && <Badge variant="warning">{formatNumber(p.errors)} errors</Badge>}
                   {p.discards > 0 && <Badge variant="warning">{formatNumber(p.discards)} discards</Badge>}
                 </span>
@@ -256,6 +258,7 @@ function DNSTopList({ top, names, blocked }: { top: DNSTop; names: DNSName[]; bl
             max={names[0].queries}
             format={(v) => `${formatNumber(v)} lookups`}
             parts={["Answered", "Blocked"]}
+            colors={[dnsColors.lookups, dnsColors.blocked]}
           />
         ))}
       </BarList>
@@ -274,6 +277,7 @@ function DNSTopList({ top, names, blocked }: { top: DNSTop; names: DNSName[]; bl
           sent={n.blocked}
           max={blocked[0].blocked}
           format={(v) => `${formatNumber(v)} blocked`}
+          colors={[dnsColors.lookups, dnsColors.blocked]}
         />
       ))}
     </BarList>
@@ -319,8 +323,8 @@ export function DNSOverviewCard() {
             <TrafficChart
               points={s!.points}
               series={[
-                { key: "queries", label: "Lookups", color: "var(--chart-3)" },
-                { key: "blocked", label: "Blocked", color: "var(--chart-2)" },
+                { key: "queries", label: "Lookups", color: dnsColors.lookups },
+                { key: "blocked", label: "Blocked", color: dnsColors.blocked },
               ]}
               stepSeconds={s!.stepSeconds}
               rangeMs={range.ms}

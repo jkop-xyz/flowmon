@@ -1,7 +1,8 @@
 import { AlertTriangle, Radio } from "lucide-react"
 
 import { TimeAgo } from "@/components/page"
-import { CollapsibleRow, RowList, RowStatus } from "@/components/collapsible-row"
+import { CollapsibleRow, RowList } from "@/components/collapsible-row"
+import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { CollectorStatus } from "@/lib/api"
@@ -50,7 +51,7 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
             {" · "}running since <TimeAgo iso={status.started} now={now} />
           </>
         }
-        summary={<RowStatus tone={health.tone}>{health.text}</RowStatus>}
+        summary={<Status tone={health.tone} label={health.text} />}
         attention={health.tone === "warning"}
       >
         {kernelDrops > 0 && (

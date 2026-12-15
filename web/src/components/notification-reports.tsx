@@ -176,7 +176,7 @@ function ReportForm({
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
         <Field id="report-name" label="Name">
-          <Input id="report-name" value={v.name} maxLength={80} placeholder="Weekly summary" autoComplete="off" onChange={(e) => set({ name: e.target.value })} />
+          <Input id="report-name" value={v.name} maxLength={80} placeholder="e.g. Weekly summary" autoComplete="off" onChange={(e) => set({ name: e.target.value })} />
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field id="report-frequency" label="Sent" hint={`Covers ${freq.covers}, on the server's clock.`}>
