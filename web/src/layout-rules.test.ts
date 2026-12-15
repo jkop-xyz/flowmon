@@ -90,10 +90,62 @@ const longDescriptions: Record<string, string> = {
   "pages/auth-pages.tsx": "sign-in, setup and password screens: a new operator reads every word before the first login",
 }
 
-/** Roughly how long a `{...}` is on screen: its longest string (the longest branch of a condition), or 12 characters for a value. */
+const stringLiteral = /"([^"]*)"|`([^`]*)`|'([^']*)'/g
+
+/** A string literal as shown: a template's `${...}` counts as a 12-character value. */
+const literalLength = (m: RegExpMatchArray) => (m[1] ?? (m[2] ?? m[3]).replace(/\$\{[^}]*\}/g, "x".repeat(12))).length
+
+/** Splits at the `+`s that are not inside a string, bracket or template. */
+function splitPlus(expr: string): string[] {
+  const parts: string[] = []
+  let quote = ""
+  let depth = 0
+  let from = 0
+  for (let i = 0; i < expr.length; i++) {
+    const c = expr[i]
+    if (quote) {
+      if (c === "\\") i++
+      else if (c === quote) quote = ""
+    } else if (c === '"' || c === "'" || c === "`") quote = c
+    else if ("([{".includes(c)) depth++
+    else if (")]}".includes(c)) depth--
+    else if (c === "+" && depth === 0) {
+      parts.push(expr.slice(from, i))
+      from = i + 1
+    }
+  }
+  parts.push(expr.slice(from))
+  return parts
+}
+
+/** The length of every string `const` in the scanned files, by name: the longest where two files share a name. */
+const constLengths = new Map<string, number>()
+for (const f of files) {
+  for (const m of f.text.matchAll(/\bconst\s+(\w+)(?:\s*:[^=\n]+)?\s*=\s*((?:(?:"[^"\n]*"|`[^`]*`|'[^'\n]*')\s*\+?\s*)+)(?:as const)?\s*$/gm)) {
+    const length = splitPlus(m[2]).reduce((n, term) => n + ([...term.matchAll(stringLiteral)].map(literalLength)[0] ?? 0), 0)
+    constLengths.set(m[1], Math.max(length, constLengths.get(m[1]) ?? 0))
+  }
+}
+
+/** Roughly how long a `{...}` is on screen: a `+` adds its terms; a term is its longest string (the longest branch of a condition), a named string const, or 12 characters for a value. */
 function expressionLength(expr: string): number {
-  const literals = [...expr.matchAll(/"([^"]*)"|`([^`]*)`|'([^']*)'/g)].map((m) => (m[1] ?? m[2] ?? m[3]).length)
-  return Math.max(12, ...literals)
+  return splitPlus(expr).reduce((n, term) => {
+    const t = term.trim()
+    const literals = [...t.matchAll(stringLiteral)].map(literalLength)
+    return n + (constLengths.get(t) ?? Math.max(12, ...literals))
+  }, 0)
+}
+
+/** True when the guard can tell how long a `{...}` description is: it holds a string or names a string const. */
+const measurable = (expr: string) => /["'`]/.test(expr) || splitPlus(expr).some((t) => constLengths.has(t.trim()))
+
+/**
+ * A `description={...}` that is neither a fragment nor shows a string or string const can't be
+ * measured. It has to be listed here, with where its length is measured instead.
+ */
+const unmeasured: Record<string, string> = {
+  "pages/classification-guide-page.tsx: {description}": "the guide's Topic passes its caller's description on; the caller's is measured",
+  "pages/mikrotik-guide-page.tsx: {description}": "the guide's Topic passes its caller's description on; the caller's is measured",
 }
 
 /** Roughly how many characters a description shows: JSX tags drop out, an expression counts as above. */
@@ -121,11 +173,12 @@ function shownLength(src: string): number {
   return out
 }
 
-function descriptions(text: string): string[] {
-  const found: string[] = []
+/** Every description in a file: a string, a JSX fragment, or one expression (`{...}` without a fragment in it). */
+function descriptions(text: string): { text: string; expression?: string }[] {
+  const found: { text: string; expression?: string }[] = []
   for (const m of text.matchAll(/\bdescription=(?:"([^"]*)"|\{)/g)) {
     if (m[1] !== undefined) {
-      found.push(m[1])
+      found.push({ text: m[1] })
       continue
     }
     let depth = 1
@@ -134,9 +187,9 @@ function descriptions(text: string): string[] {
     for (; i < text.length && depth > 0; i++) depth += text[i] === "{" ? 1 : text[i] === "}" ? -1 : 0
     const inner = text.slice(start, i - 1)
     // A fragment is JSX text; anything else is one expression.
-    found.push(inner.trimStart().startsWith("<") ? inner : `{${inner}}`)
+    found.push(inner.trimStart().startsWith("<") ? { text: inner } : { text: `{${inner}}`, expression: inner.trim() })
   }
-  for (const m of text.matchAll(/<CardDescription\b[^>]*>([\s\S]*?)<\/CardDescription>/g)) found.push(m[1])
+  for (const m of text.matchAll(/<CardDescription\b[^>]*>([\s\S]*?)<\/CardDescription>/g)) found.push({ text: m[1] })
   return found
 }
 
@@ -148,17 +201,36 @@ describe("explanations on demand", () => {
       .filter((f) => !(f.name in longDescriptions))
       .flatMap((f) =>
         descriptions(f.text)
-          .map((d) => ({ d: d.replace(/\s+/g, " "), n: shown(d) }))
+          .map((d) => ({ d: d.text.replace(/\s+/g, " "), n: shown(d.text) }))
           .filter((x) => x.n > maxDescription)
           .map((x) => `${f.name} (${x.n}): ${x.d.slice(0, 60)}`),
       )
     expect(long).toEqual([])
   })
 
+  it("measures every description: an expression with no string in it is listed, with where it is measured", () => {
+    const unknown = files.flatMap((f) =>
+      descriptions(f.text)
+        .filter((d) => d.expression !== undefined && !measurable(d.expression))
+        .map((d) => `${f.name}: {${d.expression}}`)
+        .filter((key) => !(key in unmeasured)),
+    )
+    expect(unknown).toEqual([])
+  })
+
+  it("keeps every unmeasured description alive", () => {
+    const stale = Object.keys(unmeasured).filter((key) => {
+      const [name, expression] = key.split(": ")
+      const f = files.find((x) => x.name === name)
+      return !f || !descriptions(f.text).some((d) => d.expression !== undefined && `{${d.expression}}` === expression)
+    })
+    expect(stale).toEqual([])
+  })
+
   it("keeps every long-description exception alive", () => {
     const stale = Object.keys(longDescriptions).filter((name) => {
       const f = files.find((x) => x.name === name)
-      return !f || !descriptions(f.text).some((d) => shown(d) > maxDescription)
+      return !f || !descriptions(f.text).some((d) => shown(d.text) > maxDescription)
     })
     expect(stale).toEqual([])
   })

@@ -395,11 +395,10 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-1.5">
-          Wi-Fi clients
-          <InfoHint title="Wi-Fi clients">Signal under −70 dBm is weak.</InfoHint>
-        </CardTitle>
-        <CardDescription>Stations on its wireless interfaces at the last poll, strongest signal first.</CardDescription>
+        <CardTitle>Wi-Fi clients</CardTitle>
+        <CardDescription>
+          Stations on its wireless interfaces at the last poll, strongest first. Under −70 dBm is weak.
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <div className="overflow-x-auto">

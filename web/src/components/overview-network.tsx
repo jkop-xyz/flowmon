@@ -1,4 +1,3 @@
-import { InfoHint } from "@/components/info-hint"
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
@@ -31,11 +30,8 @@ export function UsageNowCard() {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-1.5">
-          Who is using it now
-          <InfoHint title="Who is using it now">Their traffic with the internet, over the last 5 minutes.</InfoHint>
-        </CardTitle>
-        <CardDescription>The Devices and domains behind the last 5 minutes.</CardDescription>
+        <CardTitle>Who is using it now</CardTitle>
+        <CardDescription>The Devices and domains behind the last 5 minutes' traffic with the internet.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         {query.isPending ? (

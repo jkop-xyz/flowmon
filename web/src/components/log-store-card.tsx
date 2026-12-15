@@ -66,7 +66,7 @@ function LogStoreNote({ info }: { info: LogStoreInfo }) {
           data volume.
         </>
       )}
-      </p>
+    </p>
   )
 }
 

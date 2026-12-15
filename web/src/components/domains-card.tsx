@@ -1,8 +1,8 @@
-import { InfoHint } from "@/components/info-hint"
 import { useQuery } from "@tanstack/react-query"
 import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
+import { InfoHint } from "@/components/info-hint"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DomainItem, type DomainResult } from "@/lib/api"

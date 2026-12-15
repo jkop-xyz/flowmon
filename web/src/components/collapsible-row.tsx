@@ -35,6 +35,12 @@ export function RowList({ className, children }: { className?: string; children:
   return <div className={cn("overflow-hidden rounded-lg border bg-card", className)}>{children}</div>
 }
 
+/** `hint` is more about the row, in an (i) before the action; a `title` that isn't a string needs a `hintLabel` ("About <hintLabel>"). */
+type RowHinted =
+  | { title: ReactNode; hint?: undefined; hintDocs?: undefined; hintLabel?: undefined }
+  | { title: string; hint: ReactNode; hintDocs?: DocsTarget; hintLabel?: string }
+  | { title: ReactNode; hint: ReactNode; hintDocs?: DocsTarget; hintLabel: string }
+
 /**
  * One thing on a page as a row: icon, title, a line below it, a summary and an action on the
  * right, and a chevron. Closed until it is opened, except that it opens by itself while it
@@ -52,6 +58,7 @@ export function CollapsibleRow({
   action,
   hint,
   hintDocs,
+  hintLabel,
   attention = false,
   targeted = false,
   holds,
@@ -60,15 +67,11 @@ export function CollapsibleRow({
 }: {
   id?: string
   icon?: ReactNode
-  title: ReactNode
   subtitle?: ReactNode
   /** On the right: the state or a count, such as a RowStatus. */
   summary?: ReactNode
   /** On the right of the summary, such as "+ Add". Clicking it doesn't open or close the row. */
   action?: ReactNode
-  /** More about the row, in an (i) before the action. The `title` has to be a string for it. */
-  hint?: ReactNode
-  hintDocs?: DocsTarget
   /** The row needs a look (something fails, waits for approval): it opens by itself. */
   attention?: boolean
   /** Something else points at the row, such as an item picked in the URL. */
@@ -78,7 +81,7 @@ export function CollapsibleRow({
   /** "sm" for a row inside another row. */
   size?: "default" | "sm"
   children?: ReactNode
-}) {
+} & RowHinted) {
   const { hash, key } = useLocation()
   const hashed = hashTargets(hash, id, holds)
   const [choice, setChoice] = useState<RowChoice>(null)
@@ -138,7 +141,7 @@ export function CollapsibleRow({
         </CollapsibleTrigger>
         {hint && (
           <div className="relative z-10 shrink-0">
-            <InfoHint title={typeof title === "string" ? title : "this row"} docs={hintDocs}>
+            <InfoHint title={hintLabel ?? (title as string)} docs={hintDocs}>
               {hint}
             </InfoHint>
           </div>

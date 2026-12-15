@@ -95,6 +95,7 @@ export function LocalHostsPage() {
     <Page>
       <Section
         description={<>The busiest Local Hosts by bytes sent and received, {range.phrase}.</>}
+        hintLabel="Devices"
         hint={
           <>
             Includes Internal traffic.{" "}

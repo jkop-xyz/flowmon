@@ -62,6 +62,7 @@ export function ChannelsTab() {
     <div className="flex flex-col gap-4">
       <Section
         description="Where messages go."
+        hintLabel="Channels"
         hint="Each Channel has its own Send test button, so you know it works before a Rule needs it."
         action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
       />

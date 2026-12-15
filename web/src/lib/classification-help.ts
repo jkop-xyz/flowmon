@@ -34,7 +34,7 @@ export const modeHelp: Record<
 }
 
 export const modeAdvice =
-  "Pick By interface when this Exporter is your router and sends interface numbers. Otherwise pick By address."
+  "Pick By interface if this Exporter is your router and sends interface numbers, else By address."
 
 /** Interface Roles in menu order; "" is no role. */
 export const roleHelp: { role: InterfaceRole; label: string; meaning: string }[] = [

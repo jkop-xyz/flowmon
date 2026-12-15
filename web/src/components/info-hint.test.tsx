@@ -21,6 +21,7 @@ const renderSection = () =>
       <Section
         title="Bandwidth"
         description="Traffic in and out."
+        hintLabel="Bandwidth"
         hint="Each Flow is spread over its duration."
         hintDocs={{ href: "/guide/mikrotik" }}
       />
@@ -50,13 +51,25 @@ describe("the info hint of a Section", () => {
     expect(document.activeElement).toBe(button)
   })
 
-  it("names a title-less section's hint after the section", () => {
+  it("names a title-less section's hint by its hintLabel", () => {
     render(
       <MemoryRouter>
-        <Section description="Where messages go." hint="More." />
+        <Section description="Where messages go." hint="More." hintLabel="Channels" />
       </MemoryRouter>,
     )
-    expect(screen.getByRole("button", { name: "About this section" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "About Channels" })).toBeTruthy()
+  })
+
+  it("keeps the heading's name its title: the button sits beside the heading, not in it", () => {
+    renderSection()
+    expect(screen.getByRole("heading", { name: "Bandwidth" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Bandwidth" }).querySelector("button")).toBeNull()
+  })
+
+  it("gives the open popover the same name as its button", async () => {
+    renderSection()
+    await userEvent.click(screen.getByRole("button", { name: "About Bandwidth" }))
+    expect(screen.getByRole("dialog", { name: "About Bandwidth" })).toBeTruthy()
   })
 })
 

@@ -116,6 +116,16 @@ export function WriteGate({ permission, children }: { permission: Permission; ch
 }
 
 /**
+ * A title and the explanation behind its (i). `hint` is the rest of the explanation. The (i) is
+ * named "About <hintLabel>", which a string title gives by itself; any other title, or none, has
+ * to say what the hint is about.
+ */
+export type Hinted =
+  | { title?: ReactNode; hint?: undefined; hintDocs?: undefined; hintLabel?: undefined }
+  | { title: string; hint: ReactNode; hintDocs?: DocsTarget; hintLabel?: string }
+  | { title?: ReactNode; hint: ReactNode; hintDocs?: DocsTarget; hintLabel: string }
+
+/**
  * A part of a page that is not a dashboard tile: list, table and settings pages put these
  * straight on the page background (cards are for dashboard tiles only). With a title it gets
  * a hairline above and a heading, with an optional description and the section's add button
@@ -130,25 +140,22 @@ export function Section({
   description,
   hint,
   hintDocs,
+  hintLabel,
   action,
   sub,
   children,
   className,
 }: {
-  title?: ReactNode
   /** One short line: layout-rules.test.ts holds it to 100 characters. Anything longer is the hint. */
   description?: ReactNode
-  /** The rest of the explanation, in an (i) beside the title. The `title` has to be a string for it. */
-  hint?: ReactNode
-  hintDocs?: DocsTarget
   action?: ReactNode
   sub?: boolean
   children?: ReactNode
   className?: string
-}) {
+} & Hinted) {
   const Heading = sub ? "h3" : "h2"
   const info = hint && (
-    <InfoHint title={typeof title === "string" ? title : "this section"} docs={hintDocs}>
+    <InfoHint title={hintLabel ?? (title as string)} docs={hintDocs}>
       {hint}
     </InfoHint>
   )
@@ -158,10 +165,11 @@ export function Section({
         <header className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between lg:gap-x-4">
           <div className="flex min-w-0 flex-col gap-1">
             {title !== undefined && (
-              <Heading className={cn("flex items-center gap-1.5 font-medium", sub ? "text-sm" : "text-base")}>
-                {title}
+              // The (i) sits beside the heading, not in it: the heading's name stays its title.
+              <div className="flex items-center gap-1.5">
+                <Heading className={cn("font-medium", sub ? "text-sm" : "text-base")}>{title}</Heading>
                 {info}
-              </Heading>
+              </div>
             )}
             {(description || (title === undefined && info)) && (
               <div className="max-w-[80ch] text-sm text-muted-foreground">

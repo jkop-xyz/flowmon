@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils"
 
 const rulesKey = ["notification-rules"]
 
-function RuleCard({
+export function RuleCard({
   rule,
   channels,
   users,
@@ -113,6 +113,7 @@ function RuleCard({
           Cooldown
         </span>
         <CooldownSelect id={`${rule.id}-cooldown`} value={rule.cooldownSeconds} onChange={(cooldownSeconds) => save({ cooldownSeconds })} disabled={saving} />
+        {rule.batches && <span className="text-muted-foreground">· batches within 10 min</span>}
       </div>
       {rule.problem && (
         <Alert variant="warning">
@@ -184,6 +185,7 @@ export function RulesTab() {
     <div className="flex flex-col gap-4">
       <Section
         description="What Flowmon watches, and whom it tells."
+        hintLabel="Rules"
         hint={
           <>
             <p>A Channel you add later isn't added to a Rule by itself: pick it here.</p>

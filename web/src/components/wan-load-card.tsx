@@ -125,6 +125,14 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   const peak = Math.max(peakRate(wan.points, "in"), peakRate(wan.points, "out"))
   const peaks = hasPeakMinutes(wan.points)
   const limits = wan.line.fromSetting ? lineLimits(wan.line.downBps, wan.line.upBps, peak) : []
+  // What the chart's dashed lines (or their absence) mean, in the chart's own note.
+  const lineNote =
+    limits.length > 0
+      ? "Dashed: your line's speed."
+      : wan.line.fromSetting
+        ? `Scaled to the traffic, well below your line's ${lineSpeed(wan.line.downBps, wan.line.upBps)}.`
+        : ""
+  const peakNote = peaks ? `The dotted line is each ${wan.stepSeconds === 3600 ? "hour" : "step"}'s busiest minute.` : ""
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -132,12 +140,6 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           WAN load
           <InfoHint title="WAN load">
             From the interface's counters, each minute.
-            {view !== "data" &&
-              (limits.length > 0
-                ? " Dashed: your line's speed."
-                : wan.line.fromSetting
-                  ? ` Scaled to the traffic, well below your line's ${lineSpeed(wan.line.downBps, wan.line.upBps)}.`
-                  : "")}
           </InfoHint>
         </CardTitle>
         <CardDescription>
@@ -216,7 +218,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               rangeMs={range.ms}
               incompleteFrom={fetched - 60_000}
               noun="counters"
-              noteExtra={peaks ? `The dotted line is each ${wan.stepSeconds === 3600 ? "hour" : "step"}'s busiest minute.` : undefined}
+              noteExtra={[peakNote, lineNote].filter(Boolean).join(" ") || undefined}
               limits={limits}
               selection={selection}
               onSelect={select}

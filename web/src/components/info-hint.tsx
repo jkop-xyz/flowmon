@@ -41,7 +41,7 @@ export function InfoHint({ title, docs, children }: { title: string; docs?: Docs
           <Info aria-hidden className="size-4" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="flex flex-col items-start gap-2 text-sm font-normal">
+      <PopoverContent aria-label={`About ${title}`} className="flex flex-col items-start gap-2 text-sm font-normal">
         {children}
         {docs && <DocsLink {...docs} />}
       </PopoverContent>

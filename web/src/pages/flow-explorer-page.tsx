@@ -82,6 +82,7 @@ export function FlowExplorerPage() {
     <Page className="max-w-none">
       <Section
         description={<>Raw Flows, {range.phrase}.</>}
+        hintLabel="Flow Explorer"
         hint="Filter, sort by a column, and click a Flow for every field the Exporter sent."
         className="gap-4"
       >

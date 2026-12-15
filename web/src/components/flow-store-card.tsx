@@ -12,13 +12,14 @@ import { formatBytes } from "@/lib/format"
 /** How big the Flow Store is, what the size cap did, and backups. */
 export function FlowStoreCard() {
   const query = useQuery({ queryKey: ["flow-store"], queryFn: ({ signal }) => fetchFlowStore(signal), refetchInterval: 60_000 })
+  const external = !!query.data?.location
   return (
     <Section
       title="Flow Store"
       description={query.data?.location ? `Raw Flows and Rollups are in ${query.data.location}.` : "Raw Flows, Rollups, Exporters and Interfaces."}
       hint={
         <>
-          <p>Exporters, Interfaces and the settings above are in one DuckDB file with the Flows.</p>
+          <p>Exporters, Interfaces and the settings above are in one DuckDB file{external ? "" : " with the Flows"}.</p>
           {query.data && <FlowStoreNote info={query.data} />}
         </>
       }
@@ -57,7 +58,7 @@ function FlowStoreNote({ info }: { info: FlowStoreInfo }) {
           <code className="font-mono">FLOWMON_FLOW_STORE_THREADS</code>.
         </>
       )}
-      </p>
+    </p>
   )
 }
 
@@ -150,25 +151,6 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
           />
         )}
       </StatGrid>
-      <p className="text-xs text-muted-foreground">
-        {info.maxBytes > 0 ? (
-          <>
-            Capped by <code className="font-mono">FLOWMON_FLOW_STORE_MAX_GB</code>: past the cap, the oldest raw days are
-            dropped first, then minute Rollups older than a day. Hour Rollups are never dropped.
-          </>
-        ) : (
-          <>
-            No size cap. Set <code className="font-mono">FLOWMON_FLOW_STORE_MAX_GB</code> to keep the Flow Store under a
-            size by dropping the oldest raw days early.
-          </>
-        )}{" "}
-        {!external && (
-          <>
-            Memory and threads are set by <code className="font-mono">FLOWMON_FLOW_STORE_MEMORY_LIMIT</code> and{" "}
-            <code className="font-mono">FLOWMON_FLOW_STORE_THREADS</code>.
-          </>
-        )}
-      </p>
 
       <Section
         sub
@@ -191,19 +173,19 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
             </p>
             <p>
               {info.backupToken ? (
-            <>
-              Scripts can download it with the token from <code className="font-mono text-ident">FLOWMON_BACKUP_TOKEN</code>:{" "}
-              <code className="font-mono text-ident break-all">
-                curl -fH "Authorization: Bearer $TOKEN" -o flows.duckdb {window.location.origin}
-                {flowStoreBackupURL}
-              </code>
-            </>
-          ) : (
-            <>
-              To back up from a script, set <code className="font-mono text-ident">FLOWMON_BACKUP_TOKEN</code> and send it as a
-              bearer token.
-            </>
-          )}
+                <>
+                  Scripts can download it with the token from <code className="font-mono text-ident">FLOWMON_BACKUP_TOKEN</code>:{" "}
+                  <code className="font-mono text-ident break-all">
+                    curl -fH "Authorization: Bearer $TOKEN" -o flows.duckdb {window.location.origin}
+                    {flowStoreBackupURL}
+                  </code>
+                </>
+              ) : (
+                <>
+                  To back up from a script, set <code className="font-mono text-ident">FLOWMON_BACKUP_TOKEN</code> and send it as
+                  a bearer token.
+                </>
+              )}
             </p>
           </>
         }

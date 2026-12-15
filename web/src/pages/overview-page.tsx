@@ -173,7 +173,6 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
           what="ASN Owners"
           description="The organisations announcing the Remote IPs."
           mono={false}
-          footer={<GeoIPNote />}
         />
         <TopCard
           dimension="ports"
@@ -283,7 +282,7 @@ export function OverviewPage() {
       ))}
       {incomplete && shown.some(({ id }) => id === "top" || id === "internet") && (
         <p className="text-xs text-muted-foreground">
-          The chart and lists include the last few minutes, which are incomplete: Flows for them may still arrive.
+          The lists include the last few minutes, which are incomplete: Flows for them may still arrive.
         </p>
       )}
     </Page>

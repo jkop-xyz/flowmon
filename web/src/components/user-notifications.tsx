@@ -187,8 +187,8 @@ export function UserNotificationsCard() {
   return (
     <Section
       title="Notifications"
-      description="Where a Rule or Report that names you sends to: the Channels and email address you set up here."
-      hint="Others who are named still get theirs."
+      description="How Rules and Reports that name you reach you: the Channels and email address you set up here."
+      hint="Others that a Rule or Report names still get their own messages."
     >
       <UserNotificationsPanel api={myNotifications} self />
     </Section>
