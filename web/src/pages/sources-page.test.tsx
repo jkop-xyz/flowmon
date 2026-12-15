@@ -81,11 +81,12 @@ function renderPage(
   sources: DataSource[],
   exporters: ExporterStatus[] = [exporter("approved")],
   interfaces: InterfacesResponse | undefined = undefined,
+  collectorOverride: Partial<CollectorStatus> = {},
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   if (interfaces) client.setQueryData(["interfaces", "198.51.100.1"], interfaces)
   client.setQueryData(["sources"], { kinds, sources })
-  client.setQueryData(["exporters"], collector(exporters))
+  client.setQueryData(["exporters"], { ...collector(exporters), ...collectorOverride })
   client.setQueryData(["session"], { username: "test", permissions: ["sources:write", "exporters:write"] })
   return render(
     <QueryClientProvider client={client}>
@@ -288,11 +289,28 @@ describe("Exporters row", () => {
     expect(guide.compareDocumentPosition(collector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("shows the Collector as a plain sub-section: its health beside the heading, its details below", () => {
+  it("shows the Collector as a plain sub-section: its health beside the heading, its details behind a button", async () => {
     renderPage("/sources#exporters", healthy)
     const heading = screen.getByRole("heading", { name: "Collector" })
     expect(within(heading.closest("header")!).getByText("Nothing lost")).toBeTruthy()
+    expect(screen.queryByText("Listening on")).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Details" }))
     expect(screen.getByText("Listening on")).toBeTruthy()
+  })
+
+  it("opens the Collector by itself when the kernel drops datagrams", () => {
+    const [listener] = collector([]).listeners
+    renderPage("/sources#exporters", healthy, [exporter("approved")], undefined, {
+      listeners: [{ ...listener, kernelDrops: 7 }],
+    })
+    expect(screen.getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByText("Listening on")).toBeTruthy()
+  })
+
+  it("opens the Collector by itself when nothing is listening", () => {
+    renderPage("/sources#exporters", healthy, [exporter("approved")], undefined, { listeners: [] })
+    expect(screen.getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByText(/no collector addresses are configured/)).toBeTruthy()
   })
 
   it("marks an approved Exporter that sorts by Interface with none marked WAN", () => {
