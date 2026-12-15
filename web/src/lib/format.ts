@@ -141,3 +141,8 @@ export function estimateShare(estimated: number, total: number): string {
   if (share < 0.01) return "under 1%"
   return `about ${percent.format(share)}`
 }
+
+/** A row's bytes for a BytesColumn. */
+export function bytesOf(item: { receivedBytes: number; sentBytes: number; totalBytes: number }, column: string) {
+  return column === "received" ? item.receivedBytes : column === "sent" ? item.sentBytes : item.totalBytes
+}
