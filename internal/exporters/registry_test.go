@@ -106,6 +106,21 @@ func TestNewExportersArePendingUntilApproved(t *testing.T) {
 	}
 }
 
+// Undoing "Ignore" on a pending Exporter must give back a pending one: Receive would approve it.
+func TestForgetAfterIgnoreGivesBackAPendingExporter(t *testing.T) {
+	p := newMem()
+	r := load(t, Options{Persister: p})
+	if _, err := r.Ignore(ctx, router, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Forget(ctx, router); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Config(router); ok || r.Status(router) != StatusPending || p.count() != 0 {
+		t.Errorf("not back to pending: %s, %d stored", r.Status(router), p.count())
+	}
+}
+
 func TestUnsupportedChoicesAreRefused(t *testing.T) {
 	r := load(t, Options{})
 	if _, err := r.Approve(ctx, router, Counting{Role: "core"}, ByAddress, "", "admin"); !errors.Is(err, ErrUnsupportedRole) {

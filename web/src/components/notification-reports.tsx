@@ -16,7 +16,7 @@ import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/compo
 import { Switch } from "@/components/ui/switch"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   createReport,
   deleteReport,
@@ -162,14 +162,13 @@ function ReportForm({
 }) {
   const [v, setV] = useState<ReportInput>(() => (report ? inputOf(report) : blank(channels)))
   const preview = useMutation({ mutationFn: () => previewReport(v) })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => (report ? updateReport(report.id, v) : createReport(v)),
     onSuccess: () => {
       onSaved()
       onClose()
     },
-    meta: saved({ success: report ? `${v.name.trim()} saved.` : `${v.name.trim()} added.`, failed: "Couldn't save the Report" }),
-  })
+  }, { success: report ? `${v.name.trim()} saved.` : `${v.name.trim()} added.`, failed: "Couldn't save the Report" })
   const cancel = useDraft(v)
   const { errors, check, clear } = useFieldErrors({ name: "report-name", at: "report-at" })
   const set = (patch: Partial<ReportInput>) => {
@@ -305,11 +304,10 @@ function ReportCard({
   onDelete: () => void
   onChanged: () => void
 }) {
-  const send = useMutation({
+  const send = useSaveMutation({
     mutationFn: () => sendReportNow(report.id),
     onSuccess: onChanged,
-    meta: saved({ success: `${report.name} sent.`, failed: "Couldn't send the Report", show: reportCardId(report.id) }),
-  })
+  }, { success: `${report.name} sent.`, failed: "Couldn't send the Report", show: reportCardId(report.id) })
   const names = report.recipients.map((id) =>
     id.startsWith("user:") ? (users.find((u) => userRecipient(u.id) === id)?.username ?? "a deleted user") : (channels.find((c) => c.id === id)?.name ?? "Deleted channel"),
   )
@@ -412,16 +410,15 @@ export function ReportsTab() {
   const [editing, setEditing] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: reportsKey })
   const confirm = useConfirm()
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: (r: Report) => deleteReport(r.id),
     onSuccess: refresh,
-    meta: saved<Report>({ success: (r) => `${r.name} deleted.`, failed: "Couldn't delete the Report" }),
-  })
+  }, { success: (r) => `${r.name} deleted.`, failed: "Couldn't delete the Report" })
   type Change = { report: Report; input: ReportInput }
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: ({ report, input }: Change) => updateReport(report.id, input),
     onSuccess: refresh,
-    meta: saved<Change>({
+  }, {
       success: (c) => `${c.report.name} is ${c.input.enabled ? "on" : "off"}.`,
       undo: async (c) => {
         await updateReport(c.report.id, inputOf(c.report))
@@ -429,8 +426,7 @@ export function ReportsTab() {
       },
       failed: "Couldn't save the Report",
       show: (c) => reportCardId(c.report.id),
-    }),
-  })
+    })
 
   if (reports.isPending || channels.isPending || users.isPending || sections.isPending) return <SectionSkeleton rows={2} />
   if (reports.isError) return <QueryError title="Couldn't load the Reports" error={reports.error} />

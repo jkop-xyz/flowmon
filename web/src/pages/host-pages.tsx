@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Pencil, Plus, Tag, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
@@ -39,7 +39,7 @@ import { useReverseDNS } from "@/lib/reverse-dns"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
   { key: "receivedBps", label: "Received", color: "var(--chart-1)" },
@@ -219,18 +219,17 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
   const labels = useHostLabels()
   const ownLabel = own && labels.data?.labels.find((l) => l.id === own.id)
   const confirm = useConfirm()
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: () => deleteHostLabel(own!.id),
     onSuccess: invalidate,
-    meta: saved({
+  }, {
       success: `Host Label ${own?.name} removed.`,
       undo: async () => {
         await createHostLabel({ prefix: host, name: own!.name })
         invalidate()
       },
       failed: "Couldn't remove the Host Label",
-    }),
-  })
+    })
   const isPrefix = host.includes("/")
 
   let origin: ReactNode
@@ -749,21 +748,20 @@ function DeviceOfAddress({ address }: { address: string }) {
 function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; onDone: () => void }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(label ?? "")
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (next: string) => setDeviceLabel(mac, next),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
       onDone()
     },
-    meta: saved<string>({
+  }, {
       success: (next) => (next ? "Device name saved." : "Device name removed."),
       undo: async () => {
         await setDeviceLabel(mac, label ?? "")
         void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
       },
       failed: "Couldn't save the Device name",
-    }),
-  })
+    })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate(name.trim())
@@ -811,26 +809,24 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
     void queryClient.invalidateQueries({ queryKey: ["device"] })
     void queryClient.invalidateQueries({ queryKey: ["top"] })
   }
-  const merge = useMutation({
+  const merge = useSaveMutation({
     mutationFn: () => mergeDevice(other.trim().toLowerCase(), mac),
     onSuccess: () => {
       setOther("")
       refresh()
     },
-    meta: saved({
+  }, {
       success: "MAC address merged into this Device.",
       undo: async () => {
         await splitDevice(other.trim().toLowerCase())
         refresh()
       },
       failed: "Couldn't merge the MAC address",
-    }),
-  })
-  const split = useMutation({
+    })
+  const split = useSaveMutation({
     mutationFn: (m: string) => splitDevice(m),
     onSuccess: refresh,
-    meta: saved({ success: "MAC address split off.", failed: "Couldn't split the MAC address" }),
-  })
+  }, { success: "MAC address split off.", failed: "Couldn't split the MAC address" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     merge.mutate()

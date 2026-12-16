@@ -1,11 +1,11 @@
-import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query"
+import { MutationCache, QueryCache, QueryClient, useMutation, type UseMutationOptions } from "@tanstack/react-query"
 
 import { ApiError } from "@/lib/api"
 import { toast } from "@/lib/toast"
 
 /**
  * What a mutation tells the person, set as its `meta`. A mutation that carries it gets a toast
- * on success and on failure with no code at the call site. Build it with `saved`.
+ * on success and on failure with no code at the call site. Build it with `useSaveMutation`.
  */
 export type SaveMeta = {
   success: (variables: unknown, data: unknown) => string
@@ -23,13 +23,15 @@ declare module "@tanstack/react-query" {
   }
 }
 
-/** `meta` for a mutation: what it says when it saved, how to undo it, and what to call a failure. */
-export function saved<V = void, D = unknown>(m: {
+/** What a save says, typed against the mutation's own variables `V` and result `D`. */
+export type Feedback<V, D> = {
   success: string | ((variables: V, data: D) => string)
   undo?: (variables: V, data: D) => Promise<unknown>
   failed?: string
   show?: string | ((variables: V) => string)
-}): SaveMeta {
+}
+
+function saveMeta<V, D>(m: Feedback<V, D>): SaveMeta {
   const text = m.success
   return {
     success: (v, d) => (typeof text === "string" ? text : text(v as V, d as D)),
@@ -37,6 +39,18 @@ export function saved<V = void, D = unknown>(m: {
     failed: m.failed ?? "Couldn't save that",
     show: m.show === undefined ? undefined : (v) => (typeof m.show === "string" ? m.show : m.show!(v as V)),
   }
+}
+
+/**
+ * `useMutation` that tells the person how it went: a toast on success (with Undo if `undo` is
+ * given) and on failure (with Show if `show` is given). V and D come from `mutationFn`, so the
+ * feedback is checked against what the mutation really takes and returns.
+ */
+export function useSaveMutation<V = void, D = unknown>(
+  options: Omit<UseMutationOptions<D, Error, V>, "meta">,
+  feedback: Feedback<V, D>,
+) {
+  return useMutation({ ...options, meta: saveMeta(feedback) })
 }
 
 function endSession(client: QueryClient, error: unknown) {
@@ -54,16 +68,25 @@ export function createQueryClient(): QueryClient {
     // A 401 from any query means the session ended: re-check it, which shows the login page.
     queryCache: new QueryCache({ onError: (error) => void endSession(client, error) }),
     mutationCache: new MutationCache({
+      // Feedback must never turn a save that worked into a failure, so a throw in it stays here.
       onSuccess: (data, variables, _result, mutation) => {
         const meta = mutation.meta
         if (!meta) return
-        const undo = meta.undo
-        toast.success(meta.success(variables, data), { undo: undo && (() => undo(variables, data)) })
+        try {
+          const undo = meta.undo
+          toast.success(meta.success(variables, data), { undo: undo && (() => undo(variables, data)) })
+        } catch (e) {
+          console.error("feedback for a save failed", e)
+        }
       },
       onError: (error, variables, _result, mutation) => {
         const meta = mutation.meta
         if (!meta || endSession(client, error)) return
-        toast.error(`${meta.failed}: ${error.message}`, { show: meta.show?.(variables) })
+        try {
+          toast.error(`${meta.failed}: ${error.message}`, { show: meta.show?.(variables) })
+        } catch (e) {
+          console.error("feedback for a failure failed", e)
+        }
       },
     }),
   })

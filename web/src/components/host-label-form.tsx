@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { Field, FormActions, FormError } from "@/components/page"
@@ -6,14 +5,14 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { createHostLabel, updateHostLabel, type HostLabel } from "@/lib/api"
 import { useLabelInvalidation } from "@/lib/hosts"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Adds a Host Label, or edits one. */
 export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix?: string; onDone: () => void }) {
   const [name, setName] = useState(label?.name ?? "")
   const [target, setTarget] = useState(label?.prefix ?? prefix ?? "")
   const invalidate = useLabelInvalidation()
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => {
       const body = { prefix: target.trim(), name: name.trim() }
       return label ? updateHostLabel(label.id, body) : createHostLabel(body)
@@ -22,8 +21,7 @@ export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix
       invalidate()
       onDone()
     },
-    meta: saved({ success: label ? "Host Label saved." : "Host Label added.", failed: "Couldn't save the Host Label" }),
-  })
+  }, { success: label ? "Host Label saved." : "Host Label added.", failed: "Couldn't save the Host Label" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate()

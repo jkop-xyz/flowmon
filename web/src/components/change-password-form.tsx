@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { Field, FormActions, FormError } from "@/components/page"
@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { changePassword } from "@/lib/users"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Asks for the current password and a new one twice. Used on the Profile and, with a one-time password, on its own. */
 export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => void; size?: "sm" | "default" }) {
@@ -14,7 +14,7 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
   const [current, setCurrent] = useState("")
   const [next, setNext] = useState("")
   const [repeat, setRepeat] = useState("")
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => changePassword(current, next),
     onSuccess: async () => {
       setCurrent("")
@@ -24,8 +24,7 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
       void queryClient.invalidateQueries({ queryKey: ["sessions"] })
       onDone?.()
     },
-    meta: saved({ success: "Password changed.", failed: "Couldn't change the password" }),
-  })
+  }, { success: "Password changed.", failed: "Couldn't change the password" })
   const { errors, check, clear } = useFieldErrors({ current: "current-password", next: "new-password", repeat: "repeat-password" })
   const submit = (e: FormEvent) => {
     e.preventDefault()

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, KeyRound, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useConfirm } from "@/hooks/use-confirm"
 import { fetchSession, type Role } from "@/lib/auth"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import { signInLabel } from "@/lib/sso"
 import { fetchTwoFactorPolicy, requirements, resetTwoFactor, saveTwoFactorPolicy, type TwoFactorRequirement } from "@/lib/two-factor"
 import {
@@ -45,10 +45,10 @@ export function UsersCard() {
   const [notificationsOf, setNotificationsOf] = useState<Account | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] })
 
-  const change = useMutation({
+  const change = useSaveMutation({
     mutationFn: ({ user, ...c }: { user: Account; role?: Role; disabled?: boolean }) => updateUser(user.id, c),
     onSuccess: refresh,
-    meta: saved<{ user: Account; role?: Role; disabled?: boolean }>({
+  }, {
       success: ({ user, role, disabled }) =>
         role ? `${user.username} is now ${role}.` : `${user.username} ${disabled ? "disabled" : "enabled"}.`,
       undo: async ({ user, role, disabled }) => {
@@ -56,21 +56,18 @@ export function UsersCard() {
         await refresh()
       },
       failed: "Couldn't change the user",
-    }),
-  })
-  const remove = useMutation({
+    })
+  const remove = useSaveMutation({
     mutationFn: (user: Account) => deleteUser(user.id),
     onSuccess: refresh,
-    meta: saved<Account>({ success: (u) => `${u.username} deleted.`, failed: "Couldn't delete the user" }),
-  })
-  const reset2fa = useMutation({
+  }, { success: (u) => `${u.username} deleted.`, failed: "Couldn't delete the user" })
+  const reset2fa = useSaveMutation({
     mutationFn: (user: Account) => resetTwoFactor(user.id),
     onSuccess: refresh,
-    meta: saved<Account>({
+  }, {
       success: (u) => `Two-factor sign-in turned off for ${u.username}.`,
       failed: "Couldn't turn off two-factor sign-in",
-    }),
-  })
+    })
   const confirm = useConfirm()
   const users = query.data?.users ?? []
 
@@ -298,14 +295,13 @@ export function UsersCard() {
 function TwoFactorPolicy() {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["two-factor-policy"], queryFn: ({ signal }) => fetchTwoFactorPolicy(signal) })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (value: TwoFactorRequirement) => saveTwoFactorPolicy(value),
     onSuccess: (r) => {
       queryClient.setQueryData(["two-factor-policy"], r)
       void queryClient.invalidateQueries({ queryKey: ["session"] })
     },
-    meta: saved({ success: "Two-factor requirement saved.", failed: "Couldn't save the two-factor requirement", show: "two-factor-policy" }),
-  })
+  }, { success: "Two-factor requirement saved.", failed: "Couldn't save the two-factor requirement", show: "two-factor-policy" })
   if (!query.data) return null
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -338,14 +334,13 @@ function AddUserForm({ onDone }: { onDone: (issued?: Issued) => void }) {
   const [username, setUsername] = useState("")
   const [role, setRole] = useState<Role>("viewer")
   const [password, setPassword] = useState(() => generatePassword())
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => addUser({ username: username.trim(), role, password }),
     onSuccess: async (r) => {
       await queryClient.invalidateQueries({ queryKey: ["users"] })
       onDone({ username: r.user.username, password })
     },
-    meta: saved({ success: "User added.", failed: "Couldn't add the user" }),
-  })
+  }, { success: "User added.", failed: "Couldn't add the user" })
   const { errors, check, clear } = useFieldErrors({ username: "new-username", password: "new-one-time" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -412,14 +407,13 @@ function AddUserForm({ onDone }: { onDone: (issued?: Issued) => void }) {
 function ResetPasswordForm({ user, onDone }: { user: Account; onDone: (issued?: Issued) => void }) {
   const queryClient = useQueryClient()
   const [password, setPassword] = useState(() => generatePassword())
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => resetPassword(user.id, password),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["users"] })
       onDone({ username: user.username, password })
     },
-    meta: saved({ success: `Password of ${user.username} reset.`, failed: "Couldn't reset the password" }),
-  })
+  }, { success: `Password of ${user.username} reset.`, failed: "Couldn't reset the password" })
   const { errors, check, clear } = useFieldErrors({ password: "reset-one-time" })
   const submit = (e: FormEvent) => {
     e.preventDefault()

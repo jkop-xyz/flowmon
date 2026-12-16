@@ -1,9 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { TokenTable } from "@/components/api-tokens-card"
 import { FormError, QueryError, SectionSkeleton } from "@/components/page"
 import { useConfirm } from "@/hooks/use-confirm"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { fetchUserTokens, revokeUserToken, type ApiToken } from "@/lib/tokens"
 import type { Account } from "@/lib/users"
@@ -30,14 +30,13 @@ function UserTokens({ user }: { user: Account }) {
   const key = ["user-tokens", user.id]
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchUserTokens(user.id, signal) })
   const confirm = useConfirm()
-  const revoke = useMutation({
+  const revoke = useSaveMutation({
     mutationFn: (t: ApiToken) => revokeUserToken(user.id, t.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: key })
       queryClient.invalidateQueries({ queryKey: ["users"] })
     },
-    meta: saved<ApiToken>({ success: (t) => `Revoked "${t.name}" of ${user.username}.`, failed: "Couldn't revoke the token" }),
-  })
+  }, { success: (t) => `Revoked "${t.name}" of ${user.username}.`, failed: "Couldn't revoke the token" })
   return (
     <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-4">
       {query.isPending ? (

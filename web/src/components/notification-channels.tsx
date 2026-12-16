@@ -10,7 +10,7 @@ import { useDraft } from "@/hooks/use-draft"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -53,10 +53,10 @@ export function ChannelsTab() {
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: channelsKey })
-  const toggle = useMutation({
+  const toggle = useSaveMutation({
     mutationFn: (c: Channel) => sharedChannels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
-    meta: saved<Channel>({
+  }, {
       success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
       undo: async (c) => {
         await sharedChannels.update(c.id, inputOf(c, c.enabled))
@@ -64,8 +64,7 @@ export function ChannelsTab() {
       },
       failed: "Couldn't change the Channel",
       show: (c) => channelCardId(c.id),
-    }),
-  })
+    })
   const test = useMutation({ mutationFn: (c: Channel) => sharedChannels.test(c.id), onSettled: refresh })
 
   if (channels.isPending || kinds.isPending) return <SectionSkeleton rows={3} />
@@ -290,22 +289,20 @@ function ChannelForm({
     return { kind: kind.kind, name, enabled, settings, secrets }
   }
   const confirm = useConfirm()
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => (channel ? api.update(channel.id, input()) : api.create(input())),
     onSuccess: () => {
       onSaved()
       onClose()
     },
-    meta: saved({ success: channel ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Channel" }),
-  })
-  const remove = useMutation({
+  }, { success: channel ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Channel" })
+  const remove = useSaveMutation({
     mutationFn: () => api.remove(channel!.id),
     onSuccess: () => {
       onSaved()
       onClose()
     },
-    meta: saved({ success: `${channel?.name} deleted.`, failed: "Couldn't delete the Channel" }),
-  })
+  }, { success: `${channel?.name} deleted.`, failed: "Couldn't delete the Channel" })
   useDraft({ name, enabled, settings, typed, cleared })
   const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
   const required = kind.fields.filter((f) => f.required && (f.type !== "secret" || !stored(f) || moved))
@@ -528,10 +525,10 @@ const NO_CHANNEL = "__none__"
 function UserEmailChannel({ channels }: { channels: Channel[] }) {
   const queryClient = useQueryClient()
   const chosen = useQuery({ queryKey: ["user-email-channel"], queryFn: ({ signal }) => fetchUserEmailChannel(signal) })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (channel: string) => saveUserEmailChannel(channel),
     onSuccess: (r) => queryClient.setQueryData(["user-email-channel"], r),
-    meta: saved<string>({
+  }, {
       success: (c) => (c ? "Users' email goes through that Channel." : "Users get no email."),
       undo: async () => {
         const r = await saveUserEmailChannel(chosen.data?.channel ?? "")
@@ -539,8 +536,7 @@ function UserEmailChannel({ channels }: { channels: Channel[] }) {
       },
       failed: "Couldn't save that",
       show: "user-email-channel",
-    }),
-  })
+    })
   const smtp = channels.filter((c) => c.kind === "email")
   if (smtp.length === 0 || chosen.isPending) return null
   const value = chosen.data?.channel ?? ""

@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { encodeQr, qrPath } from "@/lib/qr"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   beginTwoFactor,
   disableTwoFactor,
@@ -83,11 +83,10 @@ export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCan
   const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[] | null>(null)
   const begin = useMutation({ mutationFn: beginTwoFactor, onSuccess: setSetup })
-  const enable = useMutation({
+  const enable = useSaveMutation({
     mutationFn: () => enableTwoFactor(code),
     onSuccess: (r) => setCodes(r.recoveryCodes),
-    meta: saved({ success: "Two-factor sign-in is on.", failed: "Couldn't turn on two-factor sign-in" }),
-  })
+  }, { success: "Two-factor sign-in is on.", failed: "Couldn't turn on two-factor sign-in" })
 
   if (codes) return <RecoveryCodes codes={codes} onDone={onDone} />
   if (!setup) {
@@ -248,14 +247,13 @@ function ConfirmForm({ kind, onDone, onCancel }: { kind: "disable" | "codes"; on
   const [password, setPassword] = useState("")
   const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[] | null>(null)
-  const run = useMutation({
+  const run = useSaveMutation({
     mutationFn: async () => (kind === "disable" ? (await disableTwoFactor(password, code), null) : (await newRecoveryCodes(code)).recoveryCodes),
     onSuccess: (list) => (list ? setCodes(list) : onDone()),
-    meta: saved({
+  }, {
       success: kind === "disable" ? "Two-factor sign-in is off." : "New recovery codes made. The old ones no longer work.",
       failed: kind === "disable" ? "Couldn't turn off two-factor sign-in" : "Couldn't make new recovery codes",
-    }),
-  })
+    })
   if (codes) return <RecoveryCodes codes={codes} onDone={onDone} />
   const submit = (e: FormEvent) => {
     e.preventDefault()

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { ApiTokensCard } from "@/components/api-tokens-card"
@@ -14,7 +14,7 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { endOtherSessions, endSession, fetchProfile, fetchSessions, roleLabel, saveEmail, type Profile } from "@/lib/users"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Your own account: email address, password and where you are signed in. */
 export function ProfilePage() {
@@ -48,14 +48,13 @@ export function ProfilePage() {
 function AccountCard({ profile, now }: { profile: Profile; now: number }) {
   const queryClient = useQueryClient()
   const [email, setEmail] = useState(profile.email)
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => saveEmail(email.trim()),
     onSuccess: (r) => {
       queryClient.setQueryData(["profile"], r)
       setEmail(r.profile.email)
     },
-    meta: saved({ success: "Email saved.", failed: "Couldn't save the email" }),
-  })
+  }, { success: "Email saved.", failed: "Couldn't save the email" })
   const { errors, check, clear } = useFieldErrors({ email: "profile-email" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -115,16 +114,14 @@ function SessionsCard() {
   const query = useQuery({ queryKey: ["sessions"], queryFn: ({ signal }) => fetchSessions(signal) })
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["sessions"] })
   const confirm = useConfirm()
-  const end = useMutation({
+  const end = useSaveMutation({
     mutationFn: endSession,
     onSuccess: refresh,
-    meta: saved({ success: "Session ended.", failed: "Couldn't end the session" }),
-  })
-  const endOthers = useMutation({
+  }, { success: "Session ended.", failed: "Couldn't end the session" })
+  const endOthers = useSaveMutation({
     mutationFn: endOtherSessions,
     onSuccess: refresh,
-    meta: saved({ success: "Other sessions ended.", failed: "Couldn't end the other sessions" }),
-  })
+  }, { success: "Other sessions ended.", failed: "Couldn't end the other sessions" })
   const sessions = query.data?.sessions ?? []
   const others = sessions.filter((s) => !s.current).length
 

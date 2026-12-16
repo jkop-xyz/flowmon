@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Pencil, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation, useSearchParams } from "react-router"
@@ -21,7 +21,7 @@ import { hostPath, useHostLabels, useHostNames, useLabelInvalidation } from "@/l
 import { macMatches, useDeviceLabels } from "@/lib/devices"
 import { sortRows, useSort } from "@/lib/sort"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 export function LocalHostsPage() {
   const { range } = useTimeRange()
@@ -267,18 +267,17 @@ function LabelRow({ label, now }: { label: HostLabel; now: number }) {
   const [editing, setEditing] = useState(false)
   const invalidate = useLabelInvalidation()
   const confirm = useConfirm()
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: () => deleteHostLabel(label.id),
     onSuccess: invalidate,
-    meta: saved({
+  }, {
       success: `Host Label ${label.name} removed.`,
       undo: async () => {
         await createHostLabel({ prefix: label.prefix, name: label.name })
         invalidate()
       },
       failed: `Couldn't remove ${label.name}`,
-    }),
-  })
+    })
   if (editing) {
     return (
       <TableRow>

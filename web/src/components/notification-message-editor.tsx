@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 
 import { Field, FormActions, FormError } from "@/components/page"
@@ -10,7 +10,7 @@ import { useDraft } from "@/hooks/use-draft"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
 import { previewMessage, updateNotificationRule, type MessageOverride, type NotificationKind, type NotificationRule } from "@/lib/api"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import { overrideOf } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
@@ -63,21 +63,20 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
   })
 
   type Change = { messages: Drafts; said: string }
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: ({ messages }: Change) => updateNotificationRule(rule.id, { messages }),
     onSuccess: () => {
       onSaved()
       onClose()
     },
-    meta: saved<Change>({
+  }, {
       success: (c) => c.said,
       undo: async () => {
         await updateNotificationRule(rule.id, { messages: Object.fromEntries(rule.kinds.filter((k) => k.override.title || k.override.body).map((k) => [k.kind, k.override])) })
         onSaved()
       },
       failed: "Couldn't save the message",
-    }),
-  })
+    })
   const cancel = useDraft(drafts)
   const stored = () => {
     const out: Drafts = {}

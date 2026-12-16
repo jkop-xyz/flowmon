@@ -29,7 +29,7 @@ import {
 } from "@/lib/api"
 import { initialValues } from "@/lib/storage"
 import { builtinEngine, engineLabel, engineName, engineStores, moveEta, moveProgress } from "@/lib/stores"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 const storageKey = ["storage"]
 
@@ -121,31 +121,26 @@ function StoreMovePanel({
     void queryClient.invalidateQueries({ queryKey: ["status"] })
   }
   const confirm = useConfirm()
-  const start = useMutation({
+  const start = useSaveMutation({
     mutationFn: () => startStoreMove(m.store, chosen),
     onSuccess: done,
-    meta: saved({ success: `Moving the ${m.label} to ${name(chosen)}.`, failed: `Couldn't start moving the ${m.label}` }),
-  })
-  const pause = useMutation({
+  }, { success: `Moving the ${m.label} to ${name(chosen)}.`, failed: `Couldn't start moving the ${m.label}` })
+  const pause = useSaveMutation({
     mutationFn: () => pauseStoreMove(m.store),
     onSuccess: done,
-    meta: saved({ success: `Move of the ${m.label} paused.`, failed: "Couldn't pause the move" }),
-  })
-  const resume = useMutation({
+  }, { success: `Move of the ${m.label} paused.`, failed: "Couldn't pause the move" })
+  const resume = useSaveMutation({
     mutationFn: () => resumeStoreMove(m.store),
     onSuccess: done,
-    meta: saved({ success: `Move of the ${m.label} resumed.`, failed: "Couldn't resume the move" }),
-  })
-  const cancel = useMutation({
+  }, { success: `Move of the ${m.label} resumed.`, failed: "Couldn't resume the move" })
+  const cancel = useSaveMutation({
     mutationFn: () => cancelStoreMove(m.store),
     onSuccess: done,
-    meta: saved({ success: `Move of the ${m.label} cancelled.`, failed: "Couldn't cancel the move" }),
-  })
-  const remove = useMutation({
+  }, { success: `Move of the ${m.label} cancelled.`, failed: "Couldn't cancel the move" })
+  const remove = useSaveMutation({
     mutationFn: () => deleteOldCopy(m.store),
     onSuccess: done,
-    meta: saved({ success: `Old ${m.label} copy deleted.`, failed: "Couldn't delete the old copy" }),
-  })
+  }, { success: `Old ${m.label} copy deleted.`, failed: "Couldn't delete the old copy" })
   const moving = m.phase === "moving" || m.phase === "paused"
   const percent = m.daysTotal > 0 ? Math.round((m.daysCopied / m.daysTotal) * 100) : 0
   const eta = moveEta(m)
@@ -275,11 +270,10 @@ function ConnectionRow({ connection: c, engines }: { connection: StorageConnecti
   const queryClient = useQueryClient()
   const engine = engines.find((e) => e.name === c.engine)
   const test = useMutation({ mutationFn: () => testStorage({ id: c.id, engine: c.engine, values: {} }) })
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: () => removeStorageConnection(c.id),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: storageKey }),
-    meta: saved({ success: `${c.name} removed.`, failed: `Couldn't remove ${c.name}` }),
-  })
+  }, { success: `${c.name} removed.`, failed: `Couldn't remove ${c.name}` })
   const confirm = useConfirm()
   const shown = engine?.fields.filter((f) => !f.secret && c.values[f.key] && ["host", "port", "database", "user"].includes(f.key))
   return (
@@ -376,14 +370,13 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
   const queryClient = useQueryClient()
   const [name, setName] = useState(engine.label)
   const [values, setValues] = useState(() => initialValues(engine))
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => addStorageConnection({ name, engine: engine.name, values }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: storageKey })
       onDone()
     },
-    meta: saved({ success: `${name.trim()} added.`, failed: "Couldn't add the connection" }),
-  })
+  }, { success: `${name.trim()} added.`, failed: "Couldn't add the connection" })
   const test = useMutation({ mutationFn: () => testStorage({ engine: engine.name, values }) })
   const id = (k: string) => `storage-${engine.name}-${k}`
   const required = engine.fields.filter((f) => f.type !== "bool" && f.required)

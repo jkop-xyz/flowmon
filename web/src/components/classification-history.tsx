@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Trash2 } from "lucide-react"
 import { useEffect } from "react"
 import { useLocation } from "react-router"
@@ -8,7 +8,7 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { classificationHistoryId } from "@/lib/anchors"
 import { deleteClassificationChange, fetchClassificationHistory } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Every recorded classification change of an Exporter, each a dashed line on charts. */
 export function ClassificationHistory({ address }: { address: string }) {
@@ -17,14 +17,13 @@ export function ClassificationHistory({ address }: { address: string }) {
     queryKey: ["classification-history", address],
     queryFn: ({ signal }) => fetchClassificationHistory(address, signal),
   })
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: (t: string) => deleteClassificationChange(address, t),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["classification-history", address] })
       void queryClient.invalidateQueries({ queryKey: ["bandwidth"] })
     },
-    meta: saved({ success: "Classification change removed.", failed: "Couldn't remove the change", show: (t: string) => `change-${t}` }),
-  })
+  }, { success: "Classification change removed.", failed: "Couldn't remove the change", show: (t: string) => `change-${t}` })
   const confirm = useConfirm()
   // Opened from a chart's link: scroll here once the list is in.
   const { hash } = useLocation()

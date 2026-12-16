@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, History, RefreshCw } from "lucide-react"
 import { Fragment, useState } from "react"
 
@@ -31,7 +31,7 @@ import {
 } from "@/lib/api"
 import { roleHelp, snmpAndRoles } from "@/lib/classification-help"
 import { formatDateTime, formatNumber } from "@/lib/format"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 const NO_ROLE = "__none__"
 
@@ -72,19 +72,17 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
   const [justSaved, setJustSaved] = useState(false)
   const refresh = (next: InterfacesResponse) => queryClient.setQueryData(["interfaces", address], next)
 
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => setClassification(address, mode, roles),
     onSuccess: (next) => {
       setJustSaved(true)
       refresh(next)
     },
-    meta: saved({ success: "Interface classification saved.", failed: "Couldn't save the classification" }),
-  })
-  const reprocess = useMutation({
+  }, { success: "Interface classification saved.", failed: "Couldn't save the classification" })
+  const reprocess = useSaveMutation({
     mutationFn: () => startReprocess(address),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["interfaces", address] }),
-    meta: saved({ success: "Reprocessing started.", failed: "Couldn't start reprocessing" }),
-  })
+  }, { success: "Reprocessing started.", failed: "Couldn't start reprocessing" })
 
   const dirty =
     mode !== data.classificationMode || data.interfaces.some((i) => i.name && (roles[i.name] ?? "") !== i.role)
@@ -229,15 +227,14 @@ function InterfaceRow({
   onSaved: (next: InterfacesResponse) => void
 }) {
   const [name, setName] = useState(iface.name)
-  const rename = useMutation({
+  const rename = useSaveMutation({
     mutationFn: () => setInterfaceName(address, iface.index, name),
     onSuccess: onSaved,
-    meta: saved({
+  }, {
       success: `Interface ${iface.index} named ${name.trim()}.`,
       failed: `Couldn't name interface ${iface.index}`,
       show: `interface-name-${iface.index}`,
-    }),
-  })
+    })
   const commit = () => {
     // On failure the field goes back to the saved name.
     if (name.trim() && name !== iface.name) rename.mutate(undefined, { onError: () => setName(iface.name) })

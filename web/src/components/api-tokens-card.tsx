@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useConfirm } from "@/hooks/use-confirm"
 import type { Permission } from "@/lib/auth"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   createToken,
   expiries,
@@ -35,11 +35,10 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
   const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["api-tokens"] })
   const confirm = useConfirm()
-  const revoke = useMutation({
+  const revoke = useSaveMutation({
     mutationFn: (t: ApiToken) => revokeToken(t.id),
     onSuccess: refresh,
-    meta: saved<ApiToken>({ success: (t) => `Revoked "${t.name}".`, failed: "Couldn't revoke the token" }),
-  })
+  }, { success: (t) => `Revoked "${t.name}".`, failed: "Couldn't revoke the token" })
 
   return (
     <Section

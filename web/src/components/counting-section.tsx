@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { CountingFields } from "@/components/counting-fields"
@@ -6,7 +6,7 @@ import { FormActions, FormError, Section, SectionHeading } from "@/components/pa
 import { Button } from "@/components/ui/button"
 import { setCounting, type Counting, type ExporterStatus } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
-import { saved as savedMeta } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import { parseSubnets } from "@/lib/subnets"
 
 /** How an approved Exporter's Flows are counted when several Exporters see the same traffic. */
@@ -24,11 +24,10 @@ export function CountingSection({ exporter }: { exporter: ExporterStatus }) {
     next.role !== saved.role ||
     next.multiplePoints !== saved.multiplePoints ||
     next.subnets.join(",") !== (saved.role === "internal" ? saved.subnets : []).join(",")
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => setCounting(exporter.address, next),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["exporters"] }),
-    meta: savedMeta({ success: "Counting saved.", failed: "Couldn't save the counting" }),
-  })
+  }, { success: "Counting saved.", failed: "Couldn't save the counting" })
   const c = exporter.counting
 
   return (

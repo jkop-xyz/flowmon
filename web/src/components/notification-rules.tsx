@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ListChecks, MessageSquareText, Pencil, Trash2 } from "lucide-react"
 import { useState } from "react"
 
@@ -28,7 +28,7 @@ import {
   type UserNotifications,
 } from "@/lib/api"
 import { userNote } from "@/lib/channels"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import { cn } from "@/lib/utils"
 
 const rulesKey = ["notification-rules"]
@@ -187,17 +187,16 @@ export function RulesTab() {
     return m
   }
   type Told = { rule: string; told: boolean; name: string; before: string[] }
-  const setTold = useMutation({
+  const setTold = useSaveMutation({
     mutationFn: ({ rule, told, before }: Told) => {
       const muted = before.filter((r) => r !== rule)
       return setMine(told ? muted : [...muted, rule])
     },
-    meta: saved<Told>({
+  }, {
       success: (v) => (v.told ? `You'll be told about ${v.name}.` : `You won't be told about ${v.name}. The others still are.`),
       undo: (v) => setMine(v.before),
       failed: "Couldn't change that",
-    }),
-  })
+    })
   const templates = useQuery({ queryKey: ["notification-templates"], queryFn: ({ signal }) => fetchRuleTemplates(signal), staleTime: Infinity })
   // "new", a Rule's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
@@ -205,26 +204,24 @@ export function RulesTab() {
   const [editingMessage, setEditingMessage] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: rulesKey })
   const confirm = useConfirm()
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: (rule: NotificationRule) => deleteNotificationRule(rule.id),
     onSuccess: refresh,
-    meta: saved<NotificationRule>({ success: "Rule deleted.", failed: "Couldn't delete the Rule" }),
-  })
+  }, { success: "Rule deleted.", failed: "Couldn't delete the Rule" })
   const put = async (id: string, update: NotificationRuleUpdate) => {
     const rule = await updateNotificationRule(id, update)
     queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => old?.map((r) => (r.id === rule.id ? rule : r)))
     return rule
   }
   type Change = { id: string; name: string; update: NotificationRuleUpdate; before: NotificationRuleUpdate }
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (c: Change) => put(c.id, c.update),
-    meta: saved<Change>({
+  }, {
       success: (c) => ruleSaved(c.name, c.update),
       undo: (c) => put(c.id, c.before),
       failed: "Couldn't save the Rule",
       show: (c) => ruleCardId(c.id),
-    }),
-  })
+    })
 
   if (rules.isPending || channels.isPending || users.isPending || templates.isPending) return <SectionSkeleton rows={3} />
   if (rules.isError) return <QueryError title="Couldn't load the Rules" error={rules.error} />

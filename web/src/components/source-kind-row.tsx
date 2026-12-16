@@ -29,7 +29,7 @@ import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { sourceStatus, statusWords } from "@/lib/status"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   kindAnchor,
   kindDocs,
@@ -272,7 +272,7 @@ function SourceForm({
   const stored = (f: SourceField) => f.type === "secret" && !!source?.secretsSet.includes(f.key)
   const input = (): SourceInput => ({ kind: kind.name, name, enabled, settings })
   const refresh = () => void queryClient.invalidateQueries({ queryKey: sourcesKey })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => (source ? updateSource(source.id, input()) : createSource(input())),
     onSuccess: (next) => {
       refresh()
@@ -280,24 +280,21 @@ function SourceForm({
       onIssued(next)
       onDone(next)
     },
-    meta: saved({ success: source ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Data Source" }),
-  })
-  const rotate = useMutation({
+  }, { success: source ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Data Source" })
+  const rotate = useSaveMutation({
     mutationFn: () => rotateSource(source!.id),
     onSuccess: (next) => {
       refresh()
       onIssued(next)
     },
-    meta: saved({ success: `New key made for ${source?.name}.`, failed: "Couldn't make a new key" }),
-  })
-  const remove = useMutation({
+  }, { success: `New key made for ${source?.name}.`, failed: "Couldn't make a new key" })
+  const remove = useSaveMutation({
     mutationFn: () => deleteSource(source!.id),
     onSuccess: () => {
       refresh()
       onDone()
     },
-    meta: saved({ success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" }),
-  })
+  }, { success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" })
   const confirm = useConfirm()
   const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
   const required = kind.fields.filter((f) => !f.generated && f.type !== "select" && f.type !== "bool" && f.required && !(stored(f) && !moved))

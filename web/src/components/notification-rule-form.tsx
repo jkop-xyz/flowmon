@@ -24,7 +24,7 @@ import {
 } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import { fieldShown } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
@@ -247,7 +247,7 @@ function RuleForm({
     for (const f of template.params) if (fieldShown(f, template.params, values)) out[f.key] = values[f.key] ?? ""
     return out
   }
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () =>
       rule
         ? updateNotificationRule(rule.id, { params: params(), recipients, cooldownSeconds: cooldown })
@@ -256,8 +256,7 @@ function RuleForm({
       onSaved()
       onClose()
     },
-    meta: saved({ success: rule ? `${rule.name} saved.` : "Rule added.", failed: "Couldn't save the Rule" }),
-  })
+  }, { success: rule ? `${rule.name} saved.` : "Rule added.", failed: "Couldn't save the Rule" })
   const cancel = useDraft({ values, recipients, cooldown })
   const { errors, check, clear } = useFieldErrors<string>(Object.fromEntries(template.params.map((f) => [f.key, id(f.key)])))
   const preview = useMutation({

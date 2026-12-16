@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatDateTime, formatNumber } from "@/lib/format"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   fetchSystemLogLevel,
   formatRevert,
@@ -50,11 +50,10 @@ function LevelDetails({ state }: { state: SystemLogLevel }) {
   const client = useQueryClient()
   const [level, setLevel] = useState<LogLevel>(state.level === "debug" ? "info" : "debug")
   const [duration, setDuration] = useState<LevelDuration>("15m")
-  const mutation = useMutation({
+  const mutation = useSaveMutation({
     mutationFn: () => setSystemLogLevel(level, duration),
     onSuccess: (s) => client.setQueryData(systemLogLevelKey, s),
-    meta: saved({ success: "Log level set.", failed: "Couldn't set the log level" }),
-  })
+  }, { success: "Log level set.", failed: "Couldn't set the log level" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     mutation.mutate()
@@ -123,11 +122,10 @@ function LevelDetails({ state }: { state: SystemLogLevel }) {
 function RetentionForm({ state }: { state: SystemLogLevel }) {
   const client = useQueryClient()
   const [days, setDays] = useState(String(state.retentionDays))
-  const mutation = useMutation({
+  const mutation = useSaveMutation({
     mutationFn: () => setSystemLogRetention(Number(days)),
     onSuccess: (s) => client.setQueryData(systemLogLevelKey, s),
-    meta: saved({ success: "Retention saved.", failed: "Couldn't save the retention" }),
-  })
+  }, { success: "Retention saved.", failed: "Couldn't save the retention" })
   const changed = Number(days) !== state.retentionDays
   return (
     <form

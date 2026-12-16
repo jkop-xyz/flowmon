@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { FormError, Section, SectionHeading } from "@/components/page"
@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { setSamplingRate, type ExporterStatus } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 /**
  * Whether an Exporter samples packets, and the rate to assume when it samples without
@@ -16,11 +16,10 @@ export function SamplingSection({ exporter }: { exporter: ExporterStatus }) {
   const queryClient = useQueryClient()
   const manual = exporter.samplingRate
   const [value, setValue] = useState(manual > 1 ? String(manual) : "")
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (rate: number) => setSamplingRate(exporter.address, rate),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["exporters"] }),
-    meta: saved({ success: "Sampling rate saved.", failed: "Couldn't save the sampling rate" }),
-  })
+  }, { success: "Sampling rate saved.", failed: "Couldn't save the sampling rate" })
   const st = exporter.sampling
   const announced = st?.announcedRate ?? 0
 

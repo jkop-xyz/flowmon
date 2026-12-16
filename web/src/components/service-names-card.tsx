@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Pencil, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { deleteServiceName, fetchServiceNames, setServiceName, type UserServiceName } from "@/lib/api"
 import { serviceKey } from "@/lib/services"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Protocols a Service Name can be set for; 0 is every protocol. */
 const protocols: Record<string, string> = { "6": "TCP", "17": "UDP", "0": "Any protocol" }
@@ -33,18 +33,17 @@ export function ServiceNamesCard() {
   const [editing, setEditing] = useState<UserServiceName | "new" | null>(null)
   const names = query.data?.names ?? []
   const invalidate = useInvalidate()
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: (n: UserServiceName) => deleteServiceName(n.protocol, n.port),
     onSuccess: invalidate,
-    meta: saved<UserServiceName>({
+  }, {
       success: (n) => `Name of ${portLabel(n)} removed.`,
       undo: async (n) => {
         await setServiceName(n.protocol, n.port, n.name)
         invalidate()
       },
       failed: "Couldn't remove the name",
-    }),
-  })
+    })
   const confirm = useConfirm()
 
   return (
@@ -141,14 +140,13 @@ function ServiceNameForm({ existing, onDone }: { existing?: UserServiceName; onD
   const invalidate = useInvalidate()
   const portNumber = Number(port)
   const validPort = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => setServiceName(Number(protocol), portNumber, name.trim()),
     onSuccess: () => {
       invalidate()
       onDone()
     },
-    meta: saved({ success: "Service Name saved.", failed: "Couldn't save the Service Name" }),
-  })
+  }, { success: "Service Name saved.", failed: "Couldn't save the Service Name" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate()

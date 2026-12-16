@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Lock, Plus, RotateCcw, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { fetchSettings, saveSettings, type Settings } from "@/lib/api"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 
 function useSettings() {
   return useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
@@ -18,12 +18,11 @@ function useSettings() {
 /** Saves one setting; `name` keys it so its form's SavedNote can follow it. */
 function useSave(name: string, success: string) {
   const client = useQueryClient()
-  return useMutation({
+  return useSaveMutation({
     mutationKey: ["settings", name],
     mutationFn: saveSettings,
     onSuccess: (s) => client.setQueryData(["settings"], s),
-    meta: saved({ success, failed: "Couldn't save the setting" }),
-  })
+  }, { success, failed: "Couldn't save the setting" })
 }
 
 export function EnvLock({ env }: { env: string }) {

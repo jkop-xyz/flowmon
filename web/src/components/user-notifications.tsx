@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
-import { saved } from "@/lib/query-client"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   fetchNotificationRules,
   myNotifications,
@@ -45,14 +45,13 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
     queryClient.setQueryData(key, n)
     return n
   }
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (c: Change) => put(c.update),
-    meta: saved<Change>({ success: (c) => c.said, undo: (c) => put(c.back), failed: "Couldn't save that", show: (c) => c.show }),
-  })
-  const toggle = useMutation({
+  }, { success: (c) => c.said, undo: (c) => put(c.back), failed: "Couldn't save that", show: (c) => c.show })
+  const toggle = useSaveMutation({
     mutationFn: (c: Channel) => api.channels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
-    meta: saved<Channel>({
+  }, {
       success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
       undo: async (c) => {
         await api.channels.update(c.id, inputOf(c, c.enabled))
@@ -60,8 +59,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
       },
       failed: "Couldn't change the Channel",
       show: (c) => `user-channel-${c.id}`,
-    }),
-  })
+    })
   const test = useMutation({ mutationFn: (c: Channel) => api.channels.test(c.id), onSettled: refresh })
 
   if (query.isPending) return <SectionSkeleton rows={3} />

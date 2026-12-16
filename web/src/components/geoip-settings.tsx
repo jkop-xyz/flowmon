@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { ExternalLink, RefreshCw } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
@@ -10,24 +10,24 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useConfirm } from "@/hooks/use-confirm"
 import { retryGeoIP, saveGeoIP, type GeoIPStatus } from "@/lib/api"
-import { saved, type SaveMeta } from "@/lib/query-client"
+import { useSaveMutation, type Feedback } from "@/lib/query-client"
 
-function useGeoIPMutation<A>(fn: (a: A) => Promise<GeoIPStatus>, meta: SaveMeta) {
+function useGeoIPMutation<A>(fn: (a: A) => Promise<GeoIPStatus>, feedback: Feedback<A, GeoIPStatus>) {
   const client = useQueryClient()
-  return useMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(["geoip"], s), meta })
+  return useSaveMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(["geoip"], s) }, feedback)
 }
 
 /** Whether Flowmon downloads databases itself, and the MaxMind account it downloads GeoLite2 with. */
 export function GeoIPSettings({ status }: { status: GeoIPStatus }) {
   const toggle = useGeoIPMutation(
     saveGeoIP,
-    saved<{ download?: boolean }>({
+    {
       success: (v) => (v.download ? "Flowmon downloads the databases." : "Flowmon stops downloading the databases."),
       failed: "Couldn't change the download setting",
       show: "geoip-download",
-    }),
+    },
   )
-  const retry = useGeoIPMutation(retryGeoIP, saved({ success: "Checking for new databases.", failed: "Couldn't start the check" }))
+  const retry = useGeoIPMutation(retryGeoIP, { success: "Checking for new databases.", failed: "Couldn't start the check" })
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
@@ -73,7 +73,7 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
   const [accountId, setAccountId] = useState(status.maxMindAccountId ?? "")
   const [licenseKey, setLicenseKey] = useState("")
   const confirm = useConfirm()
-  const save = useGeoIPMutation(saveGeoIP, saved({ success: "MaxMind account saved.", failed: "Couldn't save the MaxMind account" }))
+  const save = useGeoIPMutation(saveGeoIP, { success: "MaxMind account saved.", failed: "Couldn't save the MaxMind account" })
   const locked = status.locks.maxMind
   const stored = status.maxMindAccountId ?? ""
   const changed = accountId.trim() !== stored || licenseKey.trim() !== ""
