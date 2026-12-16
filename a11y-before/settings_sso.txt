@@ -1,0 +1,139 @@
+path /settings/sso
+title Flowmon
+
+h1 Settings
+  h2 Network
+  h2 Storage
+  h2 Access
+  h2 System
+  h2 Single sign-on
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - heading "Settings" [level=1]
+    - navigation "Settings":
+      - heading "Network" [level=2]
+      - link "Local Networks":
+        - /url: /settings/local-networks
+      - link "Internet line":
+        - /url: /settings/internet-line
+      - link "Public URL":
+        - /url: /settings/public-url
+      - link "Service names":
+        - /url: /settings/service-names
+      - link "GeoIP":
+        - /url: /settings/geoip
+      - heading "Storage" [level=2]
+      - link "Retention":
+        - /url: /settings/retention
+      - link "Stores":
+        - /url: /settings/stores
+      - heading "Access" [level=2]
+      - link "Users":
+        - /url: /settings/users
+      - link "Single sign-on":
+        - /url: /settings/sso
+      - link "Audit log":
+        - /url: /settings/audit
+      - heading "System" [level=2]
+      - link "Diagnostics":
+        - /url: /settings/diagnostics
+    - heading "Single sign-on" [level=2]
+    - button "About Single sign-on"
+    - text: Let people sign in with the identity provider you already run. Redirect URL
+    - code: Set the Public URL first (Settings → Public URL)
+    - paragraph: Register this address at your provider. It is built from the Public URL, so set that first.
+    - text: Issuer URL
+    - textbox "Issuer URL":
+      - /placeholder: https://auth.example.net/application/o/flowmon/
+    - paragraph: Exactly as the provider's discovery document names it, trailing slash included. Empty turns single sign-on off.
+    - text: Client ID
+    - textbox "Client ID"
+    - text: Client secret
+    - textbox "Client secret":
+      - /placeholder: ""
+    - text: Scopes
+    - textbox "Scopes": openid profile email groups
+    - paragraph: Separated by spaces. openid is always asked for.
+    - text: Groups claim
+    - textbox "Groups claim": groups
+    - paragraph: The ID token claim that lists a person's groups.
+    - text: Admin group
+    - textbox "Admin group"
+    - text: Operator group
+    - textbox "Operator group"
+    - text: Viewer group
+    - textbox "Viewer group"
+    - paragraph: With any group set, the role is worked out from the groups at every sign-in (Admin, then Operator, then Viewer) and a person in none of them is refused. With none set, the role stored in Flowmon applies.
+    - switch "Create users on first sign-in Off, someone the provider knows but Flowmon doesn't is told to ask an admin, or links their own account from their profile."
+    - text: Create users on first sign-in Off, someone the provider knows but Flowmon doesn't is told to ask an admin, or links their own account from their profile. Button label
+    - textbox "Button label":
+      - /placeholder: Sign in with SSO
+      - text: Sign in with SSO
+    - button "Save"
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

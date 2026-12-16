@@ -1,0 +1,494 @@
+path /devices/3c:5a:b4:00:00:32
+title Flowmon
+
+h1 Device
+    h3 Top domains
+    h3 Top blocked
+    h3 DNS servers
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Exporter": All Exporters
+  - button "About the Exporter filter"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - button "To Devices"
+    - heading "Device" [level=1]
+    - 'link "History: 3c:5a:b4:00:00:32"':
+      - /url: /settings/audit
+      - text: History
+    - text: Google device 3c:5a:b4:00:00:32 Google
+    - button "Mute Google device": Mute
+    - button "Name it"
+    - table:
+      - rowgroup:
+        - row "Address First seen Last seen":
+          - columnheader "Address"
+          - columnheader "First seen"
+          - columnheader "Last seen"
+      - rowgroup:
+        - row "192.168.88.50 2 hours ago 1 second ago":
+          - cell "192.168.88.50":
+            - link "192.168.88.50":
+              - /url: /hosts/192.168.88.50
+          - cell "2 hours ago":
+            - time: 2 hours ago
+          - cell "1 second ago":
+            - time: 1 second ago
+    - text: Merge another MAC address into this Device
+    - textbox "Merge another MAC address into this Device":
+      - /placeholder: aa:bb:cc:dd:ee:ff
+    - button "Merge" [disabled]
+    - paragraph: "For one device that shows up under several MACs: Private Addresses rotate."
+    - text: First seen
+    - button "About First seen"
+    - text: What this Device did for the first time, newest first.
+    - paragraph: Nothing recorded yet.
+    - text: Recent log lines The newest lines this Device sent, by its addresses or its name, last hour.
+    - link "Open in Logs":
+      - /url: /logs?device=3c%3A5a%3Ab4%3A00%3A00%3A32
+    - paragraph: No log lines from this Device last hour.
+    - text: Traffic What it received and sent, last hour, with Remote IPs and other Local Hosts.
+    - link "Open in Flow Explorer":
+      - /url: /flows?device=3c%3A5a%3Ab4%3A00%3A00%3A32
+    - term: Received
+    - definition: 10.4 GiB
+    - term: Sent
+    - definition: 2.6 GiB
+    - term: With Remote IPs
+    - definition: 8.6 GiB
+    - term: Internal
+    - definition: 4.5 GiB
+    - term: Flows
+    - definition: 9,768
+    - text: Received Sent
+    - application: 13:40 13:50 14:00 14:10 14:20 14:30 0 bit/s 10 Mbit/s 20 Mbit/s 30 Mbit/s 40 Mbit/s
+    - paragraph: "Each point averages 60 s. The shaded end is incomplete: Flows for it may still arrive."
+    - text: Addresses The addresses that had traffic in this time range, counted together.
+    - table:
+      - rowgroup:
+        - row "Address Received Sent Total":
+          - columnheader "Address":
+            - button "Address"
+          - columnheader "Received":
+            - button "Received"
+          - columnheader "Sent":
+            - button "Sent"
+          - columnheader "Total":
+            - button "Total"
+      - rowgroup:
+        - row "192.168.88.50 10.4 GiB 2.6 GiB 13.1 GiB":
+          - cell "192.168.88.50":
+            - link "192.168.88.50":
+              - /url: /hosts/192.168.88.50
+          - cell "10.4 GiB"
+          - cell "2.6 GiB"
+          - cell "13.1 GiB"
+    - text: Remote IPs The busiest Remote IPs it talked to, last hour.
+    - table:
+      - rowgroup:
+        - row "Remote IP Received Sent Total":
+          - columnheader "Remote IP":
+            - button "Remote IP"
+          - columnheader "Received":
+            - button "Received"
+          - columnheader "Sent":
+            - button "Sent"
+          - columnheader "Total":
+            - button "Total"
+      - rowgroup:
+        - row "198.51.100.10 2.3 GiB 79.2 MiB 2.4 GiB":
+          - cell "198.51.100.10":
+            - link "198.51.100.10":
+              - /url: /remote/198.51.100.10
+          - cell "2.3 GiB"
+          - cell "79.2 MiB"
+          - cell "2.4 GiB"
+        - row "198.51.100.20 1.6 GiB 52.4 MiB 1.7 GiB":
+          - cell "198.51.100.20":
+            - link "198.51.100.20":
+              - /url: /remote/198.51.100.20
+          - cell "1.6 GiB"
+          - cell "52.4 MiB"
+          - cell "1.7 GiB"
+        - row "198.51.100.30 1.2 GiB 38.2 MiB 1.2 GiB":
+          - cell "198.51.100.30":
+            - link "198.51.100.30":
+              - /url: /remote/198.51.100.30
+          - cell "1.2 GiB"
+          - cell "38.2 MiB"
+          - cell "1.2 GiB"
+        - row "192.0.2.53 865 MiB 29.8 MiB 895 MiB":
+          - cell "192.0.2.53":
+            - link "192.0.2.53":
+              - /url: /remote/192.0.2.53
+          - cell "865 MiB"
+          - cell "29.8 MiB"
+          - cell "895 MiB"
+        - row "192.0.2.54 681 MiB 21.1 MiB 702 MiB":
+          - cell "192.0.2.54":
+            - link "192.0.2.54":
+              - /url: /remote/192.0.2.54
+          - cell "681 MiB"
+          - cell "21.1 MiB"
+          - cell "702 MiB"
+        - row "198.51.100.40 493 MiB 14.2 MiB 507 MiB":
+          - cell "198.51.100.40":
+            - link "198.51.100.40":
+              - /url: /remote/198.51.100.40
+          - cell "493 MiB"
+          - cell "14.2 MiB"
+          - cell "507 MiB"
+        - row "198.51.100.41 288 MiB 8.6 MiB 296 MiB":
+          - cell "198.51.100.41":
+            - link "198.51.100.41":
+              - /url: /remote/198.51.100.41
+          - cell "288 MiB"
+          - cell "8.6 MiB"
+          - cell "296 MiB"
+        - row "198.51.100.42 208 MiB 8.9 MiB 217 MiB":
+          - cell "198.51.100.42":
+            - link "198.51.100.42":
+              - /url: /remote/198.51.100.42
+          - cell "208 MiB"
+          - cell "8.9 MiB"
+          - cell "217 MiB"
+        - row "198.51.100.43 151 MiB 6.7 MiB 158 MiB":
+          - cell "198.51.100.43":
+            - link "198.51.100.43":
+              - /url: /remote/198.51.100.43
+          - cell "151 MiB"
+          - cell "6.7 MiB"
+          - cell "158 MiB"
+        - row "198.51.100.44 117 MiB 4.0 MiB 121 MiB":
+          - cell "198.51.100.44":
+            - link "198.51.100.44":
+              - /url: /remote/198.51.100.44
+          - cell "117 MiB"
+          - cell "4.0 MiB"
+          - cell "121 MiB"
+        - row "198.51.100.45 87.2 MiB 2.9 MiB 90.1 MiB":
+          - cell "198.51.100.45":
+            - link "198.51.100.45":
+              - /url: /remote/198.51.100.45
+          - cell "87.2 MiB"
+          - cell "2.9 MiB"
+          - cell "90.1 MiB"
+        - row "192.0.2.60 86.9 MiB 2.0 MiB 88.9 MiB":
+          - cell "192.0.2.60":
+            - link "192.0.2.60":
+              - /url: /remote/192.0.2.60
+          - cell "86.9 MiB"
+          - cell "2.0 MiB"
+          - cell "88.9 MiB"
+        - row "192.0.2.63 74.4 MiB 2.3 MiB 76.7 MiB":
+          - cell "192.0.2.63":
+            - link "192.0.2.63":
+              - /url: /remote/192.0.2.63
+          - cell "74.4 MiB"
+          - cell "2.3 MiB"
+          - cell "76.7 MiB"
+        - row "192.0.2.61 42.6 MiB 1.3 MiB 43.8 MiB":
+          - cell "192.0.2.61":
+            - link "192.0.2.61":
+              - /url: /remote/192.0.2.61
+          - cell "42.6 MiB"
+          - cell "1.3 MiB"
+          - cell "43.8 MiB"
+        - row "192.0.2.62 26.7 MiB 1.3 MiB 28.1 MiB":
+          - cell "192.0.2.62":
+            - link "192.0.2.62":
+              - /url: /remote/192.0.2.62
+          - cell "26.7 MiB"
+          - cell "1.3 MiB"
+          - cell "28.1 MiB"
+    - text: Local Peers Other Local Hosts it talked to, last hour.
+    - table:
+      - rowgroup:
+        - row "Local Host Received Sent Total":
+          - columnheader "Local Host":
+            - button "Local Host"
+          - columnheader "Received":
+            - button "Received"
+          - columnheader "Sent":
+            - button "Sent"
+          - columnheader "Total":
+            - button "Total"
+      - rowgroup:
+        - row "192.168.88.44 711 MiB 848 MiB 1.5 GiB":
+          - cell "192.168.88.44":
+            - link "192.168.88.44":
+              - /url: /hosts/192.168.88.44
+          - cell "711 MiB"
+          - cell "848 MiB"
+          - cell "1.5 GiB"
+        - row "192.168.88.52 771 MiB 775 MiB 1.5 GiB":
+          - cell "192.168.88.52":
+            - link "192.168.88.52":
+              - /url: /hosts/192.168.88.52
+          - cell "771 MiB"
+          - cell "775 MiB"
+          - cell "1.5 GiB"
+        - row "192.168.88.51 720 MiB 778 MiB 1.5 GiB":
+          - cell "192.168.88.51":
+            - link "192.168.88.51":
+              - /url: /hosts/192.168.88.51
+          - cell "720 MiB"
+          - cell "778 MiB"
+          - cell "1.5 GiB"
+    - text: DNS What it looked up, and what was blocked.
+    - link "All DNS":
+      - /url: /dns
+    - term: Lookups
+    - definition: "205"
+    - term: Blocked
+    - definition: "43"
+    - term: Block rate
+    - definition: 21.0 %
+    - heading "Top domains" [level=3]
+    - table:
+      - rowgroup:
+        - row "Name Lookups Blocked":
+          - columnheader "Name"
+          - columnheader "Lookups"
+          - columnheader "Blocked"
+      - rowgroup:
+        - row "northwind.example 45 0":
+          - cell "northwind.example":
+            - link "northwind.example":
+              - /url: /dns/northwind.example
+          - cell "45"
+          - cell "0"
+        - row "smarttv.example 26 26":
+          - cell "smarttv.example":
+            - link "smarttv.example":
+              - /url: /dns/smarttv.example
+          - cell "26"
+          - cell "26"
+        - row "fabrikam.example 23 0":
+          - cell "fabrikam.example":
+            - link "fabrikam.example":
+              - /url: /dns/fabrikam.example
+          - cell "23"
+          - cell "0"
+        - row "resolver-a.example 23 0":
+          - cell "resolver-a.example":
+            - link "resolver-a.example":
+              - /url: /dns/resolver-a.example
+          - cell "23"
+          - cell "0"
+        - row "distro.example 20 0":
+          - cell "distro.example":
+            - link "distro.example":
+              - /url: /dns/distro.example
+          - cell "20"
+          - cell "0"
+        - row "tailspin.example 19 0":
+          - cell "tailspin.example":
+            - link "tailspin.example":
+              - /url: /dns/tailspin.example
+          - cell "19"
+          - cell "0"
+        - row "adnet.example 17 17":
+          - cell "adnet.example":
+            - link "adnet.example":
+              - /url: /dns/adnet.example
+          - cell "17"
+          - cell "17"
+        - row "contoso.example 17 0":
+          - cell "contoso.example":
+            - link "contoso.example":
+              - /url: /dns/contoso.example
+          - cell "17"
+          - cell "0"
+    - heading "Top blocked" [level=3]
+    - table:
+      - rowgroup:
+        - row "Name Lookups":
+          - columnheader "Name"
+          - columnheader "Lookups"
+      - rowgroup:
+        - row "smarttv.example 26":
+          - cell "smarttv.example":
+            - link "smarttv.example":
+              - /url: /dns/smarttv.example
+          - cell "26"
+        - row "adnet.example 17":
+          - cell "adnet.example":
+            - link "adnet.example":
+              - /url: /dns/adnet.example
+          - cell "17"
+    - heading "DNS servers" [level=3]
+    - alert: It also sent DNS to 15 servers other than AdGuard Home. Those lookups aren't in AdGuard Home's log, so they're missing above and their traffic has no domain.
+    - table:
+      - rowgroup:
+        - row "Server Protocol Flows Is":
+          - columnheader "Server"
+          - columnheader "Protocol"
+          - columnheader "Flows"
+          - columnheader "Is"
+      - rowgroup:
+        - row "198.51.100.10 DNS 221 Other":
+          - cell "198.51.100.10"
+          - cell "DNS"
+          - cell "221"
+          - cell "Other"
+        - row "198.51.100.20 DNS 144 Other":
+          - cell "198.51.100.20"
+          - cell "DNS"
+          - cell "144"
+          - cell "Other"
+        - row "198.51.100.30 DNS 97 Other":
+          - cell "198.51.100.30"
+          - cell "DNS"
+          - cell "97"
+          - cell "Other"
+        - row "192.0.2.53 DNS 71 Other":
+          - cell "192.0.2.53"
+          - cell "DNS"
+          - cell "71"
+          - cell "Other"
+        - row "192.0.2.54 DNS 53 Other":
+          - cell "192.0.2.54"
+          - cell "DNS"
+          - cell "53"
+          - cell "Other"
+        - row "198.51.100.40 DNS 37 Other":
+          - cell "198.51.100.40"
+          - cell "DNS"
+          - cell "37"
+          - cell "Other"
+        - row "198.51.100.41 DNS 22 Other":
+          - cell "198.51.100.41"
+          - cell "DNS"
+          - cell "22"
+          - cell "Other"
+        - row "198.51.100.42 DNS 15 Other":
+          - cell "198.51.100.42"
+          - cell "DNS"
+          - cell "15"
+          - cell "Other"
+        - row "198.51.100.43 DNS 14 Other":
+          - cell "198.51.100.43"
+          - cell "DNS"
+          - cell "14"
+          - cell "Other"
+        - row "198.51.100.45 DNS 10 Other":
+          - cell "198.51.100.45"
+          - cell "DNS"
+          - cell "10"
+          - cell "Other"
+        - row "198.51.100.44 DNS 7 Other":
+          - cell "198.51.100.44"
+          - cell "DNS"
+          - cell "7"
+          - cell "Other"
+        - row "192.0.2.63 DNS 6 Other":
+          - cell "192.0.2.63"
+          - cell "DNS"
+          - cell "6"
+          - cell "Other"
+        - row "192.0.2.60 DNS 4 Other":
+          - cell "192.0.2.60"
+          - cell "DNS"
+          - cell "4"
+          - cell "Other"
+        - row "192.0.2.61 DNS 3 Other":
+          - cell "192.0.2.61"
+          - cell "DNS"
+          - cell "3"
+          - cell "Other"
+        - row "192.0.2.62 DNS 1 Other":
+          - cell "192.0.2.62"
+          - cell "DNS"
+          - cell "1"
+          - cell "Other"
+    - text: Domains
+    - button "About Domains"
+    - text: The sites it talked to.
+    - paragraph: No traffic counted in this time range yet.
+    - text: Service Ports The services it used or offered.
+    - list:
+      - listitem: 445/tcp microsoft-ds 4.5 GiB
+      - listitem: 80/tcp http 1.1 GiB
+      - listitem: 53/tcp domain 1.1 GiB
+      - listitem: 123/udp ntp 1.1 GiB
+      - listitem: 80/udp http 1.1 GiB
+      - listitem: 123/tcp ntp 1.1 GiB
+      - listitem: 443/tcp https 1.0 GiB
+      - listitem: 53/udp domain 1.0 GiB
+      - listitem: 443/udp https 1.0 GiB
+    - text: ASN Owners Who announces the Remote IPs it talked to.
+    - list:
+      - listitem: Unknown 8.6 GiB
+    - text: Countries Where the Remote IPs it talked to are.
+    - list:
+      - listitem: Unknown 8.6 GiB
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores
+- tooltip "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive.":
+  - text: "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive."
+  - img

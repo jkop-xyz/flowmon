@@ -1,0 +1,158 @@
+path /settings/geoip
+title GeoIP · Settings · Flowmon
+
+h1 Settings
+  h2 Network
+  h2 Storage
+  h2 Access
+  h2 System
+  h2 GeoIP databases
+    h3 MaxMind GeoLite2 account
+    h3 Where the databases come from
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Settings" [level=1]
+  - navigation "Settings":
+    - heading "Network" [level=2]
+    - link "Local Networks":
+      - /url: /settings/local-networks
+    - link "Internet line":
+      - /url: /settings/internet-line
+    - link "Public URL":
+      - /url: /settings/public-url
+    - link "Service names":
+      - /url: /settings/service-names
+    - link "GeoIP":
+      - /url: /settings/geoip
+    - heading "Storage" [level=2]
+    - link "Retention":
+      - /url: /settings/retention
+    - link "Stores":
+      - /url: /settings/stores
+    - heading "Access" [level=2]
+    - link "Users":
+      - /url: /settings/users
+    - link "Single sign-on":
+      - /url: /settings/sso
+    - link "Audit log":
+      - /url: /settings/audit
+    - heading "System" [level=2]
+    - link "Diagnostics":
+      - /url: /settings/diagnostics
+  - group:
+    - heading "GeoIP databases" [level=2]
+    - text: Each Remote IP's country and ASN Owner are looked up when its Flow is stored, and kept with it.
+    - table:
+      - rowgroup:
+        - row "Data Source Database Built Updated":
+          - columnheader "Data"
+          - columnheader "Source"
+          - columnheader "Database"
+          - columnheader "Built"
+          - columnheader "Updated"
+      - rowgroup:
+        - row "Countries Not loaded":
+          - cell "Countries"
+          - cell "Not loaded"
+        - row "ASN Owners Not loaded":
+          - cell "ASN Owners"
+          - cell "Not loaded"
+    - switch "Download databases" [disabled]
+    - text: Download databases
+    - paragraph:
+      - text: Set by
+      - code: FLOWMON_GEOIP_DOWNLOAD
+      - text: ", so it can't be changed here."
+    - heading "MaxMind GeoLite2 account" [level=3]
+    - paragraph:
+      - text: GeoLite2 is a little more detailed than DB-IP Lite, and free with an account.
+      - link "Sign up at MaxMind":
+        - /url: https://www.maxmind.com/en/geolite2/signup
+      - text: ", then create a license key under Manage License Keys. The key is stored encrypted."
+    - text: Account ID
+    - textbox "Account ID":
+      - /placeholder: e.g. 123456
+    - text: License key
+    - textbox "License key":
+      - /placeholder: ""
+    - button "Save and download" [disabled]
+    - heading "Where the databases come from" [level=3]
+    - list:
+      - listitem:
+        - text: MMDB files you put in
+        - code: <data dir>/geoip
+        - text: (country, city or ASN databases from MaxMind or DB-IP). They are picked up within the hour and never replaced.
+      - listitem: MaxMind GeoLite2, downloaded weekly with the account above. Not set.
+      - listitem: DB-IP Lite, downloaded weekly without an account. Slightly less detailed than GeoLite2.
+    - paragraph: A new database applies to Flows from then on; stored Flows keep what was known when they arrived.
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

@@ -1,0 +1,183 @@
+path /settings/users
+title Users · Settings · Flowmon
+
+h1 Settings
+  h2 Network
+  h2 Storage
+  h2 Access
+  h2 System
+  h2 Users
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Settings" [level=1]
+  - navigation "Settings":
+    - heading "Network" [level=2]
+    - link "Local Networks":
+      - /url: /settings/local-networks
+    - link "Internet line":
+      - /url: /settings/internet-line
+    - link "Public URL":
+      - /url: /settings/public-url
+    - link "Service names":
+      - /url: /settings/service-names
+    - link "GeoIP":
+      - /url: /settings/geoip
+    - heading "Storage" [level=2]
+    - link "Retention":
+      - /url: /settings/retention
+    - link "Stores":
+      - /url: /settings/stores
+    - heading "Access" [level=2]
+    - link "Users":
+      - /url: /settings/users
+    - link "Single sign-on":
+      - /url: /settings/sso
+    - link "Audit log":
+      - /url: /settings/audit
+    - heading "System" [level=2]
+    - link "Diagnostics":
+      - /url: /settings/diagnostics
+  - heading "Users" [level=2]
+  - button "About Users"
+  - text: Who can sign in to Flowmon.
+  - button "Add user"
+  - table:
+    - rowgroup:
+      - row "User Role Sign-in Last sign-in API tokens Status Actions":
+        - columnheader "User"
+        - columnheader "Role"
+        - columnheader "Sign-in"
+        - columnheader "Last sign-in"
+        - columnheader "API tokens"
+        - columnheader "Status"
+        - columnheader "Actions"
+    - rowgroup:
+      - 'row "admin(you) Password 58 seconds ago Show the API tokens of admin Active History: admin Notifications of admin Disable admin Reset the password of admin"':
+        - cell "admin(you)"
+        - cell:
+          - combobox "Role of admin": Admin
+        - cell "Password"
+        - cell "58 seconds ago":
+          - time: 58 seconds ago
+        - cell "Show the API tokens of admin":
+          - button "Show the API tokens of admin": "1"
+        - cell "Active"
+        - 'cell "History: admin Notifications of admin Disable admin Reset the password of admin"':
+          - 'link "History: admin"':
+            - /url: /settings/audit
+            - text: History
+          - button "Notifications of admin"
+          - button "Disable admin"
+          - button "Reset the password of admin"
+      - 'row "maria Password Never 0 Active Must change password History: maria Notifications of maria Disable maria Reset the password of maria Delete maria"':
+        - cell "maria"
+        - cell:
+          - combobox "Role of maria": Operator
+        - cell "Password"
+        - cell "Never"
+        - cell "0"
+        - cell "Active Must change password"
+        - 'cell "History: maria Notifications of maria Disable maria Reset the password of maria Delete maria"':
+          - 'link "History: maria"':
+            - /url: /settings/audit
+            - text: History
+          - button "Notifications of maria"
+          - button "Disable maria"
+          - button "Reset the password of maria"
+          - button "Delete maria"
+      - 'row "sam Password Never 0 Active Must change password History: sam Notifications of sam Disable sam Reset the password of sam Delete sam"':
+        - cell "sam"
+        - cell:
+          - combobox "Role of sam": Viewer
+        - cell "Password"
+        - cell "Never"
+        - cell "0"
+        - cell "Active Must change password"
+        - 'cell "History: sam Notifications of sam Disable sam Reset the password of sam Delete sam"':
+          - 'link "History: sam"':
+            - /url: /settings/audit
+            - text: History
+          - button "Notifications of sam"
+          - button "Disable sam"
+          - button "Reset the password of sam"
+          - button "Delete sam"
+  - paragraph: Require two-factor sign-in for
+  - paragraph: Someone it covers who hasn't set it up is sent to do so after their password. Single sign-on accounts use their provider's second factor.
+  - combobox "Who must use two-factor sign-in": Nobody
+  - term: "Admin:"
+  - definition: Everything, including users and backups.
+  - term: "Operator:"
+  - definition: Labels, rules and muting notifications; no settings.
+  - term: "Viewer:"
+  - definition: Read-only, plus their own preferences.
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

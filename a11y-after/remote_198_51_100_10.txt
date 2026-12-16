@@ -1,0 +1,1398 @@
+path /remote/198.51.100.10
+title 198.51.100.10 · Remote IPs · Flowmon
+
+h1 Remote IP
+  h2 198.51.100.10
+  h2 Log lines
+  h2 Looked up as
+  h2 Registration
+  h2 Local Hosts
+  h2 Flows
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Exporter": All Exporters
+  - button "About the Exporter filter"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - button "To Remote IPs"
+  - heading "Remote IP" [level=1]
+  - heading "198.51.100.10" [level=2]
+  - text: Reverse DNS didn't answer; trying again later. Unknown · Unknown
+  - term: Received from it
+  - definition: 9.1 GiB
+  - term: Sent to it
+  - definition: 304 MiB
+  - term: Flows
+  - definition: 9,735
+  - term: Local Hosts
+  - definition: "4"
+  - heading "Log lines About Log lines" [level=2]:
+    - text: Log lines
+    - button "About Log lines"
+  - text: 0 lines mention this address, last hour.
+  - heading "Looked up as" [level=2]
+  - text: The names whose DNS answers held 198.51.100.10 in the last 7 days, most looked up first.
+  - table:
+    - rowgroup:
+      - row "Name Lookups Local Hosts Last":
+        - columnheader "Name"
+        - columnheader "Lookups"
+        - columnheader "Local Hosts"
+        - columnheader "Last"
+    - rowgroup:
+      - row "video.northwind.example 228 4 18 seconds ago":
+        - cell "video.northwind.example"
+        - cell "228"
+        - cell "4"
+        - cell "18 seconds ago":
+          - time: 18 seconds ago
+      - row "search.northwind.example 227 4 17 seconds ago":
+        - cell "search.northwind.example"
+        - cell "227"
+        - cell "4"
+        - cell "17 seconds ago":
+          - time: 17 seconds ago
+  - heading "Registration" [level=2]
+  - text: Who holds the network 198.51.100.10 belongs to, according to its regional registry (RDAP).
+  - alert:
+    - text: Couldn't get the registration
+    - paragraph: "reading the IANA RDAP bootstrap: Get \"https://data.iana.org/rdap/ipv4.json\": dial tcp: lookup data.iana.org on 127.0.0.1:53: read udp 127.0.0.1:55691->127.0.0.1:53: read: connection refused"
+    - button "Try again"
+  - heading "Local Hosts" [level=2]
+  - text: The Local Hosts that talked to 198.51.100.10, last hour.
+  - table:
+    - rowgroup:
+      - row "Local Host Received Sent Total Flows":
+        - columnheader "Local Host":
+          - button "Local Host"
+        - columnheader "Received":
+          - button "Received"
+        - columnheader "Sent":
+          - button "Sent"
+        - columnheader "Total":
+          - button "Total"
+        - columnheader "Flows":
+          - button "Flows"
+    - rowgroup:
+      - row "192.168.88.51 2.3 GiB 74.0 MiB 2.4 GiB 2,449":
+        - cell "192.168.88.51":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+        - cell "2.3 GiB"
+        - cell "74.0 MiB"
+        - cell "2.4 GiB"
+        - cell "2,449"
+      - row "192.168.88.50 2.3 GiB 78.5 MiB 2.4 GiB 2,474":
+        - cell "192.168.88.50":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+        - cell "2.3 GiB"
+        - cell "78.5 MiB"
+        - cell "2.4 GiB"
+        - cell "2,474"
+      - row "192.168.88.52 2.3 GiB 75.2 MiB 2.4 GiB 2,470":
+        - cell "192.168.88.52":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+        - cell "2.3 GiB"
+        - cell "75.2 MiB"
+        - cell "2.4 GiB"
+        - cell "2,470"
+      - row "192.168.88.44 2.2 GiB 75.8 MiB 2.2 GiB 2,342":
+        - cell "192.168.88.44":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+        - cell "2.2 GiB"
+        - cell "75.8 MiB"
+        - cell "2.2 GiB"
+        - cell "2,342"
+  - heading "Flows" [level=2]
+  - text: Its raw Flows, newest first. Click one for every field.
+  - link "Open in Flow Explorer":
+    - /url: /flows?remote=198.51.100.10
+  - table:
+    - rowgroup:
+      - row "Ended Direction Local Host Service Bytes Packets Duration Exporter":
+        - columnheader "Ended"
+        - columnheader "Direction"
+        - columnheader "Local Host"
+        - columnheader "Service"
+        - columnheader "Bytes"
+        - columnheader "Packets"
+        - columnheader "Duration"
+        - columnheader "Exporter"
+    - rowgroup:
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.51 port 48230 123/tcp ntp 50.8 KiB 1,916 15.0 s 127.0.0.3":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 48230":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 48230
+        - cell "123/tcp ntp"
+        - cell "50.8 KiB"
+        - cell "1,916"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.52 port 55902 53/tcp domain 508 KiB 308 15.0 s 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 55902":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 55902
+        - cell "53/tcp domain"
+        - cell "508 KiB"
+        - cell "308"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Outbound 192.168.88.50 port 59000 80/udp http 170 KiB 46 15.0 s 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 59000":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 59000
+        - cell "80/udp http"
+        - cell "170 KiB"
+        - cell "46"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.44 port 59430 53/tcp domain 486 KiB 1,435 15.0 s 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 59430":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 59430
+        - cell "53/tcp domain"
+        - cell "486 KiB"
+        - cell "1,435"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.51 port 51063 123/udp ntp 90.8 KiB 1,087 15.0 s 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 51063":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 51063
+        - cell "123/udp ntp"
+        - cell "90.8 KiB"
+        - cell "1,087"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.44 port 57654 443/tcp https 2.8 MiB 255 15.0 s 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 57654":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 57654
+        - cell "443/tcp https"
+        - cell "2.8 MiB"
+        - cell "255"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:31 16 Dec 2026 Inbound 192.168.88.50 port 58527 80/tcp http 868 KiB 1,061 15.0 s 127.0.0.3":
+        - cell "14:36:31 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 58527":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 58527
+        - cell "80/tcp http"
+        - cell "868 KiB"
+        - cell "1,061"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:31 16 Dec 2026 Outbound 192.168.88.50 port 58474 443/udp https 12.7 KiB 62 15.0 s 127.0.0.2":
+        - cell "14:36:31 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 58474":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 58474
+        - cell "443/udp https"
+        - cell "12.7 KiB"
+        - cell "62"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:31 16 Dec 2026 Inbound 192.168.88.50 port 40354 80/tcp http 1.8 MiB 1,679 15.0 s 127.0.0.2":
+        - cell "14:36:31 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 40354":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 40354
+        - cell "80/tcp http"
+        - cell "1.8 MiB"
+        - cell "1,679"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:31 16 Dec 2026 Inbound 192.168.88.51 port 46714 80/tcp http 129 KiB 967 15.0 s 127.0.0.2":
+        - cell "14:36:31 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 46714":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 46714
+        - cell "80/tcp http"
+        - cell "129 KiB"
+        - cell "967"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:30 16 Dec 2026 Inbound 192.168.88.50 port 41921 80/udp http 2.3 MiB 1,769 15.0 s 127.0.0.2":
+        - cell "14:36:30 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 41921":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 41921
+        - cell "80/udp http"
+        - cell "2.3 MiB"
+        - cell "1,769"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:30 16 Dec 2026 Inbound 192.168.88.50 port 57722 443/udp https 1.9 MiB 1,122 15.0 s 127.0.0.2":
+        - cell "14:36:30 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 57722":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 57722
+        - cell "443/udp https"
+        - cell "1.9 MiB"
+        - cell "1,122"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:29 16 Dec 2026 Outbound 192.168.88.44 port 50361 443/udp https 192 KiB 200 15.0 s 127.0.0.2":
+        - cell "14:36:29 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 50361":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 50361
+        - cell "443/udp https"
+        - cell "192 KiB"
+        - cell "200"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:29 16 Dec 2026 Inbound 192.168.88.44 port 48816 53/udp domain 2.5 MiB 338 15.0 s 127.0.0.2":
+        - cell "14:36:29 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 48816":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 48816
+        - cell "53/udp domain"
+        - cell "2.5 MiB"
+        - cell "338"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:29 16 Dec 2026 Inbound 192.168.88.51 port 59846 80/udp http 1.6 MiB 1,621 15.0 s 127.0.0.2":
+        - cell "14:36:29 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 59846":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 59846
+        - cell "80/udp http"
+        - cell "1.6 MiB"
+        - cell "1,621"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:29 16 Dec 2026 Inbound 192.168.88.51 port 35715 443/tcp https 2.4 MiB 898 15.0 s 127.0.0.2":
+        - cell "14:36:29 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 35715":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 35715
+        - cell "443/tcp https"
+        - cell "2.4 MiB"
+        - cell "898"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:28 16 Dec 2026 Inbound 192.168.88.44 port 36709 80/tcp http 615 KiB 1,212 15.0 s 127.0.0.2":
+        - cell "14:36:28 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 36709":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 36709
+        - cell "80/tcp http"
+        - cell "615 KiB"
+        - cell "1,212"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:25 16 Dec 2026 Inbound 192.168.88.51 port 36742 443/udp https 1.8 MiB 717 15.0 s 127.0.0.2":
+        - cell "14:36:25 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 36742":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 36742
+        - cell "443/udp https"
+        - cell "1.8 MiB"
+        - cell "717"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:24 16 Dec 2026 Inbound 192.168.88.52 port 50747 123/udp ntp 2.1 MiB 368 15.0 s 127.0.0.2":
+        - cell "14:36:24 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 50747":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 50747
+        - cell "123/udp ntp"
+        - cell "2.1 MiB"
+        - cell "368"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:24 16 Dec 2026 Inbound 192.168.88.50 port 51379 123/udp ntp 1.6 MiB 1,829 15.0 s 127.0.0.2":
+        - cell "14:36:24 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 51379":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 51379
+        - cell "123/udp ntp"
+        - cell "1.6 MiB"
+        - cell "1,829"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:24 16 Dec 2026 Inbound 192.168.88.51 port 38292 443/tcp https 2.2 MiB 1,499 15.0 s 127.0.0.2":
+        - cell "14:36:24 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 38292":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 38292
+        - cell "443/tcp https"
+        - cell "2.2 MiB"
+        - cell "1,499"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:23 16 Dec 2026 Outbound 192.168.88.50 port 55584 123/udp ntp 31.8 KiB 147 15.0 s 127.0.0.3":
+        - cell "14:36:23 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 55584":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 55584
+        - cell "123/udp ntp"
+        - cell "31.8 KiB"
+        - cell "147"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:23 16 Dec 2026 Outbound 192.168.88.52 port 49107 53/tcp domain 64.2 KiB 164 15.0 s 127.0.0.2":
+        - cell "14:36:23 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 49107":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 49107
+        - cell "53/tcp domain"
+        - cell "64.2 KiB"
+        - cell "164"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:23 16 Dec 2026 Outbound 192.168.88.52 port 49815 53/tcp domain 111 KiB 13 15.0 s 127.0.0.2":
+        - cell "14:36:23 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 49815":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 49815
+        - cell "53/tcp domain"
+        - cell "111 KiB"
+        - cell "13"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:22 16 Dec 2026 Outbound 192.168.88.50 port 57199 443/tcp https 2.0 KiB 145 15.0 s 127.0.0.2":
+        - cell "14:36:22 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 57199":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 57199
+        - cell "443/tcp https"
+        - cell "2.0 KiB"
+        - cell "145"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:22 16 Dec 2026 Inbound 192.168.88.44 port 45718 123/tcp ntp 1008 KiB 321 15.0 s 127.0.0.2":
+        - cell "14:36:22 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 45718":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 45718
+        - cell "123/tcp ntp"
+        - cell "1008 KiB"
+        - cell "321"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:21 16 Dec 2026 Outbound 192.168.88.44 port 39388 53/tcp domain 2.1 KiB 64 15.0 s 127.0.0.3":
+        - cell "14:36:21 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 39388":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 39388
+        - cell "53/tcp domain"
+        - cell "2.1 KiB"
+        - cell "64"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:21 16 Dec 2026 Inbound 192.168.88.52 port 42252 443/tcp https 2.1 MiB 150 15.0 s 127.0.0.3":
+        - cell "14:36:21 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 42252":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 42252
+        - cell "443/tcp https"
+        - cell "2.1 MiB"
+        - cell "150"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:21 16 Dec 2026 Outbound 192.168.88.44 port 51162 443/tcp https 22.8 KiB 105 15.0 s 127.0.0.2":
+        - cell "14:36:21 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 51162":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 51162
+        - cell "443/tcp https"
+        - cell "22.8 KiB"
+        - cell "105"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:20 16 Dec 2026 Outbound 192.168.88.51 port 59119 123/tcp ntp 172 KiB 140 15.0 s 127.0.0.2":
+        - cell "14:36:20 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 59119":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 59119
+        - cell "123/tcp ntp"
+        - cell "172 KiB"
+        - cell "140"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:20 16 Dec 2026 Outbound 192.168.88.52 port 34415 53/udp domain 119 KiB 106 15.0 s 127.0.0.2":
+        - cell "14:36:20 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 34415":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 34415
+        - cell "53/udp domain"
+        - cell "119 KiB"
+        - cell "106"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:19 16 Dec 2026 Inbound 192.168.88.50 port 34554 80/udp http 334 KiB 1,542 15.0 s 127.0.0.2":
+        - cell "14:36:19 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 34554":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 34554
+        - cell "80/udp http"
+        - cell "334 KiB"
+        - cell "1,542"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:19 16 Dec 2026 Inbound 192.168.88.44 port 39298 443/tcp https 2.1 MiB 1,663 15.0 s 127.0.0.2":
+        - cell "14:36:19 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 39298":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 39298
+        - cell "443/tcp https"
+        - cell "2.1 MiB"
+        - cell "1,663"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:19 16 Dec 2026 Outbound 192.168.88.50 port 53793 80/udp http 76.3 KiB 126 15.0 s 127.0.0.3":
+        - cell "14:36:19 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 53793":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 53793
+        - cell "80/udp http"
+        - cell "76.3 KiB"
+        - cell "126"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:19 16 Dec 2026 Inbound 192.168.88.44 port 59720 123/udp ntp 2.0 MiB 1,619 15.0 s 127.0.0.3":
+        - cell "14:36:19 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 59720":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 59720
+        - cell "123/udp ntp"
+        - cell "2.0 MiB"
+        - cell "1,619"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:18 16 Dec 2026 Inbound 192.168.88.52 port 60482 443/udp https 1.3 MiB 94 15.0 s 127.0.0.2":
+        - cell "14:36:18 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 60482":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 60482
+        - cell "443/udp https"
+        - cell "1.3 MiB"
+        - cell "94"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:17 16 Dec 2026 Outbound 192.168.88.52 port 41484 443/udp https 73.4 KiB 189 15.0 s 127.0.0.2":
+        - cell "14:36:17 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 41484":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 41484
+        - cell "443/udp https"
+        - cell "73.4 KiB"
+        - cell "189"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:17 16 Dec 2026 Inbound 192.168.88.50 port 39155 443/tcp https 2.7 MiB 572 15.0 s 127.0.0.2":
+        - cell "14:36:17 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 39155":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 39155
+        - cell "443/tcp https"
+        - cell "2.7 MiB"
+        - cell "572"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:16 16 Dec 2026 Inbound 192.168.88.51 port 59296 53/tcp domain 1.7 MiB 318 15.0 s 127.0.0.2":
+        - cell "14:36:16 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 59296":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 59296
+        - cell "53/tcp domain"
+        - cell "1.7 MiB"
+        - cell "318"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:15 16 Dec 2026 Inbound 192.168.88.50 port 58126 443/tcp https 1.2 MiB 167 15.0 s 127.0.0.2":
+        - cell "14:36:15 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 58126":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 58126
+        - cell "443/tcp https"
+        - cell "1.2 MiB"
+        - cell "167"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:14 16 Dec 2026 Inbound 192.168.88.52 port 34587 80/udp http 2.5 MiB 498 15.0 s 127.0.0.2":
+        - cell "14:36:14 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 34587":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 34587
+        - cell "80/udp http"
+        - cell "2.5 MiB"
+        - cell "498"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:14 16 Dec 2026 Inbound 192.168.88.52 port 43210 123/udp ntp 1.5 MiB 1,352 15.0 s 127.0.0.2":
+        - cell "14:36:14 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 43210":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 43210
+        - cell "123/udp ntp"
+        - cell "1.5 MiB"
+        - cell "1,352"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:14 16 Dec 2026 Inbound 192.168.88.44 port 56038 123/udp ntp 2.0 MiB 1,780 15.0 s 127.0.0.2":
+        - cell "14:36:14 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 56038":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 56038
+        - cell "123/udp ntp"
+        - cell "2.0 MiB"
+        - cell "1,780"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:13 16 Dec 2026 Inbound 192.168.88.52 port 34556 123/udp ntp 2.7 MiB 3 15.0 s 127.0.0.2":
+        - cell "14:36:13 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 34556":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 34556
+        - cell "123/udp ntp"
+        - cell "2.7 MiB"
+        - cell "3"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:13 16 Dec 2026 Inbound 192.168.88.44 port 35752 443/tcp https 1.6 MiB 879 15.0 s 127.0.0.2":
+        - cell "14:36:13 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 35752":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 35752
+        - cell "443/tcp https"
+        - cell "1.6 MiB"
+        - cell "879"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:12 16 Dec 2026 Inbound 192.168.88.51 port 42309 80/udp http 1.5 MiB 1,516 15.0 s 127.0.0.2":
+        - cell "14:36:12 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 42309":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 42309
+        - cell "80/udp http"
+        - cell "1.5 MiB"
+        - cell "1,516"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:12 16 Dec 2026 Inbound 192.168.88.52 port 35278 80/udp http 725 KiB 400 15.0 s 127.0.0.3":
+        - cell "14:36:12 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 35278":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 35278
+        - cell "80/udp http"
+        - cell "725 KiB"
+        - cell "400"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:11 16 Dec 2026 Inbound 192.168.88.51 port 43908 53/tcp domain 1.2 MiB 951 15.0 s 127.0.0.2":
+        - cell "14:36:11 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 43908":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 43908
+        - cell "53/tcp domain"
+        - cell "1.2 MiB"
+        - cell "951"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:11 16 Dec 2026 Inbound 192.168.88.50 port 42645 80/tcp http 224 KiB 167 15.0 s 127.0.0.2":
+        - cell "14:36:11 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 42645":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 42645
+        - cell "80/tcp http"
+        - cell "224 KiB"
+        - cell "167"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:11 16 Dec 2026 Inbound 192.168.88.52 port 54966 443/udp https 1.9 MiB 1,225 15.0 s 127.0.0.2":
+        - cell "14:36:11 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 54966":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 54966
+        - cell "443/udp https"
+        - cell "1.9 MiB"
+        - cell "1,225"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:10 16 Dec 2026 Outbound 192.168.88.51 port 51974 123/udp ntp 131 KiB 6 15.0 s 127.0.0.2":
+        - cell "14:36:10 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 51974":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 51974
+        - cell "123/udp ntp"
+        - cell "131 KiB"
+        - cell "6"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:10 16 Dec 2026 Outbound 192.168.88.52 port 50380 80/udp http 21.8 KiB 193 15.0 s 127.0.0.2":
+        - cell "14:36:10 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 50380":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 50380
+        - cell "80/udp http"
+        - cell "21.8 KiB"
+        - cell "193"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:10 16 Dec 2026 Inbound 192.168.88.51 port 56196 53/tcp domain 1.5 MiB 555 15.0 s 127.0.0.2":
+        - cell "14:36:10 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 56196":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 56196
+        - cell "53/tcp domain"
+        - cell "1.5 MiB"
+        - cell "555"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:10 16 Dec 2026 Inbound 192.168.88.51 port 50795 123/udp ntp 524 KiB 374 15.0 s 127.0.0.2":
+        - cell "14:36:10 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 50795":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 50795
+        - cell "123/udp ntp"
+        - cell "524 KiB"
+        - cell "374"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:10 16 Dec 2026 Inbound 192.168.88.44 port 35143 80/tcp http 1.9 MiB 591 15.0 s 127.0.0.3":
+        - cell "14:36:10 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 35143":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 35143
+        - cell "80/tcp http"
+        - cell "1.9 MiB"
+        - cell "591"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:10 16 Dec 2026 Inbound 192.168.88.44 port 57272 80/udp http 122 KiB 53 15.0 s 127.0.0.3":
+        - cell "14:36:10 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 57272":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 57272
+        - cell "80/udp http"
+        - cell "122 KiB"
+        - cell "53"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:09 16 Dec 2026 Outbound 192.168.88.50 port 37467 443/udp https 23.5 KiB 139 15.0 s 127.0.0.2":
+        - cell "14:36:09 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 37467":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 37467
+        - cell "443/udp https"
+        - cell "23.5 KiB"
+        - cell "139"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:09 16 Dec 2026 Inbound 192.168.88.51 port 42404 53/tcp domain 236 KiB 1,095 15.0 s 127.0.0.2":
+        - cell "14:36:09 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 42404":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 42404
+        - cell "53/tcp domain"
+        - cell "236 KiB"
+        - cell "1,095"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:09 16 Dec 2026 Inbound 192.168.88.51 port 40721 123/tcp ntp 654 KiB 539 15.0 s 127.0.0.2":
+        - cell "14:36:09 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 40721":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 40721
+        - cell "123/tcp ntp"
+        - cell "654 KiB"
+        - cell "539"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:09 16 Dec 2026 Inbound 192.168.88.44 port 45206 443/udp https 661 KiB 1,617 15.0 s 127.0.0.2":
+        - cell "14:36:09 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 45206":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 45206
+        - cell "443/udp https"
+        - cell "661 KiB"
+        - cell "1,617"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:08 16 Dec 2026 Inbound 192.168.88.44 port 40167 53/udp domain 1.8 MiB 827 15.0 s 127.0.0.2":
+        - cell "14:36:08 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 40167":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 40167
+        - cell "53/udp domain"
+        - cell "1.8 MiB"
+        - cell "827"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:08 16 Dec 2026 Inbound 192.168.88.52 port 42694 443/tcp https 247 KiB 869 15.0 s 127.0.0.2":
+        - cell "14:36:08 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 42694":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 42694
+        - cell "443/tcp https"
+        - cell "247 KiB"
+        - cell "869"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:08 16 Dec 2026 Outbound 192.168.88.44 port 59552 80/udp http 94.7 KiB 114 15.0 s 127.0.0.3":
+        - cell "14:36:08 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 59552":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 59552
+        - cell "80/udp http"
+        - cell "94.7 KiB"
+        - cell "114"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:08 16 Dec 2026 Outbound 192.168.88.51 port 36643 53/tcp domain 165 KiB 100 15.0 s 127.0.0.3":
+        - cell "14:36:08 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 36643":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 36643
+        - cell "53/tcp domain"
+        - cell "165 KiB"
+        - cell "100"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:08 16 Dec 2026 Inbound 192.168.88.52 port 53650 123/tcp ntp 1.9 MiB 1,703 15.0 s 127.0.0.3":
+        - cell "14:36:08 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 53650":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 53650
+        - cell "123/tcp ntp"
+        - cell "1.9 MiB"
+        - cell "1,703"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:06 16 Dec 2026 Inbound 192.168.88.51 port 42297 123/udp ntp 2.5 MiB 1,264 15.0 s 127.0.0.2":
+        - cell "14:36:06 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 42297":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 42297
+        - cell "123/udp ntp"
+        - cell "2.5 MiB"
+        - cell "1,264"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:06 16 Dec 2026 Inbound 192.168.88.51 port 59158 443/udp https 1.6 MiB 677 15.0 s 127.0.0.2":
+        - cell "14:36:06 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 59158":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 59158
+        - cell "443/udp https"
+        - cell "1.6 MiB"
+        - cell "677"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:06 16 Dec 2026 Inbound 192.168.88.51 port 36791 80/tcp http 1.2 MiB 1,560 15.0 s 127.0.0.3":
+        - cell "14:36:06 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 36791":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 36791
+        - cell "80/tcp http"
+        - cell "1.2 MiB"
+        - cell "1,560"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:05 16 Dec 2026 Outbound 192.168.88.50 port 43247 443/udp https 174 KiB 84 15.0 s 127.0.0.2":
+        - cell "14:36:05 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 43247":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 43247
+        - cell "443/udp https"
+        - cell "174 KiB"
+        - cell "84"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:05 16 Dec 2026 Inbound 192.168.88.50 port 59133 53/udp domain 1.2 MiB 920 15.0 s 127.0.0.2":
+        - cell "14:36:05 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 59133":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 59133
+        - cell "53/udp domain"
+        - cell "1.2 MiB"
+        - cell "920"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:05 16 Dec 2026 Inbound 192.168.88.50 port 39514 80/udp http 875 KiB 918 15.0 s 127.0.0.2":
+        - cell "14:36:05 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 39514":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 39514
+        - cell "80/udp http"
+        - cell "875 KiB"
+        - cell "918"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:04 16 Dec 2026 Inbound 192.168.88.44 port 48965 80/tcp http 788 KiB 1,876 15.0 s 127.0.0.2":
+        - cell "14:36:04 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 48965":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 48965
+        - cell "80/tcp http"
+        - cell "788 KiB"
+        - cell "1,876"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:03 16 Dec 2026 Outbound 192.168.88.50 port 41261 80/udp http 1.3 KiB 8 15.0 s 127.0.0.2":
+        - cell "14:36:03 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 41261":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 41261
+        - cell "80/udp http"
+        - cell "1.3 KiB"
+        - cell "8"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:02 16 Dec 2026 Inbound 192.168.88.52 port 48214 80/tcp http 705 KiB 1,938 15.0 s 127.0.0.2":
+        - cell "14:36:02 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 48214":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 48214
+        - cell "80/tcp http"
+        - cell "705 KiB"
+        - cell "1,938"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:02 16 Dec 2026 Inbound 192.168.88.52 port 50664 80/udp http 1.3 MiB 469 15.0 s 127.0.0.2":
+        - cell "14:36:02 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 50664":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 50664
+        - cell "80/udp http"
+        - cell "1.3 MiB"
+        - cell "469"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:02 16 Dec 2026 Outbound 192.168.88.44 port 38868 443/udp https 28.4 KiB 133 15.0 s 127.0.0.3":
+        - cell "14:36:02 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 38868":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 38868
+        - cell "443/udp https"
+        - cell "28.4 KiB"
+        - cell "133"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:02 16 Dec 2026 Outbound 192.168.88.44 port 43390 80/udp http 28.0 KiB 40 15.0 s 127.0.0.3":
+        - cell "14:36:02 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 43390":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 43390
+        - cell "80/udp http"
+        - cell "28.0 KiB"
+        - cell "40"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:02 16 Dec 2026 Inbound 192.168.88.50 port 59687 53/tcp domain 1.6 MiB 498 15.0 s 127.0.0.3":
+        - cell "14:36:02 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 59687":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 59687
+        - cell "53/tcp domain"
+        - cell "1.6 MiB"
+        - cell "498"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:36:01 16 Dec 2026 Inbound 192.168.88.51 port 47523 53/tcp domain 145 KiB 1,049 15.0 s 127.0.0.2":
+        - cell "14:36:01 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 47523":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 47523
+        - cell "53/tcp domain"
+        - cell "145 KiB"
+        - cell "1,049"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:01 16 Dec 2026 Inbound 192.168.88.52 port 47689 80/tcp http 2.1 MiB 644 15.0 s 127.0.0.2":
+        - cell "14:36:01 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 47689":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 47689
+        - cell "80/tcp http"
+        - cell "2.1 MiB"
+        - cell "644"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:00 16 Dec 2026 Outbound 192.168.88.51 port 45136 53/udp domain 38.2 KiB 86 15.0 s 127.0.0.2":
+        - cell "14:36:00 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 45136":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 45136
+        - cell "53/udp domain"
+        - cell "38.2 KiB"
+        - cell "86"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:00 16 Dec 2026 Inbound 192.168.88.44 port 49301 123/udp ntp 2.3 MiB 1,535 15.0 s 127.0.0.2":
+        - cell "14:36:00 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 49301":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 49301
+        - cell "123/udp ntp"
+        - cell "2.3 MiB"
+        - cell "1,535"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:36:00 16 Dec 2026 Inbound 192.168.88.51 port 47759 123/udp ntp 2.2 MiB 14 15.0 s 127.0.0.3":
+        - cell "14:36:00 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 47759":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 47759
+        - cell "123/udp ntp"
+        - cell "2.2 MiB"
+        - cell "14"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:35:58 16 Dec 2026 Inbound 192.168.88.52 port 35669 443/tcp https 1.5 MiB 1,818 15.0 s 127.0.0.2":
+        - cell "14:35:58 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 35669":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 35669
+        - cell "443/tcp https"
+        - cell "1.5 MiB"
+        - cell "1,818"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:57 16 Dec 2026 Inbound 192.168.88.51 port 33299 53/udp domain 1.7 MiB 742 15.0 s 127.0.0.2":
+        - cell "14:35:57 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 33299":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 33299
+        - cell "53/udp domain"
+        - cell "1.7 MiB"
+        - cell "742"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:57 16 Dec 2026 Inbound 192.168.88.51 port 33764 80/tcp http 1.8 MiB 163 15.0 s 127.0.0.2":
+        - cell "14:35:57 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 33764":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 33764
+        - cell "80/tcp http"
+        - cell "1.8 MiB"
+        - cell "163"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:57 16 Dec 2026 Inbound 192.168.88.52 port 33445 123/tcp ntp 2.1 MiB 1,197 15.0 s 127.0.0.2":
+        - cell "14:35:57 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 33445":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 33445
+        - cell "123/tcp ntp"
+        - cell "2.1 MiB"
+        - cell "1,197"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:56 16 Dec 2026 Outbound 192.168.88.52 port 42463 123/tcp ntp 6.1 KiB 49 15.0 s 127.0.0.2":
+        - cell "14:35:56 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 42463":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 42463
+        - cell "123/tcp ntp"
+        - cell "6.1 KiB"
+        - cell "49"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:56 16 Dec 2026 Inbound 192.168.88.51 port 32962 53/udp domain 320 KiB 913 15.0 s 127.0.0.2":
+        - cell "14:35:56 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 32962":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 32962
+        - cell "53/udp domain"
+        - cell "320 KiB"
+        - cell "913"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:56 16 Dec 2026 Inbound 192.168.88.51 port 35594 53/tcp domain 916 KiB 1,651 15.0 s 127.0.0.2":
+        - cell "14:35:56 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 35594":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 35594
+        - cell "53/tcp domain"
+        - cell "916 KiB"
+        - cell "1,651"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:56 16 Dec 2026 Inbound 192.168.88.52 port 42381 53/tcp domain 1.8 MiB 451 15.0 s 127.0.0.2":
+        - cell "14:35:56 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 42381":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 42381
+        - cell "53/tcp domain"
+        - cell "1.8 MiB"
+        - cell "451"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:56 16 Dec 2026 Inbound 192.168.88.52 port 50934 443/udp https 1.9 MiB 477 15.0 s 127.0.0.2":
+        - cell "14:35:56 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 50934":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 50934
+        - cell "443/udp https"
+        - cell "1.9 MiB"
+        - cell "477"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:56 16 Dec 2026 Inbound 192.168.88.51 port 35698 443/tcp https 710 KiB 26 15.0 s 127.0.0.3":
+        - cell "14:35:56 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 35698":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 35698
+        - cell "443/tcp https"
+        - cell "710 KiB"
+        - cell "26"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:35:55 16 Dec 2026 Outbound 192.168.88.44 port 49008 123/udp ntp 176 KiB 80 15.0 s 127.0.0.2":
+        - cell "14:35:55 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 49008":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 49008
+        - cell "123/udp ntp"
+        - cell "176 KiB"
+        - cell "80"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:54 16 Dec 2026 Inbound 192.168.88.44 port 42682 53/tcp domain 684 KiB 960 15.0 s 127.0.0.2":
+        - cell "14:35:54 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 42682":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 42682
+        - cell "53/tcp domain"
+        - cell "684 KiB"
+        - cell "960"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:54 16 Dec 2026 Inbound 192.168.88.44 port 39180 443/tcp https 2.8 MiB 1,192 15.0 s 127.0.0.2":
+        - cell "14:35:54 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 39180":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 39180
+        - cell "443/tcp https"
+        - cell "2.8 MiB"
+        - cell "1,192"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:54 16 Dec 2026 Inbound 192.168.88.52 port 55933 443/tcp https 1.5 MiB 593 15.0 s 127.0.0.2":
+        - cell "14:35:54 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 55933":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 55933
+        - cell "443/tcp https"
+        - cell "1.5 MiB"
+        - cell "593"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+      - row "14:35:54 16 Dec 2026 Inbound 192.168.88.44 port 39479 443/tcp https 731 KiB 1,082 15.0 s 127.0.0.3":
+        - cell "14:35:54 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 39479":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 39479
+        - cell "443/tcp https"
+        - cell "731 KiB"
+        - cell "1,082"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:35:54 16 Dec 2026 Inbound 192.168.88.44 port 59720 443/tcp https 2.6 MiB 1,405 15.0 s 127.0.0.3":
+        - cell "14:35:54 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 59720":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 59720
+        - cell "443/tcp https"
+        - cell "2.6 MiB"
+        - cell "1,405"
+        - cell "15.0 s"
+        - cell "127.0.0.3"
+      - row "14:35:53 16 Dec 2026 Inbound 192.168.88.50 port 44204 80/tcp http 2.4 MiB 366 15.0 s 127.0.0.2":
+        - cell "14:35:53 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 44204":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 44204
+        - cell "80/tcp http"
+        - cell "2.4 MiB"
+        - cell "366"
+        - cell "15.0 s"
+        - cell "127.0.0.2"
+  - paragraph: Showing the newest 100 of 9,735.
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores
+- tooltip "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive.":
+  - text: "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive."
+  - img

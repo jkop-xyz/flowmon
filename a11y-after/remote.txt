@@ -1,0 +1,274 @@
+path /remote
+title Remote IPs · Flowmon
+
+h1 Remote IPs
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Exporter": All Exporters
+  - button "About the Exporter filter"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Remote IPs" [level=1]
+  - text: The busiest addresses on the internet side, last hour.
+  - textbox "IP address":
+    - /placeholder: Open an address, e.g. 1.1.1.1
+  - button "Open"
+  - table:
+    - rowgroup:
+      - row "Remote IP Country ASN Owner Received Sent Total Flows Local Hosts":
+        - columnheader "Remote IP":
+          - button "Remote IP"
+        - columnheader "Country":
+          - button "Country"
+        - columnheader "ASN Owner":
+          - button "ASN Owner"
+        - columnheader "Received":
+          - button "Received"
+        - columnheader "Sent":
+          - button "Sent"
+        - columnheader "Total":
+          - button "Total"
+        - columnheader "Flows":
+          - button "Flows"
+        - columnheader "Local Hosts":
+          - button "Local Hosts"
+    - rowgroup:
+      - row "198.51.100.10 Unknown Unknown 9.1 GiB 304 MiB 9.4 GiB 9,735 4":
+        - cell "198.51.100.10":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "9.1 GiB"
+        - cell "304 MiB"
+        - cell "9.4 GiB"
+        - cell "9,735"
+        - cell "4"
+      - row "198.51.100.20 Unknown Unknown 6.5 GiB 224 MiB 6.8 GiB 7,028 4":
+        - cell "198.51.100.20":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "6.5 GiB"
+        - cell "224 MiB"
+        - cell "6.8 GiB"
+        - cell "7,028"
+        - cell "4"
+      - row "198.51.100.30 Unknown Unknown 4.8 GiB 165 MiB 4.9 GiB 5,042 4":
+        - cell "198.51.100.30":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "4.8 GiB"
+        - cell "165 MiB"
+        - cell "4.9 GiB"
+        - cell "5,042"
+        - cell "4"
+      - row "192.0.2.53 Unknown Unknown 3.6 GiB 114 MiB 3.7 GiB 3,717 4":
+        - cell "192.0.2.53":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "3.6 GiB"
+        - cell "114 MiB"
+        - cell "3.7 GiB"
+        - cell "3,717"
+        - cell "4"
+      - row "192.0.2.54 Unknown Unknown 2.4 GiB 79.9 MiB 2.5 GiB 2,598 4":
+        - cell "192.0.2.54":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "2.4 GiB"
+        - cell "79.9 MiB"
+        - cell "2.5 GiB"
+        - cell "2,598"
+        - cell "4"
+      - row "198.51.100.40 Unknown Unknown 1.8 GiB 62.5 MiB 1.9 GiB 1,923 4":
+        - cell "198.51.100.40":
+          - link "198.51.100.40":
+            - /url: /remote/198.51.100.40
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "1.8 GiB"
+        - cell "62.5 MiB"
+        - cell "1.9 GiB"
+        - cell "1,923"
+        - cell "4"
+      - row "198.51.100.41 Unknown Unknown 1.2 GiB 43.8 MiB 1.3 GiB 1,354 4":
+        - cell "198.51.100.41":
+          - link "198.51.100.41":
+            - /url: /remote/198.51.100.41
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "1.2 GiB"
+        - cell "43.8 MiB"
+        - cell "1.3 GiB"
+        - cell "1,354"
+        - cell "4"
+      - row "198.51.100.42 Unknown Unknown 836 MiB 30.3 MiB 867 MiB 909 4":
+        - cell "198.51.100.42":
+          - link "198.51.100.42":
+            - /url: /remote/198.51.100.42
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "836 MiB"
+        - cell "30.3 MiB"
+        - cell "867 MiB"
+        - cell "909"
+        - cell "4"
+      - row "198.51.100.43 Unknown Unknown 623 MiB 21.7 MiB 645 MiB 674 4":
+        - cell "198.51.100.43":
+          - link "198.51.100.43":
+            - /url: /remote/198.51.100.43
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "623 MiB"
+        - cell "21.7 MiB"
+        - cell "645 MiB"
+        - cell "674"
+        - cell "4"
+      - row "198.51.100.44 Unknown Unknown 500 MiB 15.2 MiB 515 MiB 509 4":
+        - cell "198.51.100.44":
+          - link "198.51.100.44":
+            - /url: /remote/198.51.100.44
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "500 MiB"
+        - cell "15.2 MiB"
+        - cell "515 MiB"
+        - cell "509"
+        - cell "4"
+      - row "192.0.2.63 Unknown Unknown 307 MiB 10.6 MiB 318 MiB 325 4":
+        - cell "192.0.2.63":
+          - link "192.0.2.63":
+            - /url: /remote/192.0.2.63
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "307 MiB"
+        - cell "10.6 MiB"
+        - cell "318 MiB"
+        - cell "325"
+        - cell "4"
+      - row "198.51.100.45 Unknown Unknown 280 MiB 12.2 MiB 292 MiB 327 4":
+        - cell "198.51.100.45":
+          - link "198.51.100.45":
+            - /url: /remote/198.51.100.45
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "280 MiB"
+        - cell "12.2 MiB"
+        - cell "292 MiB"
+        - cell "327"
+        - cell "4"
+      - row "192.0.2.60 Unknown Unknown 248 MiB 8.4 MiB 256 MiB 266 4":
+        - cell "192.0.2.60":
+          - link "192.0.2.60":
+            - /url: /remote/192.0.2.60
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "248 MiB"
+        - cell "8.4 MiB"
+        - cell "256 MiB"
+        - cell "266"
+        - cell "4"
+      - row "192.0.2.61 Unknown Unknown 149 MiB 5.1 MiB 154 MiB 154 4":
+        - cell "192.0.2.61":
+          - link "192.0.2.61":
+            - /url: /remote/192.0.2.61
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "149 MiB"
+        - cell "5.1 MiB"
+        - cell "154 MiB"
+        - cell "154"
+        - cell "4"
+      - row "192.0.2.62 Unknown Unknown 107 MiB 4.3 MiB 112 MiB 116 4":
+        - cell "192.0.2.62":
+          - link "192.0.2.62":
+            - /url: /remote/192.0.2.62
+        - cell "Unknown"
+        - cell "Unknown"
+        - cell "107 MiB"
+        - cell "4.3 MiB"
+        - cell "112 MiB"
+        - cell "116"
+        - cell "4"
+  - paragraph: The list is the top 100 by the number column it is sorted by. Remote IP, Country and ASN Owner sort the listed ones.
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores
+- tooltip "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive.":
+  - text: "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive."
+  - img

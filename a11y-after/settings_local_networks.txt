@@ -1,0 +1,138 @@
+path /settings/local-networks
+title Local Networks · Settings · Flowmon
+
+h1 Settings
+  h2 Network
+  h2 Storage
+  h2 Access
+  h2 System
+  h2 Local Networks
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Settings" [level=1]
+  - navigation "Settings":
+    - heading "Network" [level=2]
+    - link "Local Networks":
+      - /url: /settings/local-networks
+    - link "Internet line":
+      - /url: /settings/internet-line
+    - link "Public URL":
+      - /url: /settings/public-url
+    - link "Service names":
+      - /url: /settings/service-names
+    - link "GeoIP":
+      - /url: /settings/geoip
+    - heading "Storage" [level=2]
+    - link "Retention":
+      - /url: /settings/retention
+    - link "Stores":
+      - /url: /settings/stores
+    - heading "Access" [level=2]
+    - link "Users":
+      - /url: /settings/users
+    - link "Single sign-on":
+      - /url: /settings/sso
+    - link "Audit log":
+      - /url: /settings/audit
+    - heading "System" [level=2]
+    - link "Diagnostics":
+      - /url: /settings/diagnostics
+  - group:
+    - heading "Local Networks" [level=2]
+    - button "About Local Networks"
+    - text: Addresses in these ranges are Local Hosts; everything else is a Remote IP.
+    - list:
+      - listitem:
+        - text: 10.0.0.0/8 default
+        - button "Remove 10.0.0.0/8"
+      - listitem:
+        - text: 172.16.0.0/12 default
+        - button "Remove 172.16.0.0/12"
+      - listitem:
+        - text: 192.168.0.0/16 default
+        - button "Remove 192.168.0.0/16"
+      - listitem:
+        - text: 169.254.0.0/16 default
+        - button "Remove 169.254.0.0/16"
+      - listitem:
+        - text: fc00::/7 default
+        - button "Remove fc00::/7"
+      - listitem:
+        - text: fe80::/10 default
+        - button "Remove fe80::/10"
+    - textbox "Prefix to add":
+      - /placeholder: Add a prefix, e.g. 100.64.0.0/10
+    - button "Add"
+    - status
+    - button "Save" [disabled]
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

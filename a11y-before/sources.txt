@@ -1,0 +1,278 @@
+path /sources
+title Flowmon
+
+h1 Sources
+  h2 Flows
+    h3 This Exporter is waiting for approval
+    h3 Traffic
+    h3 Templates
+    h3 Collector
+  h2 DNS
+  h2 Network
+  h2 Logs
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Exporter": All Exporters
+  - button "About the Exporter filter"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - heading "Sources" [level=1]
+    - paragraph:
+      - text: 2 Exporters ·7 Data Sources ·
+      - link "2 failing":
+        - /url: /sources?syslog=b7e95c7b6b25cb6b#kind-syslog
+      - text: ·
+      - link "1 waiting for approval":
+        - /url: /sources#exporter-127.0.0.4
+    - heading "Flows" [level=2]
+    - button "Exporters" [expanded]: Exporters Routers and switches sending IPFIX or NetFlow 2 approved · 1 waiting for approval
+    - paragraph:
+      - text: An Exporter appears here as soon as its first packet arrives, with every Template it sends. Collector health and the UDP buffer are below.
+      - link "Docs":
+        - /url: /guide/mikrotik
+    - button "127.0.0.4" [expanded]:
+      - text: 127.0.0.4 Last seen
+      - time: 1 second ago
+      - text: · from 127.0.0.4:59962 · Observation Domain 0 Waiting for approval
+    - 'link "History: 127.0.0.4"':
+      - /url: /settings/audit
+      - text: History
+    - group:
+      - heading "This Exporter is waiting for approval" [level=3]
+      - paragraph: "Flowmon keeps its Templates but drops its Flows until you approve it (56 dropped so far). Only approve addresses you recognise: anyone who can reach the collector port can send data."
+      - text: Name
+      - textbox "Name":
+        - /placeholder: e.g. MikroTik
+      - text: Exporter role
+      - combobox "Exporter role": Edge
+      - paragraph: Sees the traffic between your Local Networks and the internet, such as the main router.
+      - switch "Observes multiple points It reports the same packets more than once, such as softflowd on every tap of a hypervisor or a router exporting on several interfaces. Flowmon then removes the duplicates, matching them before and after NAT."
+      - text: Observes multiple points It reports the same packets more than once, such as softflowd on every tap of a hypervisor or a router exporting on several interfaces. Flowmon then removes the duplicates, matching them before and after NAT. Classification
+      - button "What is classification?"
+      - radiogroup:
+        - 'radio "By interface Recommended Asks: “Which port of the Exporter did the traffic come in on, and which did it leave by?” Goes wrong only when the roles are wrong, or a WAN Interface isn''t marked. Needs at least one interface marked WAN in the Interfaces section. A Flow through an interface with no role falls back to By address." [checked]'
+        - text: "By interface Recommended Asks: “Which port of the Exporter did the traffic come in on, and which did it leave by?” Goes wrong only when the roles are wrong, or a WAN Interface isn't marked. Needs at least one interface marked WAN in the Interfaces section. A Flow through an interface with no role falls back to By address."
+        - 'radio "By address Asks: “Is this address in my Local Networks?” Goes wrong when your own devices use addresses outside the Local Networks, such as public IPv6 addresses or a server with a public IP. Their traffic then looks like the internet''s. Add those ranges in Settings. Needs nothing, beyond Local Networks that cover your addresses."'
+        - text: "By address Asks: “Is this address in my Local Networks?” Goes wrong when your own devices use addresses outside the Local Networks, such as public IPv6 addresses or a server with a public IP. Their traffic then looks like the internet's. Add those ranges in Settings. Needs nothing, beyond Local Networks that cover your addresses."
+      - button "Ignore"
+      - button "Approve"
+    - heading "Traffic" [level=3]
+    - text: Since Flowmon started
+    - term: Datagrams
+    - definition: "17"
+    - term: Messages decoded
+    - definition: "17"
+    - term: Flows decoded
+    - definition: "56"
+    - term: Export data received
+    - definition: 2.9 KiB
+    - heading "Templates" [level=3]
+    - button "Template 256 · Observation Domain 0 · 13 fields 1 warning Refreshed 1 minute ago":
+      - text: Template 256 · Observation Domain 0 · 13 fields 1 warning Refreshed
+      - time: 1 minute ago
+    - heading "Collector" [level=3]
+    - text: Last Flows
+    - time: now
+    - text: from 127.0.0.3 · running since
+    - time: 1 minute ago
+    - text: Nothing lost
+    - button "Details"
+    - button "edge-router127.0.0.2":
+      - text: edge-router127.0.0.2 Last seen
+      - time: 1 second ago
+      - text: · from 127.0.0.2:50929 · Observation Domain 0 Healthy Edge · By address
+    - button "Exporter actions"
+    - button "garage-router127.0.0.3":
+      - text: garage-router127.0.0.3 Last seen
+      - time: now
+      - text: · from 127.0.0.3:37942 · Observation Domain 0 Healthy Edge · By address
+    - button "Exporter actions"
+    - heading "DNS" [level=2]
+    - button "AdGuard Home": AdGuard Home Every DNS lookup, which Device asked, and what was blocked 1 healthy
+    - button "Add AdGuard Home": Add
+    - heading "Network" [level=2]
+    - button "SNMP devices" [expanded]: SNMP devices Interface counters, health and neighbors, every minute 1 failing · 1 healthy
+    - button "Add SNMP device": Add
+    - paragraph:
+      - text: "Polls every interface of a router, switch, access point or NAS over SNMP each minute: traffic, errors, discards, speed and whether it is up, and its health: uptime, CPU, memory, and on MikroTik its temperatures, voltage, Wi-Fi clients and RouterOS version, which the Overview compares with MikroTik's newest. Kept per minute and hour for the Rollup retentions under Settings › Retention. Allow SNMP only from Flowmon's address on the device."
+      - link "Docs":
+        - /url: https://github.com/<owner>/flowmon/blob/main/docs/mikrotik-setup.md#5-snmp-optional-recommended
+    - button "edge-router SNMP": edge-router SNMP 127.0.0.1:18416 Healthy7 seconds ago · 4 interfaces
+    - button "closet-switch SNMP" [expanded]: closet-switch SNMP 127.0.0.1:1 Failing
+    - link "Interfaces and health":
+      - /url: /snmp/833e3f18195ecadc
+    - term: State
+    - definition:
+      - text: Failing since
+      - time: 1 minute ago
+    - term: Last error
+    - definition:
+      - time: 7 seconds ago
+      - text: "· snmp: getting sysUpTime: error reading from socket: read udp 127.0.0.1:47625->127.0.0.1:1: recvfrom: connection refused"
+    - text: Name
+    - textbox "Name": closet-switch SNMP
+    - text: Address
+    - textbox "Address": 127.0.0.1:1
+    - paragraph: The device's address or name, with :port if it isn't 161.
+    - text: Version
+    - combobox "Version": v2c
+    - text: Community (SNMPv2c)
+    - textbox "Community (SNMPv2c)":
+      - /placeholder: Stored; leave empty to keep
+    - text: User (SNMPv3)
+    - textbox "User (SNMPv3)"
+    - paragraph: On RouterOS, the community's name.
+    - text: Authentication
+    - combobox "Authentication": None
+    - text: Authentication password
+    - textbox "Authentication password"
+    - text: Privacy (encryption)
+    - combobox "Privacy (encryption)": None
+    - text: Privacy password
+    - textbox "Privacy password"
+    - text: Exporter
+    - textbox "Exporter"
+    - paragraph: The Exporter this device is, for its interface names and Reconciliation, when it isn't the address above.
+    - text: Layer-2 overhead per packet
+    - combobox "Layer-2 overhead per packet": ethernet
+    - paragraph: "What its interface counters count beyond the IP packet, for Reconciliation: Ethernet 14 B, with VLAN 18 B, PPPoE 22 B."
+    - text: Custom overhead (bytes)
+    - textbox "Custom overhead (bytes)"
+    - paragraph: "With a custom overhead: 0 to 64."
+    - text: RouterOS update channel
+    - combobox "RouterOS update channel": stable
+    - paragraph: "On MikroTik, the channel under System › Packages › Check For Updates: the Overview shows its newest version."
+    - switch "Collect from it" [checked]
+    - text: Collect from it
+    - button "Delete"
+    - button "Test"
+    - button "Cancel"
+    - button "Save"
+    - heading "Logs" [level=2]
+    - button "Journal": Journal systemd-journal-upload from Podman and systemd hosts 1 healthy
+    - button "Add Journal": Add
+    - button "OTLP logs": OTLP logs Stalwart and other OpenTelemetry apps 1 healthy
+    - button "Add OTLP logs": Add
+    - button "Syslog" [expanded]: Syslog Routers, NAS boxes and anything that speaks syslog 1 failing · 1 healthy
+    - button "Add Syslog": Add
+    - paragraph:
+      - text: "Receives syslog (RFC 5424 and RFC 3164, with the variants of MikroTik, UniFi, OpenWrt, pfSense and OPNsense, Synology and Docker) over UDP, TCP and TLS, for routers, NAS boxes and anything else that only speaks syslog. Prefer TCP or TLS where the sender offers them: UDP can lose lines. Syslog has no key. Only the sender addresses listed under \"Allowed senders\" are accepted; anything else is counted and dropped, and each line records its sender address. A UDP sender's address can be forged by anyone who can reach the port, so list only networks you trust, and use TLS across networks you don't. Log lines are kept for the log retention under Settings › Retention (30 days unless changed), apart from Flows. Logs can hold personal data, so only Admins and Operators read them."
+      - link "Docs":
+        - /url: https://github.com/<owner>/flowmon/blob/main/docs/logs.md#syslog-routers-nas-boxes-and-other-devices
+    - button "Network devices": Network devices UDP 18412 · TCP 18413 Healthy1 second ago · 89 lines in the last minute
+    - button "Old access point (port clash)" [expanded]: Old access point (port clash) UDP 18412 Failing
+    - term: State
+    - definition:
+      - text: Failing since
+      - time: 1 minute ago
+    - term: Last line received
+    - definition: Nothing yet
+    - term: Last error
+    - definition:
+      - time: 7 seconds ago
+      - text: "· UDP :18412: listen udp :18412: bind: address already in use"
+    - alert: "UDP :18412 is not listening: listen udp :18412: bind: address already in use. Flowmon tries again every 15 seconds."
+    - text: Name
+    - textbox "Name": Old access point (port clash)
+    - text: Allowed senders
+    - textbox "Allowed senders": 198.51.100.0/24
+    - paragraph: "Addresses and networks, separated by commas: 192.168.88.1, 192.0.2.0/24. Lines from anyone else are dropped."
+    - switch "Listen on UDP" [checked]
+    - text: Listen on UDP UDP port
+    - textbox "UDP port": "18412"
+    - paragraph: "514 needs privileges: see the Docker notes in docs/logs.md, or use a port above 1023."
+    - switch "Listen on TCP Octet counting and newline framing (RFC 6587)."
+    - text: Listen on TCP Octet counting and newline framing (RFC 6587). TCP port
+    - textbox "TCP port": "514"
+    - switch "Listen on TLS RFC 5425. Without a certificate below, Flowmon makes a self-signed one in its data directory."
+    - text: Listen on TLS RFC 5425. Without a certificate below, Flowmon makes a self-signed one in its data directory. TLS port
+    - textbox "TLS port": "6514"
+    - text: TLS certificate file
+    - textbox "TLS certificate file"
+    - paragraph: "Path to a PEM certificate chain inside Flowmon's container. Empty: self-signed."
+    - text: TLS key file
+    - textbox "TLS key file"
+    - paragraph: Path to its PEM private key.
+    - text: Lines per second per sender
+    - textbox "Lines per second per sender": "10000"
+    - paragraph: UDP lines over it are dropped and counted; TCP and TLS are read more slowly instead.
+    - text: Time zone of senders
+    - textbox "Time zone of senders"
+    - paragraph: "RFC 3164 times have no zone. Name the zone the devices are set to, such as Europe/Berlin. Empty: Flowmon's own zone."
+    - text: Quiet after
+    - textbox "Quiet after": 30m
+    - paragraph: "How long without a line before this Source turns failing and the \"Data Source failing\" Rule fires: 30m, 2h, 1d. \"never\" for a sender that is quiet by nature. At least 1m."
+    - switch "Collect from it" [checked]
+    - text: Collect from it
+    - button "Delete"
+    - button "Test"
+    - button "Cancel"
+    - button "Save"
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores
+- tooltip "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive.":
+  - text: "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive."
+  - img

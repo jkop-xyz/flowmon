@@ -1,0 +1,356 @@
+path /settings/audit
+title Flowmon
+
+h1 Settings
+  h2 Network
+  h2 Storage
+  h2 Access
+  h2 System
+  h2 Audit log
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - heading "Settings" [level=1]
+    - navigation "Settings":
+      - heading "Network" [level=2]
+      - link "Local Networks":
+        - /url: /settings/local-networks
+      - link "Internet line":
+        - /url: /settings/internet-line
+      - link "Public URL":
+        - /url: /settings/public-url
+      - link "Service names":
+        - /url: /settings/service-names
+      - link "GeoIP":
+        - /url: /settings/geoip
+      - heading "Storage" [level=2]
+      - link "Retention":
+        - /url: /settings/retention
+      - link "Stores":
+        - /url: /settings/stores
+      - heading "Access" [level=2]
+      - link "Users":
+        - /url: /settings/users
+      - link "Single sign-on":
+        - /url: /settings/sso
+      - link "Audit log":
+        - /url: /settings/audit
+      - heading "System" [level=2]
+      - link "Diagnostics":
+        - /url: /settings/diagnostics
+    - heading "Audit log" [level=2]
+    - button "About Audit log"
+    - text: Every change made through Flowmon, each sign-in and each failed one. User
+    - textbox "User":
+      - /placeholder: Any
+    - text: Action
+    - textbox "Action":
+      - /placeholder: e.g. approve, auth login…
+    - text: Target
+    - textbox "Target":
+      - /placeholder: An address, MAC or user
+    - text: Time range
+    - combobox "Time range": Last 30 days
+    - button "Clear"
+    - link "Export CSV":
+      - /url: /api/audit/export?from=2026-11-16T13%3A35%3A29Z
+    - button "Search"
+    - table:
+      - rowgroup:
+        - row "When Who Action Target What changed":
+          - columnheader "When"
+          - columnheader "Who"
+          - columnheader "Action"
+          - columnheader "Target"
+          - columnheader "What changed"
+      - rowgroup:
+        - row "1 minute ago admin 127.0.0.1 auth login signed in with a password":
+          - cell "1 minute ago":
+            - time: 1 minute ago
+          - cell "admin 127.0.0.1"
+          - cell "auth login"
+          - cell
+          - cell "signed in with a password"
+        - 'row "2 minutes ago admin 127.0.0.1 create · rules:write notifications/reports fields: at, enabled, frequency, intro, name, recipients, sections, title, weekday"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · rules:write"
+          - cell "notifications/reports"
+          - 'cell "fields: at, enabled, frequency, intro, name, recipients, sections, title, weekday"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · rules:write notifications/reports fields: at, enabled, frequency, intro, name, recipients, sections, title, weekday"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · rules:write"
+          - cell "notifications/reports"
+          - 'cell "fields: at, enabled, frequency, intro, name, recipients, sections, title, weekday"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · rules:write notifications/rules fields: enabled, params, recipients, template"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · rules:write"
+          - cell "notifications/rules"
+          - 'cell "fields: enabled, params, recipients, template"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · rules:write notifications/rules fields: enabled, params, recipients, template"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · rules:write"
+          - cell "notifications/rules"
+          - 'cell "fields: enabled, params, recipients, template"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · rules:write notifications/rules fields: enabled, params, recipients, template"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · rules:write"
+          - cell "notifications/rules"
+          - 'cell "fields: enabled, params, recipients, template"'
+        - 'row "2 minutes ago admin 127.0.0.1 update · rules:write log_errors fields: enabled, recipients"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "update · rules:write"
+          - cell "log_errors"
+          - 'cell "fields: enabled, recipients"'
+        - 'row "2 minutes ago admin 127.0.0.1 update · rules:write dns_bypass fields: enabled, recipients"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "update · rules:write"
+          - cell "dns_bypass"
+          - 'cell "fields: enabled, recipients"'
+        - 'row "2 minutes ago admin 127.0.0.1 update · rules:write source_unhealthy fields: enabled, recipients"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "update · rules:write"
+          - cell "source_unhealthy"
+          - 'cell "fields: enabled, recipients"'
+        - 'row "2 minutes ago admin 127.0.0.1 update · rules:write flows_stopped fields: enabled, recipients"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "update · rules:write"
+          - cell "flows_stopped"
+          - 'cell "fields: enabled, recipients"'
+        - 'row "2 minutes ago admin 127.0.0.1 update · rules:write new_device fields: enabled, recipients"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "update · rules:write"
+          - cell "new_device"
+          - 'cell "fields: enabled, recipients"'
+        - row "2 minutes ago admin 127.0.0.1 test · channels:write 2f8bf4f6a9828b53":
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "test · channels:write"
+          - cell "2f8bf4f6a9828b53"
+          - cell
+        - row "2 minutes ago admin 127.0.0.1 test · channels:write 7a46db3612d7b3db":
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "test · channels:write"
+          - cell "7a46db3612d7b3db"
+          - cell
+        - 'row "2 minutes ago admin 127.0.0.1 create · channels:write notifications/channels fields: enabled, kind, name, secrets, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · channels:write"
+          - cell "notifications/channels"
+          - 'cell "fields: enabled, kind, name, secrets, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · channels:write notifications/channels fields: enabled, kind, name, secrets, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · channels:write"
+          - cell "notifications/channels"
+          - 'cell "fields: enabled, kind, name, secrets, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · channels:write notifications/channels fields: enabled, kind, name, secrets, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · channels:write"
+          - cell "notifications/channels"
+          - 'cell "fields: enabled, kind, name, secrets, settings"'
+        - row "2 minutes ago admin 127.0.0.1 create · preferences:write grafana-readonly created token \"grafana-readonly\" for admin with read; expires 2027-03-16":
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · preferences:write"
+          - cell "grafana-readonly"
+          - cell "created token \"grafana-readonly\" for admin with read; expires 2027-03-16"
+        - row "2 minutes ago admin 127.0.0.1 create · users:admin sam created with role viewer and a one-time password":
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · users:admin"
+          - cell "sam":
+            - link "sam":
+              - /url: /settings/users
+          - cell "created with role viewer and a one-time password"
+        - row "2 minutes ago admin 127.0.0.1 create · users:admin maria created with role operator and a one-time password":
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · users:admin"
+          - cell "maria":
+            - link "maria":
+              - /url: /settings/users
+          - cell "created with role operator and a one-time password"
+        - 'row "2 minutes ago admin 127.0.0.1 create · sources:write sources fields: enabled, kind, name, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · sources:write"
+          - cell "sources"
+          - 'cell "fields: enabled, kind, name, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · sources:write sources fields: enabled, kind, name, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · sources:write"
+          - cell "sources"
+          - 'cell "fields: enabled, kind, name, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · sources:write sources fields: enabled, kind, name, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · sources:write"
+          - cell "sources"
+          - 'cell "fields: enabled, kind, name, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · sources:write sources fields: enabled, kind, name, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · sources:write"
+          - cell "sources"
+          - 'cell "fields: enabled, kind, name, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · sources:write sources fields: enabled, kind, name, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · sources:write"
+          - cell "sources"
+          - 'cell "fields: enabled, kind, name, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · sources:write sources fields: enabled, kind, name, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · sources:write"
+          - cell "sources"
+          - 'cell "fields: enabled, kind, name, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 create · sources:write sources fields: enabled, kind, name, settings"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "create · sources:write"
+          - cell "sources"
+          - 'cell "fields: enabled, kind, name, settings"'
+        - 'row "2 minutes ago admin 127.0.0.1 approve · exporters:write 127.0.0.3 fields: classificationMode, name"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "approve · exporters:write"
+          - cell "127.0.0.3":
+            - link "127.0.0.3":
+              - /url: /sources
+          - 'cell "fields: classificationMode, name"'
+        - 'row "2 minutes ago admin 127.0.0.1 approve · exporters:write 127.0.0.2 fields: classificationMode, name"':
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "approve · exporters:write"
+          - cell "127.0.0.2":
+            - link "127.0.0.2":
+              - /url: /sources
+          - 'cell "fields: classificationMode, name"'
+        - row "2 minutes ago admin 127.0.0.1 auth login signed in with a password":
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "admin 127.0.0.1"
+          - cell "auth login"
+          - cell
+          - cell "signed in with a password"
+        - row "2 minutes ago system system create user admin admin created from FLOWMON_ADMIN_USERNAME":
+          - cell "2 minutes ago":
+            - time: 2 minutes ago
+          - cell "system"
+          - cell "system create user"
+          - cell "admin":
+            - link "admin":
+              - /url: /settings/users
+          - cell "admin created from FLOWMON_ADMIN_USERNAME"
+    - text: Keep entries for (days)
+    - spinbutton "Keep entries for (days)": "365"
+    - paragraph: Older entries are deleted a whole day at a time.
+    - button "Save" [disabled]
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

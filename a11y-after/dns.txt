@@ -1,0 +1,239 @@
+path /dns
+title DNS · Flowmon
+
+h1 DNS
+  h2 Lookups
+  h2 Top domains
+  h2 Top blocked
+  h2 Who asks
+  h2 Upstreams
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "DNS" [level=1]
+  - heading "Lookups" [level=2]
+  - text: Every DNS lookup your DNS sources logged, last hour, and how many were blocked.
+  - term: Lookups
+  - definition: "783"
+  - term: Blocked
+  - definition: "147"
+  - term: Block rate
+  - definition: 18.8 %
+  - term: Local Hosts asking
+  - definition: "4"
+  - text: Blocked Lookups
+  - img: 13:40 13:50 14:00 14:10 14:20 14:30 0.0/min 20/min 40/min 60/min 80/min
+  - paragraph: "Each point averages 60 s. The shaded end is incomplete: lookups for it may still arrive."
+  - heading "Top domains" [level=2]
+  - text: The most looked-up Registrable Domains.
+  - table:
+    - rowgroup:
+      - row "Name Lookups Blocked Local Hosts":
+        - columnheader "Name"
+        - columnheader "Lookups"
+        - columnheader "Blocked"
+        - columnheader "Local Hosts"
+    - rowgroup:
+      - row "northwind.example 158 0 4":
+        - cell "northwind.example":
+          - link "northwind.example":
+            - /url: /dns/northwind.example
+        - cell "158"
+        - cell "0"
+        - cell "4"
+      - row "resolver-b.example 95 0 4":
+        - cell "resolver-b.example":
+          - link "resolver-b.example":
+            - /url: /dns/resolver-b.example
+        - cell "95"
+        - cell "0"
+        - cell "4"
+      - row "contoso.example 84 0 4":
+        - cell "contoso.example":
+          - link "contoso.example":
+            - /url: /dns/contoso.example
+        - cell "84"
+        - cell "0"
+        - cell "4"
+      - row "fabrikam.example 79 0 4":
+        - cell "fabrikam.example":
+          - link "fabrikam.example":
+            - /url: /dns/fabrikam.example
+        - cell "79"
+        - cell "0"
+        - cell "4"
+      - row "adnet.example 78 78 4":
+        - cell "adnet.example":
+          - link "adnet.example":
+            - /url: /dns/adnet.example
+        - cell "78"
+        - cell "78"
+        - cell "4"
+      - row "resolver-a.example 78 0 4":
+        - cell "resolver-a.example":
+          - link "resolver-a.example":
+            - /url: /dns/resolver-a.example
+        - cell "78"
+        - cell "0"
+        - cell "4"
+      - row "distro.example 76 0 4":
+        - cell "distro.example":
+          - link "distro.example":
+            - /url: /dns/distro.example
+        - cell "76"
+        - cell "0"
+        - cell "4"
+      - row "smarttv.example 69 69 4":
+        - cell "smarttv.example":
+          - link "smarttv.example":
+            - /url: /dns/smarttv.example
+        - cell "69"
+        - cell "69"
+        - cell "4"
+      - row "tailspin.example 66 0 4":
+        - cell "tailspin.example":
+          - link "tailspin.example":
+            - /url: /dns/tailspin.example
+        - cell "66"
+        - cell "0"
+        - cell "4"
+  - heading "Top blocked" [level=2]
+  - text: The Registrable Domains blocked most often.
+  - table:
+    - rowgroup:
+      - row "Name Lookups Local Hosts":
+        - columnheader "Name"
+        - columnheader "Lookups"
+        - columnheader "Local Hosts"
+    - rowgroup:
+      - row "adnet.example 78 4":
+        - cell "adnet.example":
+          - link "adnet.example":
+            - /url: /dns/adnet.example
+        - cell "78"
+        - cell "4"
+      - row "smarttv.example 69 4":
+        - cell "smarttv.example":
+          - link "smarttv.example":
+            - /url: /dns/smarttv.example
+        - cell "69"
+        - cell "4"
+  - heading "Who asks" [level=2]
+  - text: The Local Hosts making the most lookups.
+  - table:
+    - rowgroup:
+      - row "Local Host Lookups Blocked":
+        - columnheader "Local Host"
+        - columnheader "Lookups"
+        - columnheader "Blocked"
+    - rowgroup:
+      - row "192.168.88.51 230 32":
+        - cell "192.168.88.51":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+        - cell "230"
+        - cell "32"
+      - row "192.168.88.52 206 38":
+        - cell "192.168.88.52":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+        - cell "206"
+        - cell "38"
+      - row "192.168.88.44 176 39":
+        - cell "192.168.88.44":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+        - cell "176"
+        - cell "39"
+      - row "192.168.88.50 171 38":
+        - cell "192.168.88.50":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+        - cell "171"
+        - cell "38"
+  - heading "Upstreams" [level=2]
+  - text: How fast the DNS server's upstreams answered the lookups it didn't answer from its cache.
+  - table:
+    - rowgroup:
+      - row "Upstream Lookups Average 95th percentile":
+        - columnheader "Upstream"
+        - columnheader "Lookups"
+        - columnheader "Average"
+        - columnheader "95th percentile"
+    - rowgroup:
+      - row "resolver-b.example 636 12.5 ms 12.5 ms":
+        - cell "resolver-b.example"
+        - cell "636"
+        - cell "12.5 ms"
+        - cell "12.5 ms"
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

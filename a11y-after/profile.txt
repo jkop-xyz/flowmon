@@ -1,0 +1,175 @@
+path /profile
+title Profile · Flowmon
+
+h1 Profile
+  h2 adminAdmin
+  h2 Notifications
+    h3 Email
+    h3 Your Channels
+    h3 Rules that tell you
+  h2 Password
+  h2 Two-factor sign-in
+  h2 API tokens
+  h2 Sessions
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Profile" [level=1]
+  - heading "admin Admin" [level=2]
+  - text: Last signed in
+  - time: 1 minute ago
+  - text: . Email address
+  - textbox "Email address":
+    - /placeholder: e.g. you@example.org
+  - paragraph: Optional. Flowmon uses it for notifications you choose to get.
+  - button "Save" [disabled]
+  - heading "Notifications" [level=2]
+  - button "About Notifications"
+  - text: "How Rules and Reports that name you reach you: the Channels and email address you set up here."
+  - alert: "Rules and Reports that name you send nothing yet: the user has no notification settings. Add a Channel below, or ask for email."
+  - heading "Email" [level=3]
+  - switch "Send you messages by email" [disabled]
+  - text: Send you messages at …
+  - paragraph: Add an email address in the account card above to use this.
+  - heading "Your Channels" [level=3]
+  - button "About Your Channels"
+  - text: Visible only to you and to admins.
+  - button "Add Channel"
+  - paragraph: None yet. Add an ntfy topic or a webhook, then send it a test message.
+  - heading "Rules that tell you" [level=3]
+  - paragraph: No Rule names you yet. An operator or admin picks users on the Rules tab.
+  - heading "Password" [level=2]
+  - text: Changing it keeps this session and ends your others. Current password
+  - textbox "Current password"
+  - text: New password
+  - textbox "New password"
+  - paragraph: At least 10 characters.
+  - text: Repeat the new password
+  - textbox "Repeat the new password"
+  - button "Change password"
+  - heading "Two-factor sign-in" [level=2]
+  - text: Ask for a code from an authenticator app as well as your password.
+  - button "Set up"
+  - heading "API tokens" [level=2]
+  - button "About API tokens"
+  - text: For scripts, Home Assistant, Grafana and other tools.
+  - button "Add token"
+  - table:
+    - rowgroup:
+      - row "Name Can Created Expires Last used Actions":
+        - columnheader "Name"
+        - columnheader "Can"
+        - columnheader "Created"
+        - columnheader "Expires"
+        - columnheader "Last used"
+        - columnheader "Actions"
+    - rowgroup:
+      - row "grafana-readonly fmt_qan5… Read only 1 minute ago in 90 days Never Revoke grafana-readonly":
+        - cell "grafana-readonly fmt_qan5…"
+        - cell "Read only"
+        - cell "1 minute ago":
+          - time: 1 minute ago
+        - cell "in 90 days":
+          - time: in 90 days
+        - cell "Never"
+        - cell "Revoke grafana-readonly":
+          - button "Revoke grafana-readonly"
+  - heading "Sessions" [level=2]
+  - text: Where you are signed in. End one you don't recognise or no longer use.
+  - button "End all other sessions"
+  - table:
+    - rowgroup:
+      - row "Browser Address Started Last seen Actions":
+        - columnheader "Browser"
+        - columnheader "Address"
+        - columnheader "Started"
+        - columnheader "Last seen"
+        - columnheader "Actions"
+    - rowgroup:
+      - row "Chrome on Linux This session 127.0.0.1 1 minute ago 4 seconds ago":
+        - cell "Chrome on Linux This session"
+        - cell "127.0.0.1"
+        - cell "1 minute ago":
+          - time: 1 minute ago
+        - cell "4 seconds ago":
+          - time: 4 seconds ago
+        - cell
+      - row "Unknown browser 127.0.0.1 1 minute ago 1 minute ago End":
+        - cell "Unknown browser"
+        - cell "127.0.0.1"
+        - cell "1 minute ago":
+          - time: 1 minute ago
+        - cell "1 minute ago":
+          - time: 1 minute ago
+        - cell "End":
+          - button "End"
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

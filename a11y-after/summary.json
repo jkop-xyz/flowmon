@@ -1,0 +1,406 @@
+{
+ "/": {
+  "title": "Overview · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 10,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 20
+ },
+ "/activity": {
+  "title": "Activity · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/hosts": {
+  "title": "Devices · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/devices/3c:5a:b4:00:00:33": {
+  "title": "Google device · Devices · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 16,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/remote": {
+  "title": "Remote IPs · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/remote/198.51.100.10": {
+  "title": "198.51.100.10 · Remote IPs · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 7,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/dns": {
+  "title": "DNS · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/dns/northwind.example": {
+  "title": "northwind.example · DNS · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 5,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/flows": {
+  "title": "Flow Explorer · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/logs": {
+  "title": "Logs · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/sources": {
+  "title": "Sources · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 9,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 20
+ },
+ "/snmp/6eddc11d3086a001": {
+  "title": "closet-switch SNMP · Sources · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 4,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/notifications/rules": {
+  "title": "Rules · Notifications · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Notifications"
+  ],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/notifications/reports": {
+  "title": "Reports · Notifications · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Notifications"
+  ],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/notifications/channels": {
+  "title": "Channels · Notifications · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Notifications"
+  ],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/local-networks": {
+  "title": "Local Networks · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/internet-line": {
+  "title": "Internet line · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/public-url": {
+  "title": "Public URL · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/service-names": {
+  "title": "Service names · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/geoip": {
+  "title": "GeoIP · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 8,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/retention": {
+  "title": "Retention · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/stores": {
+  "title": "Stores · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 14,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/users": {
+  "title": "Users · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/sso": {
+  "title": "Single sign-on · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/audit": {
+  "title": "Audit log · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/diagnostics": {
+  "title": "Diagnostics · Settings · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main",
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/profile": {
+  "title": "Profile · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 10,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/guide/mikrotik": {
+  "title": "MikroTik setup guide · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/guide/classification": {
+  "title": "Classification guide · Sources · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/nowhere": {
+  "title": "Page not found · Flowmon",
+  "main": 1,
+  "nav": [
+   "Main"
+  ],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ }
+}

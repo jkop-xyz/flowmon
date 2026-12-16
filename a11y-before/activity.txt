@@ -1,0 +1,334 @@
+path /activity
+title Flowmon
+
+h1 Activity
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - heading "Activity" [level=1]
+    - combobox "Kind of Event": All kinds of Event
+    - switch "Problems only"
+    - text: Problems only
+    - list:
+      - listitem:
+        - button "Google 3c:5a:b4:00:00:34 bypassed AdGuard Home 13× to 13 addresses DNS bypasses AdGuard Home 18 seconds ago to 18 seconds ago":
+          - text: Google 3c:5a:b4:00:00:34 bypassed AdGuard Home 13× to 13 addresses DNS bypasses AdGuard Home
+          - time: 18 seconds ago
+          - text: to
+          - time: 18 seconds ago
+      - listitem:
+        - button "Google 3c:5a:b4:00:00:33 bypassed AdGuard Home 13× to 13 addresses DNS bypasses AdGuard Home 18 seconds ago to 18 seconds ago":
+          - text: Google 3c:5a:b4:00:00:33 bypassed AdGuard Home 13× to 13 addresses DNS bypasses AdGuard Home
+          - time: 18 seconds ago
+          - text: to
+          - time: 18 seconds ago
+      - listitem:
+        - button "Google 3c:5a:b4:00:00:32 bypassed AdGuard Home 12× to 12 addresses DNS bypasses AdGuard Home 18 seconds ago to 18 seconds ago":
+          - text: Google 3c:5a:b4:00:00:32 bypassed AdGuard Home 12× to 12 addresses DNS bypasses AdGuard Home
+          - time: 18 seconds ago
+          - text: to
+          - time: 18 seconds ago
+      - listitem:
+        - button "Google 3c:5a:b4:00:00:2c bypassed AdGuard Home 14× to 14 addresses DNS bypasses AdGuard Home 18 seconds ago to 18 seconds ago":
+          - text: Google 3c:5a:b4:00:00:2c bypassed AdGuard Home 14× to 14 addresses DNS bypasses AdGuard Home
+          - time: 18 seconds ago
+          - text: to
+          - time: 18 seconds ago
+      - listitem:
+        - text: "New Device: Google 3c:5a:b4:00:00:34 New Device"
+        - paragraph:
+          - time: 18 seconds ago
+          - text: ·
+          - link "3c:5a:b4:00:00:34":
+            - /url: /devices/3c:5a:b4:00:00:34
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:24:22Z&to=2026-12-16T13:39:22Z
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:34": Mute
+        - paragraph: Google 3c:5a:b4:00:00:34 appeared on your network with the address 192.168.88.52. First seen 2026-12-16 11:43 UTC.
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: "New Device: Google 3c:5a:b4:00:00:33 New Device"
+        - paragraph:
+          - time: 18 seconds ago
+          - text: ·
+          - link "3c:5a:b4:00:00:33":
+            - /url: /devices/3c:5a:b4:00:00:33
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:24:22Z&to=2026-12-16T13:39:22Z
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:33": Mute
+        - paragraph: Google 3c:5a:b4:00:00:33 appeared on your network with the address 192.168.88.51. First seen 2026-12-16 11:43 UTC.
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: "New Device: Google 3c:5a:b4:00:00:2c New Device"
+        - paragraph:
+          - time: 18 seconds ago
+          - text: ·
+          - link "3c:5a:b4:00:00:2c":
+            - /url: /devices/3c:5a:b4:00:00:2c
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:24:22Z&to=2026-12-16T13:39:22Z
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:2c": Mute
+        - paragraph: Google 3c:5a:b4:00:00:2c appeared on your network with the address 192.168.88.44. First seen 2026-12-16 11:43 UTC.
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: "New Device: Google 3c:5a:b4:00:00:32 New Device"
+        - paragraph:
+          - time: 18 seconds ago
+          - text: ·
+          - link "3c:5a:b4:00:00:32":
+            - /url: /devices/3c:5a:b4:00:00:32
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:24:22Z&to=2026-12-16T13:39:22Z
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:32": Mute
+        - paragraph: Google 3c:5a:b4:00:00:32 appeared on your network with the address 192.168.88.50. First seen 2026-12-16 11:43 UTC.
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: 28 log lines matched in 5 minutes Log lines matched
+        - paragraph:
+          - time: 41 seconds ago
+          - text: ·
+          - link "Log lines":
+            - /url: /logs?from=2026-12-16T13:29:00Z&to=2026-12-16T13:34:00Z&severity=error
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:24:00Z&to=2026-12-16T13:39:00Z
+        - paragraph: "28 log lines matched in 5 minutes. The limit is 5. The first line, at 2026-12-16 13:29:08 UTC from ap-hallway hostapd: `wlan0: STA 02:00:00:00:00:c7 WPA: pairwise key handshake completed` The Rule: When more than 5 log lines (severity error or worse) arrive in 5 minutes."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: "Network devices: 15 log lines matched in 5 minutes Log lines matched"
+        - paragraph:
+          - time: 41 seconds ago
+          - text: ·
+          - link "Log lines":
+            - /url: /logs?from=2026-12-16T13:29:00Z&to=2026-12-16T13:34:00Z&severity=error&source=99f4fe38fb8cd86a
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:24:00Z&to=2026-12-16T13:39:00Z
+        - paragraph: "Network devices: 15 log lines matched in 5 minutes. The limit is 5. The first line, at 2026-12-16 13:29:08 UTC from ap-hallway hostapd: `wlan0: STA 02:00:00:00:00:c7 WPA: pairwise key handshake completed` The Rule: When more than 5 log lines (severity error or worse) arrive in 5 minutes, per Data Source."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: "App services: 9 log lines matched in 5 minutes Log lines matched"
+        - paragraph:
+          - time: 41 seconds ago
+          - text: ·
+          - link "Log lines":
+            - /url: /logs?from=2026-12-16T13:29:00Z&to=2026-12-16T13:34:00Z&severity=error&source=8a85a359ded6e1f1
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:24:00Z&to=2026-12-16T13:39:00Z
+        - paragraph: "App services: 9 log lines matched in 5 minutes. The limit is 5. The first line, at 2026-12-16 13:29:43 UTC from app-01 inventory-api: `request 279 handled for 192.168.88.51 in 14 ms` The Rule: When more than 5 log lines (severity error or worse) arrive in 5 minutes, per Data Source."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: The whole network kept downloading above 5 Mbit/s for 10 minutes, at least 70 Mbit/s Limit crossed
+        - paragraph:
+          - time: 3 minutes ago
+          - text: ·
+          - link "At that time":
+            - /url: /?from=2026-12-16T13:22:00Z&to=2026-12-16T13:32:00Z
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:22:00Z&to=2026-12-16T13:37:00Z
+        - paragraph: "The whole network kept downloading above 5 Mbit/s for 10 minutes, at least 70 Mbit/s. The limit is 5 Mbit/s. The Rule: When The whole network downloads faster than 5 Mbit/s for 10 minutes."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: Google 3c:5a:b4:00:00:34 downloaded 8.8 GB in 1 hour Limit crossed
+        - paragraph:
+          - time: 3 minutes ago
+          - text: ·
+          - link "At that time":
+            - /url: /devices/3c:5a:b4:00:00:34?from=2026-12-16T12:32:00Z&to=2026-12-16T13:32:00Z
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:22:00Z&to=2026-12-16T13:37:00Z
+          - text: · 3c:5a:b4:00:00:34
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:34": Mute
+        - paragraph: "Google 3c:5a:b4:00:00:34 downloaded 8.8 GB in 1 hour. The limit is 50 MB. The Rule: When Google 3c:5a:b4:00:00:34 downloads more than 50 MB in 1 hour."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: Google 3c:5a:b4:00:00:33 downloaded 8.7 GB in 1 hour Limit crossed
+        - paragraph:
+          - time: 3 minutes ago
+          - text: ·
+          - link "At that time":
+            - /url: /devices/3c:5a:b4:00:00:33?from=2026-12-16T12:32:00Z&to=2026-12-16T13:32:00Z
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:22:00Z&to=2026-12-16T13:37:00Z
+          - text: · 3c:5a:b4:00:00:33
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:33": Mute
+        - paragraph: "Google 3c:5a:b4:00:00:33 downloaded 8.7 GB in 1 hour. The limit is 50 MB. The Rule: When Google 3c:5a:b4:00:00:33 downloads more than 50 MB in 1 hour."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: Google 3c:5a:b4:00:00:32 downloaded 8.8 GB in 1 hour Limit crossed
+        - paragraph:
+          - time: 3 minutes ago
+          - text: ·
+          - link "At that time":
+            - /url: /devices/3c:5a:b4:00:00:32?from=2026-12-16T12:32:00Z&to=2026-12-16T13:32:00Z
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:22:00Z&to=2026-12-16T13:37:00Z
+          - text: · 3c:5a:b4:00:00:32
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:32": Mute
+        - paragraph: "Google 3c:5a:b4:00:00:32 downloaded 8.8 GB in 1 hour. The limit is 50 MB. The Rule: When Google 3c:5a:b4:00:00:32 downloads more than 50 MB in 1 hour."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+      - listitem:
+        - text: Google 3c:5a:b4:00:00:2c downloaded 8.6 GB in 1 hour Limit crossed
+        - paragraph:
+          - time: 3 minutes ago
+          - text: ·
+          - link "At that time":
+            - /url: /devices/3c:5a:b4:00:00:2c?from=2026-12-16T12:32:00Z&to=2026-12-16T13:32:00Z
+          - text: ·
+          - link "System logs around this time":
+            - /url: /settings/diagnostics?from=2026-12-16T13:22:00Z&to=2026-12-16T13:37:00Z
+          - text: · 3c:5a:b4:00:00:2c
+          - button "Only this Device"
+        - button "Mute 3c:5a:b4:00:00:2c": Mute
+        - paragraph: "Google 3c:5a:b4:00:00:2c downloaded 8.6 GB in 1 hour. The limit is 50 MB. The Rule: When Google 3c:5a:b4:00:00:2c downloads more than 50 MB in 1 hour."
+        - list:
+          - listitem:
+            - text: Ops webhook sent
+            - time: 18 seconds ago
+          - listitem:
+            - text: Phone (ntfy) sent
+            - time: 18 seconds ago
+    - text: 64 of 64
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

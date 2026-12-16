@@ -1,0 +1,1836 @@
+path /flows
+title Flow Explorer · Flowmon
+
+h1 Flow Explorer
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Exporter": All Exporters
+  - button "About the Exporter filter"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Flow Explorer" [level=1]
+  - text: Raw Flows, last hour.
+  - button "About Flow Explorer"
+  - text: Local Host
+  - textbox "Local Host":
+    - /placeholder: name, address or prefix
+  - text: Remote IP
+  - textbox "Remote IP":
+    - /placeholder: e.g. 1.1.1.1
+  - text: Domain
+  - textbox "Domain":
+    - /placeholder: e.g. bbc.co.uk
+  - text: ASN
+  - textbox "ASN":
+    - /placeholder: e.g. 15169
+  - text: Country
+  - textbox "Country":
+    - /placeholder: e.g. DE
+  - text: Protocol
+  - combobox "Protocol": Any
+  - text: Port
+  - textbox "Port":
+    - /placeholder: e.g. 443
+  - button "Filter"
+  - text: Direction
+  - button "Inbound"
+  - button "Outbound"
+  - button "Internal"
+  - button "Transit"
+  - button "Not counted (an Edge Exporter counts it)"
+  - table:
+    - rowgroup:
+      - row "Sort by Ended Direction Local Host Peer Service Sort by Bytes Sort by Packets Sort by Duration Remote network Exporter":
+        - columnheader "Sort by Ended":
+          - button "Sort by Ended": Ended
+        - columnheader "Direction"
+        - columnheader "Local Host"
+        - columnheader "Peer"
+        - columnheader "Service"
+        - columnheader "Sort by Bytes":
+          - button "Sort by Bytes": Bytes
+        - columnheader "Sort by Packets":
+          - button "Sort by Packets": Packets
+        - columnheader "Sort by Duration":
+          - button "Sort by Duration": Duration
+        - columnheader "Remote network"
+        - columnheader "Exporter"
+    - rowgroup:
+      - row "14:36:41 16 Dec 2026 Outbound 192.168.88.44 port 52889 198.51.100.30 port 80 forum.contoso.example 80/tcp http 117 KiB 75 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:41 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 52889":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 52889
+        - cell "198.51.100.30 port 80 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 80 forum.contoso.example
+        - cell "80/tcp http"
+        - cell "117 KiB"
+        - cell "75"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:41 16 Dec 2026 Outbound 192.168.88.50 port 53087 198.51.100.44 port 123 123/tcp ntp 131 KiB 73 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:41 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 53087":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 53087
+        - cell "198.51.100.44 port 123":
+          - link "198.51.100.44":
+            - /url: /remote/198.51.100.44
+          - text: port 123
+        - cell "123/tcp ntp"
+        - cell "131 KiB"
+        - cell "73"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:41 16 Dec 2026 Inbound 192.168.88.44 port 34159 198.51.100.10 port 53 search.northwind.example 53/tcp domain 2.5 MiB 1,507 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:41 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 34159":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 34159
+        - cell "198.51.100.10 port 53 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 53 search.northwind.example
+        - cell "53/tcp domain"
+        - cell "2.5 MiB"
+        - cell "1,507"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:41 16 Dec 2026 Inbound 192.168.88.44 port 52408 198.51.100.10 port 123 search.northwind.example 123/udp ntp 2.1 MiB 1,696 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:41 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 52408":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 52408
+        - cell "198.51.100.10 port 123 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 search.northwind.example
+        - cell "123/udp ntp"
+        - cell "2.1 MiB"
+        - cell "1,696"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:41 16 Dec 2026 Inbound 192.168.88.52 port 39359 198.51.100.10 port 443 video.northwind.example 443/udp https 1.4 MiB 1,009 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:41 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 39359":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 39359
+        - cell "198.51.100.10 port 443 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 video.northwind.example
+        - cell "443/udp https"
+        - cell "1.4 MiB"
+        - cell "1,009"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:41 16 Dec 2026 Inbound 192.168.88.44 port 35091 198.51.100.30 port 53 forum.contoso.example 53/udp domain 2.0 MiB 459 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:41 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 35091":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 35091
+        - cell "198.51.100.30 port 53 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 53 forum.contoso.example
+        - cell "53/udp domain"
+        - cell "2.0 MiB"
+        - cell "459"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:40 16 Dec 2026 Outbound 192.168.88.44 port 43976 192.0.2.54 port 123 resolver-b.example 123/udp ntp 107 KiB 37 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 43976":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 43976
+        - cell "192.0.2.54 port 123 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 123 resolver-b.example
+        - cell "123/udp ntp"
+        - cell "107 KiB"
+        - cell "37"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:40 16 Dec 2026 Outbound 192.168.88.44 port 52634 198.51.100.10 port 80 search.northwind.example 80/tcp http 172 KiB 192 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 52634":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 52634
+        - cell "198.51.100.10 port 80 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 80 search.northwind.example
+        - cell "80/tcp http"
+        - cell "172 KiB"
+        - cell "192"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:40 16 Dec 2026 Outbound 192.168.88.50 port 51530 198.51.100.30 port 443 forum.contoso.example 443/udp https 178 KiB 15 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 51530":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 51530
+        - cell "198.51.100.30 port 443 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 443 forum.contoso.example
+        - cell "443/udp https"
+        - cell "178 KiB"
+        - cell "15"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:40 16 Dec 2026 Outbound 192.168.88.51 port 57375 198.51.100.40 port 123 123/udp ntp 130 KiB 10 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 57375":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 57375
+        - cell "198.51.100.40 port 123":
+          - link "198.51.100.40":
+            - /url: /remote/198.51.100.40
+          - text: port 123
+        - cell "123/udp ntp"
+        - cell "130 KiB"
+        - cell "10"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:40 16 Dec 2026 Inbound 192.168.88.44 port 42373 198.51.100.10 port 123 search.northwind.example 123/tcp ntp 245 KiB 1,086 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 42373":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 42373
+        - cell "198.51.100.10 port 123 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 search.northwind.example
+        - cell "123/tcp ntp"
+        - cell "245 KiB"
+        - cell "1,086"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:40 16 Dec 2026 Inbound 192.168.88.52 port 38741 198.51.100.10 port 443 video.northwind.example 443/tcp https 1.6 MiB 169 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 38741":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 38741
+        - cell "198.51.100.10 port 443 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 video.northwind.example
+        - cell "443/tcp https"
+        - cell "1.6 MiB"
+        - cell "169"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:40 16 Dec 2026 Inbound 192.168.88.50 port 46392 198.51.100.20 port 80 www.fabrikam.example 80/udp http 2.3 MiB 84 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 46392":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 46392
+        - cell "198.51.100.20 port 80 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 80 www.fabrikam.example
+        - cell "80/udp http"
+        - cell "2.3 MiB"
+        - cell "84"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:40 16 Dec 2026 Inbound 192.168.88.51 port 53437 198.51.100.30 port 53 forum.contoso.example 53/udp domain 2.4 MiB 77 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:40 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 53437":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 53437
+        - cell "198.51.100.30 port 53 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 53 forum.contoso.example
+        - cell "53/udp domain"
+        - cell "2.4 MiB"
+        - cell "77"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.51 port 59519 192.0.2.61 port 80 80/tcp http 1.7 MiB 863 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 59519":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 59519
+        - cell "192.0.2.61 port 80":
+          - link "192.0.2.61":
+            - /url: /remote/192.0.2.61
+          - text: port 80
+        - cell "80/tcp http"
+        - cell "1.7 MiB"
+        - cell "863"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.44 port 50142 198.51.100.10 port 443 search.northwind.example 443/udp https 1.6 MiB 1,460 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 50142":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 50142
+        - cell "198.51.100.10 port 443 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 search.northwind.example
+        - cell "443/udp https"
+        - cell "1.6 MiB"
+        - cell "1,460"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.50 port 40562 198.51.100.20 port 80 www.fabrikam.example 80/tcp http 27.1 KiB 849 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 40562":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 40562
+        - cell "198.51.100.20 port 80 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 80 www.fabrikam.example
+        - cell "80/tcp http"
+        - cell "27.1 KiB"
+        - cell "849"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.51 port 46868 198.51.100.30 port 123 forum.contoso.example 123/tcp ntp 854 KiB 976 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 46868":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 46868
+        - cell "198.51.100.30 port 123 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 123 forum.contoso.example
+        - cell "123/tcp ntp"
+        - cell "854 KiB"
+        - cell "976"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.51 port 45842 198.51.100.30 port 443 forum.contoso.example 443/tcp https 1.1 MiB 1,954 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 45842":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 45842
+        - cell "198.51.100.30 port 443 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 443 forum.contoso.example
+        - cell "443/tcp https"
+        - cell "1.1 MiB"
+        - cell "1,954"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.44 port 48074 198.51.100.42 port 80 80/tcp http 2.1 MiB 1,841 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 48074":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 48074
+        - cell "198.51.100.42 port 80":
+          - link "198.51.100.42":
+            - /url: /remote/198.51.100.42
+          - text: port 80
+        - cell "80/tcp http"
+        - cell "2.1 MiB"
+        - cell "1,841"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:39 16 Dec 2026 Outbound 192.168.88.50 port 42306 198.51.100.10 port 443 video.northwind.example 443/udp https 67.7 KiB 191 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 42306":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 42306
+        - cell "198.51.100.10 port 443 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 video.northwind.example
+        - cell "443/udp https"
+        - cell "67.7 KiB"
+        - cell "191"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:39 16 Dec 2026 Internal 192.168.88.51 port 48860 192.168.88.52 port 445 445/tcp microsoft-ds 3.7 MiB 2,721 15.0 s 127.0.0.2":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.51 port 48860":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 48860
+        - cell "192.168.88.52 port 445":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "3.7 MiB"
+        - cell "2,721"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:39 16 Dec 2026 Outbound 192.168.88.51 port 39919 198.51.100.41 port 53 53/udp domain 6.2 KiB 152 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 39919":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 39919
+        - cell "198.51.100.41 port 53":
+          - link "198.51.100.41":
+            - /url: /remote/198.51.100.41
+          - text: port 53
+        - cell "53/udp domain"
+        - cell "6.2 KiB"
+        - cell "152"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:39 16 Dec 2026 Outbound 192.168.88.52 port 53618 192.0.2.53 port 80 resolver-a.example 80/udp http 74.9 KiB 197 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 53618":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 53618
+        - cell "192.0.2.53 port 80 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 80 resolver-a.example
+        - cell "80/udp http"
+        - cell "74.9 KiB"
+        - cell "197"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:39 16 Dec 2026 Outbound 192.168.88.52 port 33840 198.51.100.10 port 53 video.northwind.example 53/tcp domain 35.7 KiB 24 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 33840":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 33840
+        - cell "198.51.100.10 port 53 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 53 video.northwind.example
+        - cell "53/tcp domain"
+        - cell "35.7 KiB"
+        - cell "24"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.50 port 57087 198.51.100.10 port 123 video.northwind.example 123/udp ntp 1.6 MiB 1,016 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 57087":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 57087
+        - cell "198.51.100.10 port 123 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 video.northwind.example
+        - cell "123/udp ntp"
+        - cell "1.6 MiB"
+        - cell "1,016"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:39 16 Dec 2026 Inbound 192.168.88.51 port 37837 198.51.100.10 port 443 search.northwind.example 443/udp https 2.1 MiB 274 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:39 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 37837":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 37837
+        - cell "198.51.100.10 port 443 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 search.northwind.example
+        - cell "443/udp https"
+        - cell "2.1 MiB"
+        - cell "274"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Inbound 192.168.88.52 port 50819 192.0.2.53 port 123 resolver-a.example 123/udp ntp 2.1 MiB 1,046 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 50819":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 50819
+        - cell "192.0.2.53 port 123 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 123 resolver-a.example
+        - cell "123/udp ntp"
+        - cell "2.1 MiB"
+        - cell "1,046"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Inbound 192.168.88.51 port 49815 192.0.2.53 port 443 resolver-a.example 443/tcp https 1014 KiB 1,369 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 49815":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 49815
+        - cell "192.0.2.53 port 443 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 443 resolver-a.example
+        - cell "443/tcp https"
+        - cell "1014 KiB"
+        - cell "1,369"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Inbound 192.168.88.52 port 44291 192.0.2.54 port 443 resolver-b.example 443/tcp https 2.1 MiB 543 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 44291":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 44291
+        - cell "192.0.2.54 port 443 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 443 resolver-b.example
+        - cell "443/tcp https"
+        - cell "2.1 MiB"
+        - cell "543"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Outbound 192.168.88.44 port 44644 198.51.100.20 port 123 www.fabrikam.example 123/udp ntp 174 KiB 169 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 44644":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 44644
+        - cell "198.51.100.20 port 123 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 123 www.fabrikam.example
+        - cell "123/udp ntp"
+        - cell "174 KiB"
+        - cell "169"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Inbound 192.168.88.51 port 39600 198.51.100.10 port 80 search.northwind.example 80/tcp http 2.4 MiB 1,658 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 39600":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 39600
+        - cell "198.51.100.10 port 80 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 80 search.northwind.example
+        - cell "80/tcp http"
+        - cell "2.4 MiB"
+        - cell "1,658"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Inbound 192.168.88.51 port 39154 198.51.100.10 port 123 search.northwind.example 123/tcp ntp 1009 KiB 832 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 39154":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 39154
+        - cell "198.51.100.10 port 123 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 search.northwind.example
+        - cell "123/tcp ntp"
+        - cell "1009 KiB"
+        - cell "832"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Inbound 192.168.88.50 port 43671 198.51.100.10 port 123 video.northwind.example 123/tcp ntp 116 KiB 413 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 43671":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 43671
+        - cell "198.51.100.10 port 123 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 video.northwind.example
+        - cell "123/tcp ntp"
+        - cell "116 KiB"
+        - cell "413"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:38 16 Dec 2026 Inbound 192.168.88.50 port 51187 198.51.100.20 port 80 www.fabrikam.example 80/tcp http 1.5 MiB 1,984 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:38 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 51187":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 51187
+        - cell "198.51.100.20 port 80 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 80 www.fabrikam.example
+        - cell "80/tcp http"
+        - cell "1.5 MiB"
+        - cell "1,984"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.50 port 42027 192.0.2.54 port 53 resolver-b.example 53/udp domain 541 KiB 1,679 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 42027":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 42027
+        - cell "192.0.2.54 port 53 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 53 resolver-b.example
+        - cell "53/udp domain"
+        - cell "541 KiB"
+        - cell "1,679"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.50 port 55794 192.0.2.54 port 123 resolver-b.example 123/tcp ntp 1.8 MiB 1,353 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 55794":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 55794
+        - cell "192.0.2.54 port 123 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 123 resolver-b.example
+        - cell "123/tcp ntp"
+        - cell "1.8 MiB"
+        - cell "1,353"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:37 16 Dec 2026 Internal 192.168.88.50 port 41697 192.168.88.52 port 445 445/tcp microsoft-ds 3.6 MiB 1,517 15.0 s 127.0.0.3":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.50 port 41697":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 41697
+        - cell "192.168.88.52 port 445":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "3.6 MiB"
+        - cell "1,517"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.3"
+      - row "14:36:37 16 Dec 2026 Outbound 192.168.88.50 port 38654 198.51.100.20 port 80 www.fabrikam.example 80/tcp http 138 KiB 80 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 38654":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 38654
+        - cell "198.51.100.20 port 80 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 80 www.fabrikam.example
+        - cell "80/tcp http"
+        - cell "138 KiB"
+        - cell "80"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:37 16 Dec 2026 Outbound 192.168.88.50 port 52568 198.51.100.20 port 443 www.fabrikam.example 443/udp https 145 KiB 133 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 52568":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 52568
+        - cell "198.51.100.20 port 443 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 443 www.fabrikam.example
+        - cell "443/udp https"
+        - cell "145 KiB"
+        - cell "133"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.52 port 36388 198.51.100.30 port 443 forum.contoso.example 443/udp https 966 KiB 685 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 36388":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 36388
+        - cell "198.51.100.30 port 443 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 443 forum.contoso.example
+        - cell "443/udp https"
+        - cell "966 KiB"
+        - cell "685"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.50 port 38954 192.0.2.53 port 53 resolver-a.example 53/tcp domain 822 KiB 81 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 38954":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 38954
+        - cell "192.0.2.53 port 53 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 53 resolver-a.example
+        - cell "53/tcp domain"
+        - cell "822 KiB"
+        - cell "81"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.44 port 55493 192.0.2.54 port 80 resolver-b.example 80/udp http 312 KiB 1,239 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 55493":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 55493
+        - cell "192.0.2.54 port 80 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 80 resolver-b.example
+        - cell "80/udp http"
+        - cell "312 KiB"
+        - cell "1,239"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Outbound 192.168.88.44 port 58741 192.0.2.53 port 443 resolver-a.example 443/tcp https 144 KiB 144 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 58741":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 58741
+        - cell "192.0.2.53 port 443 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 443 resolver-a.example
+        - cell "443/tcp https"
+        - cell "144 KiB"
+        - cell "144"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Internal 192.168.88.52 port 54751 192.168.88.50 port 445 445/tcp microsoft-ds 4.3 MiB 925 15.0 s 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.52 port 54751":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 54751
+        - cell "192.168.88.50 port 445":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "4.3 MiB"
+        - cell "925"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.51 port 43372 198.51.100.10 port 443 search.northwind.example 443/udp https 1.0 MiB 230 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 43372":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 43372
+        - cell "198.51.100.10 port 443 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 search.northwind.example
+        - cell "443/udp https"
+        - cell "1.0 MiB"
+        - cell "230"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.50 port 52169 198.51.100.20 port 80 www.fabrikam.example 80/udp http 1.7 MiB 1,211 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 52169":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 52169
+        - cell "198.51.100.20 port 80 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 80 www.fabrikam.example
+        - cell "80/udp http"
+        - cell "1.7 MiB"
+        - cell "1,211"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.44 port 60211 198.51.100.30 port 53 forum.contoso.example 53/udp domain 2.8 MiB 2,000 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 60211":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 60211
+        - cell "198.51.100.30 port 53 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 53 forum.contoso.example
+        - cell "53/udp domain"
+        - cell "2.8 MiB"
+        - cell "2,000"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:37 16 Dec 2026 Inbound 192.168.88.50 port 44907 198.51.100.30 port 123 forum.contoso.example 123/tcp ntp 2.8 MiB 960 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:37 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 44907":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 44907
+        - cell "198.51.100.30 port 123 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 123 forum.contoso.example
+        - cell "123/tcp ntp"
+        - cell "2.8 MiB"
+        - cell "960"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Internal 192.168.88.44 port 52895 192.168.88.51 port 445 445/tcp microsoft-ds 4.7 MiB 2,221 15.0 s 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.44 port 52895":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 52895
+        - cell "192.168.88.51 port 445":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "4.7 MiB"
+        - cell "2,221"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Outbound 192.168.88.44 port 48771 198.51.100.10 port 443 video.northwind.example 443/udp https 162 KiB 17 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 48771":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 48771
+        - cell "198.51.100.10 port 443 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 video.northwind.example
+        - cell "443/udp https"
+        - cell "162 KiB"
+        - cell "17"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Outbound 192.168.88.50 port 33663 198.51.100.20 port 123 www.fabrikam.example 123/tcp ntp 81.7 KiB 7 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 33663":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 33663
+        - cell "198.51.100.20 port 123 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 123 www.fabrikam.example
+        - cell "123/tcp ntp"
+        - cell "81.7 KiB"
+        - cell "7"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Internal 192.168.88.52 port 37377 192.168.88.44 port 445 445/tcp microsoft-ds 1.4 MiB 920 15.0 s 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.52 port 37377":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 37377
+        - cell "192.168.88.44 port 445":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "1.4 MiB"
+        - cell "920"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Outbound 192.168.88.52 port 33568 198.51.100.10 port 123 search.northwind.example 123/tcp ntp 57.0 KiB 109 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 33568":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 33568
+        - cell "198.51.100.10 port 123 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 search.northwind.example
+        - cell "123/tcp ntp"
+        - cell "57.0 KiB"
+        - cell "109"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Outbound 192.168.88.52 port 52915 198.51.100.10 port 53 search.northwind.example 53/tcp domain 63.9 KiB 60 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 52915":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 52915
+        - cell "198.51.100.10 port 53 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 53 search.northwind.example
+        - cell "53/tcp domain"
+        - cell "63.9 KiB"
+        - cell "60"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Outbound 192.168.88.52 port 54488 198.51.100.43 port 123 123/udp ntp 75.4 KiB 10 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 54488":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 54488
+        - cell "198.51.100.43 port 123":
+          - link "198.51.100.43":
+            - /url: /remote/198.51.100.43
+          - text: port 123
+        - cell "123/udp ntp"
+        - cell "75.4 KiB"
+        - cell "10"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:36 16 Dec 2026 Inbound 192.168.88.52 port 57712 198.51.100.10 port 123 search.northwind.example 123/tcp ntp 379 KiB 147 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:36 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 57712":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 57712
+        - cell "198.51.100.10 port 123 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 search.northwind.example
+        - cell "123/tcp ntp"
+        - cell "379 KiB"
+        - cell "147"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.50 port 58655 192.0.2.53 port 53 resolver-a.example 53/udp domain 1.1 MiB 1,663 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 58655":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 58655
+        - cell "192.0.2.53 port 53 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 53 resolver-a.example
+        - cell "53/udp domain"
+        - cell "1.1 MiB"
+        - cell "1,663"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.50 port 44093 192.0.2.53 port 80 resolver-a.example 80/udp http 2.6 MiB 1,618 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 44093":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 44093
+        - cell "192.0.2.53 port 80 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 80 resolver-a.example
+        - cell "80/udp http"
+        - cell "2.6 MiB"
+        - cell "1,618"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:35 16 Dec 2026 Internal 192.168.88.50 port 50559 192.168.88.44 port 445 445/tcp microsoft-ds 1.9 MiB 303 15.0 s 127.0.0.3":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.50 port 50559":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 50559
+        - cell "192.168.88.44 port 445":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "1.9 MiB"
+        - cell "303"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.3"
+      - row "14:36:35 16 Dec 2026 Outbound 192.168.88.50 port 40005 198.51.100.20 port 80 www.fabrikam.example 80/udp http 134 KiB 82 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 40005":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 40005
+        - cell "198.51.100.20 port 80 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 80 www.fabrikam.example
+        - cell "80/udp http"
+        - cell "134 KiB"
+        - cell "82"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.44 port 59441 198.51.100.30 port 123 forum.contoso.example 123/udp ntp 1.5 MiB 644 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 59441":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 59441
+        - cell "198.51.100.30 port 123 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 123 forum.contoso.example
+        - cell "123/udp ntp"
+        - cell "1.5 MiB"
+        - cell "644"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.51 port 37318 198.51.100.42 port 80 80/udp http 1.8 MiB 1,085 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 37318":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 37318
+        - cell "198.51.100.42 port 80":
+          - link "198.51.100.42":
+            - /url: /remote/198.51.100.42
+          - text: port 80
+        - cell "80/udp http"
+        - cell "1.8 MiB"
+        - cell "1,085"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.44 port 37987 192.0.2.53 port 80 resolver-a.example 80/udp http 745 KiB 1,974 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 37987":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 37987
+        - cell "192.0.2.53 port 80 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 80 resolver-a.example
+        - cell "80/udp http"
+        - cell "745 KiB"
+        - cell "1,974"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.51 port 54093 192.0.2.54 port 80 resolver-b.example 80/udp http 147 KiB 169 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 54093":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 54093
+        - cell "192.0.2.54 port 80 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 80 resolver-b.example
+        - cell "80/udp http"
+        - cell "147 KiB"
+        - cell "169"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:35 16 Dec 2026 Outbound 192.168.88.44 port 52541 198.51.100.41 port 53 53/tcp domain 132 KiB 169 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 52541":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 52541
+        - cell "198.51.100.41 port 53":
+          - link "198.51.100.41":
+            - /url: /remote/198.51.100.41
+          - text: port 53
+        - cell "53/tcp domain"
+        - cell "132 KiB"
+        - cell "169"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.52 port 33978 198.51.100.20 port 443 www.fabrikam.example 443/tcp https 608 KiB 1,751 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 33978":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 33978
+        - cell "198.51.100.20 port 443 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 443 www.fabrikam.example
+        - cell "443/tcp https"
+        - cell "608 KiB"
+        - cell "1,751"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.50 port 52701 198.51.100.20 port 443 www.fabrikam.example 443/udp https 541 KiB 1,887 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.50 port 52701":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 52701
+        - cell "198.51.100.20 port 443 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 443 www.fabrikam.example
+        - cell "443/udp https"
+        - cell "541 KiB"
+        - cell "1,887"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.52 port 41405 198.51.100.30 port 443 forum.contoso.example 443/udp https 2.1 MiB 1,765 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 41405":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 41405
+        - cell "198.51.100.30 port 443 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 443 forum.contoso.example
+        - cell "443/udp https"
+        - cell "2.1 MiB"
+        - cell "1,765"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:35 16 Dec 2026 Inbound 192.168.88.44 port 33125 198.51.100.41 port 80 80/tcp http 2.5 MiB 126 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:35 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 33125":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 33125
+        - cell "198.51.100.41 port 80":
+          - link "198.51.100.41":
+            - /url: /remote/198.51.100.41
+          - text: port 80
+        - cell "80/tcp http"
+        - cell "2.5 MiB"
+        - cell "126"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Outbound 192.168.88.44 port 50638 198.51.100.30 port 443 forum.contoso.example 443/tcp https 50.7 KiB 193 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 50638":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 50638
+        - cell "198.51.100.30 port 443 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 443 forum.contoso.example
+        - cell "443/tcp https"
+        - cell "50.7 KiB"
+        - cell "193"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Internal 192.168.88.50 port 51438 192.168.88.44 port 445 445/tcp microsoft-ds 2.7 MiB 1,593 15.0 s 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.50 port 51438":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 51438
+        - cell "192.168.88.44 port 445":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "2.7 MiB"
+        - cell "1,593"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Internal 192.168.88.51 port 34058 192.168.88.52 port 445 445/tcp microsoft-ds 2.9 MiB 1,085 15.0 s 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.51 port 34058":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 34058
+        - cell "192.168.88.52 port 445":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "2.9 MiB"
+        - cell "1,085"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Outbound 192.168.88.52 port 50937 198.51.100.20 port 123 www.fabrikam.example 123/tcp ntp 76.0 KiB 11 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 50937":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 50937
+        - cell "198.51.100.20 port 123 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 123 www.fabrikam.example
+        - cell "123/tcp ntp"
+        - cell "76.0 KiB"
+        - cell "11"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Inbound 192.168.88.52 port 35749 198.51.100.20 port 443 www.fabrikam.example 443/udp https 612 KiB 813 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 35749":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 35749
+        - cell "198.51.100.20 port 443 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 443 www.fabrikam.example
+        - cell "443/udp https"
+        - cell "612 KiB"
+        - cell "813"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Inbound 192.168.88.44 port 44923 198.51.100.30 port 53 forum.contoso.example 53/udp domain 779 KiB 616 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 44923":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 44923
+        - cell "198.51.100.30 port 53 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 53 forum.contoso.example
+        - cell "53/udp domain"
+        - cell "779 KiB"
+        - cell "616"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Inbound 192.168.88.51 port 32913 198.51.100.30 port 443 news.tailspin.example 443/tcp https 1.8 MiB 1,226 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 32913":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 32913
+        - cell "198.51.100.30 port 443 news.tailspin.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 443 news.tailspin.example
+        - cell "443/tcp https"
+        - cell "1.8 MiB"
+        - cell "1,226"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:34 16 Dec 2026 Inbound 192.168.88.52 port 35603 198.51.100.40 port 123 123/udp ntp 153 KiB 543 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:34 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 35603":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 35603
+        - cell "198.51.100.40 port 123":
+          - link "198.51.100.40":
+            - /url: /remote/198.51.100.40
+          - text: port 123
+        - cell "123/udp ntp"
+        - cell "153 KiB"
+        - cell "543"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:33 16 Dec 2026 Outbound 192.168.88.50 port 42856 192.0.2.53 port 443 resolver-a.example 443/tcp https 134 KiB 148 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 42856":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 42856
+        - cell "192.0.2.53 port 443 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 443 resolver-a.example
+        - cell "443/tcp https"
+        - cell "134 KiB"
+        - cell "148"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:33 16 Dec 2026 Outbound 192.168.88.52 port 47949 198.51.100.30 port 443 forum.contoso.example 443/udp https 143 KiB 72 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.52 port 47949":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 47949
+        - cell "198.51.100.30 port 443 forum.contoso.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 443 forum.contoso.example
+        - cell "443/udp https"
+        - cell "143 KiB"
+        - cell "72"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.51 port 48230 198.51.100.10 port 123 search.northwind.example 123/tcp ntp 50.8 KiB 1,916 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 48230":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 48230
+        - cell "198.51.100.10 port 123 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 search.northwind.example
+        - cell "123/tcp ntp"
+        - cell "50.8 KiB"
+        - cell "1,916"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.52 port 39851 198.51.100.20 port 80 www.fabrikam.example 80/udp http 1.9 MiB 88 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 39851":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 39851
+        - cell "198.51.100.20 port 80 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 80 www.fabrikam.example
+        - cell "80/udp http"
+        - cell "1.9 MiB"
+        - cell "88"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.51 port 48586 198.51.100.20 port 443 www.fabrikam.example 443/tcp https 805 KiB 328 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 48586":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 48586
+        - cell "198.51.100.20 port 443 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 443 www.fabrikam.example
+        - cell "443/tcp https"
+        - cell "805 KiB"
+        - cell "328"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.52 port 52179 198.51.100.41 port 443 443/udp https 2.2 MiB 224 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 52179":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 52179
+        - cell "198.51.100.41 port 443":
+          - link "198.51.100.41":
+            - /url: /remote/198.51.100.41
+          - text: port 443
+        - cell "443/udp https"
+        - cell "2.2 MiB"
+        - cell "224"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.51 port 48050 192.0.2.53 port 443 resolver-a.example 443/udp https 1.6 MiB 1,794 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 48050":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 48050
+        - cell "192.0.2.53 port 443 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 443 resolver-a.example
+        - cell "443/udp https"
+        - cell "1.6 MiB"
+        - cell "1,794"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:33 16 Dec 2026 Outbound 192.168.88.44 port 59301 192.0.2.53 port 53 resolver-a.example 53/tcp domain 5.4 KiB 76 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 59301":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 59301
+        - cell "192.0.2.53 port 53 resolver-a.example":
+          - link "192.0.2.53":
+            - /url: /remote/192.0.2.53
+          - text: port 53 resolver-a.example
+        - cell "53/tcp domain"
+        - cell "5.4 KiB"
+        - cell "76"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:33 16 Dec 2026 Internal 192.168.88.44 port 54568 192.168.88.52 port 445 445/tcp microsoft-ds 1.9 MiB 1,390 15.0 s 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.44 port 54568":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 54568
+        - cell "192.168.88.52 port 445":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "1.9 MiB"
+        - cell "1,390"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:33 16 Dec 2026 Outbound 192.168.88.50 port 39935 198.51.100.20 port 443 www.fabrikam.example 443/tcp https 194 KiB 73 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 39935":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 39935
+        - cell "198.51.100.20 port 443 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 443 www.fabrikam.example
+        - cell "443/tcp https"
+        - cell "194 KiB"
+        - cell "73"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:33 16 Dec 2026 Outbound 192.168.88.51 port 44729 192.0.2.54 port 53 resolver-b.example 53/udp domain 17.3 KiB 192 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 44729":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 44729
+        - cell "192.0.2.54 port 53 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 53 resolver-b.example
+        - cell "53/udp domain"
+        - cell "17.3 KiB"
+        - cell "192"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:33 16 Dec 2026 Outbound 192.168.88.51 port 51011 192.0.2.54 port 443 resolver-b.example 443/udp https 181 KiB 134 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.51 port 51011":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 51011
+        - cell "192.0.2.54 port 443 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 443 resolver-b.example
+        - cell "443/udp https"
+        - cell "181 KiB"
+        - cell "134"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:33 16 Dec 2026 Inbound 192.168.88.52 port 55902 198.51.100.10 port 53 search.northwind.example 53/tcp domain 508 KiB 308 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:33 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.52 port 55902":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 55902
+        - cell "198.51.100.10 port 53 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 53 search.northwind.example
+        - cell "53/tcp domain"
+        - cell "508 KiB"
+        - cell "308"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.44 port 33596 192.0.2.54 port 80 resolver-b.example 80/udp http 2.0 MiB 783 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 33596":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 33596
+        - cell "192.0.2.54 port 80 resolver-b.example":
+          - link "192.0.2.54":
+            - /url: /remote/192.0.2.54
+          - text: port 80 resolver-b.example
+        - cell "80/udp http"
+        - cell "2.0 MiB"
+        - cell "783"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Outbound 192.168.88.50 port 59000 198.51.100.10 port 80 search.northwind.example 80/udp http 170 KiB 46 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.50 port 59000":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 59000
+        - cell "198.51.100.10 port 80 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 80 search.northwind.example
+        - cell "80/udp http"
+        - cell "170 KiB"
+        - cell "46"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Internal 192.168.88.52 port 38175 192.168.88.50 port 445 445/tcp microsoft-ds 2.4 MiB 1,400 15.0 s 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Internal"
+        - cell "192.168.88.52 port 38175":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+          - text: port 38175
+        - cell "192.168.88.50 port 445":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+          - text: port 445
+        - cell "445/tcp microsoft-ds"
+        - cell "2.4 MiB"
+        - cell "1,400"
+        - cell "15.0 s"
+        - cell
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.44 port 59430 198.51.100.10 port 53 video.northwind.example 53/tcp domain 486 KiB 1,435 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 59430":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 59430
+        - cell "198.51.100.10 port 53 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 53 video.northwind.example
+        - cell "53/tcp domain"
+        - cell "486 KiB"
+        - cell "1,435"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.51 port 51063 198.51.100.10 port 123 search.northwind.example 123/udp ntp 90.8 KiB 1,087 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 51063":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 51063
+        - cell "198.51.100.10 port 123 search.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 123 search.northwind.example
+        - cell "123/udp ntp"
+        - cell "90.8 KiB"
+        - cell "1,087"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.44 port 57654 198.51.100.10 port 443 video.northwind.example 443/tcp https 2.8 MiB 255 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 57654":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 57654
+        - cell "198.51.100.10 port 443 video.northwind.example":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+          - text: port 443 video.northwind.example
+        - cell "443/tcp https"
+        - cell "2.8 MiB"
+        - cell "255"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.44 port 36572 198.51.100.20 port 443 www.fabrikam.example 443/udp https 1008 KiB 848 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.44 port 36572":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 36572
+        - cell "198.51.100.20 port 443 www.fabrikam.example":
+          - link "198.51.100.20":
+            - /url: /remote/198.51.100.20
+          - text: port 443 www.fabrikam.example
+        - cell "443/udp https"
+        - cell "1008 KiB"
+        - cell "848"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:32 16 Dec 2026 Inbound 192.168.88.51 port 39188 198.51.100.30 port 80 news.tailspin.example 80/udp http 1.5 MiB 366 15.0 s Unknown 127.0.0.2":
+        - cell "14:36:32 16 Dec 2026"
+        - cell "Inbound"
+        - cell "192.168.88.51 port 39188":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+          - text: port 39188
+        - cell "198.51.100.30 port 80 news.tailspin.example":
+          - link "198.51.100.30":
+            - /url: /remote/198.51.100.30
+          - text: port 80 news.tailspin.example
+        - cell "80/udp http"
+        - cell "1.5 MiB"
+        - cell "366"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.2"
+      - row "14:36:31 16 Dec 2026 Outbound 192.168.88.44 port 37371 198.51.100.41 port 80 80/tcp http 167 KiB 61 15.0 s Unknown 127.0.0.3":
+        - cell "14:36:31 16 Dec 2026"
+        - cell "Outbound"
+        - cell "192.168.88.44 port 37371":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+          - text: port 37371
+        - cell "198.51.100.41 port 80":
+          - link "198.51.100.41":
+            - /url: /remote/198.51.100.41
+          - text: port 80
+        - cell "80/tcp http"
+        - cell "167 KiB"
+        - cell "61"
+        - cell "15.0 s"
+        - cell "Unknown"
+        - cell "127.0.0.3"
+  - text: 1–100 of 38,319 Flows
+  - combobox "Flows per page": 100 per page
+  - button "Previous page" [disabled]
+  - text: 1 / 384
+  - button "Next page"
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores
+- tooltip "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive.":
+  - text: "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive."
+  - img

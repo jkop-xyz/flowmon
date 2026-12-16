@@ -1,0 +1,123 @@
+path /notifications/channels
+title Channels · Notifications · Flowmon
+
+h1 Notifications
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Notifications" [level=1]
+  - navigation "Notifications":
+    - link "Rules":
+      - /url: /notifications/rules
+    - link "Reports":
+      - /url: /notifications/reports
+    - link "Channels":
+      - /url: /notifications/channels
+  - group:
+    - text: Where messages go.
+    - button "About Channels"
+    - button "Add Channel"
+    - paragraph:
+      - text: No Public URL is set, so messages go without links.
+      - link "Set it in Settings":
+        - /url: /settings/public-url
+      - text: .
+    - list:
+      - listitem:
+        - text: Ops webhook Webhook
+        - paragraph: http://127.0.0.1:18415/hook
+        - switch "Ops webhook is on" [checked]
+        - text: "On"
+        - paragraph:
+          - text: Test sent ·
+          - time: 48 seconds ago
+        - button "Send test"
+        - button "Edit"
+      - listitem:
+        - text: Phone (ntfy) ntfy
+        - paragraph: http://127.0.0.1:18415
+        - switch "Phone (ntfy) is on" [checked]
+        - text: "On"
+        - paragraph:
+          - text: Test sent ·
+          - time: 48 seconds ago
+        - button "Send test"
+        - button "Edit"
+      - listitem:
+        - text: Home Gotify (down) Gotify
+        - paragraph: http://127.0.0.1:1
+        - switch "Home Gotify (down) is on" [checked]
+        - text: "On"
+        - paragraph: Not tested since Flowmon started.
+        - button "Send test"
+        - button "Edit"
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

@@ -1,0 +1,146 @@
+path /hosts
+title Devices · Flowmon
+
+h1 Devices
+  h2 Host Labels
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Exporter": All Exporters
+  - button "About the Exporter filter"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Devices" [level=1]
+  - text: The busiest Local Hosts by bytes sent and received, last hour.
+  - button "About Devices"
+  - group "List by":
+    - button "By Device" [pressed]
+    - button "By address"
+  - textbox "Filter Local Hosts":
+    - /placeholder: Filter by name, address or MAC
+  - table:
+    - rowgroup:
+      - row "Device Last seen Received Sent Total":
+        - columnheader "Device":
+          - button "Device"
+        - columnheader "Last seen"
+        - columnheader "Received":
+          - button "Received"
+        - columnheader "Sent":
+          - button "Sent"
+        - columnheader "Total":
+          - button "Total"
+    - rowgroup:
+      - row "Google device 192.168.88.50 29 seconds ago 10.4 GiB 2.5 GiB 12.8 GiB":
+        - cell "Google device 192.168.88.50":
+          - link "Google device 192.168.88.50":
+            - /url: /devices/3c:5a:b4:00:00:32
+        - cell "29 seconds ago":
+          - time: 29 seconds ago
+        - cell "10.4 GiB"
+        - cell "2.5 GiB"
+        - cell "12.8 GiB"
+      - row "Google device 192.168.88.51 29 seconds ago 10.3 GiB 2.4 GiB 12.8 GiB":
+        - cell "Google device 192.168.88.51":
+          - link "Google device 192.168.88.51":
+            - /url: /devices/3c:5a:b4:00:00:33
+        - cell "29 seconds ago":
+          - time: 29 seconds ago
+        - cell "10.3 GiB"
+        - cell "2.4 GiB"
+        - cell "12.8 GiB"
+      - row "Google device 192.168.88.52 29 seconds ago 10.3 GiB 2.4 GiB 12.7 GiB":
+        - cell "Google device 192.168.88.52":
+          - link "Google device 192.168.88.52":
+            - /url: /devices/3c:5a:b4:00:00:34
+        - cell "29 seconds ago":
+          - time: 29 seconds ago
+        - cell "10.3 GiB"
+        - cell "2.4 GiB"
+        - cell "12.7 GiB"
+      - row "Google device 192.168.88.44 29 seconds ago 10.3 GiB 2.4 GiB 12.7 GiB":
+        - cell "Google device 192.168.88.44":
+          - link "Google device 192.168.88.44":
+            - /url: /devices/3c:5a:b4:00:00:2c
+        - cell "29 seconds ago":
+          - time: 29 seconds ago
+        - cell "10.3 GiB"
+        - cell "2.4 GiB"
+        - cell "12.7 GiB"
+  - heading "Host Labels" [level=2]
+  - button "About Host Labels"
+  - text: Name a Local Host, or a prefix so that its rotating addresses count as one.
+  - button "Add label"
+  - paragraph: No Host Labels yet. Name a Local Host, or a prefix so that a host's rotating addresses count as one Local Host. A Host Label wins over reverse DNS; the longest matching prefix wins over a shorter one.
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores
+- tooltip "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive.":
+  - text: "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive."
+  - img

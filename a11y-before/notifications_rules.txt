@@ -1,0 +1,340 @@
+path /notifications/rules
+title Flowmon
+
+h1 Notifications
+  h2 Learning period
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - heading "Notifications" [level=1]
+    - navigation "Notifications":
+      - link "Rules":
+        - /url: /notifications/rules
+      - link "Reports":
+        - /url: /notifications/reports
+      - link "Channels":
+        - /url: /notifications/channels
+    - group:
+      - heading "Learning period" [level=2]
+      - button "About Learning period"
+      - text: How long a new Flowmon records first-time Events in Activity without sending them. Days
+      - spinbutton "Days": "7"
+      - status
+    - group:
+      - text: What Flowmon watches, and whom it tells.
+      - button "About Rules"
+      - button "Add Rule"
+      - list:
+        - listitem:
+          - text: New Device Built in
+          - paragraph: When a Device shows up that Flowmon hasn't seen before.
+          - paragraph:
+            - text: Last fired
+            - time: 42 seconds ago
+          - switch "New Device is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)" [pressed]
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+        - listitem:
+          - text: Flows stopped or resumed Built in
+          - paragraph: When no Flows arrive from your Exporters, and again when they come back.
+          - paragraph: Never fired
+          - switch "Flows stopped or resumed is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)" [pressed]
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+        - listitem:
+          - text: Data Source failing or recovered Built in
+          - paragraph: When a Data Source keeps failing, and again when it is healthy.
+          - paragraph: Never fired
+          - switch "Data Source failing or recovered is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)" [pressed]
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+        - listitem:
+          - text: DNS that bypasses AdGuard Home Built in
+          - paragraph: When a Device sends DNS to a server other than your AdGuard Home.
+          - paragraph:
+            - text: Last fired
+            - time: 42 seconds ago
+          - switch "DNS that bypasses AdGuard Home is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)" [pressed]
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - text: · batches within 10 min
+          - button "Message"
+        - listitem:
+          - text: New ASN Owner or country Built in Off
+          - paragraph: When a Device talks to an ASN Owner or a country it has never talked to before.
+          - paragraph: Never fired
+          - switch "New ASN Owner or country is on"
+          - text: Off Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)"
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - text: · batches within 10 min
+          - button "Message"
+        - listitem:
+          - text: New Registrable Domain Built in Off
+          - paragraph: When a Device uses a Registrable Domain it has never used before. Noisy for phones and laptops, so it starts off.
+          - paragraph: Never fired
+          - switch "New Registrable Domain is on"
+          - text: Off Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)"
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - text: · batches within 10 min
+          - button "Message"
+        - listitem:
+          - text: New inbound Service Port Built in Off
+          - paragraph: When an internet host connects to a Device on a Service Port the Device has never received on before.
+          - paragraph: Never fired
+          - switch "New inbound Service Port is on"
+          - text: Off Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)"
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - text: · batches within 10 min
+          - button "Message"
+        - listitem:
+          - text: Traffic over a limit
+          - paragraph: When any Device downloads more than 50 MB in 1 hour.
+          - paragraph:
+            - text: Last fired
+            - time: 3 minutes ago
+          - switch "Traffic over a limit is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)" [pressed]
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+          - button "Edit"
+          - 'button "Delete: When any Device downloads more than 50 MB in 1 hour."': Delete
+        - listitem:
+          - text: Sustained rate
+          - paragraph: When the whole network downloads faster than 5 Mbit/s for 10 minutes.
+          - paragraph:
+            - text: Last fired
+            - time: 3 minutes ago
+          - switch "Sustained rate is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)"
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+          - button "Edit"
+          - 'button "Delete: When the whole network downloads faster than 5 Mbit/s for 10 minutes."': Delete
+        - listitem:
+          - text: Line busy Built in Off
+          - paragraph: When the WAN load is above 90 % of line speed for 10 minutes.
+          - paragraph: Never fired
+          - switch "Line busy is on"
+          - text: Off Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)"
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - alert: No WAN Interface is set on an SNMP Data Source, so there is nothing to measure. The Rule records nothing.
+          - button "Message"
+          - button "Edit"
+        - listitem:
+          - text: Log lines match
+          - paragraph: When more than 5 log lines (severity error or worse) arrive in 5 minutes.
+          - paragraph:
+            - text: Last fired
+            - time: 1 minute ago
+          - switch "Log lines match is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)"
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+          - button "Edit"
+          - 'button "Delete: When more than 5 log lines (severity error or worse) arrive in 5 minutes."': Delete
+        - listitem:
+          - text: A sender's lines contain errors Built in
+          - paragraph: When more than 5 log lines (severity error or worse) arrive in 5 minutes, per Data Source.
+          - paragraph:
+            - text: Last fired
+            - time: 1 minute ago
+          - switch "A sender's lines contain errors is on" [checked]
+          - text: On Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)" [pressed]
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+          - button "Edit"
+        - listitem:
+          - text: Repeated sign-in failures Built in Off
+          - paragraph: When more than 10 log lines (field event=auth.failed) arrive in 5 minutes, per remoteIp.
+          - paragraph: Never fired
+          - switch "Repeated sign-in failures is on"
+          - text: Off Tell
+          - group "Tell":
+            - button "Ops webhook" [pressed]
+            - button "Phone (ntfy)"
+            - button "Home Gotify (down)"
+            - button "All Channels"
+            - button "admin (no settings)"
+            - button "maria (no settings)"
+            - button "sam (no settings)"
+          - text: Cooldown
+          - combobox "Cooldown": 1 hour
+          - button "Message"
+          - button "Edit"
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

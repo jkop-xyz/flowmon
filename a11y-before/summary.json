@@ -1,0 +1,362 @@
+{
+ "/": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 2,
+  "tabsToFirstPageControl": 20
+ },
+ "/activity": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/hosts": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/devices/3c:5a:b4:00:00:32": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 4,
+  "skipped": [
+   "h1 -> h3 \"Top domains\""
+  ],
+  "emptyTh": 0,
+  "svgStops": 1,
+  "tabsToFirstPageControl": 21
+ },
+ "/remote": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/remote/198.51.100.10": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/dns": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 1,
+  "tabsToFirstPageControl": 19
+ },
+ "/dns/northwind.example": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 1,
+  "tabsToFirstPageControl": 19
+ },
+ "/flows": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 21
+ },
+ "/logs": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 1,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/sources": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 9,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 20
+ },
+ "/snmp/833e3f18195ecadc": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/notifications/rules": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Notifications"
+  ],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/notifications/reports": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Notifications"
+  ],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/notifications/channels": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Notifications"
+  ],
+  "h1": 1,
+  "headings": 1,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/local-networks": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/internet-line": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/public-url": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/service-names": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/geoip": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 8,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/retention": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/stores": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 14,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/users": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 1,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/sso": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/audit": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/settings/diagnostics": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [
+   "Settings"
+  ],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 1,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 19
+ },
+ "/profile": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 10,
+  "skipped": [],
+  "emptyTh": 2,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/guide/mikrotik": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/guide/classification": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 6,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ },
+ "/nowhere": {
+  "title": "Flowmon",
+  "main": 2,
+  "nav": [],
+  "h1": 1,
+  "headings": 2,
+  "skipped": [],
+  "emptyTh": 0,
+  "svgStops": 0,
+  "tabsToFirstPageControl": 18
+ }
+}

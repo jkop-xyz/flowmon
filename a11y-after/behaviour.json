@@ -1,0 +1,58 @@
+{
+ "afterSidebarClick": {
+  "title": "Devices · Flowmon",
+  "active": "H1 Devices"
+ },
+ "addRuleThenEscape": {
+  "active": "BUTTON Add Rule",
+  "isBody": false,
+  "dialogsOpened": 1
+ },
+ "ctrlK": {
+  "active": "MAIN main",
+  "isBody": false,
+  "dialogsOpened": 1
+ },
+ "radios": [
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Observes multiple points"
+  },
+  {
+   "role": "radio",
+   "words": 2,
+   "name": "By interface"
+  },
+  {
+   "role": "radio",
+   "words": 2,
+   "name": "By address"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Collect from it"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Listen on UDP"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Listen on TCP"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Listen on TLS"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Collect from it"
+  }
+ ]
+}

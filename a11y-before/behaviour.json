@@ -1,0 +1,58 @@
+{
+ "afterSidebarClick": {
+  "title": "Flowmon",
+  "active": "A Devices"
+ },
+ "addRuleThenEscape": {
+  "active": "BODY FlowmonMonitorOverviewActivity",
+  "isBody": true,
+  "dialogsOpened": 1
+ },
+ "ctrlK": {
+  "active": "BODY ",
+  "isBody": true,
+  "dialogsOpened": 1
+ },
+ "radios": [
+  {
+   "role": "switch",
+   "words": 37,
+   "name": "Observes multiple pointsIt reports the same packets more than once, su"
+  },
+  {
+   "role": "radio",
+   "words": 55,
+   "name": "By interfaceRecommendedAsks: “Which port of the Exporter did the traff"
+  },
+  {
+   "role": "radio",
+   "words": 52,
+   "name": "By addressAsks: “Is this address in my Local Networks?”Goes wrong when"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Collect from it"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Listen on UDP"
+  },
+  {
+   "role": "switch",
+   "words": 9,
+   "name": "Listen on TCPOctet counting and newline framing (RFC 6587)."
+  },
+  {
+   "role": "switch",
+   "words": 17,
+   "name": "Listen on TLSRFC 5425. Without a certificate below, Flowmon makes a se"
+  },
+  {
+   "role": "switch",
+   "words": 3,
+   "name": "Collect from it"
+  }
+ ]
+}

@@ -1,0 +1,90 @@
+path /snmp/833e3f18195ecadc
+title Flowmon
+
+h1 SNMP device
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - button "To Sources"
+    - heading "SNMP device" [level=1]
+    - text: closet-switch SNMP Failing 127.0.0.1:1 The Exporter
+    - link "127.0.0.1":
+      - /url: /sources
+    - text: "snmp: getting sysUpTime: error reading from socket: read udp 127.0.0.1:47625->127.0.0.1:1: recvfrom: connection refused"
+    - link "Its settings":
+      - /url: /sources?snmp=833e3f18195ecadc#kind-snmp
+    - text: Health
+    - button "About Health"
+    - text: What the device reports about itself each minute.
+    - paragraph: "No readings yet: they appear after the first poll."
+    - text: Interfaces
+    - button "About Interfaces"
+    - text: Pick one to chart it.
+    - paragraph: "No interfaces yet: they appear after the first poll."
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

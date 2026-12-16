@@ -1,0 +1,914 @@
+path /logs
+title Flowmon
+
+h1 Logs
+  h2 Log lines
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - alert:
+      - text: 127.0.0.4 is waiting for approval
+      - paragraph:
+        - text: Its Flows are dropped until you approve it.
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+    - heading "Logs" [level=1]
+    - link "Add log sender":
+      - /url: /sources#kind-journal
+    - heading "Log lines" [level=2]
+    - text: Newest first, last hour. Click a line for its message and every field.
+    - search:
+      - combobox "Search mode": Text
+      - textbox "Search message text":
+        - /placeholder: Search messages
+      - button "Search"
+    - switch "Live tail"
+    - text: Live tail
+    - switch "Flowmon's own lines"
+    - text: Flowmon's own lines Minimum severity
+    - combobox "Minimum severity": Any
+    - text: Data Source
+    - combobox "Data Source": Any
+    - text: Host
+    - combobox "Host": Any
+    - text: App
+    - combobox "App": Any
+    - text: Unit
+    - combobox "Unit": Any
+    - text: Container
+    - combobox "Container": Any
+    - text: Group by
+    - combobox "Group by": No grouping
+    - table:
+      - rowgroup:
+        - row "Time Severity Host App or unit Message":
+          - columnheader
+          - columnheader "Time"
+          - columnheader "Severity"
+          - columnheader "Host"
+          - columnheader "App or unit"
+          - columnheader "Message"
+      - rowgroup:
+        - row "Expand line 14:34:58.027 info app-01 mail-gateway request 332 handled for 192.168.88.51 in 67 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:58.027"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 332 handled for 192.168.88.51 in 67 ms"
+        - row "Expand line 14:34:58.027 info app-01 billing-worker request 332 handled for 192.168.88.51 in 67 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:58.027"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 332 handled for 192.168.88.51 in 67 ms"
+        - row "Expand line 14:34:58.027 info app-01 inventory-api request 332 handled for 192.168.88.51 in 67 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:58.027"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 332 handled for 192.168.88.51 in 67 ms"
+        - row "Expand line 14:34:57.000 warning nas-01 sshd Accepted publickey for backup from 192.168.88.52 port 52148":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:57.000"
+          - cell "warning"
+          - cell "nas-01"
+          - cell "sshd"
+          - cell "Accepted publickey for backup from 192.168.88.52 port 52148"
+        - 'row "Expand line 14:34:57.000 info ap-hallway hostapd wlan0: STA 02:00:00:00:00:18 WPA: pairwise key handshake completed"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:57.000"
+          - cell "info"
+          - cell "ap-hallway"
+          - cell "hostapd"
+          - 'cell "wlan0: STA 02:00:00:00:00:18 WPA: pairwise key handshake completed"'
+        - row "Expand line 14:34:56.026 info app-01 mail-gateway request 331 handled for 192.168.88.51 in 66 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:56.026"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 331 handled for 192.168.88.51 in 66 ms"
+        - row "Expand line 14:34:56.026 info app-01 billing-worker request 331 handled for 192.168.88.51 in 66 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:56.026"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 331 handled for 192.168.88.51 in 66 ms"
+        - row "Expand line 14:34:56.026 info app-01 inventory-api request 331 handled for 192.168.88.51 in 66 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:56.026"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 331 handled for 192.168.88.51 in 66 ms"
+        - row "Expand line 14:34:56.000 info ap-hallway dnsmasq DHCPACK(br0) 192.168.88.132 02:00:00:00:00:44 tablet-livingroom":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:56.000"
+          - cell "info"
+          - cell "ap-hallway"
+          - cell "dnsmasq"
+          - cell "DHCPACK(br0) 192.168.88.132 02:00:00:00:00:44 tablet-livingroom"
+        - 'row "Expand line 14:34:56.000 notice fw-edge kernel input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:31, proto TCP (SYN), 198.51.100.49:44321->192.168.88.1:22, len 60"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:56.000"
+          - cell "notice"
+          - cell "fw-edge"
+          - cell "kernel"
+          - 'cell "input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:31, proto TCP (SYN), 198.51.100.49:44321->192.168.88.1:22, len 60"'
+        - row "Expand line 14:34:55.898 warning pod-host-01 podman-media.service Accepted publickey for backup from 192.168.88.52":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:55.898"
+          - cell "warning"
+          - cell "pod-host-01"
+          - cell "podman-media.service"
+          - cell "Accepted publickey for backup from 192.168.88.52"
+        - 'row "Expand line 14:34:55.898 info pod-host-01 podman-media.service TLS handshake error from 192.0.2.77:51520: EOF"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:55.898"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "podman-media.service"
+          - 'cell "TLS handshake error from 192.0.2.77:51520: EOF"'
+        - 'row "Expand line 14:34:55.000 info ap-hallway hostapd wlan0: STA 02:00:00:00:00:40 WPA: pairwise key handshake completed"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:55.000"
+          - cell "info"
+          - cell "ap-hallway"
+          - cell "hostapd"
+          - 'cell "wlan0: STA 02:00:00:00:00:40 WPA: pairwise key handshake completed"'
+        - row "Expand line 14:34:55.000 error nas-01 cron (root) CMD (run-parts /etc/cron.hourly)":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:55.000"
+          - cell "error"
+          - cell "nas-01"
+          - cell "cron"
+          - cell "(root) CMD (run-parts /etc/cron.hourly)"
+        - row "Expand line 14:34:54.025 warning app-01 mail-gateway request 330 handled for 192.168.88.51 in 65 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:54.025"
+          - cell "warning"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 330 handled for 192.168.88.51 in 65 ms"
+        - row "Expand line 14:34:54.025 warning app-01 billing-worker request 330 handled for 192.168.88.51 in 65 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:54.025"
+          - cell "warning"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 330 handled for 192.168.88.51 in 65 ms"
+        - row "Expand line 14:34:54.025 warning app-01 inventory-api request 330 handled for 192.168.88.51 in 65 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:54.025"
+          - cell "warning"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 330 handled for 192.168.88.51 in 65 ms"
+        - row "Expand line 14:34:54.000 error fw-edge firewall drop input from 192.0.2.169 port 23":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:54.000"
+          - cell "error"
+          - cell "fw-edge"
+          - cell "firewall"
+          - cell "drop input from 192.0.2.169 port 23"
+        - 'row "Expand line 14:34:54.000 warning ap-hallway hostapd wlan0: STA 02:00:00:00:00:b2 WPA: pairwise key handshake completed"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:54.000"
+          - cell "warning"
+          - cell "ap-hallway"
+          - cell "hostapd"
+          - 'cell "wlan0: STA 02:00:00:00:00:b2 WPA: pairwise key handshake completed"'
+        - row "Expand line 14:34:53.676 error pod-host-01 podman-proxy.service GET /health 200 3ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:53.676"
+          - cell "error"
+          - cell "pod-host-01"
+          - cell "podman-proxy.service"
+          - cell "GET /health 200 3ms"
+        - row "Expand line 14:34:53.675 info pod-host-01 podman-media.service container health check passed":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:53.675"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "podman-media.service"
+          - cell "container health check passed"
+        - row "Expand line 14:34:53.675 warning pod-host-01 sshd.service Started session 42 of user backup.":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:53.675"
+          - cell "warning"
+          - cell "pod-host-01"
+          - cell "sshd.service"
+          - cell "Started session 42 of user backup."
+        - row "Expand line 14:34:53.000 info fw-edge firewall drop input from 192.0.2.71 port 23":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:53.000"
+          - cell "info"
+          - cell "fw-edge"
+          - cell "firewall"
+          - cell "drop input from 192.0.2.71 port 23"
+        - 'row "Expand line 14:34:53.000 info nas-01 smbd session setup failed: NT_STATUS_LOGON_FAILURE for user guest"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:53.000"
+          - cell "info"
+          - cell "nas-01"
+          - cell "smbd"
+          - 'cell "session setup failed: NT_STATUS_LOGON_FAILURE for user guest"'
+        - row "Expand line 14:34:52.025 info app-01 mail-gateway request 329 handled for 192.168.88.51 in 64 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:52.025"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 329 handled for 192.168.88.51 in 64 ms"
+        - row "Expand line 14:34:52.025 info app-01 billing-worker request 329 handled for 192.168.88.51 in 64 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:52.025"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 329 handled for 192.168.88.51 in 64 ms"
+        - row "Expand line 14:34:52.025 info app-01 inventory-api request 329 handled for 192.168.88.51 in 64 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:52.025"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 329 handled for 192.168.88.51 in 64 ms"
+        - row "Expand line 14:34:52.000 error lab-switch switchd port 7 link down":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:52.000"
+          - cell "error"
+          - cell "lab-switch"
+          - cell "switchd"
+          - cell "port 7 link down"
+        - row "Expand line 14:34:52.000 warning fw-edge firewall accept forward 192.168.88.51 -> 198.51.100.20:443":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:52.000"
+          - cell "warning"
+          - cell "fw-edge"
+          - cell "firewall"
+          - cell "accept forward 192.168.88.51 -> 198.51.100.20:443"
+        - row "Expand line 14:34:51.000 warning ap-hallway dnsmasq DHCPACK(br0) 192.168.88.249 02:00:00:00:00:44 tablet-livingroom":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:51.000"
+          - cell "warning"
+          - cell "ap-hallway"
+          - cell "dnsmasq"
+          - cell "DHCPACK(br0) 192.168.88.249 02:00:00:00:00:44 tablet-livingroom"
+        - row "Expand line 14:34:50.024 info app-01 mail-gateway request 328 handled for 192.168.88.51 in 63 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:50.024"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 328 handled for 192.168.88.51 in 63 ms"
+        - row "Expand line 14:34:50.024 info app-01 billing-worker request 328 handled for 192.168.88.51 in 63 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:50.024"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 328 handled for 192.168.88.51 in 63 ms"
+        - row "Expand line 14:34:50.024 info app-01 inventory-api request 328 handled for 192.168.88.51 in 63 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:50.024"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 328 handled for 192.168.88.51 in 63 ms"
+        - 'row "Expand line 14:34:50.000 notice nas-01 smbd session setup failed: NT_STATUS_LOGON_FAILURE for user guest"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:50.000"
+          - cell "notice"
+          - cell "nas-01"
+          - cell "smbd"
+          - 'cell "session setup failed: NT_STATUS_LOGON_FAILURE for user guest"'
+        - 'row "Expand line 14:34:49.000 info nas-01 sshd error: kex_exchange_identification: Connection closed by remote host"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:49.000"
+          - cell "info"
+          - cell "nas-01"
+          - cell "sshd"
+          - 'cell "error: kex_exchange_identification: Connection closed by remote host"'
+        - row "Expand line 14:34:49.000 info ap-hallway dnsmasq DHCPACK(br0) 192.168.88.120 02:00:00:00:00:44 tablet-livingroom":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:49.000"
+          - cell "info"
+          - cell "ap-hallway"
+          - cell "dnsmasq"
+          - cell "DHCPACK(br0) 192.168.88.120 02:00:00:00:00:44 tablet-livingroom"
+        - 'row "Expand line 14:34:48.799 info pod-host-01 systemd Scanning library: 1204 items"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.799"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "systemd"
+          - 'cell "Scanning library: 1204 items"'
+        - row "Expand line 14:34:48.799 info pod-host-01 podman-proxy.service GET /health 200 3ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.799"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "podman-proxy.service"
+          - cell "GET /health 200 3ms"
+        - row "Expand line 14:34:48.799 error pod-host-01 podman-proxy.service Started session 42 of user backup.":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.799"
+          - cell "error"
+          - cell "pod-host-01"
+          - cell "podman-proxy.service"
+          - cell "Started session 42 of user backup."
+        - row "Expand line 14:34:48.023 info app-01 mail-gateway request 327 handled for 192.168.88.51 in 62 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.023"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 327 handled for 192.168.88.51 in 62 ms"
+        - row "Expand line 14:34:48.023 info app-01 billing-worker request 327 handled for 192.168.88.51 in 62 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.023"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 327 handled for 192.168.88.51 in 62 ms"
+        - row "Expand line 14:34:48.023 info app-01 inventory-api request 327 handled for 192.168.88.51 in 62 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.023"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 327 handled for 192.168.88.51 in 62 ms"
+        - row "Expand line 14:34:48.000 error lab-switch switchd port 7 link up 1000Mbps full duplex":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.000"
+          - cell "error"
+          - cell "lab-switch"
+          - cell "switchd"
+          - cell "port 7 link up 1000Mbps full duplex"
+        - row "Expand line 14:34:48.000 warning fw-edge kernel link ether2 up, speed 1G":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:48.000"
+          - cell "warning"
+          - cell "fw-edge"
+          - cell "kernel"
+          - cell "link ether2 up, speed 1G"
+        - row "Expand line 14:34:47.000 info ap-hallway dnsmasq DHCPACK(br0) 192.168.88.183 02:00:00:00:00:44 tablet-livingroom":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:47.000"
+          - cell "info"
+          - cell "ap-hallway"
+          - cell "dnsmasq"
+          - cell "DHCPACK(br0) 192.168.88.183 02:00:00:00:00:44 tablet-livingroom"
+        - row "Expand line 14:34:46.023 info app-01 mail-gateway request 326 handled for 192.168.88.51 in 61 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:46.023"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 326 handled for 192.168.88.51 in 61 ms"
+        - row "Expand line 14:34:46.023 info app-01 billing-worker request 326 handled for 192.168.88.51 in 61 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:46.023"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 326 handled for 192.168.88.51 in 61 ms"
+        - row "Expand line 14:34:46.023 info app-01 inventory-api request 326 handled for 192.168.88.51 in 61 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:46.023"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 326 handled for 192.168.88.51 in 61 ms"
+        - row "Expand line 14:34:46.000 warning nas-01 cron (root) CMD (run-parts /etc/cron.hourly)":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:46.000"
+          - cell "warning"
+          - cell "nas-01"
+          - cell "cron"
+          - cell "(root) CMD (run-parts /etc/cron.hourly)"
+        - row "Expand line 14:34:46.000 info nas-01 cron (root) CMD (run-parts /etc/cron.hourly)":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:46.000"
+          - cell "info"
+          - cell "nas-01"
+          - cell "cron"
+          - cell "(root) CMD (run-parts /etc/cron.hourly)"
+        - 'row "Expand line 14:34:45.844 info pod-host-01 systemd Failed to open file /srv/media/missing.mkv: No such file or directory"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:45.844"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "systemd"
+          - 'cell "Failed to open file /srv/media/missing.mkv: No such file or directory"'
+        - row "Expand line 14:34:45.844 error pod-host-01 sshd.service Accepted publickey for backup from 192.168.88.52":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:45.844"
+          - cell "error"
+          - cell "pod-host-01"
+          - cell "sshd.service"
+          - cell "Accepted publickey for backup from 192.168.88.52"
+        - 'row "Expand line 14:34:45.000 info ap-hallway hostapd wlan0: STA 02:00:00:00:00:25 IEEE 802.11: associated"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:45.000"
+          - cell "info"
+          - cell "ap-hallway"
+          - cell "hostapd"
+          - 'cell "wlan0: STA 02:00:00:00:00:25 IEEE 802.11: associated"'
+        - row "Expand line 14:34:45.000 info lab-switch switchd port 7 link up 1000Mbps full duplex":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:45.000"
+          - cell "info"
+          - cell "lab-switch"
+          - cell "switchd"
+          - cell "port 7 link up 1000Mbps full duplex"
+        - row "Expand line 14:34:44.022 warning app-01 mail-gateway request 325 handled for 192.168.88.51 in 60 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:44.022"
+          - cell "warning"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 325 handled for 192.168.88.51 in 60 ms"
+        - row "Expand line 14:34:44.022 warning app-01 billing-worker request 325 handled for 192.168.88.51 in 60 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:44.022"
+          - cell "warning"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 325 handled for 192.168.88.51 in 60 ms"
+        - row "Expand line 14:34:44.022 warning app-01 inventory-api request 325 handled for 192.168.88.51 in 60 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:44.022"
+          - cell "warning"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 325 handled for 192.168.88.51 in 60 ms"
+        - 'row "Expand line 14:34:44.000 warning fw-edge kernel input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:84, proto TCP (SYN), 198.51.100.132:44321->192.168.88.1:22, len 60"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:44.000"
+          - cell "warning"
+          - cell "fw-edge"
+          - cell "kernel"
+          - 'cell "input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:84, proto TCP (SYN), 198.51.100.132:44321->192.168.88.1:22, len 60"'
+        - 'row "Expand line 14:34:44.000 error lab-switch switchd warning: high CPU load 87%"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:44.000"
+          - cell "error"
+          - cell "lab-switch"
+          - cell "switchd"
+          - 'cell "warning: high CPU load 87%"'
+        - row "Expand line 14:34:43.000 info lab-switch switchd port 7 link up 1000Mbps full duplex":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:43.000"
+          - cell "info"
+          - cell "lab-switch"
+          - cell "switchd"
+          - cell "port 7 link up 1000Mbps full duplex"
+        - row "Expand line 14:34:43.000 info nas-01 smbd connect to service media initiated":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:43.000"
+          - cell "info"
+          - cell "nas-01"
+          - cell "smbd"
+          - cell "connect to service media initiated"
+        - row "Expand line 14:34:42.538 info pod-host-01 sshd.service Accepted publickey for backup from 192.168.88.52":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:42.538"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "sshd.service"
+          - cell "Accepted publickey for backup from 192.168.88.52"
+        - row "Expand line 14:34:42.538 error pod-host-01 podman-proxy.service container health check passed":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:42.538"
+          - cell "error"
+          - cell "pod-host-01"
+          - cell "podman-proxy.service"
+          - cell "container health check passed"
+        - row "Expand line 14:34:42.022 error app-01 mail-gateway request 324 handled for 192.168.88.51 in 59 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:42.022"
+          - cell "error"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 324 handled for 192.168.88.51 in 59 ms"
+        - row "Expand line 14:34:42.022 error app-01 billing-worker request 324 handled for 192.168.88.51 in 59 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:42.022"
+          - cell "error"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 324 handled for 192.168.88.51 in 59 ms"
+        - row "Expand line 14:34:42.022 error app-01 inventory-api request 324 handled for 192.168.88.51 in 59 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:42.022"
+          - cell "error"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 324 handled for 192.168.88.51 in 59 ms"
+        - 'row "Expand line 14:34:42.000 warning fw-edge kernel input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:5d, proto TCP (SYN), 198.51.100.93:44321->192.168.88.1:22, len 60"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:42.000"
+          - cell "warning"
+          - cell "fw-edge"
+          - cell "kernel"
+          - 'cell "input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:5d, proto TCP (SYN), 198.51.100.93:44321->192.168.88.1:22, len 60"'
+        - 'row "Expand line 14:34:41.000 info nas-01 smbd session setup failed: NT_STATUS_LOGON_FAILURE for user guest"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:41.000"
+          - cell "info"
+          - cell "nas-01"
+          - cell "smbd"
+          - 'cell "session setup failed: NT_STATUS_LOGON_FAILURE for user guest"'
+        - 'row "Expand line 14:34:41.000 info fw-edge kernel input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:ca, proto TCP (SYN), 198.51.100.202:44321->192.168.88.1:22, len 60"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:41.000"
+          - cell "info"
+          - cell "fw-edge"
+          - cell "kernel"
+          - 'cell "input: in:ether1 out:(unknown 0), src-mac 02:00:00:00:00:ca, proto TCP (SYN), 198.51.100.202:44321->192.168.88.1:22, len 60"'
+        - row "Expand line 14:34:40.021 info app-01 mail-gateway request 323 handled for 192.168.88.51 in 58 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:40.021"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 323 handled for 192.168.88.51 in 58 ms"
+        - row "Expand line 14:34:40.021 info app-01 billing-worker request 323 handled for 192.168.88.51 in 58 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:40.021"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 323 handled for 192.168.88.51 in 58 ms"
+        - row "Expand line 14:34:40.021 info app-01 inventory-api request 323 handled for 192.168.88.51 in 58 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:40.021"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 323 handled for 192.168.88.51 in 58 ms"
+        - 'row "Expand line 14:34:40.000 error ap-hallway hostapd wlan0: STA 02:00:00:00:00:39 IEEE 802.11: associated"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:40.000"
+          - cell "error"
+          - cell "ap-hallway"
+          - cell "hostapd"
+          - 'cell "wlan0: STA 02:00:00:00:00:39 IEEE 802.11: associated"'
+        - 'row "Expand line 14:34:39.009 notice pod-host-01 podman-proxy.service Failed to open file /srv/media/missing.mkv: No such file or directory"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:39.009"
+          - cell "notice"
+          - cell "pod-host-01"
+          - cell "podman-proxy.service"
+          - 'cell "Failed to open file /srv/media/missing.mkv: No such file or directory"'
+        - row "Expand line 14:34:39.000 error ap-hallway dnsmasq DHCPACK(br0) 192.168.88.119 02:00:00:00:00:44 tablet-livingroom":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:39.000"
+          - cell "error"
+          - cell "ap-hallway"
+          - cell "dnsmasq"
+          - cell "DHCPACK(br0) 192.168.88.119 02:00:00:00:00:44 tablet-livingroom"
+        - row "Expand line 14:34:38.021 info app-01 mail-gateway request 322 handled for 192.168.88.51 in 57 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:38.021"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 322 handled for 192.168.88.51 in 57 ms"
+        - row "Expand line 14:34:38.021 info app-01 billing-worker request 322 handled for 192.168.88.51 in 57 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:38.021"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 322 handled for 192.168.88.51 in 57 ms"
+        - row "Expand line 14:34:38.021 info app-01 inventory-api request 322 handled for 192.168.88.51 in 57 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:38.021"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 322 handled for 192.168.88.51 in 57 ms"
+        - 'row "Expand line 14:34:38.000 info lab-switch switchd warning: high CPU load 87%"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:38.000"
+          - cell "info"
+          - cell "lab-switch"
+          - cell "switchd"
+          - 'cell "warning: high CPU load 87%"'
+        - 'row "Expand line 14:34:38.000 info nas-01 smbd session setup failed: NT_STATUS_LOGON_FAILURE for user guest"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:38.000"
+          - cell "info"
+          - cell "nas-01"
+          - cell "smbd"
+          - 'cell "session setup failed: NT_STATUS_LOGON_FAILURE for user guest"'
+        - row "Expand line 14:34:37.000 notice nas-01 cron (root) CMD (run-parts /etc/cron.hourly)":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:37.000"
+          - cell "notice"
+          - cell "nas-01"
+          - cell "cron"
+          - cell "(root) CMD (run-parts /etc/cron.hourly)"
+        - row "Expand line 14:34:36.608 info pod-host-01 podman-proxy.service Accepted publickey for backup from 192.168.88.52":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:36.608"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "podman-proxy.service"
+          - cell "Accepted publickey for backup from 192.168.88.52"
+        - row "Expand line 14:34:36.020 info app-01 mail-gateway request 321 handled for 192.168.88.51 in 56 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:36.020"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 321 handled for 192.168.88.51 in 56 ms"
+        - row "Expand line 14:34:36.020 info app-01 billing-worker request 321 handled for 192.168.88.51 in 56 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:36.020"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 321 handled for 192.168.88.51 in 56 ms"
+        - row "Expand line 14:34:36.020 info app-01 inventory-api request 321 handled for 192.168.88.51 in 56 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:36.020"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 321 handled for 192.168.88.51 in 56 ms"
+        - row "Expand line 14:34:36.000 info fw-edge firewall drop input from 192.0.2.60 port 23":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:36.000"
+          - cell "info"
+          - cell "fw-edge"
+          - cell "firewall"
+          - cell "drop input from 192.0.2.60 port 23"
+        - row "Expand line 14:34:35.000 info fw-edge firewall drop input from 192.0.2.147 port 23":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:35.000"
+          - cell "info"
+          - cell "fw-edge"
+          - cell "firewall"
+          - cell "drop input from 192.0.2.147 port 23"
+        - 'row "Expand line 14:34:35.000 notice lab-switch switchd warning: high CPU load 87%"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:35.000"
+          - cell "notice"
+          - cell "lab-switch"
+          - cell "switchd"
+          - 'cell "warning: high CPU load 87%"'
+        - row "Expand line 14:34:34.019 warning app-01 mail-gateway request 320 handled for 192.168.88.51 in 55 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:34.019"
+          - cell "warning"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 320 handled for 192.168.88.51 in 55 ms"
+        - row "Expand line 14:34:34.019 warning app-01 billing-worker request 320 handled for 192.168.88.51 in 55 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:34.019"
+          - cell "warning"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 320 handled for 192.168.88.51 in 55 ms"
+        - row "Expand line 14:34:34.019 warning app-01 inventory-api request 320 handled for 192.168.88.51 in 55 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:34.019"
+          - cell "warning"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 320 handled for 192.168.88.51 in 55 ms"
+        - row "Expand line 14:34:34.000 info lab-switch switchd port 7 link down":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:34.000"
+          - cell "info"
+          - cell "lab-switch"
+          - cell "switchd"
+          - cell "port 7 link down"
+        - row "Expand line 14:34:34.000 warning ap-hallway dnsmasq DHCPACK(br0) 192.168.88.208 02:00:00:00:00:44 tablet-livingroom":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:34.000"
+          - cell "warning"
+          - cell "ap-hallway"
+          - cell "dnsmasq"
+          - cell "DHCPACK(br0) 192.168.88.208 02:00:00:00:00:44 tablet-livingroom"
+        - row "Expand line 14:34:33.444 info pod-host-01 sshd.service GET /health 200 3ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:33.444"
+          - cell "info"
+          - cell "pod-host-01"
+          - cell "sshd.service"
+          - cell "GET /health 200 3ms"
+        - 'row "Expand line 14:34:33.444 error pod-host-01 systemd TLS handshake error from 192.0.2.77:51520: EOF"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:33.444"
+          - cell "error"
+          - cell "pod-host-01"
+          - cell "systemd"
+          - 'cell "TLS handshake error from 192.0.2.77:51520: EOF"'
+        - row "Expand line 14:34:33.444 error pod-host-01 podman-proxy.service Started session 42 of user backup.":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:33.444"
+          - cell "error"
+          - cell "pod-host-01"
+          - cell "podman-proxy.service"
+          - cell "Started session 42 of user backup."
+        - 'row "Expand line 14:34:33.000 info lab-switch switchd warning: high CPU load 87%"':
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:33.000"
+          - cell "info"
+          - cell "lab-switch"
+          - cell "switchd"
+          - 'cell "warning: high CPU load 87%"'
+        - row "Expand line 14:34:32.019 info app-01 mail-gateway request 319 handled for 192.168.88.51 in 54 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:32.019"
+          - cell "info"
+          - cell "app-01"
+          - cell "mail-gateway"
+          - cell "request 319 handled for 192.168.88.51 in 54 ms"
+        - row "Expand line 14:34:32.019 info app-01 billing-worker request 319 handled for 192.168.88.51 in 54 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:32.019"
+          - cell "info"
+          - cell "app-01"
+          - cell "billing-worker"
+          - cell "request 319 handled for 192.168.88.51 in 54 ms"
+        - row "Expand line 14:34:32.019 info app-01 inventory-api request 319 handled for 192.168.88.51 in 54 ms":
+          - cell "Expand line":
+            - button "Expand line"
+          - cell "14:34:32.019"
+          - cell "info"
+          - cell "app-01"
+          - cell "inventory-api"
+          - cell "request 319 handled for 192.168.88.51 in 54 ms"
+    - text: 100 lines shown · 3,256 searched
+    - button "Load more"
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

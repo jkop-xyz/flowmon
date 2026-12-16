@@ -1,0 +1,172 @@
+path /dns/northwind.example
+title northwind.example · DNS · Flowmon
+
+h1 Domain
+  h2 northwind.example
+  h2 Names
+  h2 Who looked it up
+  h2 Answers
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - button "To DNS"
+  - heading "Domain" [level=1]
+  - heading "northwind.example" [level=2]
+  - text: Lookups of northwind.example and the names under it, last hour.
+  - link "Its traffic in the Flow Explorer":
+    - /url: /flows?domain=northwind.example
+  - term: Lookups
+  - definition: "158"
+  - term: Blocked
+  - definition: "0"
+  - term: Block rate
+  - definition: 0.0 %
+  - term: Local Hosts asking
+  - definition: "4"
+  - text: Blocked Lookups
+  - img: 13:40 13:50 14:00 14:10 14:20 14:30 0.0/min 5.0/min 10/min 15/min
+  - paragraph: "Each point averages 60 s. The shaded end is incomplete: lookups for it may still arrive."
+  - heading "Names" [level=2]
+  - text: The full names looked up.
+  - table:
+    - rowgroup:
+      - row "Name Lookups Blocked Local Hosts":
+        - columnheader "Name"
+        - columnheader "Lookups"
+        - columnheader "Blocked"
+        - columnheader "Local Hosts"
+    - rowgroup:
+      - row "video.northwind.example 84 0 4":
+        - cell "video.northwind.example":
+          - link "video.northwind.example":
+            - /url: /dns/video.northwind.example
+        - cell "84"
+        - cell "0"
+        - cell "4"
+      - row "search.northwind.example 74 0 4":
+        - cell "search.northwind.example":
+          - link "search.northwind.example":
+            - /url: /dns/search.northwind.example
+        - cell "74"
+        - cell "0"
+        - cell "4"
+  - heading "Who looked it up" [level=2]
+  - text: The Local Hosts that asked.
+  - table:
+    - rowgroup:
+      - row "Local Host Lookups Blocked":
+        - columnheader "Local Host"
+        - columnheader "Lookups"
+        - columnheader "Blocked"
+    - rowgroup:
+      - row "192.168.88.52 50 0":
+        - cell "192.168.88.52":
+          - link "192.168.88.52":
+            - /url: /hosts/192.168.88.52
+        - cell "50"
+        - cell "0"
+      - row "192.168.88.51 49 0":
+        - cell "192.168.88.51":
+          - link "192.168.88.51":
+            - /url: /hosts/192.168.88.51
+        - cell "49"
+        - cell "0"
+      - row "192.168.88.44 31 0":
+        - cell "192.168.88.44":
+          - link "192.168.88.44":
+            - /url: /hosts/192.168.88.44
+        - cell "31"
+        - cell "0"
+      - row "192.168.88.50 28 0":
+        - cell "192.168.88.50":
+          - link "192.168.88.50":
+            - /url: /hosts/192.168.88.50
+        - cell "28"
+        - cell "0"
+  - heading "Answers" [level=2]
+  - text: The addresses it was answered with, when not blocked.
+  - table:
+    - rowgroup:
+      - row "Address Lookups Last":
+        - columnheader "Address"
+        - columnheader "Lookups"
+        - columnheader "Last"
+    - rowgroup:
+      - row "198.51.100.10 158 7 seconds ago":
+        - cell "198.51.100.10":
+          - link "198.51.100.10":
+            - /url: /remote/198.51.100.10
+        - cell "158"
+        - cell "7 seconds ago":
+          - time: 7 seconds ago
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

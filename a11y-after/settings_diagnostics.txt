@@ -1,0 +1,686 @@
+path /settings/diagnostics
+title Diagnostics · Settings · Flowmon
+
+h1 Settings
+  h2 Network
+  h2 Storage
+  h2 Access
+  h2 System
+  h2 Log lines
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Settings" [level=1]
+  - navigation "Settings":
+    - heading "Network" [level=2]
+    - link "Local Networks":
+      - /url: /settings/local-networks
+    - link "Internet line":
+      - /url: /settings/internet-line
+    - link "Public URL":
+      - /url: /settings/public-url
+    - link "Service names":
+      - /url: /settings/service-names
+    - link "GeoIP":
+      - /url: /settings/geoip
+    - heading "Storage" [level=2]
+    - link "Retention":
+      - /url: /settings/retention
+    - link "Stores":
+      - /url: /settings/stores
+    - heading "Access" [level=2]
+    - link "Users":
+      - /url: /settings/users
+    - link "Single sign-on":
+      - /url: /settings/sso
+    - link "Audit log":
+      - /url: /settings/audit
+    - heading "System" [level=2]
+    - link "Diagnostics":
+      - /url: /settings/diagnostics
+  - button "Log level": Log level Turn on Debug to troubleshoot without restarting Flowmon. Info
+  - button "About Log level"
+  - button "Keep Flowmon's logs": Keep Flowmon's logs How long the Log Store keeps them. 7 days
+  - heading "Log lines" [level=2]
+  - text: Newest first, last hour. Click a line for its message and every field.
+  - button "Download"
+  - search:
+    - combobox "Search mode": Text
+    - textbox "Search message text":
+      - /placeholder: Search messages
+    - button "Search"
+  - switch "Live tail"
+  - text: Live tail Minimum severity
+  - combobox "Minimum severity": Any
+  - text: Component
+  - combobox "Component": Any
+  - text: Group by
+  - combobox "Group by": No grouping
+  - table:
+    - rowgroup:
+      - row "Details Time Severity App or unit Message":
+        - columnheader "Details"
+        - columnheader "Time"
+        - columnheader "Severity"
+        - columnheader "App or unit"
+        - columnheader "Message"
+    - rowgroup:
+      - row "Expand line 14:37:06.796 warning datasource.syslog syslog listener is down":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:37:06.796"
+        - cell "warning"
+        - cell "datasource.syslog"
+        - cell "syslog listener is down"
+      - row "Expand line 14:36:51.796 warning datasource.syslog syslog listener is down":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:51.796"
+        - cell "warning"
+        - cell "datasource.syslog"
+        - cell "syslog listener is down"
+      - row "Expand line 14:36:36.796 warning datasource.syslog syslog listener is down":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:36.796"
+        - cell "warning"
+        - cell "datasource.syslog"
+        - cell "syslog listener is down"
+      - row "Expand line 14:36:35.836 warning http RDAP lookup":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.836"
+        - cell "warning"
+        - cell "http"
+        - cell "RDAP lookup"
+      - row "Expand line 14:36:35.491 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.491"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.486 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.486"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.485 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.485"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.480 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.480"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.479 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.479"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.476 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.476"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.474 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.474"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.464 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.464"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.463 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.463"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.460 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.460"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.459 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.459"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.456 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.456"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.455 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.455"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.453 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.453"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:35.451 info notify notification sent":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:35.451"
+        - cell "info"
+        - cell "notify"
+        - cell "notification sent"
+      - row "Expand line 14:36:21.795 warning datasource.syslog syslog listener is down":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:21.795"
+        - cell "warning"
+        - cell "datasource.syslog"
+        - cell "syslog listener is down"
+      - row "Expand line 14:36:07.396 info devices router MAC learned; it is never taken for a Device":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:07.396"
+        - cell "info"
+        - cell "devices"
+        - cell "router MAC learned; it is never taken for a Device"
+      - row "Expand line 14:36:07.395 info devices router MAC learned; it is never taken for a Device":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:07.395"
+        - cell "info"
+        - cell "devices"
+        - cell "router MAC learned; it is never taken for a Device"
+      - row "Expand line 14:36:06.909 info http report created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.909"
+        - cell "info"
+        - cell "http"
+        - cell "report created"
+      - row "Expand line 14:36:06.905 info http report created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.905"
+        - cell "info"
+        - cell "http"
+        - cell "report created"
+      - row "Expand line 14:36:06.900 info http notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.900"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule created"
+      - row "Expand line 14:36:06.899 info notify notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.899"
+        - cell "info"
+        - cell "notify"
+        - cell "notification rule created"
+      - row "Expand line 14:36:06.897 info http notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.897"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule created"
+      - row "Expand line 14:36:06.895 info notify notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.895"
+        - cell "info"
+        - cell "notify"
+        - cell "notification rule created"
+      - row "Expand line 14:36:06.893 info http notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.893"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule created"
+      - row "Expand line 14:36:06.891 info notify notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.891"
+        - cell "info"
+        - cell "notify"
+        - cell "notification rule created"
+      - row "Expand line 14:36:06.888 info http notification rule saved":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.888"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule saved"
+      - row "Expand line 14:36:06.884 info http notification rule saved":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.884"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule saved"
+      - row "Expand line 14:36:06.881 info http notification rule saved":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.881"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule saved"
+      - row "Expand line 14:36:06.878 info http notification rule saved":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.878"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule saved"
+      - row "Expand line 14:36:06.875 info http notification rule saved":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.875"
+        - cell "info"
+        - cell "http"
+        - cell "notification rule saved"
+      - row "Expand line 14:36:06.869 info http notification channel added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.869"
+        - cell "info"
+        - cell "http"
+        - cell "notification channel added"
+      - row "Expand line 14:36:06.867 info http notification channel added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.867"
+        - cell "info"
+        - cell "http"
+        - cell "notification channel added"
+      - row "Expand line 14:36:06.864 info http notification channel added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.864"
+        - cell "info"
+        - cell "http"
+        - cell "notification channel added"
+      - row "Expand line 14:36:06.864 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.864"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.864 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.864"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.864 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.864"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.863 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.863"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.863 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.863"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.863 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.863"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.862 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.862"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.862 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.862"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.862 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.862"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.861 info notify built-in notification rule sends to its first channel":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.861"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule sends to its first channel"
+      - row "Expand line 14:36:06.801 info http data source added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.801"
+        - cell "info"
+        - cell "http"
+        - cell "data source added"
+      - row "Expand line 14:36:06.799 info http data source added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.799"
+        - cell "info"
+        - cell "http"
+        - cell "data source added"
+      - row "Expand line 14:36:06.798 info http data source added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.798"
+        - cell "info"
+        - cell "http"
+        - cell "data source added"
+      - row "Expand line 14:36:06.796 info http data source added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.796"
+        - cell "info"
+        - cell "http"
+        - cell "data source added"
+      - row "Expand line 14:36:06.794 warning datasource.syslog syslog listener is down":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.794"
+        - cell "warning"
+        - cell "datasource.syslog"
+        - cell "syslog listener is down"
+      - row "Expand line 14:36:06.794 info http data source added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.794"
+        - cell "info"
+        - cell "http"
+        - cell "data source added"
+      - row "Expand line 14:36:06.793 info datasource.syslog syslog listening":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.793"
+        - cell "info"
+        - cell "datasource.syslog"
+        - cell "syslog listening"
+      - row "Expand line 14:36:06.793 info datasource.syslog syslog listening":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.793"
+        - cell "info"
+        - cell "datasource.syslog"
+        - cell "syslog listening"
+      - row "Expand line 14:36:06.793 info http data source added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.793"
+        - cell "info"
+        - cell "http"
+        - cell "data source added"
+      - row "Expand line 14:36:06.791 info http data source added":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.791"
+        - cell "info"
+        - cell "http"
+        - cell "data source added"
+      - row "Expand line 14:36:06.790 info http exporter approved":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.790"
+        - cell "info"
+        - cell "http"
+        - cell "exporter approved"
+      - row "Expand line 14:36:06.787 info http exporter approved":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.787"
+        - cell "info"
+        - cell "http"
+        - cell "exporter approved"
+      - row "Expand line 14:36:06.425 info collector new exporter":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.425"
+        - cell "info"
+        - cell "collector"
+        - cell "new exporter"
+      - row "Expand line 14:36:06.123 info collector new exporter":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:06.123"
+        - cell "info"
+        - cell "collector"
+        - cell "new exporter"
+      - row "Expand line 14:36:05.820 info collector new exporter":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.820"
+        - cell "info"
+        - cell "collector"
+        - cell "new exporter"
+      - row "Expand line 14:36:05.436 info flowmon flowmon starting":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.436"
+        - cell "info"
+        - cell "flowmon"
+        - cell "flowmon starting"
+      - row "Expand line 14:36:05.435 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.435"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.434 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.434"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.433 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.433"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.433 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.433"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.432 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.432"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.430 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.430"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.429 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.429"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.428 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.428"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.427 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.427"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.426 info notify built-in notification rule created":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.426"
+        - cell "info"
+        - cell "notify"
+        - cell "built-in notification rule created"
+      - row "Expand line 14:36:05.424 info flowmon admin account created from FLOWMON_ADMIN_USERNAME":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.424"
+        - cell "info"
+        - cell "flowmon"
+        - cell "admin account created from FLOWMON_ADMIN_USERNAME"
+      - row "Expand line 14:36:05.400 info flowmon app store open":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.400"
+        - cell "info"
+        - cell "flowmon"
+        - cell "app store open"
+      - row "Expand line 14:36:05.397 warning collector the kernel granted a smaller UDP receive buffer than asked for; bursts may be dropped. Raise net.core.rmem_max on the host":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.397"
+        - cell "warning"
+        - cell "collector"
+        - cell "the kernel granted a smaller UDP receive buffer than asked for; bursts may be dropped. Raise net.core.rmem_max on the host"
+      - row "Expand line 14:36:05.397 info collector collector listening":
+        - cell "Expand line":
+          - button "Expand line"
+        - cell "14:36:05.397"
+        - cell "info"
+        - cell "collector"
+        - cell "collector listening"
+  - text: 78 lines shown · 3,018 searched
+  - paragraph: The page reads the last 20,000 records from memory (78 now), so it works even when the Log Store doesn't; older ones come from the Log Store.
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

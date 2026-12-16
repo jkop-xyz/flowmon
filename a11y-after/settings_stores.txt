@@ -1,0 +1,193 @@
+path /settings/stores
+title Stores · Settings · Flowmon
+
+h1 Settings
+  h2 Network
+  h2 Storage
+  h2 Access
+  h2 System
+  h2 App Store
+  h2 Flow Store
+    h3 Backup
+  h2 Log Store
+    h3 Since Flowmon started
+  h2 Storage engines
+    h3 Flow Store
+    h3 Log Store
+    h3 Connections
+
+--- aria snapshot ---
+- status
+- alert
+- link "Skip to content":
+  - /url: "#main"
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- navigation "Main":
+  - text: Monitor
+  - list:
+    - listitem:
+      - link "Overview":
+        - /url: /
+    - listitem:
+      - link "Activity":
+        - /url: /activity
+    - listitem:
+      - link "Devices":
+        - /url: /hosts
+    - listitem:
+      - link "Remote IPs":
+        - /url: /remote
+    - listitem:
+      - link "DNS":
+        - /url: /dns
+    - listitem:
+      - link "Flow Explorer":
+        - /url: /flows
+    - listitem:
+      - link "Logs":
+        - /url: /logs
+  - text: Manage
+  - list:
+    - listitem:
+      - link "Sources":
+        - /url: /sources
+      - img "3 things need attention": "3"
+    - listitem:
+      - link "Notifications":
+        - /url: /notifications
+    - listitem:
+      - link "Settings":
+        - /url: /settings
+    - listitem:
+      - link "Setup guides":
+        - /url: /guide/mikrotik
+- banner:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+- main:
+  - alert:
+    - text: 127.0.0.4 is waiting for approval
+    - paragraph:
+      - text: Its Flows are dropped until you approve it.
+      - link "Review":
+        - /url: /sources#exporter-127.0.0.4
+  - heading "Settings" [level=1]
+  - navigation "Settings":
+    - heading "Network" [level=2]
+    - link "Local Networks":
+      - /url: /settings/local-networks
+    - link "Internet line":
+      - /url: /settings/internet-line
+    - link "Public URL":
+      - /url: /settings/public-url
+    - link "Service names":
+      - /url: /settings/service-names
+    - link "GeoIP":
+      - /url: /settings/geoip
+    - heading "Storage" [level=2]
+    - link "Retention":
+      - /url: /settings/retention
+    - link "Stores":
+      - /url: /settings/stores
+    - heading "Access" [level=2]
+    - link "Users":
+      - /url: /settings/users
+    - link "Single sign-on":
+      - /url: /settings/sso
+    - link "Audit log":
+      - /url: /settings/audit
+    - heading "System" [level=2]
+    - link "Diagnostics":
+      - /url: /settings/diagnostics
+  - heading "App Store" [level=2]
+  - button "About App Store"
+  - text: Accounts, sessions, Host Labels and Service Names. SQLite (built in) Healthy
+  - code: sqlite:<data dir>/flowmon.db
+  - heading "Flow Store" [level=2]
+  - button "About Flow Store"
+  - text: Raw Flows, Rollups, Exporters and Interfaces.
+  - term: Data
+  - definition: 24.9 MiB
+  - term: Files on disk
+  - definition: 24.9 MiB
+  - term: Raw Flows
+  - definition: 1 day since 16 Dec
+  - term: Memory
+  - definition: 92.9 MiB of 244.1 MiB, 2 threads
+  - heading "Backup" [level=3]
+  - button "About Backup"
+  - text: A consistent copy of the Flow Store, taken while collection keeps running.
+  - link "Download a backup":
+    - /url: /api/flow-store/backup
+  - heading "Log Store" [level=2]
+  - button "About Log Store"
+  - text: Log Lines from your servers and apps, in a file of their own.
+  - term: Data
+  - definition: 14.8 MiB
+  - term: File on disk
+  - definition: 14.8 MiB
+  - term: Logs
+  - definition: 1 day since 16 Dec
+  - term: Engine
+  - definition: DuckDB
+  - heading "Since Flowmon started" [level=3]
+  - table:
+    - rowgroup:
+      - row "Data Source Accepted Refused Failed":
+        - columnheader "Data Source"
+        - columnheader "Accepted"
+        - columnheader "Refused"
+        - columnheader "Failed"
+    - rowgroup:
+      - row "1e2a4c3a8cd848ef 1,597 0 0":
+        - cell "1e2a4c3a8cd848ef"
+        - cell "1,597"
+        - cell "0"
+        - cell "0"
+      - row "bfc0403b16f79208 642 0 0":
+        - cell "bfc0403b16f79208"
+        - cell "642"
+        - cell "0"
+        - cell "0"
+      - row "f88ffb3ae3481a64 993 0 0":
+        - cell "f88ffb3ae3481a64"
+        - cell "993"
+        - cell "0"
+        - cell "0"
+      - row "flowmon 78 0 0":
+        - cell "flowmon"
+        - cell "78"
+        - cell "0"
+        - cell "0"
+  - paragraph: "Write queue: 0 of 100,000 lines waiting. When it's full, senders are told to retry later."
+  - heading "Storage engines" [level=2]
+  - button "About Storage engines"
+  - text: The stores keep their data in the built-in DuckDB until one is moved.
+  - term: Flow Store
+  - definition: DuckDB
+  - term: Log Store
+  - definition: DuckDB
+  - heading "Flow Store" [level=3]
+  - text: DuckDB
+  - heading "Log Store" [level=3]
+  - text: DuckDB
+  - heading "Connections" [level=3]
+  - button "Add connection"
+  - paragraph: None yet.
+- contentinfo:
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores

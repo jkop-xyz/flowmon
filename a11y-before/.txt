@@ -1,0 +1,255 @@
+path /
+title Flowmon
+
+h1 Overview
+  h2 Needs attention
+
+--- aria snapshot ---
+- status
+- alert
+- list:
+  - listitem:
+    - link "Flowmon":
+      - /url: /
+- text: Monitor
+- list:
+  - listitem:
+    - link "Overview":
+      - /url: /
+  - listitem:
+    - link "Activity":
+      - /url: /activity
+  - listitem:
+    - link "Devices":
+      - /url: /hosts
+  - listitem:
+    - link "Remote IPs":
+      - /url: /remote
+  - listitem:
+    - link "DNS":
+      - /url: /dns
+  - listitem:
+    - link "Flow Explorer":
+      - /url: /flows
+  - listitem:
+    - link "Logs":
+      - /url: /logs
+- text: Manage
+- list:
+  - listitem:
+    - link "Sources":
+      - /url: /sources
+    - img "3 things need attention": "3"
+  - listitem:
+    - link "Notifications":
+      - /url: /notifications
+  - listitem:
+    - link "Settings":
+      - /url: /settings
+  - listitem:
+    - link "Setup guides":
+      - /url: /guide/mikrotik
+- main:
+  - button "Toggle Sidebar"
+  - button "Search IP, MAC or name… Search"
+  - combobox "Exporter": All Exporters
+  - button "About the Exporter filter"
+  - combobox "Time range": Last hour
+  - text: Live · updated 2 s ago
+  - status
+  - text: lab
+  - button "Change theme"
+  - button "Account"
+  - main:
+    - heading "Overview" [level=1]
+    - button "Edit layout"
+    - heading "Needs attention" [level=2]
+    - text: 4 things to look at.
+    - list:
+      - listitem:
+        - text: Waiting
+        - paragraph: 127.0.0.4 is waiting for approval. Flowmon drops its Flows (41 so far).
+        - link "Review":
+          - /url: /sources#exporter-127.0.0.4
+        - button "Approve"
+      - listitem:
+        - text: Failing
+        - paragraph: "Old access point (port clash) can't collect: UDP :18412: listen udp :18412: bind: address already in use"
+        - link "Open":
+          - /url: /sources?syslog=b7e95c7b6b25cb6b#kind-syslog
+      - listitem:
+        - text: Failing
+        - paragraph: "closet-switch SNMP can't collect: snmp: getting sysUpTime: error reading from socket: read udp 127.0.0.1:33359->127.0.0.1:1: recvfrom: connection refused"
+        - link "Open":
+          - /url: /sources?snmp=833e3f18195ecadc#kind-snmp
+      - listitem:
+        - text: Repeating
+        - paragraph: "DNS bypasses AdGuard Home: 52× from 4 Devices"
+        - link "See Activity":
+          - /url: /activity
+    - term: Received
+    - definition: 32.5 GiB
+    - term: Sent
+    - definition: 1.1 GiB
+    - term:
+      - link "Devices →":
+        - /url: /hosts
+    - definition: "4"
+    - term:
+      - link "Remote IPs →":
+        - /url: /remote
+    - definition: "15"
+    - term:
+      - link "DNS lookups →":
+        - /url: /dns
+    - definition: 780 · 20.1 % blocked
+    - text: Bandwidth
+    - button "About Bandwidth"
+    - text: Traffic between your Local Networks and the internet, last hour. Inbound Outbound
+    - application: 13:40 13:50 14:00 14:10 14:20 14:30 0 bit/s 25 Mbit/s 50 Mbit/s 75 Mbit/s 100 Mbit/s
+    - paragraph: "Each point averages 15 s. The shaded end is incomplete: Flows for it may still arrive."
+    - text: Who is using it now The Devices and domains behind the last 5 minutes' traffic with the internet.
+    - list:
+      - listitem:
+        - link "Google device 192.168.88.52":
+          - /url: /devices/3c:5a:b4:00:00:34
+        - text: 21.7 Mbit/s
+      - listitem:
+        - link "Google device 192.168.88.50":
+          - /url: /devices/3c:5a:b4:00:00:32
+        - text: 19.1 Mbit/s
+      - listitem:
+        - link "Google device 192.168.88.44":
+          - /url: /devices/3c:5a:b4:00:00:2c
+        - text: 18.9 Mbit/s
+      - listitem:
+        - link "Google device 192.168.88.51":
+          - /url: /devices/3c:5a:b4:00:00:33
+        - text: 18.4 Mbit/s
+    - paragraph: Updated 14:34:38
+    - list:
+      - listitem:
+        - link "northwind.example":
+          - /url: /dns/northwind.example
+        - text: 192.168.88.52 22.7 Mbit/s
+      - listitem:
+        - link "fabrikam.example":
+          - /url: /dns/fabrikam.example
+        - text: 192.168.88.44 13.9 Mbit/s
+      - listitem:
+        - link "tailspin.example":
+          - /url: /dns/tailspin.example
+        - text: 192.168.88.52 7.88 Mbit/s
+      - listitem:
+        - link "resolver-b.example":
+          - /url: /dns/resolver-b.example
+        - text: 192.168.88.51 5.89 Mbit/s
+      - listitem:
+        - link "resolver-a.example":
+          - /url: /dns/resolver-a.example
+        - text: 192.168.88.51 5.78 Mbit/s
+    - text: DNS Lookups and blocks, last hour.
+    - link "All DNS":
+      - /url: /dns
+    - text: Blocked Lookups
+    - application: 13:40 13:50 14:00 14:10 14:20 14:30 0/min 20/min 40/min 60/min
+    - group "Top domains":
+      - button "Most queried"
+      - button "Most blocked" [pressed]
+    - list:
+      - listitem: adnet.example 84 blocked
+      - listitem: smarttv.example 73 blocked
+    - text: Devices
+    - button "About Devices"
+    - text: The busiest Devices.
+    - link "All Devices":
+      - /url: /hosts
+    - list:
+      - listitem:
+        - link "Google device 192.168.88.50":
+          - /url: /devices/3c:5a:b4:00:00:32
+        - text: 13.0 GiB
+      - listitem:
+        - link "Google device 192.168.88.52":
+          - /url: /devices/3c:5a:b4:00:00:34
+        - text: 13.0 GiB
+      - listitem:
+        - link "Google device 192.168.88.51":
+          - /url: /devices/3c:5a:b4:00:00:33
+        - text: 12.9 GiB
+      - listitem:
+        - link "Google device 192.168.88.44":
+          - /url: /devices/3c:5a:b4:00:00:2c
+        - text: 12.8 GiB
+    - paragraph: Updated 14:34:38
+    - text: Domains
+    - button "About Domains"
+    - text: The busiest sites.
+    - paragraph: No traffic counted in this time range yet.
+    - text: Remote IPs
+    - button "About Remote IPs"
+    - text: The busiest addresses on the internet side.
+    - link "All Remote IPs":
+      - /url: /remote
+    - list:
+      - listitem:
+        - link "198.51.100.10":
+          - /url: /remote/198.51.100.10
+        - text: 9.4 GiB
+      - listitem:
+        - link "198.51.100.20":
+          - /url: /remote/198.51.100.20
+        - text: 6.9 GiB
+      - listitem:
+        - link "198.51.100.30":
+          - /url: /remote/198.51.100.30
+        - text: 4.9 GiB
+      - listitem:
+        - link "192.0.2.53":
+          - /url: /remote/192.0.2.53
+        - text: 3.5 GiB
+      - listitem:
+        - link "192.0.2.54":
+          - /url: /remote/192.0.2.54
+        - text: 2.7 GiB
+      - listitem:
+        - link "198.51.100.40":
+          - /url: /remote/198.51.100.40
+        - text: 1.9 GiB
+      - listitem:
+        - link "198.51.100.41":
+          - /url: /remote/198.51.100.41
+        - text: 1.2 GiB
+      - listitem:
+        - link "198.51.100.42":
+          - /url: /remote/198.51.100.42
+        - text: 903 MiB
+      - listitem:
+        - link "198.51.100.43":
+          - /url: /remote/198.51.100.43
+        - text: 638 MiB
+      - listitem:
+        - link "198.51.100.44":
+          - /url: /remote/198.51.100.44
+        - text: 472 MiB
+    - paragraph: Updated 14:34:38
+    - text: Device health What each SNMP device reports about itself, each minute.
+    - link "edge-router SNMP":
+      - /url: /snmp/80c8f35d4d94bd4c
+    - text: CPU 12 % Memory 38 % 48 °C up 12 days 3 Wi-Fi clients
+    - link "closet-switch SNMP":
+      - /url: /snmp/833e3f18195ecadc
+    - text: Failing Interface problems Down interfaces, and errors or discards in the last hour.
+    - paragraph: "None: every named interface is up and clean."
+    - paragraph: "The lists include the last few minutes, which are incomplete: Flows for them may still arrive."
+  - link "Flowmon lab":
+    - /url: https://github.com/<owner>/flowmon
+  - 'link "App Store: SQLite (built in)"':
+    - /url: /settings/stores
+  - 'link "Flow Store: DuckDB"':
+    - /url: /settings/stores
+  - 'link "Log Store: DuckDB"':
+    - /url: /settings/stores
+- tooltip "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive.":
+  - text: "\"All Exporters\" adds up the traffic of every approved Exporter. Traffic seen by two Exporters counts twice until Internal Exporters arrive."
+  - img
