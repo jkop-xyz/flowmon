@@ -20,7 +20,6 @@ import {
   flowsPivot,
   groupPeers,
   logsPivot,
-  pivotSearch,
   type GroupBy,
   type PeerGroup,
 } from "@/lib/talked-to"
@@ -100,7 +99,9 @@ function TalkedToNote({ result }: { result: HostPeers }) {
   const notes: string[] = []
   if (!result.exact) {
     notes.push(
-      "Approximate: this range is longer than a day, so these are the busiest Remote IPs and Local Peers from Flowmon's summaries, without their services. Choose 24 hours or less to see services and exact bytes.",
+      result.reason === "retention"
+        ? "Approximate: Flowmon no longer keeps the raw Flows from that far back, so these rows come from summaries without services."
+        : "Approximate: this range is longer than a day, so these rows come from summaries without services. Choose 24 hours or less for services.",
     )
   } else if (result.truncated) {
     notes.push(`Showing the busiest ${formatNumber(result.items.length)} rows; quieter ones are left out.`)
@@ -128,8 +129,7 @@ function PeersTable({ host, result, by }: { host: string; result: HostPeers; by:
       head={
         by === "peer" ? (
           <>
-            <TableHead>Name</TableHead>
-            <TableHead>Address</TableHead>
+            <TableHead>Peer</TableHead>
             <TableHead>{result.exact ? "Services" : "Service"}</TableHead>
             <TableHead>Country</TableHead>
             <BytesHeads sort={sort} onSort={onSort} />
@@ -165,20 +165,17 @@ function PeersTable({ host, result, by }: { host: string; result: HostPeers; by:
 type Names = ReturnType<typeof useServiceNames>
 
 function PeerCells({ g, names, exact }: { g: PeerGroup; names: Names; exact: boolean }) {
-  const { search } = useLocation()
-  const link = pivotSearch(search)
   const peer = g.peer ?? ""
   const shown = g.rows.slice(0, SHOWN_SERVICES)
   return (
     <>
       <TableCell className="max-w-64">
         {g.kind === "local" ? (
-          <NamedHost address={peer} addresses={g.rows[0]?.addresses} tight search={link} />
+          <NamedHost address={peer} addresses={g.rows[0]?.addresses} />
         ) : (
-          <NamedRemote address={peer} tight search={link} />
+          <NamedRemote address={peer} />
         )}
       </TableCell>
-      <TableCell className="font-mono text-ident">{peer}</TableCell>
       <TableCell className="max-w-72">
         {exact ? (
           <div className="flex flex-wrap items-baseline gap-x-3">
@@ -210,8 +207,6 @@ function PeerCells({ g, names, exact }: { g: PeerGroup; names: Names; exact: boo
 }
 
 function ServiceCells({ g, names }: { g: PeerGroup; names: Names }) {
-  const { search } = useLocation()
-  const link = pivotSearch(search)
   const top = g.rows[0]
   return (
     <>
@@ -225,9 +220,9 @@ function ServiceCells({ g, names }: { g: PeerGroup; names: Names }) {
       <TableCell className="max-w-64">
         <div className="flex min-w-0 items-center gap-2">
           {top.kind === "local" ? (
-            <NamedHost address={top.peer} tight search={link} />
+            <NamedHost address={top.peer} tight />
           ) : (
-            <NamedRemote address={top.peer} tight search={link} />
+            <NamedRemote address={top.peer} tight />
           )}
           {g.rows.length > 1 && <span className="shrink-0 text-muted-foreground">+ {g.rows.length - 1} more</span>}
         </div>

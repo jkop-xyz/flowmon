@@ -9,7 +9,8 @@ import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { HostPeers, PeerRow } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
-import { DevicePage, LocalHostPage } from "@/pages/host-pages"
+import { DevicePage } from "@/pages/device-page"
+import { LocalHostPage } from "@/pages/host-pages"
 
 const operator: Permission[] = ["read", "labels:write", "logs:read"]
 const viewer: Permission[] = ["read"]
@@ -61,17 +62,19 @@ const summary = {
   flows: 4,
   estimatedBytes: 0,
   ports: [],
-  localPeers: [],
   countries: [],
   asns: [],
 }
 
 let peers: HostPeers
 let urls: string[]
+/** Leaves the peers request unanswered, as while it loads. */
+let holdPeers = false
 
 beforeEach(() => {
   peers = exact
   urls = []
+  holdPeers = false
   const answers: [RegExp, () => unknown][] = [
     [/^\/api\/local-hosts\/peers$/, () => ({ result: peers, incompleteFrom: iso })],
     [/^\/api\/local-hosts\/summary$/, () => ({ result: summary, incompleteFrom: iso })],
@@ -89,6 +92,7 @@ beforeEach(() => {
     "fetch",
     vi.fn((url: string) => {
       urls.push(String(url))
+      if (holdPeers && String(url).startsWith("/api/local-hosts/peers")) return new Promise<Response>(() => {})
       const hit = answers.find(([re]) => re.test(String(url).split("?")[0]))
       return Promise.resolve(
         new Response(JSON.stringify(hit ? hit[1]() : { error: "not in this test" }), {
@@ -273,7 +277,11 @@ describe("Talked to", () => {
     }
     renderAt("/hosts/192.0.2.7?tab=talked-to&by=service&range=30d")
     const t = await table()
-    expect(screen.getByText(/^Approximate: this range is longer than a day/)).toBeTruthy()
+    expect(
+      screen.getByText(
+        "Approximate: this range is longer than a day, so these rows come from summaries without services. Choose 24 hours or less for services.",
+      ),
+    ).toBeTruthy()
     expect(t.getAllByRole("row").slice(1)).toHaveLength(2) // Peers, whatever ?by= says
     expect(screen.getByRole("combobox", { name: "Group by" }).hasAttribute("disabled")).toBe(true)
     // The Flows pivot still names the pair.
@@ -281,6 +289,42 @@ describe("Talked to", () => {
       host: "192.0.2.7",
       remote: "198.51.100.1",
     })
+  })
+
+  it("says Flowmon no longer keeps the raw Flows when the range starts before them", async () => {
+    peers = { from: iso, to: iso, exact: false, reason: "retention", items: [rows[3]!] }
+    renderAt("/hosts/192.0.2.7?tab=talked-to&range=24h")
+    await table()
+    expect(
+      screen.getByText(
+        "Approximate: Flowmon no longer keeps the raw Flows from that far back, so these rows come from summaries without services.",
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Choose 24 hours/)).toBeNull()
+  })
+
+  it("shows an unnamed Peer's address once, in the one Peer column", async () => {
+    renderAt("/hosts/192.0.2.7?tab=talked-to")
+    const t = await table()
+    expect(t.queryByRole("columnheader", { name: "Name" })).toBeNull()
+    expect(t.queryByRole("columnheader", { name: "Address" })).toBeNull()
+    expect(t.getByRole("columnheader", { name: "Peer" })).toBeTruthy()
+    const first = t.getAllByRole("row")[1]!
+    expect(within(first).getAllByText("198.51.100.1")).toHaveLength(1)
+  })
+
+  it("shows no count on the tab until Peers have loaded", async () => {
+    holdPeers = true
+    renderAt("/hosts/192.0.2.7?tab=talked-to")
+    const tab = await screen.findByRole("tab", { name: /Talked to/ })
+    expect(tab.textContent?.trim()).toBe("Talked to")
+  })
+
+  it("opens a service with no port, as ICMP, by its protocol alone", async () => {
+    peers = { ...exact, items: [row({ peer: "198.51.100.2", kind: "remote", protocol: 1, servicePort: 0, totalBytes: 9 })] }
+    renderAt("/hosts/192.0.2.7?tab=talked-to&by=service")
+    await table()
+    expect(Object.fromEntries(params(hrefOf("Flows with 0/1")))).toEqual({ host: "192.0.2.7", protocol: "1" })
   })
 
   it("says when it left out quieter rows", async () => {

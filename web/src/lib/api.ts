@@ -841,7 +841,6 @@ export type HostSummary = {
   flows: number
   estimatedBytes: number
   ports: HostItem[]
-  localPeers: HostItem[]
   countries: HostItem[]
   asns: HostItem[]
 }

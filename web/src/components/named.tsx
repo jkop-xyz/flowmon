@@ -8,6 +8,7 @@ import { hostPath } from "@/lib/hosts"
 import { flowmonSource } from "@/lib/logs"
 import { useExporterName, useLocalName, useRemoteName, useSourceName, type AddressName } from "@/lib/names"
 import { sourcesLink } from "@/lib/sources"
+import { pivotSearch } from "@/lib/tabs"
 import { cn } from "@/lib/utils"
 
 /**
@@ -130,7 +131,7 @@ export function NamedHost({
   /** How many addresses a Host Label's prefix, or a Device, merges. */
   addresses?: number
   tight?: boolean
-  /** The query string its link carries; the page's own by default. */
+  /** The query string its link carries; the page's own, without its tab and grouping, by default. */
   search?: string
   className?: string
 }) {
@@ -140,7 +141,7 @@ export function NamedHost({
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
       <AddressLink
-        to={{ pathname: mac ? `/devices/${mac}` : hostPath(address), search: search ?? location.search }}
+        to={{ pathname: mac ? `/devices/${mac}` : hostPath(address), search: search ?? pivotSearch(location.search) }}
         address={address}
         found={found}
         detail={addressCount(addresses)}
@@ -177,7 +178,7 @@ export function NamedRemote({
   const found = useRemoteName(address, answer)
   const link = (
     <AddressLink
-      to={{ pathname: `/remote/${address}`, search: search ?? location.search }}
+      to={{ pathname: `/remote/${address}`, search: search ?? pivotSearch(location.search) }}
       address={address}
       found={found}
       tight={tight}

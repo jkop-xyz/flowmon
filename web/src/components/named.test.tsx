@@ -29,13 +29,13 @@ function serve({ hosts = {}, remotes = {}, labels = {} }: { hosts?: Record<strin
 
 const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices", enabled: true, settings: {}, created: "", secretsSet: [], locked: false, health: { state: "ok", since: "" } }
 
-function renderWith(ui: ReactNode) {
+function renderWith(ui: ReactNode, at = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["exporters"], { exporters: [{ address: "192.0.2.1", name: "edge-router" }, { address: "192.0.2.2", name: "" }] })
   client.setQueryData(["sources"], { kinds: [{ name: "syslog", title: "Syslog", category: "logs", description: "", fields: [] }], sources: [syslog] })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -139,6 +139,29 @@ describe("NamedHost", () => {
     renderWith(<NamedHost address="192.0.2.42" />)
     expect(await screen.findByRole("link", { name: "nas.lan, 192.0.2.42" })).toBeTruthy()
     expect(screen.queryByText("Stale name")).toBeNull()
+  })
+})
+
+describe("a link to another detail page", () => {
+  const at = "/remote/203.0.113.5?tab=talked-to&by=service&range=6h"
+
+  it("carries the time range, not the page's own tab or grouping", () => {
+    serve({})
+    renderWith(
+      <>
+        <NamedHost address="192.0.2.20" />
+        <NamedRemote address="198.51.100.1" />
+      </>,
+      at,
+    )
+    expect(screen.getByRole("link", { name: /192\.0\.2\.20/ }).getAttribute("href")).toBe("/hosts/192.0.2.20?range=6h")
+    expect(screen.getByRole("link", { name: /198\.51\.100\.1/ }).getAttribute("href")).toBe("/remote/198.51.100.1?range=6h")
+  })
+
+  it("has no query at all when the page had only its tab", () => {
+    serve({})
+    renderWith(<NamedHost address="192.0.2.20" />, "/remote/203.0.113.5?tab=talked-to")
+    expect(screen.getByRole("link", { name: /192\.0\.2\.20/ }).getAttribute("href")).toBe("/hosts/192.0.2.20")
   })
 })
 

@@ -4,6 +4,7 @@ import { fetchHostPeers, type HostPeers, type PeerRow } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { logsWith } from "@/lib/log-links"
+import { pivotSearch } from "@/lib/tabs"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 /**
@@ -91,19 +92,10 @@ export function groupPeers(rows: readonly PeerRow[], by: GroupBy): PeerGroup[] {
 /** How many different Peers the rows name. */
 export const peerCount = (rows: readonly PeerRow[]) => new Set(rows.map((r) => `${r.kind}/${r.peer}`)).size
 
-/** The Talked to tab's count: how many different Peers, with a "+" when quieter rows were left out. */
-export function talkedToCount(result: HostPeers | undefined): string {
-  if (!result) return ""
+/** The Talked to tab's count: how many different Peers, with a "+" when quieter rows were left out. Nothing until it is known. */
+export function talkedToCount(result: HostPeers | undefined): string | undefined {
+  if (!result) return undefined
   return `${formatNumber(peerCount(result.items))}${result.truncated ? "+" : ""}`
-}
-
-/** The page's query string without what only this page reads (its tab, how Talked to is grouped), for a link to another page. */
-export function pivotSearch(search: string): string {
-  const params = new URLSearchParams(search)
-  params.delete("tab")
-  params.delete("by")
-  const text = params.toString()
-  return text ? `?${text}` : ""
 }
 
 /** A host parameter as the Flow Explorer filters it: "device:<mac>" is `device`, the rest `host`. */
@@ -120,9 +112,10 @@ export function flowsPivot(host: string, group: PeerGroup, search: string): { pa
   const [key, value] = subjectParams(host)
   params.set(key, value)
   if (group.peer !== undefined) params.set("remote", group.peer)
-  else if (group.servicePort) {
-    params.set("port", String(group.servicePort))
+  else {
+    // A service with no port (ICMP) is the protocol alone.
     params.set("protocol", String(group.protocol ?? 0))
+    if (group.servicePort) params.set("port", String(group.servicePort))
   }
   return { pathname: "/flows", search: `?${params}` }
 }
