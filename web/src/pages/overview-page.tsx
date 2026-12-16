@@ -471,7 +471,7 @@ function TopCard({
         ) : query.isError ? (
           <QueryError title={`Couldn't load the busiest ${what}`} error={query.error} />
         ) : (
-          <TopList dimension={dimension} items={query.data.result.items} mono={mono} />
+          <TopList dimension={dimension} items={query.data.result.items} mono={mono} updatedAt={query.dataUpdatedAt} />
         )}
         {query.data && (
           <EstimateNote estimated={query.data.result.estimatedBytes} total={query.data.result.totalBytes} />

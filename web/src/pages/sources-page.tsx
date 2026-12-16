@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router"
 
 import { RowList } from "@/components/collapsible-row"
 import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { Skeleton } from "@/components/ui/skeleton"
 import { SourceKindRow } from "@/components/source-kind-row"
 import { ExportersRow } from "@/pages/exporters-page"
 import { ofKind, useAttention } from "@/lib/attention"
@@ -54,6 +55,10 @@ export function SourcesPage() {
   const noWan = ofKind(attention, "exporter-no-wan").length
   return (
     <Page>
+      {/* The counts need both lists: with only one they read "7 sources" and then jump to "9". */}
+      {exporters.isPending ? (
+        <Skeleton aria-label="Counting sources" className="-mt-2 h-5 w-72" />
+      ) : (
       <p className="-mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground [&>span+span]:before:mr-2 [&>span+span]:before:font-normal [&>span+span]:before:text-muted-foreground [&>span+span]:before:content-['·']">
         <span>
           <b className="font-semibold text-foreground">{totals.exporters}</b> {totals.exporters === 1 ? "Exporter" : "Exporters"}
@@ -80,6 +85,7 @@ export function SourcesPage() {
         )}
         {noWan > 0 && <span className="font-medium text-warning-foreground">{noWan} without a WAN Interface</span>}
       </p>
+      )}
       {sections(kinds).map((section) => (
         <Section key={section.title} title={section.title}>
           <RowList>

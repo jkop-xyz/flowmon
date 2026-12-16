@@ -156,5 +156,6 @@ export function shortAgo(ms: number, now: number): string {
   return `${Math.floor(seconds / 86400)} d ago`
 }
 
-/** A time of day, as the browser writes it: "17:42". */
-export const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+/** A time of day, as the browser writes it: "17:42", or "17:42:09" with `seconds`. */
+export const clockTime = (ms: number, seconds = false) =>
+  new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined })

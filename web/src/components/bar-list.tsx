@@ -1,11 +1,87 @@
-import type { ReactNode } from "react"
+import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react"
 
 import { EstimateMark } from "@/components/estimate"
-import { estimateShare, formatBytes } from "@/lib/format"
+import { clockTime, estimateShare, formatBytes } from "@/lib/format"
 
-/** A ranked list of BarRows. */
-export function BarList({ children }: { children: ReactNode }) {
-  return <ol className="flex flex-col gap-3">{children}</ol>
+/** Whether the pointer or keyboard focus is inside the list's card (or the list, outside a card). */
+function useInside(list: React.RefObject<HTMLOListElement | null>): boolean {
+  const [pointer, setPointer] = useState(false)
+  const [focus, setFocus] = useState(false)
+  useEffect(() => {
+    const el = list.current
+    if (!el) return
+    const scope = el.closest<HTMLElement>("[data-slot=card]") ?? el
+    const enter = () => setPointer(true)
+    const leave = () => setPointer(false)
+    const focusIn = () => setFocus(true)
+    const focusOut = (e: FocusEvent) => setFocus(e.relatedTarget instanceof Node && scope.contains(e.relatedTarget))
+    scope.addEventListener("pointerenter", enter)
+    scope.addEventListener("pointerleave", leave)
+    scope.addEventListener("focusin", focusIn)
+    scope.addEventListener("focusout", focusOut)
+    return () => {
+      scope.removeEventListener("pointerenter", enter)
+      scope.removeEventListener("pointerleave", leave)
+      scope.removeEventListener("focusin", focusIn)
+      scope.removeEventListener("focusout", focusOut)
+    }
+  }, [list])
+  return pointer || focus
+}
+
+/**
+ * Slides each row from where it was to where it is now (FLIP), so a re-sort reads as movement
+ * rather than a swap. Rows are tracked by their DOM node, which React keeps per key.
+ */
+function useSlide(list: React.RefObject<HTMLOListElement | null>) {
+  const tops = useRef(new WeakMap<Element, number>())
+  useLayoutEffect(() => {
+    const ol = list.current
+    if (!ol) return
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
+    const base = ol.getBoundingClientRect().top
+    for (const row of ol.children) {
+      const top = row.getBoundingClientRect().top - base
+      const before = tops.current.get(row)
+      if (!reduced && before !== undefined && Math.abs(before - top) > 1 && typeof row.animate === "function") {
+        row.animate([{ transform: `translateY(${before - top}px)` }, { transform: "none" }], { duration: 250, easing: "ease-out" })
+      }
+      tops.current.set(row, top)
+    }
+  })
+}
+
+/**
+ * A ranked list of BarRows. A refresh that re-sorts it slides the rows to their new places, and
+ * while the pointer or focus is in its card the rows keep the order they had (their figures still
+ * update), so a row isn't swapped away under the pointer. `updatedAt` adds when the list was
+ * refreshed, and says when its order is held.
+ */
+export function BarList({ children, updatedAt }: { children: ReactNode; updatedAt?: number }) {
+  const list = useRef<HTMLOListElement>(null)
+  const held = useInside(list)
+  const shownOrder = useRef<(string | number | null)[]>([])
+  const rows = Children.toArray(children).filter((c): c is ReactElement => isValidElement(c))
+  const place = new Map(shownOrder.current.map((key, i) => [key, i]))
+  // Stable: rows the list hasn't shown yet keep their new order, after the ones it has.
+  const shown = held ? [...rows].sort((a, b) => (place.get(a.key) ?? 1e9) - (place.get(b.key) ?? 1e9)) : rows
+  useEffect(() => {
+    shownOrder.current = shown.map((r) => r.key)
+  })
+  useSlide(list)
+  return (
+    <>
+      <ol ref={list} className="flex flex-col gap-3">
+        {shown}
+      </ol>
+      {updatedAt ? (
+        <p className="text-xs text-muted-foreground">
+          Updated {clockTime(updatedAt, true)}
+          {held && " · order held while you're here"}
+        </p>
+      ) : null}
+    </>
+  )
 }
 
 /**
