@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle, WifiOff } from "lucide-react"
-import type { ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
+import { JustSignedInContext } from "@/hooks/use-just-signed-in"
 import { fetchSession, fetchSetupStatus } from "@/lib/auth"
 import { isAppStoreDown, isUnreachable } from "@/lib/connection"
 import { ChangePasswordPage, LoginPage, SetUpTwoFactorPage, SetupPage } from "@/pages/auth-pages"
@@ -63,6 +64,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     refetchInterval: (query) => (query.state.status === "error" ? retryEvery : 60_000),
   })
 
+  // Once one of the gate's screens has been shown, the app that follows comes right after a sign-in.
+  const gated = useRef(false)
   if (setup.isPending || (done && session.isPending)) {
     return (
       <div className="flex min-h-svh items-center justify-center">
@@ -73,9 +76,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // Pending is handled above, so an error with no data is a first load that failed.
   if (!setup.data) return <LoadFailed error={setup.error} />
   if (done && session.data === undefined) return <LoadFailed error={session.error} />
+  if (!done || !session.data || session.data.mustChangePassword || session.data.mustSetUpTwoFactor) gated.current = true
   if (!done) return <SetupPage status={setup.data} />
   if (!session.data) return <LoginPage />
   if (session.data.mustChangePassword) return <ChangePasswordPage username={session.data.username} />
   if (session.data.mustSetUpTwoFactor) return <SetUpTwoFactorPage username={session.data.username} />
-  return children
+  return <JustSignedInContext value={gated.current}>{children}</JustSignedInContext>
 }

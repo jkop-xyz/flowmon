@@ -13,6 +13,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { SearchBox } from "@/components/search-box"
 import { StatusBanners } from "@/components/status-banners"
 import { useConnection } from "@/hooks/use-connection"
+import { useJustSignedIn } from "@/hooks/use-just-signed-in"
 import { PageSubjectContext } from "@/hooks/use-page-subject"
 import { healthKey } from "@/lib/connection"
 import { useSidebarOpen } from "@/hooks/use-sidebar-open"
@@ -89,7 +90,8 @@ function AppFooter() {
  * After a route change focus moves to the page's heading, so a screen reader announces where it
  * is and the next Tab starts at the page, not at the link just followed. Not on the first load,
  * not when only the query string or anchor changes, and not when a redirect replaces the address
- * (the heading of the page it lands on gets the focus, once it renders). Focus that is still on
+ * (the heading of the page it lands on gets the focus, once it renders). Right after a sign-in
+ * it does too, since the form that had focus is gone. Focus that is still on
  * something in the page after the change, a tab or a sub-page link that stays mounted, is where
  * the user is, so it stays. A link to an anchor leaves the scroll and the focus to the page.
  */
@@ -97,7 +99,7 @@ function useFocusPageHeading(main: React.RefObject<HTMLElement | null>) {
   const { pathname, hash } = useLocation()
   const type = useNavigationType()
   const was = useRef(pathname)
-  const pending = useRef(false)
+  const pending = useRef(useJustSignedIn())
   useEffect(() => {
     if (pathname !== was.current) {
       was.current = pathname

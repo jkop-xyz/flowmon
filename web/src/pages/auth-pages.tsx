@@ -24,7 +24,8 @@ import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoic
 function Screen({ children }: { children: ReactNode }) {
   const main = useRef<HTMLElement>(null)
   useEffect(() => {
-    document.title = `${main.current?.querySelector("h1")?.textContent ?? "Sign in"} · Flowmon`
+    const heading = main.current?.querySelector("h1")?.textContent ?? "Sign in"
+    document.title = heading.includes("Flowmon") ? heading : `${heading} · Flowmon`
   }, [])
   return (
     <main ref={main} className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
