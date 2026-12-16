@@ -198,6 +198,41 @@ export function routeMeta(pathname: string): RouteMeta {
   return { title: "Page not found", area: "overview", icon: CircleHelp, activePath: "", filters: none }
 }
 
+/** The pages of Settings (/settings/<key>), by the name the menu and the tab title use. */
+export const settingsPages = {
+  "local-networks": "Local Networks",
+  "internet-line": "Internet line",
+  "public-url": "Public URL",
+  "service-names": "Service names",
+  geoip: "GeoIP",
+  retention: "Retention",
+  stores: "Stores",
+  users: "Users",
+  sso: "Single sign-on",
+  audit: "Audit log",
+  diagnostics: "Diagnostics",
+} as const
+
+/** The tabs of Notifications (/notifications/<key>). */
+export const notificationTabs = { rules: "Rules", reports: "Reports", channels: "Channels" } as const
+
+/**
+ * The browser tab's title for a path: "<Page> · Flowmon", with the page's parent between for one
+ * inside another ("printer-1 · Devices · Flowmon"). `subject` is what a detail page is about, once
+ * it knows ("printer-1"); until then the page's own name stands in.
+ */
+export function documentTitle(pathname: string, subject?: string): string {
+  const meta = routeMeta(pathname)
+  const [, area, page = ""] = pathname.split("/")
+  const within = (names: Record<string, string>, parent: string) => (names[page] ? [names[page], parent] : [parent])
+  const parts =
+    area === "settings" ? within(settingsPages, "Settings")
+    : area === "notifications" ? within(notificationTabs, "Notifications")
+    : meta.parent ? [subject || meta.title, meta.parent.title]
+    : [meta.title]
+  return [...parts, "Flowmon"].join(" · ")
+}
+
 /**
  * A page inside a sidebar item's area: its colour, icon and highlight. With a title of
  * its own, it is a page below the item, such as a Device, and goes back to it.

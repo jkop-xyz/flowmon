@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, CheckCircle2, KeyRound } from "lucide-react"
-import { useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 
 import { Field, FormActions, FormError, Logo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -19,15 +19,20 @@ import { completeLogin } from "@/lib/two-factor"
 import { fetchSignInMethods, ssoErrorMessage, ssoStartPath } from "@/lib/sso"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
 
+/** A screen outside the app: its card's heading is the page's h1 and names the browser tab. */
 function Screen({ children }: { children: ReactNode }) {
+  const main = useRef<HTMLElement>(null)
+  useEffect(() => {
+    document.title = `${main.current?.querySelector("h1")?.textContent ?? "Sign in"} · Flowmon`
+  }, [])
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
+    <main ref={main} className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
       <div className="flex items-center gap-2 text-lg font-semibold">
         <Logo />
         Flowmon
       </div>
       {children}
-    </div>
+    </main>
   )
 }
 
@@ -77,7 +82,7 @@ function PasswordPage({
       <Card className="w-full max-w-sm">
         <form onSubmit={submit} noValidate>
           <CardHeader>
-            <CardTitle>Log in</CardTitle>
+            <CardTitle as="h1">Log in</CardTitle>
             <CardDescription>Use the account created during setup.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4 py-6">
@@ -150,7 +155,7 @@ function SecondFactorPage({ username, challenge, onRestart }: { username: string
       <Card className="w-full max-w-sm">
         <form onSubmit={submit} noValidate>
           <CardHeader>
-            <CardTitle>Two-factor sign-in</CardTitle>
+            <CardTitle as="h1">Two-factor sign-in</CardTitle>
             <CardDescription>
               {username}, enter the 6-digit code from your authenticator app. Lost your phone? Use one of your recovery
               codes instead.
@@ -193,7 +198,7 @@ export function SetUpTwoFactorPage({ username }: { username: string }) {
     <Screen>
       <Card className="w-full max-w-lg">
         <CardHeader>
-          <CardTitle>Set up two-factor sign-in</CardTitle>
+          <CardTitle as="h1">Set up two-factor sign-in</CardTitle>
           <CardDescription>
             {username}, an admin requires a code from an authenticator app as well as your password. Set it up to continue.
           </CardDescription>
@@ -216,7 +221,7 @@ export function ChangePasswordPage({ username }: { username: string }) {
     <Screen>
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Choose a new password</CardTitle>
+          <CardTitle as="h1">Choose a new password</CardTitle>
           <CardDescription>
             {username}, you signed in with a one-time password. Choose your own to continue.
           </CardDescription>
@@ -251,7 +256,7 @@ export function SetupPage({ status }: { status: SetupStatus }) {
     <Screen>
       <Card className="w-full max-w-lg">
         <CardHeader>
-          <CardTitle>Set up Flowmon</CardTitle>
+          <CardTitle as="h1">Set up Flowmon</CardTitle>
           <CardDescription>
             Step {status.step === "database" ? "1" : "2"} of 2:{" "}
             {status.step === "database" ? "where Flowmon keeps accounts and settings" : "create the admin account"}.

@@ -23,10 +23,12 @@ import { asnLabel, countryLabel } from "@/lib/geoip"
 import { useHostNames } from "@/lib/hosts"
 import { useReverseDNS } from "@/lib/reverse-dns"
 import { sortRows, useSort } from "@/lib/sort"
+import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 export function RemoteIPPage() {
   const { ip = "" } = useParams()
+  usePageSubject(ip)
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const detail = useQuery({

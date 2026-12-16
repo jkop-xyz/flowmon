@@ -22,6 +22,7 @@ import {
 } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { sourcesLink } from "@/lib/sources"
+import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 const series: TrafficSeries<"inBps" | "outBps">[] = [
@@ -45,6 +46,7 @@ export function SNMPDevicePage() {
     refetchInterval: 30_000,
   })
   const [picked, setPicked] = useState<number | null>(null)
+  usePageSubject(query.data?.source.name)
   if (query.isPending) {
     return (
       <Page>

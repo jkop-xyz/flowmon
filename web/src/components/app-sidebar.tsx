@@ -54,6 +54,7 @@ export function AppSidebar() {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col">
       <SidebarContent>
         {navGroups.map((group, i) => {
           const groupItems = items.filter((item) => item.group === group)
@@ -107,6 +108,7 @@ export function AppSidebar() {
           )
         })}
       </SidebarContent>
+      </nav>
     </Sidebar>
   )
 }

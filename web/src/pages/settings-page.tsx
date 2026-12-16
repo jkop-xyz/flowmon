@@ -17,6 +17,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { type GeoIPDatabase, type GeoIPStatus } from "@/lib/api"
+import { settingsPages } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 import { formatDateTime } from "@/lib/format"
 import { sourceLabels, useGeoIP, usesDBIP } from "@/lib/geoip"
@@ -29,26 +30,12 @@ type SettingsLink = { to: string; title: string; detail?: string }
 function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
   const canAdminUsers = useCan("users:admin")
   const canSeeSystemLogs = useCan("system:logs")
+  const link = (to: keyof typeof settingsPages): SettingsLink => ({ to, title: settingsPages[to] })
   return [
-    {
-      title: "Network",
-      links: [
-        { to: "local-networks", title: "Local Networks" },
-        { to: "internet-line", title: "Internet line" },
-        { to: "public-url", title: "Public URL" },
-        { to: "service-names", title: "Service names" },
-        { to: "geoip", title: "GeoIP" },
-      ],
-    },
-    {
-      title: "Storage",
-      links: [
-        { to: "retention", title: "Retention" },
-        { to: "stores", title: "Stores" },
-      ],
-    },
-    ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }, { to: "audit", title: "Audit log" }] }] : []),
-    ...(canSeeSystemLogs ? [{ title: "System", links: [{ to: "diagnostics", title: "Diagnostics" }] }] : []),
+    { title: "Network", links: (["local-networks", "internet-line", "public-url", "service-names", "geoip"] as const).map(link) },
+    { title: "Storage", links: (["retention", "stores"] as const).map(link) },
+    ...(canAdminUsers ? [{ title: "Access", links: (["users", "sso", "audit"] as const).map(link) }] : []),
+    ...(canSeeSystemLogs ? [{ title: "System", links: [link("diagnostics")] }] : []),
   ]
 }
 
