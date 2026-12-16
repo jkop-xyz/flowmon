@@ -17,7 +17,7 @@ import type { DataSource, ExporterStatus } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
 
 const exporter = (address: string, approval: ExporterStatus["approval"], name = "") =>
-  ({ address, approval, name, role: "edge", classificationMode: "address", pendingDroppedRecords: 0 }) as ExporterStatus
+  ({ address, approval, name, role: "edge", classificationMode: "address", pendingDroppedRecords: 0, seen: true, lastSeen: new Date().toISOString() }) as ExporterStatus
 
 function renderWith(ui: ReactNode, { exporters = [] as ExporterStatus[], sources = [] as DataSource[], permissions = ["read", "exporters:write"] as Permission[], at = "/sources", channels = [] as unknown[] } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })

@@ -20,12 +20,12 @@ export function StatusBanners() {
   const { appStore, collection, flowStore } = query.data ?? {}
   const now = query.dataUpdatedAt
   const waiting = ofKind(useAttention(), "exporter-waiting")
-  // The Overview says the same in its Needs attention block, with the Approve button.
+  // The Overview says the same in its Needs attention block (with the Approve button for a waiting router).
   const onOverview = useLocation().pathname === "/"
   return (
     <>
       {waiting.length > 0 && !onOverview && <WaitingBanner waiting={waiting} />}
-      {collection?.quiet && <QuietBanner c={collection} now={now} />}
+      {collection?.quiet && !onOverview && <QuietBanner c={collection} now={now} />}
       {appStore?.configured && !appStore.available && <AppStoreBanner store={appStore} now={now} />}
       {flowStore?.overCap && <OverCapBanner s={flowStore} />}
     </>

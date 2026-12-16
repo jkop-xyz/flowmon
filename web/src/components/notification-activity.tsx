@@ -1,6 +1,5 @@
-import { useQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { BellRing, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
-import { useState } from "react"
 import { Link, useSearchParams } from "react-router"
 
 import { MuteButton } from "@/components/notification-mute"
@@ -17,7 +16,7 @@ import {
   type NotificationEvent,
 } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
-import { groupEvents, groupSummary, isProblem, type EventGroup } from "@/lib/event-groups"
+import { groupEvents, groupSummary, type EventGroup } from "@/lib/event-groups"
 import { muteEnds, useMutes } from "@/lib/mutes"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
@@ -198,14 +197,24 @@ export function ActivityTab() {
   const [params, setParams] = useSearchParams()
   const kind = params.get("kind") ?? ""
   const device = params.get("device") ?? ""
-  const [limit, setLimit] = useState(pageSize)
   const labels = useDeviceLabels()
   const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal), staleTime: 60_000 })
-  const events = useQuery({
-    queryKey: ["notification-events", range.value, kind, device, limit],
-    queryFn: ({ signal }) => {
+  const problemsOnly = params.get("problems") === "1"
+  // The filter runs on the server, so it covers every Event of the range, not the newest page.
+  // Show more asks for the next page by offset: one request never returns more than the API's page.
+  const events = useInfiniteQuery({
+    queryKey: ["notification-events", "activity", range.value, kind, device, problemsOnly],
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => {
       const { from, to } = resolveRange(range)
-      return fetchNotificationEvents({ kind, subject: device, from: from.toISOString(), to: new Date(to.getTime() + 60_000).toISOString(), limit }, signal)
+      return fetchNotificationEvents(
+        { kind, subject: device, problems: problemsOnly, from: from.toISOString(), to: new Date(to.getTime() + 60_000).toISOString(), limit: pageSize, offset: pageParam },
+        signal,
+      )
+    },
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.events.length, 0)
+      return last.events.length > 0 && loaded < last.total ? loaded : undefined
     },
     refetchInterval: 30_000,
     placeholderData: (previous) => previous,
@@ -221,11 +230,12 @@ export function ActivityTab() {
       { replace: true },
     )
   const kinds = (rules.data ?? []).flatMap((r) => r.kinds)
-  const problemsOnly = params.get("problems") === "1"
-  // Grouped in the browser: the page of Events is already here, and the Needs attention list
-  // groups the same Events with the same function. A group the page cuts off counts what is loaded.
-  const loaded = events.data?.events ?? []
-  const groups = groupEvents(problemsOnly ? loaded.filter(isProblem) : loaded)
+  // Grouped in the browser: the Events are already here, and the Needs attention list groups
+  // the same Events with the same function. A group the loaded pages cut off counts what is loaded.
+  // A page can repeat an Event that arrived while it was read, so each shows once.
+  const loaded = [...new Map((events.data?.pages ?? []).flatMap((p) => p.events).map((e) => [e.id, e])).values()]
+  const total = events.data?.pages[events.data.pages.length - 1]?.total ?? 0
+  const groups = groupEvents(loaded)
 
   return (
     <div className="flex flex-col gap-4">
@@ -264,7 +274,7 @@ export function ActivityTab() {
         <EmptyState icon={BellRing} title="Nothing recorded">
           <p>
             {kind || device || problemsOnly
-              ? `No Events match these filters ${range.phrase}.`
+              ? `No ${problemsOnly ? "problems" : "Events"} match these filters ${range.phrase}.`
               : `No Events ${range.phrase}. A new Device, Flows that stop or a Data Source that fails shows up here, with what was sent where.`}
           </p>
         </EmptyState>
@@ -275,17 +285,19 @@ export function ActivityTab() {
               g.events.length === 1 ? (
                 <EventRow key={g.events[0].id} e={g.events[0]} now={events.dataUpdatedAt} labels={labels} />
               ) : (
-                <GroupRow key={g.events[0].id} g={g} now={events.dataUpdatedAt} labels={labels} />
+                // Keyed by what it starts from, which new Events don't change, so an open group stays open.
+                <GroupRow key={`${g.key}:${g.events[g.events.length - 1].id}`} g={g} now={events.dataUpdatedAt} labels={labels} />
               ),
             )}
           </ul>
           <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
             <span>
-              {events.data.events.length} of {events.data.total}
+              {loaded.length} of {total}
+              {problemsOnly && " problems"}
             </span>
-            {events.data.events.length < events.data.total && (
-              <Button size="sm" variant="outline" onClick={() => setLimit(limit + pageSize)}>
-                Show more
+            {events.hasNextPage && (
+              <Button size="sm" variant="outline" disabled={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>
+                {events.isFetchingNextPage ? "Loading…" : "Show more"}
               </Button>
             )}
           </div>

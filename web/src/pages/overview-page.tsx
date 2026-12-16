@@ -281,8 +281,8 @@ export function OverviewPage() {
       }
     >
       <NeedsAttention mode={mode} />
-      {/* While Getting started leads, the cards under it have nothing to show yet, so they step back. */}
-      <div className={cn("flex flex-col gap-6 transition-opacity", mode.starting && "opacity-40")}>
+      {/* While Getting started leads, the cards under it have nothing to show yet, so they step back: flat, with their text at full contrast. */}
+      <div className={cn("flex flex-col gap-6", mode.starting && "[&_[data-slot=card]]:bg-transparent [&_[data-slot=card]]:shadow-none")}>
         {shown.map(({ id }) => (
           <Fragment key={id}>{overviewSections[id].render(ctx)}</Fragment>
         ))}

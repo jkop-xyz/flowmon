@@ -333,8 +333,14 @@ describe("Exporters row", () => {
   it("marks an approved Exporter that sorts by Interface with none marked WAN", () => {
     renderPage("/sources#exporters", healthy, [exporter("approved")], ifaces(""))
     expect(screen.getByText("No WAN marked")).toBeTruthy()
-    expect(screen.queryByText("Healthy")).toBeNull()
     expect(screen.getByText("1 without a WAN Interface")).toBeTruthy()
+  })
+
+  it("keeps Silent beside No WAN marked, not hidden by it", () => {
+    const silent = { ...exporter("approved"), lastSeen: new Date(Date.now() - 20 * 60_000).toISOString() }
+    renderPage("/sources#exporters", healthy, [silent], ifaces(""))
+    expect(screen.getByText("No WAN marked")).toBeTruthy()
+    expect(screen.getByText("Silent")).toBeTruthy()
   })
 
   it("has no such mark once an Interface is WAN", () => {

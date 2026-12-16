@@ -55,12 +55,16 @@ export function groupEvents(events: NotificationEvent[], windowMs = groupWindowM
   return groups
 }
 
-/** The groups that belong together in one line: the same Rule and kind, for different subjects. */
+/** The kinds whose notice for several Devices reads as one line ("DNS bypasses AdGuard Home: 55× from 4 Devices"). The other kinds name different things, so each group keeps its own line. */
+const mergedKinds = new Set(["bypass"])
+
+/** The groups that belong together in one line: the same Rule and a merged kind, for different Devices. Any other group is a line of its own. */
 export function byRuleAndKind(groups: EventGroup[]) {
   const lines = new Map<string, EventGroup[]>()
   for (const g of groups) {
     const { rule, kind } = g.events[0]
-    lines.set(`${rule}\u0000${kind}`, [...(lines.get(`${rule}\u0000${kind}`) ?? []), g])
+    const line = mergedKinds.has(kind) ? `${rule}\u0000${kind}` : g.key
+    lines.set(line, [...(lines.get(line) ?? []), g])
   }
   return [...lines.values()]
 }
@@ -72,8 +76,7 @@ export function byRuleAndKind(groups: EventGroup[]) {
 export function repeatedSummary(groups: EventGroup[]) {
   if (groups.length === 1) return groupSummary(groups[0])
   const total = groups.reduce((n, g) => n + g.events.length, 0)
-  const noun = groups[0].events[0].kind === "bypass" ? "Devices" : "sources"
-  return `${groups[0].events[0].kindLabel}: ${total}× from ${groups.length} ${noun}`
+  return `${groups[0].events[0].kindLabel}: ${total}× from ${groups.length} Devices`
 }
 
 /** A group in a line: "Phone bypassed AdGuard Home 42× to 15 addresses", or the title and the count. */

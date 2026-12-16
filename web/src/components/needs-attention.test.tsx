@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { NeedsAttention } from "@/components/needs-attention"
-import type { Channel, DataSource, ExporterStatus, NotificationEvent } from "@/lib/api"
+import type { Channel, CollectionStatus, DataSource, ExporterStatus, NotificationEvent } from "@/lib/api"
 import { useSetupMode } from "@/lib/attention"
 
 const exporter = (address: string, approval: ExporterStatus["approval"], over: Partial<ExporterStatus> = {}) =>
@@ -19,6 +19,8 @@ const exporter = (address: string, approval: ExporterStatus["approval"], over: P
     classificationMode: "address",
     pendingDroppedRecords: 0,
     templates: [],
+    seen: true,
+    lastSeen: new Date().toISOString(),
     ...over,
   }) as ExporterStatus
 
@@ -49,21 +51,26 @@ type World = {
   events?: NotificationEvent[]
   dismissed?: boolean
   wan?: Record<string, boolean>
+  collection?: Partial<CollectionStatus>
+  /** Queries to leave unanswered (they stay loading) or to make fail. */
+  loading?: string[]
 }
 
 function Block() {
   return <NeedsAttention mode={useSetupMode()} />
 }
 
-function renderBlock({ exporters = [], sources = [], channels = [], events = [], dismissed = false, wan = {} }: World) {
+function renderBlock({ exporters = [], sources = [], channels = [], events = [], dismissed = false, wan = {}, collection = {}, loading = [] }: World) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(["exporters"], { exporters, listeners: [{ address: "0.0.0.0:2055" }] })
   client.setQueryData(["sources"], { kinds: [], sources })
-  client.setQueryData(["notification-channels"], channels)
-  client.setQueryData(["notification-events", "attention"], { events, total: events.length })
+  client.setQueryData(["status"], { collection: { approvedExporters: 1, quiet: false, warnAfterSeconds: 300, ...collection } })
+  if (!loading.includes("channels")) client.setQueryData(["notification-channels"], channels)
+  if (!loading.includes("events")) client.setQueryData(["notification-events", "attention"], { events, total: events.length })
   client.setQueryData(["getting-started"], { dismissed })
   client.setQueryData(["session"], { username: "test", permissions: ["read", "exporters:write", "preferences:write"] })
   for (const [address, hasWan] of Object.entries(wan)) {
+    if (loading.includes("interfaces")) break
     client.setQueryData(["interfaces", address], {
       hasInterfaceNumbers: true,
       interfaces: [{ index: 1, role: hasWan ? "wan" : "lan" }],
@@ -112,22 +119,26 @@ describe("Getting started", () => {
     expect(approve.textContent).toContain("edge-router is waiting")
     expect(approve.textContent).toContain("18,646")
     await userEvent.click(within(approve).getByRole("button", { name: "Approve" }))
+    // It asks first: approving lets that address send data.
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog.textContent).toContain("Approve 198.51.100.1?")
+    expect(dialog.textContent).toContain("Only approve addresses you recognise")
+    expect(dialog.textContent).toContain("as an Edge router, sorted by address")
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("approve"))).toBe(false)
+    await userEvent.click(within(dialog).getByRole("button", { name: "Approve" }))
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/198.51.100.1/approve") || String(url).includes("approve"))
       expect(call?.[1].method).toBe("POST")
     })
   })
 
-  it("asks for the WAN Interface of an approved router that sorts by Interface and has none", () => {
+  it("isn't shown for a router that is already approved, even one with no WAN Interface marked", () => {
     renderBlock({
       exporters: [exporter("198.51.100.1", "approved", { name: "edge", classificationMode: "interface" })],
       wan: { "198.51.100.1": false },
     })
-    expect(within(step("Router approved")).getByLabelText("Done")).toBeTruthy()
-    expect(step("WAN Interface marked").textContent).toContain("Mark which Interface of edge")
-    expect(within(step("WAN Interface marked")).getByRole("link", { name: "Mark it" }).getAttribute("href")).toBe(
-      "/sources#exporter-198.51.100.1",
-    )
+    expect(screen.queryByText("Getting started")).toBeNull()
+    expect(screen.getByText(/has no WAN Interface marked/)).toBeTruthy()
   })
 
   it("marks the optional steps from live state", () => {
@@ -220,5 +231,55 @@ describe("Needs attention", () => {
   it("leaves events that happened fewer than three times out", () => {
     renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "approved")], events: [event(1), event(2)] })
     expect(screen.getByText("Everything is collecting normally.")).toBeTruthy()
+  })
+
+  it("says nothing about being well while something it reads is still loading", () => {
+    renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "approved")], loading: ["events"] })
+    expect(screen.queryByText("Everything is collecting normally.")).toBeNull()
+  })
+
+  it("says nothing about being well while the Interfaces of a router that sorts by Interface are loading", () => {
+    renderBlock({
+      dismissed: true,
+      exporters: [exporter("198.51.100.1", "approved", { classificationMode: "interface" })],
+      wan: { "198.51.100.1": false },
+      loading: ["interfaces"],
+    })
+    expect(screen.queryByText("Everything is collecting normally.")).toBeNull()
+  })
+
+  it("says what it couldn't check, and why, instead of all is well", async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).includes("/api/notifications/events") ? new Response('{"error":"notifications are not available"}', { status: 503 }) : new Response("{}", { status: 200 }),
+    )
+    renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "approved")], loading: ["events"] })
+    expect(await screen.findByText(/Couldn't check the Events of the last day/)).toBeTruthy()
+    expect(screen.getByText(/notifications are not available/)).toBeTruthy()
+    expect(screen.queryByText("Everything is collecting normally.")).toBeNull()
+  })
+
+  it("lists Flows that stopped, and a router gone silent, with the all-clear off", () => {
+    renderBlock({
+      dismissed: true,
+      exporters: [exporter("198.51.100.1", "approved", { name: "edge", lastSeen: new Date(Date.now() - 20 * 60_000).toISOString() })],
+      collection: { quiet: true, lastFlow: new Date(Date.now() - 20 * 60_000).toISOString(), lastFlowFrom: "198.51.100.1" },
+    })
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain("No Flows are arriving")
+    expect(screen.queryByText("Everything is collecting normally.")).toBeNull()
+  })
+
+  it("lists one silent router on its own when the others still send", () => {
+    renderBlock({
+      dismissed: true,
+      exporters: [
+        exporter("198.51.100.1", "approved", { name: "edge" }),
+        exporter("198.51.100.2", "approved", { name: "garage", lastSeen: new Date(Date.now() - 20 * 60_000).toISOString() }),
+      ],
+    })
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain("garage sent its last Flows")
   })
 })

@@ -1,11 +1,14 @@
-import { useQueries, useQuery } from "@tanstack/react-query"
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import {
   fetchGettingStarted,
   fetchInterfaces,
   fetchNotificationEvents,
+  fetchStatus,
+  saveGettingStarted,
   sharedChannels,
   type Channel,
+  type CollectionStatus,
   type DataSource,
   type ExporterStatus,
   type InterfacesResponse,
@@ -15,7 +18,8 @@ import {
 import { exporterId } from "@/lib/anchors"
 import { useExporters } from "@/lib/exporters"
 import { byRuleAndKind, groupEvents, repeatedSummary } from "@/lib/event-groups"
-import { sourcesLink, useSources } from "@/lib/sources"
+import { useSaveMutation } from "@/lib/query-client"
+import { isReceiving, sourcesLink, useSources } from "@/lib/sources"
 
 /** Something that needs a person: what it is, what to call it, and where to deal with it. */
 export type AttentionItem =
@@ -33,6 +37,31 @@ export type AttentionItem =
       subject: string
       href: string
       address: string
+    }
+  | {
+      /** An approved router that sent nothing lately, or hasn't since Flowmon started. */
+      kind: "exporter-silent"
+      subject: string
+      href: string
+      address: string
+      /** False for one that never sent anything since Flowmon started. */
+      seen: boolean
+      lastSeen: string
+    }
+  | {
+      /** No Flows arrive from any approved router. */
+      kind: "flows-stopped"
+      subject: string
+      href: string
+      lastFlow?: string
+      lastFlowFrom?: string
+    }
+  | {
+      /** Something Flowmon couldn't look up, so it can't say all is well. */
+      kind: "check-failed"
+      subject: string
+      href: string
+      error: string
     }
   | {
       /** A Data Source that can't collect. */
@@ -55,26 +84,61 @@ export type AttentionItem =
       subject: string
       href: string
       count: number
+      /** The day holds more Events than were counted, so the count is of the newest. */
+      partial: boolean
     }
 
 export type AttentionKind = AttentionItem["kind"]
 
+/** A lookup that failed: what it was for, why, and where to go about it. */
+export type Unchecked = { what: string; reason: string; href: string }
+
 export type AttentionInputs = {
   exporters: ExporterStatus[]
   sources: DataSource[]
-  /** Each approved Exporter's Interfaces by address, for those loaded so far. */
+  /** Each Exporter's Interfaces by address, for those loaded so far; a missing one is unknown, not empty. */
   interfaces: Record<string, InterfacesResponse | undefined>
   /** The Notification Channels, once they are read. */
   channels?: Channel[]
-  /** The last day's Events, newest first. */
+  /** The newest of the last day's Events, newest first. */
   events?: NotificationEvent[]
+  /** How many Events the last day holds, which is more than `events` when the newest page is full. */
+  eventsTotal?: number
+  /** Whether Flows arrive, once the status is read. */
+  collection?: CollectionStatus
+  /** When the Exporters were read, in ms: what "silent" is measured from. */
+  now: number
+  /** The lookups that failed. Each is a row, so a failed lookup never reads as "all is well". */
+  unchecked?: Unchecked[]
+}
+
+/** How many of the last day's Events one request asks for: the most the API gives. */
+export const eventsWindow = 200
+
+/** The part of a query that decides whether Flowmon can speak for what it reads. */
+type QueryState = { isPending: boolean; isError: boolean; error: unknown }
+
+/** One lookup an answer depends on: what it is for, and where to go about it. */
+export type Check = { what: string; href: string; query: QueryState }
+
+/**
+ * Whether every lookup has answered (`ready`), and the ones that failed. Until it is ready Flowmon
+ * can't say what needs attention, and a failed lookup is itself something to say.
+ */
+export function readChecks(checks: Check[]) {
+  return {
+    ready: checks.every((c) => !c.query.isPending),
+    unchecked: checks
+      .filter((c) => c.query.isError)
+      .map((c): Unchecked => ({ what: c.what, href: c.href, reason: c.query.error instanceof Error ? c.query.error.message : "no answer" })),
+  }
 }
 
 /** How many times the same Event repeats before the strip calls it out. */
 export const repeatedFrom = 3
 
 /** The Sources page and its sidebar badge count these; the Notifications badge counts the Channels. */
-export const sourceKinds: AttentionKind[] = ["exporter-waiting", "exporter-no-wan", "source-failing"]
+export const sourceKinds: AttentionKind[] = ["exporter-waiting", "exporter-no-wan", "exporter-silent", "flows-stopped", "source-failing"]
 
 export const channelsLink = "/notifications/channels"
 export const activityLink = "/notifications/activity"
@@ -85,7 +149,11 @@ const exporterLink = (address: string) => `/sources#${exporterId(address)}`
 const sortsByInterface = (e: ExporterStatus) =>
   e.approval === "approved" && e.role === "edge" && e.classificationMode === "interface"
 
-/** An Exporter that sorts Flows by Interface Role has no WAN Interface marked, so they fall back to addresses. */
+/**
+ * An Exporter that sorts Flows by Interface Role has no WAN Interface marked, so they fall back to
+ * addresses. Not known (false) until its Interfaces are loaded; `ready` holds the all-clear back
+ * until they are.
+ */
 function lacksWan(e: ExporterStatus, interfaces?: InterfacesResponse) {
   return (
     sortsByInterface(e) &&
@@ -95,30 +163,60 @@ function lacksWan(e: ExporterStatus, interfaces?: InterfacesResponse) {
 }
 
 /**
- * The enabled Channels that can't deliver: one that is unusable, whose last test failed, or whose
- * latest message in `events` (newest first) failed. One that works again since is not failing.
+ * The enabled Channels that can't deliver: one that is unusable, or whichever is newer of its last
+ * test and its latest message in `events` (newest first). A test that failed and a message sent
+ * since is not failing, and a message that failed after a good test is.
  */
 function failingChannels(channels: Channel[], events: NotificationEvent[]) {
-  const latest = new Map<string, { failed: boolean; error?: string }>()
+  const latest = new Map<string, { failed: boolean; at: number; error?: string }>()
   for (const e of events) {
     for (const d of e.deliveries) {
       if ((d.state === "failed" || d.state === "sent") && !latest.has(d.channel)) {
-        latest.set(d.channel, { failed: d.state === "failed", error: d.error })
+        latest.set(d.channel, { failed: d.state === "failed", at: new Date(e.time).getTime(), error: d.error })
       }
     }
   }
   return channels.flatMap((c) => {
+    if (!c.enabled) return []
     const delivery = latest.get(c.id)
-    const failed = !!c.problem || c.lastTest?.ok === false || !!delivery?.failed
-    if (!c.enabled || !failed) return []
-    return [{ name: c.name, error: c.problem ?? (c.lastTest?.ok === false ? c.lastTest.message : delivery?.error) }]
+    const testedAt = c.lastTest?.at ?? c.testedAt
+    // Someone who can't see why a Channel fails gets `failing`; with no test behind it, it is unusable.
+    const testFailed = c.lastTest ? !c.lastTest.ok : !!c.failing
+    const unusable = !!c.problem || (!!c.failing && !testedAt)
+    const deliveryDecides = !!delivery && (!testedAt || delivery.at > new Date(testedAt).getTime())
+    const failed = unusable || (deliveryDecides ? delivery.failed : testFailed)
+    if (!failed) return []
+    const error = c.problem ?? (deliveryDecides ? delivery.error : c.lastTest?.message)
+    return [{ name: c.name, error: error || undefined }]
   })
 }
 
 /** Every problem that needs a person, most urgent first: Flows dropped, Flows misclassified, a source or Channel failing, repeats. */
-export function attentionItems({ exporters, sources, interfaces, channels = [], events = [] }: AttentionInputs): AttentionItem[] {
+export function attentionItems({
+  exporters,
+  sources,
+  interfaces,
+  channels = [],
+  events = [],
+  eventsTotal = 0,
+  collection,
+  now,
+  unchecked = [],
+}: AttentionInputs): AttentionItem[] {
   const named = (e: ExporterStatus) => e.name || e.address
   return [
+    ...unchecked.map((u): AttentionItem => ({ kind: "check-failed", subject: u.what, href: u.href, error: u.reason })),
+    ...(collection?.quiet
+      ? [
+          {
+            kind: "flows-stopped",
+            subject: "Flows",
+            href: "/sources",
+            lastFlow: collection.lastFlow,
+            lastFlowFrom: collection.lastFlowFrom,
+          } satisfies AttentionItem,
+        ]
+      : []),
     ...exporters
       .filter((e) => e.approval === "pending")
       .map(
@@ -140,6 +238,21 @@ export function attentionItems({ exporters, sources, interfaces, channels = [], 
           address: e.address,
         }),
       ),
+    // When every router is silent the line above says so once; one silent router is its own row.
+    ...(collection?.quiet
+      ? []
+      : exporters
+          .filter((e) => e.approval === "approved" && (!e.seen || !isReceiving(e, now)))
+          .map(
+            (e): AttentionItem => ({
+              kind: "exporter-silent",
+              subject: named(e),
+              href: exporterLink(e.address),
+              address: e.address,
+              seen: e.seen,
+              lastSeen: e.lastSeen,
+            }),
+          )),
     ...sources
       .filter((s) => s.health.state === "failing")
       .map(
@@ -161,6 +274,7 @@ export function attentionItems({ exporters, sources, interfaces, channels = [], 
         subject: repeatedSummary(line),
         href: activityLink,
         count: line.reduce((n, g) => n + g.events.length, 0),
+        partial: eventsTotal > events.length,
       }),
     ),
   ]
@@ -176,8 +290,9 @@ export const ofKinds = (items: AttentionItem[], kinds: AttentionKind[]) => items
 
 /**
  * What the Needs attention list and Getting started both read: the Sources page's queries, the
- * Channels and the last day's Events. The Interfaces of approved Exporters share their cache with
- * the Interfaces section, so opening a row costs no extra request.
+ * Channels, the last day's Events and whether Flows arrive. The Interfaces of Exporters that sort by
+ * Interface share their cache with the Interfaces section, so opening a row costs no extra request.
+ * `ready` is true once every one has answered; `unchecked` lists the ones that failed.
  */
 export function useAttentionInputs(): AttentionInputs & { listeners: ListenerStatus[]; ready: boolean } {
   const exportersQuery = useExporters()
@@ -199,17 +314,30 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
   const events = useQuery({
     queryKey: ["notification-events", "attention"],
     queryFn: ({ signal }) =>
-      fetchNotificationEvents({ from: new Date(Date.now() - 24 * 3600_000).toISOString(), limit: 500 }, signal),
+      fetchNotificationEvents({ from: new Date(Date.now() - 24 * 3600_000).toISOString(), limit: eventsWindow }, signal),
     refetchInterval: 30_000,
   })
+  const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
+  const { ready, unchecked } = readChecks([
+    { what: "the Exporters", href: "/sources", query: exportersQuery },
+    { what: "the Data Sources", href: "/sources", query: sourcesQuery },
+    ...sortedByInterface.map((e, i) => ({ what: `the Interfaces of ${e.name || e.address}`, href: exporterLink(e.address), query: loaded[i] })),
+    { what: "the Notification Channels", href: channelsLink, query: channels },
+    { what: "the Events of the last day", href: activityLink, query: events },
+    { what: "whether Flows arrive", href: "/sources", query: status },
+  ])
   return {
     exporters: exporters ?? [],
     sources: sourcesQuery.data?.sources ?? [],
     interfaces: Object.fromEntries(sortedByInterface.map((e, i) => [e.address, loaded[i].data])),
     channels: channels.data,
     events: events.data?.events,
+    eventsTotal: events.data?.total,
+    collection: status.data?.collection,
+    now: exportersQuery.dataUpdatedAt,
+    unchecked,
     listeners: exportersQuery.data?.listeners ?? [],
-    ready: exportersQuery.isSuccess && sourcesQuery.isSuccess,
+    ready,
   }
 }
 
@@ -241,14 +369,12 @@ const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`
 export function setupSteps({
   exporters,
   sources,
-  interfaces,
   channels,
   listeners,
-}: AttentionInputs & { listeners: ListenerStatus[] }): SetupStep[] {
+}: Pick<AttentionInputs, "exporters" | "sources" | "channels"> & { listeners: ListenerStatus[] }): SetupStep[] {
   const sending = exporters.filter((e) => e.approval !== "ignored")
   const pending = exporters.filter((e) => e.approval === "pending")
   const approved = exporters.filter((e) => e.approval === "approved")
-  const noWan = exporters.filter((e) => lacksWan(e, interfaces[e.address]))
   const listen = listeners.map((l) => l.address.replace(/\/udp$/, "")).join(", ")
   const hasAdguard = sources.some((s) => s.kind === "adguard")
   const hasChannel = (channels ?? []).length > 0
@@ -283,15 +409,9 @@ export function setupSteps({
     {
       id: "wan",
       title: "WAN Interface marked",
-      state: noWan.length > 0 ? "todo" : approved.length > 0 ? "done" : "later",
+      state: "later",
       optional: false,
-      detail:
-        noWan.length > 0
-          ? `Mark which Interface of ${name(noWan[0])} faces the internet, so Flows sort into inbound and outbound.`
-          : approved.length > 0
-            ? "Nothing to mark."
-            : "Once a router is approved.",
-      href: noWan.length > 0 ? exporterLink(noWan[0].address) : undefined,
+      detail: "Once a router is approved, Needs attention says if one of its Interfaces still has to be marked.",
     },
     {
       id: "adguard",
@@ -312,29 +432,53 @@ export function setupSteps({
   ]
 }
 
-/** Setup is done once every required step is. */
-export const setupDone = (steps: SetupStep[]) => steps.every((s) => s.optional || s.state === "done")
-
-export function useSetupSteps() {
-  const inputs = useAttentionInputs()
-  return { steps: setupSteps(inputs), ready: inputs.ready }
-}
+/**
+ * Getting started is over once a router is approved: from then on what is still open (no WAN
+ * Interface marked, say) is a row in Needs attention. An install that is already running never
+ * sees the checklist.
+ */
+export const setupDone = (steps: SetupStep[]) => steps.some((s) => s.id === "approve" && s.state === "done")
 
 export const gettingStartedKey = ["getting-started"]
 
 /**
- * What the top of the Overview shows: Getting started until setup is done or dismissed, then the
- * problems. `loading` holds it back until the queries it reads have answered, so it never flashes
- * the wrong mode.
+ * Hides or shows the Getting started list. Hiding says so with an Undo; the Overview's Edit layout
+ * brings it back.
  */
-export function useSetupMode() {
-  const inputs = useAttentionInputs()
-  const dismissal = useQuery({
+export function useGettingStartedHidden() {
+  const queryClient = useQueryClient()
+  const save = (hidden: boolean) =>
+    saveGettingStarted(hidden).then((saved) => {
+      queryClient.setQueryData(gettingStartedKey, saved)
+      return saved
+    })
+  return useSaveMutation({
+    mutationFn: save,
+  }, {
+    success: (hidden) => (hidden ? "Getting started hidden. Edit layout brings it back." : "Getting started shown."),
+    undo: (hidden) => save(!hidden),
+    failed: "Couldn't change Getting started",
+  })
+}
+
+/** Whether this user hid the Getting started list. */
+export function useGettingStarted() {
+  return useQuery({
     queryKey: gettingStartedKey,
     queryFn: ({ signal }) => fetchGettingStarted(signal),
     retry: false,
     staleTime: Infinity,
   })
+}
+
+/**
+ * What the top of the Overview shows: Getting started until a router is approved or the list is
+ * hidden, then the problems. `loading` holds it back until every query it reads has answered, so it
+ * never flashes the wrong mode and never says all is well on data it doesn't have.
+ */
+export function useSetupMode() {
+  const inputs = useAttentionInputs()
+  const dismissal = useGettingStarted()
   const steps = setupSteps(inputs)
   const loading = !inputs.ready || dismissal.isPending
   return { inputs, steps, loading, starting: !loading && !dismissal.data?.dismissed && !setupDone(steps) }

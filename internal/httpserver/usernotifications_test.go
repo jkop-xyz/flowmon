@@ -297,11 +297,11 @@ func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
 		return out
 	}
 	viewer, _ := s.signedIn("vera", "viewer")
-	if got := strings.Join(keys(viewer), " "); got != "enabled failing id kind kindName name" {
+	if got := strings.Join(keys(viewer), " "); got != "enabled failing id kind kindName name testedAt" {
 		t.Errorf("a viewer sees %s", got)
 	}
 	readOnly, _ := issue(t, s.admin, "read only", "30d", "read")
-	if got := strings.Join(keys(&client{t: t, h: s.h}, "Authorization", "Bearer "+readOnly), " "); got != "enabled failing id kind kindName name" {
+	if got := strings.Join(keys(&client{t: t, h: s.h}, "Authorization", "Bearer "+readOnly), " "); got != "enabled failing id kind kindName name testedAt" {
 		t.Errorf("a read-only token sees %s", got)
 	}
 	op, _ := s.signedIn("olga", "operator")

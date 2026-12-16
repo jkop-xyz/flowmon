@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/notify"
@@ -46,7 +47,9 @@ type channelSummary struct {
 	Name     string      `json:"name"`
 	Enabled  bool        `json:"enabled"`
 	// Failing says the Channel can't be used or its last test failed, without the reason.
-	Failing bool `json:"failing"`
+	// TestedAt is when it was last tested, so a later delivery can outrank that test.
+	Failing  bool       `json:"failing"`
+	TestedAt *time.Time `json:"testedAt,omitempty"`
 }
 
 func (c channelJSON) input() notify.Input {
@@ -109,6 +112,9 @@ func registerNotifications(rt *router, opts Options) {
 			for i, c := range list {
 				out[i] = channelSummary{ID: c.ID, Kind: c.Kind, KindName: c.KindName, Name: c.Name, Enabled: c.Enabled,
 					Failing: c.Problem != "" || (c.LastTest != nil && !c.LastTest.OK)}
+				if c.LastTest != nil {
+					out[i].TestedAt = &c.LastTest.At
+				}
 			}
 			writeJSON(w, http.StatusOK, out)
 			return

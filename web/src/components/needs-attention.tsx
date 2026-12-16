@@ -1,15 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query"
-import { Check, CircleCheck, CircleDashed, TriangleAlert } from "lucide-react"
+import { Check, CircleDashed } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 
 import { ApproveButton } from "@/components/exporter-approval"
-import { Section } from "@/components/page"
+import { Section, TimeAgo } from "@/components/page"
+import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
-import { saveGettingStarted, type ExporterStatus } from "@/lib/api"
-import { attentionItems, gettingStartedKey, type AttentionItem, type SetupMode, type SetupStep } from "@/lib/attention"
+import type { ExporterStatus } from "@/lib/api"
+import { attentionItems, useGettingStartedHidden, type AttentionItem, type SetupMode, type SetupStep } from "@/lib/attention"
 import { formatNumber } from "@/lib/format"
-import { useSaveMutation } from "@/lib/query-client"
+import type { Tone } from "@/lib/status"
 import { cn } from "@/lib/utils"
 
 /**
@@ -20,22 +20,18 @@ export function NeedsAttention({ mode }: { mode: SetupMode }) {
   const { inputs, steps, starting, loading } = mode
   if (loading) return null
   if (starting) return <GettingStarted steps={steps} />
-  return <Problems items={attentionItems(inputs)} exporters={inputs.exporters} />
+  return <Problems items={attentionItems(inputs)} exporters={inputs.exporters} now={inputs.now} />
 }
 
 function GettingStarted({ steps }: { steps: SetupStep[] }) {
-  const queryClient = useQueryClient()
-  const dismiss = useSaveMutation({
-    mutationFn: () => saveGettingStarted(true),
-    onSuccess: (saved) => queryClient.setQueryData(gettingStartedKey, saved),
-  }, { success: "Getting started hidden.", failed: "Couldn't hide Getting started" })
+  const dismiss = useGettingStartedHidden()
   const next = steps.find((s) => s.state === "todo" && !s.optional)
   return (
     <Section
       title="Getting started"
       description="Flowmon fills in as each step is done."
       action={
-        <Button variant="ghost" size="sm" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>
+        <Button variant="ghost" size="sm" onClick={() => dismiss.mutate(true)} disabled={dismiss.isPending}>
           Hide
         </Button>
       }
@@ -104,12 +100,35 @@ const actionLabel: Record<SetupStep["id"], string> = {
 const fixLabel: Record<AttentionItem["kind"], string> = {
   "exporter-waiting": "Review",
   "exporter-no-wan": "Mark it",
+  "exporter-silent": "Open",
+  "flows-stopped": "Open",
   "source-failing": "Open",
   "channel-failing": "Open",
+  "check-failed": "Open",
   "events-repeated": "See Activity",
 }
 
-function describe(item: AttentionItem): ReactNode {
+/** How a row's problem is drawn: the shared tone and a word for what kind of trouble it is. */
+function rowStatus(item: AttentionItem): { tone: Tone; label: string } {
+  switch (item.kind) {
+    case "exporter-waiting":
+      return { tone: "warning", label: "Waiting" }
+    case "exporter-no-wan":
+      return { tone: "warning", label: "No WAN" }
+    case "exporter-silent":
+    case "flows-stopped":
+      return { tone: "warning", label: "Silent" }
+    case "source-failing":
+    case "channel-failing":
+      return { tone: "failing", label: "Failing" }
+    case "check-failed":
+      return { tone: "warning", label: "Unknown" }
+    case "events-repeated":
+      return { tone: "idle", label: "Repeating" }
+  }
+}
+
+function describe(item: AttentionItem, now: number): ReactNode {
   switch (item.kind) {
     case "exporter-waiting":
       return (
@@ -124,6 +143,30 @@ function describe(item: AttentionItem): ReactNode {
           <b className="font-medium">{item.subject}</b> has no WAN Interface marked, so its Flows sort by address.
         </>
       )
+    case "exporter-silent":
+      return item.seen ? (
+        <>
+          <b className="font-medium">{item.subject}</b> sent its last Flows <TimeAgo iso={item.lastSeen} now={now} />.
+        </>
+      ) : (
+        <>
+          <b className="font-medium">{item.subject}</b> is approved but has sent nothing since Flowmon started.
+        </>
+      )
+    case "flows-stopped":
+      return (
+        <>
+          <b className="font-medium">No Flows are arriving.</b>{" "}
+          {item.lastFlow ? (
+            <>
+              The last came <TimeAgo iso={item.lastFlow} now={now} />
+              {item.lastFlowFrom && <> from {item.lastFlowFrom}</>}.
+            </>
+          ) : (
+            "None have arrived since Flowmon started."
+          )}
+        </>
+      )
     case "source-failing":
       return (
         <>
@@ -136,32 +179,37 @@ function describe(item: AttentionItem): ReactNode {
           Channel <b className="font-medium">{item.subject}</b> can't deliver{item.error && <span className="text-muted-foreground">: {item.error}</span>}
         </>
       )
+    case "check-failed":
+      return (
+        <>
+          <b className="font-medium">Couldn't check {item.subject}</b>
+          <span className="text-muted-foreground">: {item.error}. Flowmon can't say all is well until it can.</span>
+        </>
+      )
     case "events-repeated":
-      return item.subject
+      return (
+        <>
+          {item.subject}
+          {item.partial && <span className="text-muted-foreground"> (of the newest Events of the last day)</span>}
+        </>
+      )
   }
 }
 
-function Problems({ items, exporters }: { items: AttentionItem[]; exporters: ExporterStatus[] }) {
+function Problems({ items, exporters, now }: { items: AttentionItem[]; exporters: ExporterStatus[]; now: number }) {
   if (items.length === 0) {
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <CircleCheck className="size-4 text-success" aria-hidden />
-        Everything is collecting normally.
-      </p>
-    )
+    return <Status tone="ok" label="Everything is collecting normally." />
   }
   return (
     <Section title="Needs attention" description={`${items.length} ${items.length === 1 ? "thing" : "things"} to look at.`}>
       <ul className="flex flex-col divide-y rounded-lg border bg-card">
         {items.map((item) => {
           const waiting = item.kind === "exporter-waiting" ? exporters.find((e) => e.address === item.address) : undefined
+          const { tone, label } = rowStatus(item)
           return (
             <li key={`${item.kind}:${item.href}:${item.subject}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-              <TriangleAlert
-                aria-hidden
-                className={cn("size-4 shrink-0", item.kind === "events-repeated" ? "text-muted-foreground" : "text-warning-foreground")}
-              />
-              <p className="min-w-48 flex-1 text-sm break-words">{describe(item)}</p>
+              <Status tone={tone} label={label} className="w-24 shrink-0" />
+              <p className="min-w-48 flex-1 text-sm break-words">{describe(item, now)}</p>
               <div className="flex items-center gap-2">
                 <Button asChild size="sm" variant="outline">
                   <Link to={item.href}>{fixLabel[item.kind]}</Link>

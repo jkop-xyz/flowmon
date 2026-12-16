@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { NotificationEvent } from "@/lib/api"
-import { groupEvents, groupSummary, isProblem } from "@/lib/event-groups"
+import { byRuleAndKind, groupEvents, groupSummary, isProblem, repeatedSummary } from "@/lib/event-groups"
 
 const base = Date.parse("2026-12-16T12:00:00Z")
 const event = (minutesAgo: number, over: Partial<NotificationEvent> = {}): NotificationEvent => ({
@@ -63,5 +63,21 @@ describe("isProblem", () => {
   it("is false for a bypass or a new Device that was delivered", () => {
     expect(isProblem(event(1))).toBe(false)
     expect(isProblem(event(1, { kind: "new_device" }))).toBe(false)
+  })
+})
+
+describe("repeatedSummary", () => {
+  const other = (n: number, over: Partial<NotificationEvent> = {}) => event(n, { subject: "02:00:00:00:00:02", ...over })
+
+  it("merges a DNS bypass for several Devices into one line", () => {
+    const lines = byRuleAndKind(groupEvents([event(1), event(2), other(3), other(4)]))
+    expect(lines).toHaveLength(1)
+    expect(repeatedSummary(lines[0])).toBe("DNS bypasses AdGuard Home: 4× from 2 Devices")
+  })
+
+  it("keeps other kinds, whose subjects aren't all Devices, as a line each", () => {
+    const over = { rule: "traffic", kind: "over", kindLabel: "Traffic over", title: "Traffic over the limit" }
+    const lines = byRuleAndKind(groupEvents([event(1, over), event(2, over), other(3, over), other(4, over)]))
+    expect(lines.map((l) => repeatedSummary(l))).toEqual(["Traffic over the limit 2×", "Traffic over the limit 2×"])
   })
 })

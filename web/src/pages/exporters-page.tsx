@@ -220,7 +220,8 @@ function ExporterRow({ exporter, now, noWan }: { exporter: ExporterStatus; now: 
       }
       summary={
         <span className="flex items-center gap-2">
-          {noWan ? <Status tone="warning" label="No WAN marked" /> : <ApprovalBadge exporter={exporter} receiving={receiving} />}
+          <ApprovalBadge exporter={exporter} receiving={receiving} />
+          {noWan && <Status tone="warning" label="No WAN marked" />}
           {approved && (
             <Badge variant="outline" className="max-sm:hidden">
               {roleLabels[exporter.role] ?? exporter.role}

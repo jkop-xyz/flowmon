@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import type { DataSource, ExporterStatus, InterfacesResponse } from "@/lib/api"
-import { attentionItems, ofKind } from "./attention"
+import type { Channel, DataSource, ExporterStatus, InterfacesResponse, NotificationEvent } from "@/lib/api"
+import { attentionItems as items, ofKind, readChecks, setupDone, setupSteps, type AttentionInputs } from "./attention"
+
+const now = Date.parse("2026-12-16T12:00:00Z")
+const attentionItems = (inputs: Omit<AttentionInputs, "now"> & { now?: number }) => items({ now, ...inputs })
 
 const exporter = (address: string, over: Partial<ExporterStatus> = {}) =>
   ({
@@ -11,6 +14,8 @@ const exporter = (address: string, over: Partial<ExporterStatus> = {}) =>
     role: "edge",
     classificationMode: "interface",
     pendingDroppedRecords: 0,
+    seen: true,
+    lastSeen: new Date(now - 10_000).toISOString(),
     ...over,
   }) as ExporterStatus
 
@@ -92,5 +97,76 @@ describe("attentionItems", () => {
     })
     expect(items.map((i) => i.kind)).toEqual(["exporter-waiting", "exporter-no-wan", "source-failing"])
     expect(ofKind(items, "exporter-no-wan").map((i) => i.address)).toEqual(["198.51.100.1"])
+  })
+
+  it("doesn't know the WAN of an Exporter whose Interfaces haven't loaded, and says so through the checks", () => {
+    const inputs = { exporters: [exporter("198.51.100.1")], sources: [], interfaces: {} }
+    expect(attentionItems(inputs)).toEqual([])
+    const pending = { isPending: true, isError: false, error: null }
+    expect(readChecks([{ what: "the Interfaces of 198.51.100.1", href: "/sources", query: pending }]).ready).toBe(false)
+  })
+
+  it("names a lookup that failed, with the reason, as a row", () => {
+    const checks = readChecks([
+      { what: "the Exporters", href: "/sources", query: { isPending: false, isError: false, error: null } },
+      { what: "the Interfaces of edge-router", href: "/sources#exporter-1", query: { isPending: false, isError: true, error: new Error("502 bad gateway") } },
+    ])
+    expect(checks.ready).toBe(true)
+    const [item] = attentionItems({ exporters: [], sources: [], interfaces: {}, unchecked: checks.unchecked })
+    expect(item).toMatchObject({ kind: "check-failed", subject: "the Interfaces of edge-router", error: "502 bad gateway" })
+  })
+
+  it("flags Flows that stopped, and a silent or never-seen approved Exporter", () => {
+    const quiet = { approvedExporters: 1, quiet: true, warnAfterSeconds: 300, lastFlow: "2026-12-16T11:00:00Z", lastFlowFrom: "198.51.100.1" }
+    expect(attentionItems({ exporters: [exporter("198.51.100.1")], sources: [], interfaces: { "198.51.100.1": interfaces("wan") }, collection: quiet }).map((i) => i.kind)).toEqual([
+      "flows-stopped",
+    ])
+    const silent = exporter("198.51.100.2", { lastSeen: new Date(now - 10 * 60_000).toISOString(), classificationMode: "address" })
+    const never = exporter("198.51.100.3", { seen: false, classificationMode: "address" })
+    const rows = attentionItems({ exporters: [exporter("198.51.100.1", { classificationMode: "address" }), silent, never], sources: [], interfaces: {} })
+    expect(rows.map((i) => [i.kind, i.subject])).toEqual([
+      ["exporter-silent", "198.51.100.2"],
+      ["exporter-silent", "198.51.100.3"],
+    ])
+  })
+})
+
+const channel = (over: Partial<Channel> = {}) => ({ id: "c1", name: "Ops", enabled: true, ...over }) as Channel
+const delivery = (state: "sent" | "failed", time: string): NotificationEvent =>
+  ({ id: time, time, deliveries: [{ channel: "c1", state, error: state === "failed" ? "refused" : "" }] }) as unknown as NotificationEvent
+const failing = (channels: Channel[], events: NotificationEvent[]) =>
+  ofKind(attentionItems({ exporters: [], sources: [], interfaces: {}, channels, events }), "channel-failing")
+
+describe("a failing Channel", () => {
+  const failedTest = { at: "2026-12-16T10:00:00Z", ok: false, message: "403" }
+
+  it("is failing when its test failed and nothing was delivered since", () => {
+    expect(failing([channel({ lastTest: failedTest })], [delivery("sent", "2026-12-16T09:00:00Z")]).map((i) => i.error)).toEqual(["403"])
+  })
+
+  it("is fine when a message was delivered after the test failed", () => {
+    expect(failing([channel({ lastTest: failedTest })], [delivery("sent", "2026-12-16T11:00:00Z")])).toEqual([])
+  })
+
+  it("is failing when a message failed after a test that passed", () => {
+    const passed = { at: "2026-12-16T10:00:00Z", ok: true, message: "ok" }
+    expect(failing([channel({ lastTest: passed })], [delivery("failed", "2026-12-16T11:00:00Z")]).map((i) => i.error)).toEqual(["refused"])
+  })
+
+  it("shows a viewer that it fails, without a reason, and lets a later delivery clear it", () => {
+    const viewers = channel({ failing: true, testedAt: failedTest.at })
+    expect(failing([viewers], [])).toMatchObject([{ kind: "channel-failing", subject: "Ops", error: undefined }])
+    expect(failing([viewers], [delivery("sent", "2026-12-16T11:00:00Z")])).toEqual([])
+    expect(failing([channel({ failing: true })], [delivery("sent", "2026-12-16T11:00:00Z")])).toHaveLength(1)
+  })
+})
+
+describe("Getting started", () => {
+  const steps = (exporters: ExporterStatus[]) => setupSteps({ exporters, sources: [], channels: [], listeners: [] })
+
+  it("is over once a router is approved, with or without a WAN Interface", () => {
+    expect(setupDone(steps([exporter("198.51.100.1")]))).toBe(true)
+    expect(setupDone(steps([exporter("198.51.100.1", { approval: "pending" })]))).toBe(false)
+    expect(setupDone(steps([]))).toBe(false)
   })
 })

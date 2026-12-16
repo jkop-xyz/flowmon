@@ -150,6 +150,7 @@ export function SourceKindRow({
                 }
                 subtitle={<span className="font-mono text-xs">{sourceEndpoint(s, kind)}</span>}
                 summary={<NamedStatus status={note.status} detail={note.detail} />}
+                attention={s.health.state === "failing"}
                 targeted={s.id === picked}
               >
                 <SourceDetails source={s} kind={kind} now={now} />
