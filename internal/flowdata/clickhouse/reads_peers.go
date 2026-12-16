@@ -80,4 +80,3 @@ LIMIT %[7]d`, subject, servicePortSQL, share, inWin, s.qual("flows"), where, lim
 	}
 	return res, rows.Err()
 }
-

@@ -17,12 +17,20 @@ import (
 
 type fakeHosts struct {
 	fakeRemote
-	hq flowdata.HostQuery
+	hq    flowdata.HostQuery
+	pq    flowdata.PeersQuery
+	peers flowdata.PeersResult
+	local []flowdata.HostItem
+}
+
+func (f *fakeHosts) HostPeers(_ context.Context, q flowdata.PeersQuery) (flowdata.PeersResult, error) {
+	f.pq = q
+	return f.peers, nil
 }
 
 func (f *fakeHosts) HostDetail(_ context.Context, q flowdata.HostQuery) (flowdata.HostSummary, error) {
 	f.hq = q
-	return flowdata.HostSummary{ReceivedBytes: 7}, nil
+	return flowdata.HostSummary{ReceivedBytes: 7, LocalPeers: f.local}, nil
 }
 
 func (f *fakeHosts) HostTraffic(_ context.Context, q flowdata.HostQuery) (flowdata.HostTrafficResult, error) {
@@ -131,5 +139,67 @@ func TestHostEndpoints(t *testing.T) {
 	}
 	if rec := get(t, New(Options{UI: builtUI}), "/api/host-labels"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("without hosts: %d", rec.Code)
+	}
+}
+
+func TestHostPeersEndpoint(t *testing.T) {
+	f := &fakeHosts{peers: flowdata.PeersResult{Exact: true, Items: []flowdata.PeerRow{
+		{Peer: "8.8.8.8", Kind: flowdata.PeerKindRemote, Protocol: 6, ServicePort: 443, Country: "US", TotalBytes: 5},
+	}}}
+	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	h := New(Options{UI: builtUI, Hosts: &HostOptions{Store: f}, Now: func() time.Time { return now }})
+	type answer struct {
+		Result struct {
+			Exact     bool
+			Truncated bool
+			Items     []flowdata.PeerRow
+		}
+	}
+	read := func(path string) answer {
+		t.Helper()
+		rec := get(t, h, path)
+		var a answer
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &a) != nil {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		return a
+	}
+
+	// Within a day, the engine answers from raw Flows: exact, with the service.
+	a := read("/api/local-hosts/peers?host=2001:db8::a&from=2026-11-18T10:00:00Z")
+	if !a.Result.Exact || len(a.Result.Items) != 1 || a.Result.Items[0].ServicePort != 443 || len(f.pq.LocalHosts) != 2 || f.pq.Device != "" {
+		t.Errorf("host: %+v %+v", a, f.pq)
+	}
+	// A Device is asked for by its MAC, with no addresses.
+	read("/api/local-hosts/peers?host=device:AA:BB:CC:DD:EE:FF")
+	if f.pq.Device != "aa:bb:cc:dd:ee:ff" || f.pq.LocalHosts != nil {
+		t.Errorf("device: %+v", f.pq)
+	}
+
+	// Longer than a day the engine can't, and the lists answer: no service, not exact,
+	// the Remote IPs and Local Peers together by bytes.
+	f.peers = flowdata.PeersResult{}
+	f.local = []flowdata.HostItem{{Host: "192.168.1.20", TotalBytes: 50}, {Host: "192.168.1.0/30", Addresses: 2, TotalBytes: 1}}
+	a = read("/api/local-hosts/peers?host=2001:db8::a&from=2026-11-01T10:00:00Z")
+	if a.Result.Exact || len(a.Result.Items) != 3 {
+		t.Fatalf("fallback: %+v", a)
+	}
+	var got []string
+	for _, it := range a.Result.Items {
+		if it.ServicePort != 0 {
+			t.Errorf("a list row has a service: %+v", it)
+		}
+		got = append(got, string(it.Kind)+" "+it.Peer)
+	}
+	if strings.Join(got, ",") != "local 192.168.1.20,remote 8.8.8.8,local 192.168.1.0/30" {
+		t.Errorf("fallback order: %v", got)
+	}
+	for _, path := range []string{"/api/local-hosts/peers", "/api/local-hosts/peers?host=x"} {
+		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+	if rec := get(t, New(Options{UI: builtUI}), "/api/local-hosts/peers?host=10.0.0.1"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("without a Flow Store: %d", rec.Code)
 	}
 }
