@@ -12,12 +12,13 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { fetchDNS, fetchDNSServers, type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
+import { fetchDNSServers, type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
 import { dnsColors } from "@/lib/chart-colors"
 import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import { useLocalNames } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
+import { useDNS } from "@/lib/dns"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 const series: TrafficSeries<"queries" | "blocked">[] = [
@@ -26,16 +27,6 @@ const series: TrafficSeries<"queries" | "blocked">[] = [
 ]
 
 const perMinute = (v: number) => `${v < 10 ? v.toFixed(1) : formatNumber(Math.round(v))}/min`
-
-function useDNS(opts: { host?: string; domain?: string }) {
-  const { range } = useTimeRange()
-  return useQuery({
-    queryKey: ["dns", range.value, opts.host, opts.domain],
-    queryFn: ({ signal }) => fetchDNS(resolveRange(range), opts, signal),
-    refetchInterval: 30_000,
-    placeholderData: (previous) => previous,
-  })
-}
 
 /** An upstream's host: "https://dns10.quad9.net:443/dns-query" reads "dns10.quad9.net". */
 function upstreamHost(u: string) {

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Pencil, Plus, Tag, X } from "lucide-react"
+import { MoreHorizontal, Pencil, Plus, Tag, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
@@ -10,6 +10,12 @@ import { BarList, BarRow } from "@/components/bar-list"
 import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
+import { useDNS } from "@/lib/dns"
+import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
+import { GuardedSheet } from "@/components/guarded-sheet"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { fetchLogCount } from "@/lib/logs"
 import { NamedHost, NamedRemote } from "@/components/named"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
@@ -29,7 +35,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
-import { fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevice, splitDevice, createHostLabel, deleteHostLabel, fetchHostRemoteIPs, fetchHostSummary, fetchHostTraffic, type HostItem, type Device, type FirstSeen, type HostName } from "@/lib/api"
+import { ApiError, fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevice, splitDevice, createHostLabel, deleteHostLabel, fetchHostRemoteIPs, fetchHostSummary, fetchHostTraffic, type HostItem, type Device, type FirstSeen, type HostName } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
@@ -50,59 +56,155 @@ const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
 export function LocalHostPage() {
   const host = useParams()["*"] ?? ""
   const name = useHostName(host)
-  usePageSubject(name?.name || host)
+  const subject = name?.name || host
+  usePageSubject(subject)
+  const tabs = useHostTabs(host, [])
   return (
-    <Page>
-      <IdentityCard host={host} name={name} />
-      <HostBody host={host} />
+    <Page subject={subject} actions={<LocalHostActions host={host} name={name} />}>
+      <LocalHostFacts host={host} name={name} />
+      <DetailTabs label={`${subject}: sections`} tabs={tabs} />
     </Page>
   )
 }
 
-/** A Device: everything its addresses did, together. */
+/** A Device: everything its addresses did, together. Rare forms (Merge MAC) open from its ⋯ menu. */
 export function DevicePage() {
-  const { mac = "" } = useParams()
+  const mac = (useParams().mac ?? "").toLowerCase()
+  const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), refetchInterval: 60_000 })
+  const label = useDeviceLabels()[mac]
+  const current = device.data?.addresses[0]?.address
+  const name = useLocalName(current ?? "", { device: null }).name
+  const title = label ?? name ?? (device.data?.vendor ? `${device.data.vendor} device` : mac)
+  usePageSubject(title)
+  const [sheet, setSheet] = useState<"name" | "merge">()
+  const firstSeen = useQuery({ queryKey: ["device-first-seen", mac], queryFn: ({ signal }) => fetchFirstSeen(mac, signal), refetchInterval: 60_000 })
+  const logs = useDeviceLogCount(mac)
+  const deviceTabs: DetailTab[] = []
+  if (logs !== undefined) {
+    deviceTabs.push({ id: "log-lines", label: "Log lines", count: logs, hashes: ["recent-log-lines"], content: <DeviceLogsCard mac={mac} /> })
+  }
+  deviceTabs.push({
+    id: "first-seen",
+    label: "First seen",
+    count: firstSeen.data ? formatNumber(firstSeen.data.items.length) : undefined,
+    content: <FirstSeenCard query={firstSeen} />,
+  })
+  const tabs = useHostTabs(`device:${mac}`, deviceTabs, <DeviceAddressesCard mac={mac} query={device} named={!label && !!name} />)
   return (
-    <Page actions={<AuditHistoryLink filter={{ target: mac.toLowerCase() }} />}>
-      <DeviceIdentityCard mac={mac.toLowerCase()} />
-      <FirstSeenCard mac={mac.toLowerCase()} />
-      <DeviceLogsCard mac={mac.toLowerCase()} />
-      <HostBody host={`device:${mac.toLowerCase()}`} />
+    <Page
+      subject={title}
+      actions={device.data && <DeviceActions device={device.data} mac={mac} title={title} label={label} open={setSheet} />}
+    >
+      <DeviceFacts mac={mac} query={device} />
+      <DetailTabs label={`${title}: sections`} tabs={tabs} />
+      <GuardedSheet thing="Device name" open={sheet === "name"} onClose={() => setSheet(undefined)}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{label ? "Rename" : "Name"} {title}</SheetTitle>
+            <SheetDescription>The name follows the Device to every address it uses.</SheetDescription>
+          </SheetHeader>
+          <div className="px-4">
+            <DeviceLabelForm mac={mac} label={label} onDone={() => setSheet(undefined)} />
+          </div>
+        </SheetContent>
+      </GuardedSheet>
+      <GuardedSheet thing="merge" open={sheet === "merge"} onClose={() => setSheet(undefined)}>
+        <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+          <SheetHeader>
+            <SheetTitle>Merge MAC addresses into {title}</SheetTitle>
+            <SheetDescription>For one device that shows up under several MACs: Private Addresses rotate.</SheetDescription>
+          </SheetHeader>
+          <div className="px-4">
+            <MergedMACs mac={mac} merged={device.data?.merged ?? []} now={device.dataUpdatedAt} />
+          </div>
+        </SheetContent>
+      </GuardedSheet>
     </Page>
   )
 }
 
-/**
- * What a Local Host, or a Device ("device:<mac>"), did: its traffic, Peers, DNS, domains,
- * ports and where its Remote IPs are.
- */
-function HostBody({ host }: { host: string }) {
+/** How many Log Lines the Device sent in the range, or undefined where there is no Log Lines tab (no access, Log Store off). */
+function useDeviceLogCount(mac: string): string | undefined {
+  const allowed = useCan("logs:read")
   const { range } = useTimeRange()
-  const { exporter } = useExporterFilter()
-  const bounds = () => ({ ...resolveRange(range), exporter })
-  const summary = useQuery({
-    queryKey: ["host-summary", host, range.value, exporter],
-    queryFn: ({ signal }) => fetchHostSummary(host, bounds(), signal),
+  const query = useQuery({
+    queryKey: ["log-count", "device", mac, range.value],
+    queryFn: ({ signal }) => {
+      const w = resolveRange(range)
+      return fetchLogCount(new URLSearchParams({ device: mac, from: w.from.toISOString(), to: w.to.toISOString() }), signal)
+    },
+    enabled: allowed,
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
+  if (!allowed || (query.error instanceof ApiError && query.error.status === 503)) return undefined
+  if (!query.data) return ""
+  return `${query.data.cutShort.length > 0 ? "≥ " : ""}${formatNumber(query.data.count)}`
+}
+
+function useHostSummary(host: string) {
+  const { range } = useTimeRange()
+  const { exporter } = useExporterFilter()
+  return useQuery({
+    queryKey: ["host-summary", host, range.value, exporter],
+    queryFn: ({ signal }) => fetchHostSummary(host, { ...resolveRange(range), exporter }, signal),
+    refetchInterval: 60_000,
+    placeholderData: (previous) => previous,
+  })
+}
+
+/**
+ * The tabs of a Local Host's or a Device's ("device:<mac>") page: Activity, Talked to and DNS, then
+ * the Device's own (`extra`). `identity` leads the Activity tab.
+ */
+function useHostTabs(host: string, extra: DetailTab[], identity?: ReactNode): DetailTab[] {
+  const summary = useHostSummary(host)
+  const dns = useDNS({ host })
+  const s = summary.data?.result
+  const tabs: DetailTab[] = [
+    { id: "activity", label: "Activity", content: <HostActivity host={host} summary={summary} identity={identity} /> },
+    {
+      id: "talked-to",
+      label: "Talked to",
+      hashes: ["remote-ips", "local-peers"],
+      content: (
+        <div className="grid items-start gap-6 2xl:grid-cols-2">
+          <RemotePeersCard host={host} />
+          <LocalPeersCard query={summary} peers={s?.localPeers} />
+        </div>
+      ),
+    },
+  ]
+  // DNS is left out where nothing collects it and it has no lookups.
+  if (dns.data && (dns.data.dnsSources > 0 || dns.data.result.queries > 0)) {
+    tabs.push({ id: "dns", label: "DNS", count: `${formatNumber(dns.data.result.blocked)} blocked`, content: <HostDNSCard host={host} /> })
+  }
+  return [...tabs, ...extra]
+}
+
+/**
+ * What a Local Host, or a Device, did: its traffic, then its addresses, domains, ports and where its
+ * Remote IPs are.
+ */
+function HostActivity({ host, summary, identity }: { host: string; summary: ReturnType<typeof useHostSummary>; identity?: ReactNode }) {
+  const { range } = useTimeRange()
+  const { exporter } = useExporterFilter()
   const traffic = useQuery({
     queryKey: ["host-traffic", host, range.value, exporter],
-    queryFn: ({ signal }) => fetchHostTraffic(host, bounds(), signal),
+    queryFn: ({ signal }) => fetchHostTraffic(host, { ...resolveRange(range), exporter }, signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
   const serviceNames = useServiceNames(
     (summary.data?.result.ports ?? []).map((p) => ({ protocol: p.protocol ?? 0, port: p.servicePort ?? 0 })),
   )
-  const label = range.phrase
 
   return (
     <>
       <Card refreshing={summary.isPlaceholderData || traffic.isPlaceholderData}>
         <CardHeader>
           <CardTitle>Traffic</CardTitle>
-          <CardDescription>What it received and sent, {label}, with Remote IPs and other Local Hosts.</CardDescription>
+          <CardDescription>What it received and sent, {range.phrase}.</CardDescription>
           <CardAction>
             <ExplorerLink host={host} />
           </CardAction>
@@ -142,15 +244,10 @@ function HostBody({ host }: { host: string }) {
           )}
         </CardContent>
       </Card>
+      {identity}
       {summary.data && (host.includes("/") || host.startsWith("device:")) && (
         <AddressesCard addresses={summary.data.result.addresses} />
       )}
-      {/* Side by side only where a table of addresses, names and three byte columns fits in half. */}
-      <div className="grid items-start gap-6 2xl:grid-cols-2">
-        <RemotePeersCard host={host} label={label} />
-        <LocalPeersCard query={summary} peers={summary.data?.result.localPeers} label={label} />
-      </div>
-      <HostDNSCard host={host} />
       <div className="grid items-start gap-6 lg:grid-cols-2 3xl:grid-cols-4">
         <DomainsCard host={host} />
         <BarCard
@@ -211,10 +308,49 @@ function ExplorerLink({ host }: { host: string }) {
   )
 }
 
-/** The Local Host's Host Name, where it came from, and its Host Label. */
-function IdentityCard({ host, name }: { host: string; name?: HostName }) {
-  const canLabel = useCan("labels:write")
+/** Under a Local Host's name: its address, where the name came from, and the Device that uses it. */
+function LocalHostFacts({ host, name }: { host: string; name?: HostName }) {
   const { search } = useLocation()
+  const isPrefix = host.includes("/")
+  let origin: ReactNode
+  if (!name || name.status === "pending") {
+    origin = <ReverseDNS name={name} className="h-4 w-40" />
+  } else if (name.source === "label" && name.label && name.label.prefix !== host) {
+    origin = (
+      <span>
+        Named by the Host Label on{" "}
+        <Link to={{ pathname: hostPath(name.label.prefix), search }} className="font-mono underline underline-offset-4">
+          {name.label.prefix}
+        </Link>
+      </span>
+    )
+  } else if (name.source === "label") {
+    origin = null
+  } else if (name.source === "dns") {
+    origin = <span>Named by reverse DNS</span>
+  } else if (isPrefix) {
+    origin = <span>A prefix with no Host Label</span>
+  } else {
+    origin = <span>{name.status === "failed" ? "Reverse DNS didn't answer; trying again later" : "No reverse DNS name"}</span>
+  }
+  return (
+    <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+      {name?.name && <span className="font-mono text-ident text-foreground">{host}</span>}
+      {name?.source === "label" && (
+        <Badge variant="secondary">
+          <Tag />
+          Host Label
+        </Badge>
+      )}
+      {origin}
+      {!isPrefix && <DeviceOfAddress address={host} />}
+    </div>
+  )
+}
+
+/** A Local Host's header buttons: its Host Label, added or edited in a sheet, and Remove in the ⋯ menu. */
+function LocalHostActions({ host, name }: { host: string; name?: HostName }) {
+  const canLabel = useCan("labels:write")
   const [editing, setEditing] = useState(false)
   const invalidate = useLabelInvalidation()
   const own = name?.label && name.label.prefix === host ? name.label : undefined
@@ -232,93 +368,48 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
     },
     failed: "Couldn't remove the Host Label",
   })
-  const isPrefix = host.includes("/")
-
-  let origin: ReactNode
-  if (!name || name.status === "pending") {
-    origin = <ReverseDNS name={name} className="h-4 w-40" />
-  } else if (name.source === "label" && name.label && !own) {
-    origin = (
-      <span>
-        Named by the Host Label on{" "}
-        <Link to={{ pathname: hostPath(name.label.prefix), search }} className="font-mono underline underline-offset-4">
-          {name.label.prefix}
-        </Link>
-        , which this address is in.
-      </span>
-    )
-  } else if (name.source === "label") {
-    origin = <span>Named by a Host Label.</span>
-  } else if (name.source === "dns") {
-    origin = <span>Named by reverse DNS. A Host Label would win over it.</span>
-  } else if (isPrefix) {
-    origin = <span>A prefix with no Host Label.</span>
-  } else {
-    origin = (
-      <span>{name.status === "failed" ? "Reverse DNS didn't answer; trying again later." : "No reverse DNS name."}</span>
-    )
+  if (!canLabel) return null
+  const askRemove = async () => {
+    const ok = await confirm({
+      title: `Remove the Host Label ${own!.name}?`,
+      body: <p>{host} loses the name {own!.name}. Add the label again to bring it back.</p>,
+      confirmLabel: "Remove label",
+      destructive: true,
+    })
+    if (ok) remove.mutate()
   }
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex min-w-0 flex-wrap items-center gap-2 text-lg break-all">
-          {name?.name ? name.name : <span className="font-mono">{host}</span>}
-          {name?.source === "label" && (
-            <Badge variant="secondary">
-              <Tag />
-              Host Label
-            </Badge>
-          )}
-        </CardTitle>
-        <CardDescription className="flex flex-col gap-0.5">
-          {name?.name && <span className="font-mono text-sm text-foreground">{host}</span>}
-          {origin}
-          {!host.includes("/") && <DeviceOfAddress address={host} />}
-        </CardDescription>
-        {!editing && canLabel && (
-          <CardAction className="flex gap-1">
-            {/* Icons alone on a phone, so the Host Name keeps the width. */}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setEditing(true)}
-              disabled={!!own && !ownLabel}
-              aria-label={own ? "Edit label" : "Add label"}
-            >
-              {own ? <Pencil /> : <Plus />}
-              <span className="hidden sm:inline">{own ? "Edit label" : "Add label"}</span>
+    <>
+      <Button size="sm" variant="outline" onClick={() => setEditing(true)} disabled={!!own && !ownLabel}>
+        {own ? <Pencil /> : <Plus />}
+        {own ? "Edit label" : "Add label"}
+      </Button>
+      {own && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Local Host actions">
+              <MoreHorizontal />
             </Button>
-            {own && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={async () => {
-                  const ok = await confirm({
-                    title: `Remove the Host Label ${own.name}?`,
-                    body: <p>{host} loses the name {own.name}. Add the label again to bring it back.</p>,
-                    confirmLabel: "Remove label",
-                    destructive: true,
-                  })
-                  if (ok) remove.mutate()
-                }}
-                disabled={remove.isPending}
-                aria-label="Remove label"
-              >
-                <X />
-                <span className="hidden sm:inline">Remove label</span>
-              </Button>
-            )}
-          </CardAction>
-        )}
-      </CardHeader>
-      {(editing || remove.error) && (
-        <CardContent>
-          {editing && <LabelForm label={ownLabel} prefix={host} onDone={() => setEditing(false)} />}
-          <FormError error={remove.error} />
-        </CardContent>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem disabled={remove.isPending} onSelect={() => void askRemove()}>
+              Remove the Host Label
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
-    </Card>
+      <GuardedSheet thing="Host Label" open={editing} onClose={() => setEditing(false)}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{own ? "Edit the Host Label" : "Add a Host Label"}</SheetTitle>
+            <SheetDescription>A Host Label names an address or a prefix. It wins over reverse DNS.</SheetDescription>
+          </SheetHeader>
+          <div className="px-4">
+            <LabelForm label={ownLabel} prefix={host} onDone={() => setEditing(false)} />
+          </div>
+        </SheetContent>
+      </GuardedSheet>
+    </>
   )
 }
 
@@ -363,7 +454,8 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
 
 type SummaryQuery = { isPending: boolean; isError: boolean; error: Error | null }
 
-function LocalPeersCard({ query, peers = [], label }: { query: SummaryQuery; peers?: HostItem[]; label: string }) {
+function LocalPeersCard({ query, peers = [] }: { query: SummaryQuery; peers?: HostItem[] }) {
+  const label = useTimeRange().range.phrase
   const names = useLocalNames(peers.map((p) => p.host ?? ""))
   const [sort, onSort] = useSort<"host" | BytesColumn>({ key: "total", asc: false }, ["host"])
   const rows = sortRows(peers, (p) => (sort.key === "host" ? (names[p.host ?? ""]?.name ?? p.host) : bytesOf(p, sort.key)), sort.asc)
@@ -457,8 +549,9 @@ function BarCard({
   )
 }
 
-function RemotePeersCard({ host, label }: { host: string; label: string }) {
+function RemotePeersCard({ host }: { host: string }) {
   const { range } = useTimeRange()
+  const label = range.phrase
   const { exporter } = useExporterFilter()
   // Byte columns rank on the server (the top 20 by that column); Remote IP sorts those.
   const [sort, onSort] = useSort<"ip" | BytesColumn>({ key: "total", asc: false }, ["ip"])
@@ -511,53 +604,108 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
   )
 }
 
-/** A Device's identity: its name, MAC, maker, and every address it used. */
-function DeviceIdentityCard({ mac }: { mac: string }) {
-  const canLabel = useCan("labels:write")
+type DeviceQuery = { data?: Device; isPending: boolean; isError: boolean; error: Error | null; dataUpdatedAt: number }
+
+/** Under a Device's name: its current address, MAC, maker, and when its addresses were first and last seen. */
+function DeviceFacts({ mac, query }: { mac: string; query: DeviceQuery }) {
   const { search } = useLocation()
-  const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), refetchInterval: 60_000 })
-  const addresses = device.data?.addresses ?? []
+  const d = query.data
+  const addresses = d?.addresses ?? []
+  const first = addresses.map((a) => a.firstSeen).sort()[0]
+  const last = addresses.map((a) => a.lastSeen).sort().at(-1)
+  const merged = d?.merged?.length ?? 0
+  return (
+    <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+      {addresses[0] && (
+        <Link to={{ pathname: hostPath(addresses[0].address), search }} className="font-mono text-ident text-foreground underline-offset-4 hover:underline">
+          {addresses[0].address}
+        </Link>
+      )}
+      <span className="font-mono text-ident">{mac}</span>
+      {d?.vendor && <span>{d.vendor}</span>}
+      {d?.privateMac && (
+        <Badge variant="outline" title="A randomized MAC address: it may change, so this Device may show up again under another one">
+          Private address
+        </Badge>
+      )}
+      {d?.router && <Badge variant="outline">Router</Badge>}
+      {first && (
+        <span>
+          First seen <TimeAgo iso={first} now={query.dataUpdatedAt} />
+        </span>
+      )}
+      {last && (
+        <span>
+          Last seen <TimeAgo iso={last} now={query.dataUpdatedAt} />
+        </span>
+      )}
+      {merged > 0 && <span>{merged === 1 ? "1 more MAC counts as it" : `${merged} more MACs count as it`}</span>}
+    </div>
+  )
+}
+
+/**
+ * A Device's header buttons: Name it, Mute and History, each for who may use it. The ⋯ menu holds
+ * Merge MAC, done once per rotating address; it is left out for anyone who can't merge.
+ */
+function DeviceActions({
+  device,
+  mac,
+  title,
+  label,
+  open,
+}: {
+  device: Device
+  mac: string
+  title: string
+  label?: string
+  open: (sheet: "name" | "merge") => void
+}) {
+  const canLabel = useCan("labels:write")
+  const owned = !device.router
+  return (
+    <>
+      {owned && canLabel && (
+        <Button size="sm" variant="outline" onClick={() => open("name")}>
+          {label ? <Pencil /> : <Plus />}
+          {label ? "Rename" : "Name it"}
+        </Button>
+      )}
+      {owned && <MuteButton subject={mac} name={title} compact />}
+      <AuditHistoryLink filter={{ target: mac }} />
+      {owned && canLabel && !device.mergedInto && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Device actions">
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => open("merge")}>Merge MAC addresses</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </>
+  )
+}
+
+/** Every address the Device used, where the network saw it, and what its name comes from. */
+function DeviceAddressesCard({ mac, query, named }: { mac: string; query: DeviceQuery; named: boolean }) {
+  const { search } = useLocation()
+  const addresses = query.data?.addresses ?? []
   const current = addresses[0]?.address
-  const label = useDeviceLabels()[mac]
-  const name = useLocalName(current ?? "", { device: null }).name
-  const title = label ?? name ?? (device.data?.vendor ? `${device.data.vendor} device` : mac)
-  usePageSubject(title)
-  const [editing, setEditing] = useState(false)
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex flex-wrap items-center gap-2">
-          {title}
-          {device.data?.privateMac && (
-            <Badge variant="outline" title="A randomized MAC address: it may change, so this Device may show up again under another one">
-              Private address
-            </Badge>
-          )}
-        </CardTitle>
-        <CardDescription className="flex flex-wrap gap-x-3">
-          <span className="font-mono text-ident">{mac}</span>
-          {device.data?.vendor && <span>{device.data.vendor}</span>}
-          {device.data?.privateMac && <span>No vendor: randomized MAC addresses carry none.</span>}
-        </CardDescription>
-        {!device.data?.router && (
-          <CardAction className="flex gap-2">
-            <MuteButton subject={mac} name={title} compact />
-            {!editing && canLabel && (
-              <Button size="sm" variant="outline" onClick={() => setEditing(true)} aria-label={label ? "Rename" : "Name it"}>
-                {label ? <Pencil /> : <Plus />}
-                <span className="hidden sm:inline">{label ? "Rename" : "Name it"}</span>
-              </Button>
-            )}
-          </CardAction>
-        )}
+        <CardTitle>Addresses it used</CardTitle>
+        <CardDescription>Newest first, with when each was first and last seen.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {editing && <DeviceLabelForm mac={mac} label={label} onDone={() => setEditing(false)} />}
-        {device.isPending ? (
+        {query.isPending ? (
           <SectionSkeleton rows={2} />
-        ) : device.isError ? (
-          <QueryError title={`Couldn't load ${mac}`} error={device.error} />
-        ) : device.data.router ? (
+        ) : query.isError ? (
+          <QueryError title={`Couldn't load ${mac}`} error={query.error!} />
+        ) : query.data!.router ? (
           <p className="text-sm text-muted-foreground">
             This MAC address is a router's: Flows are never counted for it, but for the hosts behind it.
           </p>
@@ -579,19 +727,19 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
                   <NamedHost address={a.address} device={null} />
                 </TableCell>
                 <TableCell>
-                  <TimeAgo iso={a.firstSeen} now={device.dataUpdatedAt} />
+                  <TimeAgo iso={a.firstSeen} now={query.dataUpdatedAt} />
                 </TableCell>
                 <TableCell>
-                  <TimeAgo iso={a.lastSeen} now={device.dataUpdatedAt} />
+                  <TimeAgo iso={a.lastSeen} now={query.dataUpdatedAt} />
                 </TableCell>
               </TableRow>
             ))}
           </DataTable>
         )}
-        {device.data?.neighbors && device.data.neighbors.length > 0 && (
+        {query.data?.neighbors && query.data.neighbors.length > 0 && (
           <div className="flex flex-col gap-1 text-sm">
             <span className="font-medium">Seen on the network</span>
-            {device.data.neighbors.map((n) => (
+            {query.data.neighbors.map((n) => (
               <span key={`${n.source}/${n.address}`} className="text-muted-foreground">
                 In the neighbor table of{" "}
                 <Link to={{ pathname: `/snmp/${encodeURIComponent(n.source)}`, search }} className="text-foreground underline underline-offset-4">
@@ -603,29 +751,24 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
                   </>
                 )}{" "}
                 as <span className="font-mono text-ident text-foreground">{n.address}</span>, last{" "}
-                <TimeAgo iso={n.lastSeen} now={device.dataUpdatedAt} />.
+                <TimeAgo iso={n.lastSeen} now={query.dataUpdatedAt} />.
               </span>
             ))}
           </div>
         )}
-        {device.data?.mergedInto && (
+        {query.data?.mergedInto && (
           <p className="text-sm">
             This MAC address now counts as the Device{" "}
-            <Link to={{ pathname: `/devices/${device.data.mergedInto}`, search }} className="font-mono underline underline-offset-4">
-              {device.data.mergedInto}
+            <Link to={{ pathname: `/devices/${query.data.mergedInto}`, search }} className="font-mono underline underline-offset-4">
+              {query.data.mergedInto}
             </Link>
             .
           </p>
         )}
-        {device.data && !device.data.router && !device.data.mergedInto && (
-          <MergedMACs mac={mac} merged={device.data.merged ?? []} now={device.dataUpdatedAt} />
-        )}
-        {label ? (
-          <p className="text-xs text-muted-foreground">Named by you; the name follows the Device to every address it uses.</p>
-        ) : name && (
+        {named && current && (
           <p className="text-xs text-muted-foreground">
             Named after its current address,{" "}
-            <Link to={{ pathname: hostPath(current!), search }} className="font-mono underline underline-offset-4">
+            <Link to={{ pathname: hostPath(current), search }} className="font-mono underline underline-offset-4">
               {current}
             </Link>
             .
@@ -658,9 +801,8 @@ function firstSeenName(it: FirstSeen) {
 }
 
 /** What the Device did for the first time: new ASN Owners, countries, domains and inbound ports. */
-function FirstSeenCard({ mac }: { mac: string }) {
+function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPending: boolean; isError: boolean; error: Error | null; dataUpdatedAt: number } }) {
   const [all, setAll] = useState(false)
-  const query = useQuery({ queryKey: ["device-first-seen", mac], queryFn: ({ signal }) => fetchFirstSeen(mac, signal), refetchInterval: 60_000 })
   const items = query.data?.items ?? []
   const shown = all ? items : items.slice(0, firstSeenCollapsed)
   return (
@@ -679,7 +821,7 @@ function FirstSeenCard({ mac }: { mac: string }) {
         {query.isPending ? (
           <SectionSkeleton rows={3} />
         ) : query.isError ? (
-          <QueryError title="Couldn't load what it did first" error={query.error} />
+          <QueryError title="Couldn't load what it did first" error={query.error!} />
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>
         ) : (
