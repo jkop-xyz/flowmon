@@ -308,7 +308,7 @@ function ChannelForm({
   })
   useDraft({ name, enabled, settings, typed, cleared })
   const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
-  const required = kind.fields.filter((f) => f.required && f.type !== "secret")
+  const required = kind.fields.filter((f) => f.required && (f.type !== "secret" || !stored(f) || moved))
   const { errors, check, clear } = useFieldErrors<string>({
     name: id("name"),
     ...Object.fromEntries(required.map((f) => [f.key, id(f.key)])),
@@ -318,7 +318,9 @@ function ChannelForm({
     e.preventDefault()
     const found = {
       name: missing(name, "Give the Channel a name."),
-      ...Object.fromEntries(required.map((f) => [f.key, missing(settings[f.key] ?? "", `Fill in ${f.label}.`)])),
+      ...Object.fromEntries(
+        required.map((f) => [f.key, missing((f.type === "secret" ? typed[f.key] : settings[f.key]) ?? "", `Fill in ${f.label}.`)]),
+      ),
     }
     if (check(found)) save.mutate()
   }
@@ -391,13 +393,18 @@ function ChannelForm({
               placeholder,
               autoComplete: "off",
               disabled: isCleared,
-              onChange: (e: { target: { value: string } }) => setTyped({ ...typed, [f.key]: e.target.value }),
+              ...invalid(id(f.key), errors[f.key]),
+              onChange: (e: { target: { value: string } }) => {
+                clear(f.key)
+                setTyped({ ...typed, [f.key]: e.target.value })
+              },
             }
             return (
               <Field
                 key={f.key}
                 id={id(f.key)}
                 label={f.label}
+                error={errors[f.key]}
                 hint={
                   <>
                     {f.help}

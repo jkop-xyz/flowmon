@@ -252,7 +252,7 @@ export function UsersCard() {
                             onClick={async () => {
                               const ok = await confirm({
                                 title: `Delete ${u.username}?`,
-                                body: <p>They are signed out and can't sign in again. Add them again to give them back access; their API tokens and notification settings are gone.</p>,
+                                body: <p>They are signed out and can't sign in again. Add them again to give them access back.</p>,
                                 confirmLabel: `Delete ${u.username}`,
                                 destructive: true,
                               })
