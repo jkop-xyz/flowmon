@@ -29,7 +29,8 @@ const isLoopback = (host: string) => host === "localhost" || host === "::1" || h
 export type SendTarget = { port: string; address?: string; pageHost?: string }
 
 export function sendTarget(listeners: ListenerStatus[], host = window.location.hostname): SendTarget | undefined {
-  const listen = listeners[0]?.address
+  // The collector reports a listener as "host:port/udp".
+  const listen = listeners[0]?.address.replace(/\/\w+$/, "")
   if (!listen) return undefined
   const at = listen.lastIndexOf(":")
   const port = listen.slice(at + 1)

@@ -27,19 +27,19 @@ describe("receiveAddress", () => {
 
 describe("sendTarget", () => {
   it("gives the listener's own address when it names one", () => {
-    expect(sendTarget(listening("192.0.2.5:2055"), "flowmon.example.test")).toEqual({ port: "2055", address: "192.0.2.5:2055" })
+    expect(sendTarget(listening("192.0.2.5:2055/udp"), "flowmon.example.test")).toEqual({ port: "2055", address: "192.0.2.5:2055" })
   })
   it("brackets an IPv6 listener address", () => {
-    expect(sendTarget(listening("[2001:db8::1]:2055"), "localhost")).toEqual({ port: "2055", address: "[2001:db8::1]:2055" })
+    expect(sendTarget(listening("[2001:db8::1]:2055/udp"), "localhost")).toEqual({ port: "2055", address: "[2001:db8::1]:2055" })
   })
-  it.each([":2055", "0.0.0.0:2055", "[::]:2055"])("offers only the port for a listener on every address (%s) opened at localhost", (listen) => {
+  it.each([":2055/udp", "0.0.0.0:2055/udp", "[::]:2055/udp"])("offers only the port for a listener on every address (%s) opened at localhost", (listen) => {
     expect(sendTarget(listening(listen), "localhost")).toEqual({ port: "2055", pageHost: undefined })
     expect(sendTarget(listening(listen), "127.0.0.1")).toEqual({ port: "2055", pageHost: undefined })
     expect(sendTarget(listening(listen), "::1")).toEqual({ port: "2055", pageHost: undefined })
   })
   it("offers the page's host only as a guess, behind a proxy or not", () => {
-    expect(sendTarget(listening("[::]:2055"), "flowmon.example.test")).toEqual({ port: "2055", pageHost: "flowmon.example.test:2055" })
-    expect(sendTarget(listening(":2055"), "2001:db8::7")).toEqual({ port: "2055", pageHost: "[2001:db8::7]:2055" })
+    expect(sendTarget(listening("[::]:2055/udp"), "flowmon.example.test")).toEqual({ port: "2055", pageHost: "flowmon.example.test:2055" })
+    expect(sendTarget(listening(":2055/udp"), "2001:db8::7")).toEqual({ port: "2055", pageHost: "[2001:db8::7]:2055" })
   })
   it("has nothing without a listener", () => {
     expect(sendTarget([], "localhost")).toBeUndefined()

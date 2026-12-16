@@ -252,6 +252,12 @@ describe("an Exporter's page", () => {
     expect(screen.getByText(/no Flows yet/)).toBeTruthy()
   })
 
+  it("doesn't count the Flows dropped while it waited as Flows arriving", () => {
+    renderAt("/sources/exporters/198.51.100.1", [{ ...exporter("approved"), records: 40, pendingDroppedRecords: 40 }], ifaces("wan"))
+    expect(screen.queryByText("Healthy")).toBeNull()
+    expect(screen.getByText(/no Flows yet/)).toBeTruthy()
+  })
+
   it("starts setup for each Exporter, not once per page", async () => {
     const other = { ...exporter("pending"), address: "198.51.100.2", name: "other" } as ExporterStatus
     renderAt("/sources/exporters/198.51.100.1", [exporter("pending"), other], ifaces("", true))

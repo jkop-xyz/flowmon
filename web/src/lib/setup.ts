@@ -37,6 +37,10 @@ const droppingDeviations = new Set([
 export const droppedCount = (exporter: Pick<ExporterStatus, "deviations">) =>
   exporter.deviations.reduce((total, d) => total + (droppingDeviations.has(d.kind) ? d.count : 0), 0)
 
+/** Flows decoded since approval: the Flows dropped while it waited are in its count of Flows decoded too. */
+export const flowsSinceApproval = (exporter: Pick<ExporterStatus, "records" | "pendingDroppedRecords">) =>
+  exporter.records - exporter.pendingDroppedRecords
+
 /** The Interfaces of an Exporter that sorts by them; null until loaded, and for one that doesn't. */
 export function useSetupInterfaces(exporter: ExporterStatus | undefined) {
   const wanted = !!exporter && sortsByInterface(exporter)

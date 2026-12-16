@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router"
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
 import { CheckStep, SetupSteps } from "@/components/exporter-setup"
-import { setupStepOf, useSetupInterfaces } from "@/lib/setup"
+import { flowsSinceApproval, setupStepOf, useSetupInterfaces } from "@/lib/setup"
 import { ClassificationHistory } from "@/components/classification-history"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { CountingSection } from "@/components/counting-section"
@@ -74,7 +74,7 @@ export function ApprovalBadge({ exporter, receiving }: { exporter: ExporterStatu
   if (!exporter.seen) return <NamedStatus status="waiting" detail="not seen yet" />
   if (!receiving) return <NamedStatus status="silent" />
   // Packets with no Flows in them (Templates only) are not a working export.
-  return exporter.records === 0 ? <NamedStatus status="waiting" detail="no Flows yet" /> : <NamedStatus status="healthy" />
+  return flowsSinceApproval(exporter) <= 0 ? <NamedStatus status="waiting" detail="no Flows yet" /> : <NamedStatus status="healthy" />
 }
 
 /** One Exporter's page. Keyed by address, so what setup decided for one Exporter never carries over to the next. */
