@@ -151,6 +151,7 @@ func TestHostPeersEndpoint(t *testing.T) {
 	type answer struct {
 		Result struct {
 			Exact     bool
+			Reason    string
 			Truncated bool
 			Items     []flowdata.PeerRow
 		}
@@ -178,10 +179,10 @@ func TestHostPeersEndpoint(t *testing.T) {
 
 	// Longer than a day the engine can't, and the lists answer: no service, not exact,
 	// the Remote IPs and Local Peers together by bytes.
-	f.peers = flowdata.PeersResult{}
+	f.peers = flowdata.PeersResult{Reason: flowdata.ReasonRange}
 	f.local = []flowdata.HostItem{{Host: "192.168.1.20", TotalBytes: 50}, {Host: "192.168.1.0/30", Addresses: 2, TotalBytes: 1}}
 	a = read("/api/local-hosts/peers?host=2001:db8::a&from=2026-11-01T10:00:00Z")
-	if a.Result.Exact || len(a.Result.Items) != 3 {
+	if a.Result.Exact || a.Result.Reason != "range" || len(a.Result.Items) != 3 {
 		t.Fatalf("fallback: %+v", a)
 	}
 	var got []string

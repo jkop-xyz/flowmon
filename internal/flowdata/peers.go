@@ -1,6 +1,7 @@
 package flowdata
 
 import (
+	"context"
 	"net/netip"
 	"time"
 )
@@ -56,11 +57,42 @@ type PeerRow struct {
 type PeersResult struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
-	// Exact is set when raw Flows answered. It is false, with no Items, when they can't:
-	// the range is longer than RawRemoteRange, or raw Flows no longer reach From. The
-	// caller then answers from Top Remote IPs and Rollups, which have no service per Peer.
-	Exact bool `json:"exact"`
+	// Exact is set when raw Flows answered. It is false, with no Items, when they can't, and
+	// Reason says why. The caller then answers from Top Remote IPs and Rollups, which have
+	// no service per Peer.
+	Exact  bool         `json:"exact"`
+	Reason ApproxReason `json:"reason,omitempty"`
 	// Truncated is set when more rows matched than Limit.
 	Truncated bool      `json:"truncated,omitempty"`
 	Items     []PeerRow `json:"items"`
+}
+
+// ApproxReason says why raw Flows can't answer a PeersQuery exactly.
+type ApproxReason string
+
+// Reasons.
+const (
+	// ReasonRange: the range is longer than RawRemoteRange.
+	ReasonRange ApproxReason = "range"
+	// ReasonRetention: the range starts before the oldest raw Flows kept, and Rollups hold
+	// older traffic, so some was dropped.
+	ReasonRetention ApproxReason = "retention"
+)
+
+// PeersReason says why raw Flows can't answer [from, to) exactly, or "" when they can.
+// firstRaw is the oldest raw day, zero when there is none. Before it, the answer is still
+// exact when the Rollups hold nothing older either: on the first day after install there is
+// nothing to miss. oldestRollup is read only then.
+func PeersReason(ctx context.Context, from, to, firstRaw time.Time, oldestRollup func(context.Context) (time.Time, error)) (ApproxReason, error) {
+	if to.Sub(from) > RawRemoteRange {
+		return ReasonRange, nil
+	}
+	if !firstRaw.IsZero() && !from.Before(firstRaw) {
+		return "", nil
+	}
+	oldest, err := oldestRollup(ctx)
+	if err != nil || oldest.IsZero() || (!firstRaw.IsZero() && !oldest.Before(firstRaw)) {
+		return "", err
+	}
+	return ReasonRetention, nil
 }

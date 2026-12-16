@@ -213,8 +213,9 @@ func registerHosts(rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
 	// The Talked to table (#311): a Local Host's or Device's Peers per service. Up to a day
-	// of raw Flows it is exact, with services. Longer, it is the Remote IP lists and Local
-	// Peers, which have no service per Peer, and says it is not exact.
+	// of raw Flows it is exact, with services. Longer, or older than the raw Flows kept, it
+	// is the Remote IP lists and Local Peers, which have no service per Peer, and says it
+	// is not exact and why.
 	rt.handle(auth.Read, "GET /api/local-hosts/peers", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := hostQuery(w, r)
 		if !ok {
@@ -233,9 +234,11 @@ func registerHosts(rt *router, opts Options) {
 			return
 		}
 		if !res.Exact {
+			reason := res.Reason
 			if res, ok = peersFromLists(w, r, opts, q, pq); !ok {
 				return
 			}
+			res.Reason = reason
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})

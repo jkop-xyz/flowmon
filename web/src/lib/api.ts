@@ -889,8 +889,10 @@ export type PeerRow = {
 export type HostPeers = {
   from: string
   to: string
-  /** False when the range was too long for raw Flows: Peers come from the summaries, without services. */
+  /** False when raw Flows can't answer: Peers come from the summaries, without services. */
   exact: boolean
+  /** Why it isn't exact: the range is longer than a day, or starts before the raw Flows kept. */
+  reason?: "range" | "retention"
   /** There were more rows than it returns. */
   truncated?: boolean
   items: PeerRow[]

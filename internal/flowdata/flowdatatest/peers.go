@@ -311,17 +311,31 @@ func testHostPeersExporter(t *testing.T, newEngine NewEngine) {
 
 func testHostPeersRange(t *testing.T, newEngine NewEngine) {
 	s := load(t, newEngine, peerFlows()...)
+	peers := func(from, to time.Time) flowdata.PeersResult {
+		t.Helper()
+		res, err := s.HostPeers(ctx, flowdata.PeersQuery{From: from, To: to, LocalHosts: []string{"192.168.88.5"}})
+		must(t, err)
+		return res
+	}
+	reason := func(r flowdata.PeersResult) [3]any { return [3]any{r.Exact, r.Reason, len(r.Items)} }
 	// Longer than a day: not answered here, and not claimed to be.
-	long, err := s.HostPeers(ctx, flowdata.PeersQuery{From: t0.Add(-25 * time.Hour), To: t0, LocalHosts: []string{"192.168.88.5"}})
-	must(t, err)
-	eq(t, "25 hours", [2]any{long.Exact, len(long.Items)}, [2]any{false, 0})
-	// Before the oldest raw Flows.
-	old, err := s.HostPeers(ctx, flowdata.PeersQuery{From: t0.Add(-60 * 24 * time.Hour), To: t0.Add(-59 * 24 * time.Hour), LocalHosts: []string{"192.168.88.5"}})
-	must(t, err)
-	eq(t, "before the raw Flows", old.Exact, false)
+	eq(t, "25 hours", reason(peers(t0.Add(-25*time.Hour), t0)), [3]any{false, flowdata.ReasonRange, 0})
+	// The first day after install: the last 24 hours start before the oldest raw day, but
+	// there is nothing older to miss, so the answer is exact.
+	eq(t, "day one", reason(peers(t0.Add(-24*time.Hour), t0)), [3]any{true, flowdata.ApproxReason(""), 5})
+	eq(t, "before anything", reason(peers(t0.Add(-60*24*time.Hour), t0.Add(-59*24*time.Hour))), [3]any{true, flowdata.ApproxReason(""), 0})
 	if _, err := s.HostPeers(ctx, flowdata.PeersQuery{From: t0, To: t0}); err == nil {
 		t.Error("an empty range is accepted")
 	}
+
+	// Retention dropped the raw Flows of three days ago, and the Rollups still have them.
+	old := t0.Add(-72 * time.Hour)
+	must(t, s.Write(ctx, []flow.Flow{instant(flow.DirectionOutbound, "192.168.88.5", "198.51.100.1", 443, old, 10)}))
+	_, err := s.DropDay(ctx, flowdata.TableFlows, old.Truncate(24*time.Hour))
+	must(t, err)
+	eq(t, "older than the raw Flows kept", reason(peers(t0.Add(-24*time.Hour), t0)), [3]any{false, flowdata.ReasonRetention, 0})
+	eq(t, "inside the raw Flows kept", reason(peers(t0.Add(-time.Hour), t0)), [3]any{true, flowdata.ApproxReason(""), 5})
+	eq(t, "too long is said first", reason(peers(t0.Add(-25*time.Hour), t0)), [3]any{false, flowdata.ReasonRange, 0})
 }
 
 // The Remote filter with a Local Host or Device is how the Flow Explorer shows one pair:

@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
@@ -24,7 +25,16 @@ func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.
 	if err != nil {
 		return flowdata.PeersResult{}, err
 	}
-	if len(days) == 0 || from.Before(days[0]) || to.Sub(from) > flowdata.RawRemoteRange {
+	var firstRaw time.Time
+	if len(days) > 0 {
+		firstRaw = days[0]
+	}
+	reason, err := flowdata.PeersReason(ctx, from, to, firstRaw, s.OldestRollup)
+	if err != nil {
+		return flowdata.PeersResult{}, err
+	}
+	if reason != "" {
+		res.Reason = reason
 		return res, nil
 	}
 	res.Exact = true
