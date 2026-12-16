@@ -3,12 +3,14 @@ import { AlertTriangle } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
+import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { NamedHost, NamedRemote } from "@/components/named"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -302,44 +304,50 @@ export function DNSDomainPage() {
   const { range } = useTimeRange()
   const explorer = new URLSearchParams(search)
   explorer.set("domain", domain)
-  return (
-    <Page refreshing={query.isPlaceholderData}>
-      {query.isPending ? (
-        <SectionSkeleton rows={4} />
-      ) : query.isError ? (
-        <QueryError title={`Couldn't load ${domain}`} error={query.error} />
-      ) : (
-        <>
-          <Card>
-            <CardHeader>
-              <CardTitle className="font-mono text-ident">{domain}</CardTitle>
-              <CardDescription>
-                Lookups of {domain} and the names under it, {range.phrase}.
-              </CardDescription>
-              <CardAction>
-                <Link
-                  to={{ pathname: "/flows", search: `?${explorer}` }}
-                  className="text-sm underline-offset-4 hover:underline"
-                >
-                  Its traffic in the Flow Explorer
-                </Link>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <Totals s={query.data.result} />
-              <Chart s={query.data.result} fetched={query.dataUpdatedAt} />
-              <SinceNote s={query.data.result} />
-            </CardContent>
-          </Card>
-          <div className="grid items-start gap-6 lg:grid-cols-2">
+  const r = query.data?.result
+  const answers = r?.answers ?? []
+  const tabs: DetailTab[] = r
+    ? [
+        {
+          id: "activity",
+          label: "Activity",
+          content: (
+            <Card>
+              <CardContent className="flex flex-col gap-4">
+                <Totals s={r} />
+                <Chart s={r} fetched={query.dataUpdatedAt} />
+                <SinceNote s={r} />
+              </CardContent>
+            </Card>
+          ),
+        },
+        {
+          id: "names",
+          label: "Names",
+          count: formatNumber(r.topNames.length),
+          content: (
             <Tile title="Names" description="The full names looked up.">
-              <NameTable names={query.data.result.topNames} empty="Not looked up in this time range." />
+              <NameTable names={r.topNames} empty="Not looked up in this time range." />
             </Tile>
+          ),
+        },
+        {
+          id: "who-looked-it-up",
+          label: "Who looked it up",
+          count: formatNumber(r.topClients.length),
+          content: (
             <Tile title="Who looked it up" description="The Local Hosts that asked.">
-              <ClientTable clients={query.data.result.topClients} />
+              <ClientTable clients={r.topClients} />
             </Tile>
+          ),
+        },
+        {
+          id: "answers",
+          label: "Answers",
+          count: formatNumber(answers.length),
+          content: (
             <Tile title="Answers" description="The addresses it was answered with, when not blocked.">
-              {(query.data.result.answers ?? []).length === 0 ? (
+              {answers.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No addresses in this time range.</p>
               ) : (
                 <div className="overflow-x-auto">
@@ -352,7 +360,7 @@ export function DNSDomainPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {query.data.result.answers!.map((a) => (
+                      {answers.map((a) => (
                         <TableRow key={a.address}>
                           <TableCell>
                             <NamedRemote address={a.address} />
@@ -368,7 +376,33 @@ export function DNSDomainPage() {
                 </div>
               )}
             </Tile>
+          ),
+        },
+      ]
+    : []
+  return (
+    <Page
+      subject={domain}
+      refreshing={query.isPlaceholderData}
+      actions={
+        <Button asChild size="sm" variant="outline">
+          <Link to={{ pathname: "/flows", search: `?${explorer}` }}>Its traffic in the Flow Explorer</Link>
+        </Button>
+      }
+    >
+      {query.isPending ? (
+        <SectionSkeleton rows={4} />
+      ) : query.isError ? (
+        <QueryError title={`Couldn't load ${domain}`} error={query.error} />
+      ) : (
+        <>
+          <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+            <span>
+              {formatNumber(query.data.result.queries)} lookups of it and the names under it, {range.phrase}
+            </span>
+            <span>{formatNumber(query.data.result.blocked)} blocked</span>
           </div>
+          <DetailTabs label={`${domain}: sections`} tabs={tabs} />
         </>
       )}
     </Page>
