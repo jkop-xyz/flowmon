@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClientProvider } from "@tanstack/react-query"
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes } from "react-router"
@@ -15,11 +15,14 @@ import { createQueryClient } from "@/lib/query-client"
 type Server = "up" | "down" | "proxy-503" | "app-store-503" | "unauthorized"
 let server: Server = "up"
 let calls: string[] = []
+/** One path that answers with a proxy's 502 while everything else is fine. */
+let broken: string | null = null
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
 function answer(path: string): Response | Promise<Response> {
   calls.push(path)
+  if (path === broken) return new Response("<html>Bad Gateway</html>", { status: 502 })
   if (server === "down") return Promise.reject(new TypeError("Failed to fetch"))
   if (server === "proxy-503") return new Response("<html>Service Unavailable</html>", { status: 503 })
   if (server === "app-store-503") return json({ error: "the App Store isn't available" }, 503)
@@ -36,6 +39,7 @@ function answer(path: string): Response | Promise<Response> {
 
 beforeEach(() => {
   server = "up"
+  broken = null
   calls = []
   vi.useFakeTimers({ shouldAdvanceTime: true })
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => answer(String(input))))
@@ -45,6 +49,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -202,5 +207,59 @@ describe("the connection while the app is open", () => {
     await advance(1500)
     expect(screen.queryByText("Can't reach Flowmon")).toBeNull()
     expect(screen.getByText(/^Live · /)).toBeTruthy()
+  })
+
+  it("is not Reconnecting while one endpoint fails and the rest answer, and asks for no more than when all answer", async () => {
+    const quiet = async () => {
+      renderApp()
+      await advance(10)
+      const before = calls.length
+      await advance(60_000)
+      cleanup()
+      return calls.slice(before).filter((c) => c !== "/api/status")
+    }
+    const baseline = await quiet()
+    broken = "/api/status"
+    calls = []
+    renderApp()
+    await advance(10)
+    const before = calls.length
+    await advance(60_000)
+    expect(screen.queryByText(/Reconnecting/)).toBeNull()
+    expect(screen.queryByText("Can't reach Flowmon")).toBeNull()
+    expect(screen.getByText(/^Live · /)).toBeTruthy()
+    // The failing endpoint retries on its own interval; nothing else is asked for because of it.
+    const others = calls.slice(before).filter((c) => c !== "/api/status")
+    expect(others.length).toBeLessThanOrEqual(baseline.length + 2)
+  })
+
+  it("counts a browser that is offline as unreachable, and Live again once it is back", async () => {
+    renderApp()
+    await advance(10)
+    expect(screen.getByText(/^Live · /)).toBeTruthy()
+    act(() => onlineManager.setOnline(false))
+    await advance(10)
+    expect(screen.getByText(/^Reconnecting · data from /)).toBeTruthy()
+    act(() => onlineManager.setOnline(true))
+    await advance(10)
+    expect(screen.getByText(/^Live · /)).toBeTruthy()
+  })
+
+  it("announces the lost connection once: the banner is a region, not an alert", async () => {
+    const client = renderApp()
+    await advance(10)
+    server = "down"
+    await act(() => client.refetchQueries({ queryKey: ["health"] }))
+    await advance(1500)
+    expect(screen.getByRole("region", { name: "Connection" }).textContent).toContain("Can't reach Flowmon")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("does not treat a bug in a queryFn as an outage", async () => {
+    const client = renderApp()
+    await advance(10)
+    await act(() => client.fetchQuery({ queryKey: ["buggy"], queryFn: () => Promise.reject(new TypeError("x is undefined")), retry: false }).catch(() => {}))
+    await advance(1500)
+    expect(screen.queryByText("Can't reach Flowmon")).toBeNull()
   })
 })

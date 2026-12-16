@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { onlineManager, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 
 import { connectionOf, type Connection } from "@/lib/connection"
@@ -13,7 +13,14 @@ export function useConnection(): Connection {
     if (next.lastOkAt !== last.current.lastOkAt || next.unreachable !== last.current.unreachable) last.current = next
     return last.current
   }
-  return useSyncExternalStore((notify) => cache.subscribe(notify), snapshot)
+  return useSyncExternalStore((notify) => {
+    const stopCache = cache.subscribe(notify)
+    const stopOnline = onlineManager.subscribe(notify)
+    return () => {
+      stopCache()
+      stopOnline()
+    }
+  }, snapshot)
 }
 
 /** The current time in ms, renewed every `everyMs`, so "6 s ago" ticks. */

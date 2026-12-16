@@ -8,7 +8,7 @@ import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import type { ExporterStatus } from "@/lib/api"
 import { attentionItems, useGettingStartedHidden, type AttentionItem, type SetupMode, type SetupStep } from "@/lib/attention"
-import { formatNumber } from "@/lib/format"
+import { clockTime, formatNumber } from "@/lib/format"
 import type { Tone } from "@/lib/status"
 import { cn } from "@/lib/utils"
 
@@ -97,7 +97,8 @@ const actionLabel: Record<SetupStep["id"], string> = {
   channel: "Add",
 }
 
-const fixLabel: Record<AttentionItem["kind"], string> = {
+/** The button of each row; "unreachable" has none, since nothing else can be opened until Flowmon answers. */
+const fixLabel: Record<Exclude<AttentionItem["kind"], "unreachable">, string> = {
   "exporter-waiting": "Review",
   "exporter-no-wan": "Mark it",
   "exporter-silent": "Open",
@@ -122,6 +123,7 @@ function rowStatus(item: AttentionItem): { tone: Tone; label: string } {
     case "channel-failing":
       return { tone: "failing", label: "Failing" }
     case "check-failed":
+    case "unreachable":
       return { tone: "warning", label: "Unknown" }
     case "events-repeated":
       return { tone: "idle", label: "Repeating" }
@@ -179,6 +181,13 @@ function describe(item: AttentionItem, now: number): ReactNode {
           Channel <b className="font-medium">{item.subject}</b> can't deliver{item.error && <span className="text-muted-foreground">: {item.error}</span>}
         </>
       )
+    case "unreachable":
+      return (
+        <>
+          <b className="font-medium">Can't reach Flowmon</b>
+          <span className="text-muted-foreground">, figures from {clockTime(item.lastOkAt)}. Flowmon can't say all is well until it answers.</span>
+        </>
+      )
     case "check-failed":
       return (
         <>
@@ -211,9 +220,11 @@ function Problems({ items, exporters, now }: { items: AttentionItem[]; exporters
               <Status tone={tone} label={label} className="w-24 shrink-0" />
               <p className="min-w-48 flex-1 text-sm break-words">{describe(item, now)}</p>
               <div className="flex items-center gap-2">
-                <Button asChild size="sm" variant="outline">
-                  <Link to={item.href}>{fixLabel[item.kind]}</Link>
-                </Button>
+                {item.kind !== "unreachable" && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link to={item.href}>{fixLabel[item.kind]}</Link>
+                  </Button>
+                )}
                 {waiting && <ApproveButton exporter={waiting} />}
               </div>
             </li>

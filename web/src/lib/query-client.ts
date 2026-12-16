@@ -1,6 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, useMutation, type UseMutationOptions } from "@tanstack/react-query"
 
 import { ApiError } from "@/lib/api"
+import { healthKey, isUnreachable } from "@/lib/connection"
 import { toast } from "@/lib/toast"
 
 /**
@@ -73,7 +74,15 @@ export function createQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
     // A 401 from any query means the session ended: re-check it, which shows the login page.
-    queryCache: new QueryCache({ onError: (error) => void endSession(client, error) }),
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        void endSession(client, error)
+        // Whether Flowmon is out of reach is the health check's call, not this query's: ask it now.
+        if (isUnreachable(error) && query.queryKey[0] !== healthKey[0]) {
+          void client.refetchQueries({ queryKey: healthKey, type: "active" }, { cancelRefetch: false })
+        }
+      },
+    }),
     mutationCache: new MutationCache({
       // Feedback must never turn a save that worked into a failure, so a throw in it stays here.
       onSuccess: (data, variables, _result, mutation) => {

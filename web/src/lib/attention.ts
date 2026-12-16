@@ -17,6 +17,7 @@ import {
 } from "@/lib/api"
 import { exporterId } from "@/lib/anchors"
 import { useExporters } from "@/lib/exporters"
+import { useConnection } from "@/hooks/use-connection"
 import { isUnreachable } from "@/lib/connection"
 import { byRuleAndKind, groupEvents, repeatedSummary } from "@/lib/event-groups"
 import { useSaveMutation } from "@/lib/query-client"
@@ -65,6 +66,14 @@ export type AttentionItem =
       error: string
     }
   | {
+      /** The browser can't reach Flowmon, so every figure here is old and Flowmon can't say all is well. */
+      kind: "unreachable"
+      subject: string
+      href: string
+      /** When any request last succeeded, in ms. */
+      lastOkAt: number
+    }
+  | {
       /** A Data Source that can't collect. */
       kind: "source-failing"
       subject: string
@@ -111,6 +120,8 @@ export type AttentionInputs = {
   now: number
   /** The lookups that failed. Each is a row, so a failed lookup never reads as "all is well". */
   unchecked?: Unchecked[]
+  /** Set while Flowmon can't be reached: when data last arrived, in ms. */
+  unreachableSince?: number
 }
 
 /** How many of the last day's Events one request asks for: the most the API gives. */
@@ -204,9 +215,14 @@ export function attentionItems({
   collection,
   now,
   unchecked = [],
+  unreachableSince,
 }: AttentionInputs): AttentionItem[] {
   const named = (e: ExporterStatus) => e.name || e.address
   return [
+    // The lookups that failed for it are dropped (the banner says it once), so this is the one row that keeps all-clear away.
+    ...(unreachableSince === undefined
+      ? []
+      : [{ kind: "unreachable", subject: "Flowmon", href: "/", lastOkAt: unreachableSince } satisfies AttentionItem]),
     ...unchecked.map((u): AttentionItem => ({ kind: "check-failed", subject: u.what, href: u.href, error: u.reason })),
     ...(collection?.quiet
       ? [
@@ -320,6 +336,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     refetchInterval: 30_000,
   })
   const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
+  const { lastOkAt, unreachable } = useConnection()
   const { ready, unchecked } = readChecks([
     { what: "the Exporters", href: "/sources", query: exportersQuery },
     { what: "the Data Sources", href: "/sources", query: sourcesQuery },
@@ -338,6 +355,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     collection: status.data?.collection,
     now: exportersQuery.dataUpdatedAt,
     unchecked,
+    unreachableSince: unreachable ? lastOkAt : undefined,
     listeners: exportersQuery.data?.listeners ?? [],
     ready,
   }

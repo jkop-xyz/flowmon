@@ -13,6 +13,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { SearchBox } from "@/components/search-box"
 import { StatusBanners } from "@/components/status-banners"
 import { useConnection } from "@/hooks/use-connection"
+import { healthKey } from "@/lib/connection"
 import { useSidebarOpen } from "@/hooks/use-sidebar-open"
 import { appStoreNames, fetchHealth, fetchStatus } from "@/lib/api"
 import { engineStores } from "@/lib/stores"
@@ -22,19 +23,19 @@ import { cn } from "@/lib/utils"
 /**
  * The version, and the one place that watches Flowmon come back. While it can't be reached the
  * health check asks every few seconds, so recovery shows within seconds rather than at the next
- * poll; once an answer arrives, every page's data is asked for again.
+ * poll; once an answer arrives, the queries that failed are asked for again.
  */
 function ServerStatus() {
   const client = useQueryClient()
   const { unreachable } = useConnection()
   const health = useQuery({
-    queryKey: ["health"],
+    queryKey: healthKey,
     queryFn: ({ signal }) => fetchHealth(signal),
     refetchInterval: unreachable ? 3_000 : 30_000,
   })
   const was = useRef(unreachable)
   useEffect(() => {
-    if (was.current && !unreachable) void client.invalidateQueries()
+    if (was.current && !unreachable) void client.refetchQueries({ predicate: (q) => q.state.status === "error" })
     was.current = unreachable
   }, [client, unreachable])
 
@@ -49,7 +50,7 @@ function ServerStatus() {
 
 /** The version and which databases are in use, on every page. */
 function AppFooter() {
-  const health = useQuery({ queryKey: ["health"], queryFn: ({ signal }) => fetchHealth(signal), refetchInterval: 30_000 })
+  const health = useQuery({ queryKey: healthKey, queryFn: ({ signal }) => fetchHealth(signal), refetchInterval: 30_000 })
   const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
   const version = health.data?.version
   const driver = status.data?.appStore?.driver

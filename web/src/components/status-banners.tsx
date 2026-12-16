@@ -50,7 +50,8 @@ function ConnectionBanner({ lastOkAt }: { lastOkAt: number }) {
     }
   }
   return (
-    <Alert variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
+    // Not role="alert": the connection pill's status line already says it, once.
+    <Alert role="region" aria-label="Connection" variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
       <WifiOff />
       <AlertTitle>Can't reach Flowmon</AlertTitle>
       <AlertDescription>

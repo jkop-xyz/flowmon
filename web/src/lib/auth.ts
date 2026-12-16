@@ -1,4 +1,4 @@
-import { apiError, postJSON } from "@/lib/api"
+import { apiError, postJSON, request } from "@/lib/api"
 
 export type Role = "admin" | "operator" | "viewer"
 
@@ -52,14 +52,14 @@ export type DatabaseChoice =
     }
 
 export async function fetchSetupStatus(signal?: AbortSignal): Promise<SetupStatus> {
-  const response = await fetch("/api/setup/status", { signal })
+  const response = await request("/api/setup/status", { signal })
   if (!response.ok) throw await apiError("/api/setup/status", response)
   return (await response.json()) as SetupStatus
 }
 
 /** The current user, or null when not logged in. */
 export async function fetchSession(signal?: AbortSignal): Promise<User | null> {
-  const response = await fetch("/api/auth/session", { signal })
+  const response = await request("/api/auth/session", { signal })
   if (response.status === 401) return null
   if (!response.ok) throw await apiError("/api/auth/session", response)
   return ((await response.json()) as { user: User }).user

@@ -1,6 +1,8 @@
 import type { QueryCache } from "@tanstack/react-query"
 
-import { ApiError } from "@/lib/api"
+import { onlineManager } from "@tanstack/react-query"
+
+import { ApiError, NetworkError } from "@/lib/api"
 
 /**
  * Whether an error means the browser could not talk to Flowmon at all: the request never got an
@@ -10,8 +12,8 @@ import { ApiError } from "@/lib/api"
  */
 export function isUnreachable(error: unknown): boolean {
   if (error instanceof ApiError) return error.status === 502 || error.status === 504 || (error.status === 503 && !error.reported)
-  // fetch() rejects with a TypeError when there is no connection; a cancelled request is not an outage.
-  return error instanceof TypeError
+  // A cancelled request is not an outage, and neither is a bug in a queryFn: only a request that got no answer.
+  return error instanceof NetworkError
 }
 
 /** Whether Flowmon's own App Store failure caused the error: Flowmon answered, with a 503 of its own. */
@@ -19,26 +21,27 @@ export function isAppStoreDown(error: unknown): boolean {
   return error instanceof ApiError && error.status === 503 && error.reported
 }
 
-/** What the queries in the cache say about reaching Flowmon. */
+/** What the app knows about reaching Flowmon. */
 export type Connection = {
   /** When any request last succeeded, in ms; 0 before the first one. */
   lastOkAt: number
-  /** The newest request failed, after its retries, and nothing has succeeded since. */
+  /** The health check's newest answer was "unreachable", or the browser is offline. */
   unreachable: boolean
 }
 
+export const healthKey = ["health"] as const
+
 /**
- * Derived from the TanStack Query state, so no request is added for it: the newest success of
- * any query, against the newest failure that means "can't reach Flowmon". The failure wins only
- * while it is newer, so one request that gets through ends the outage.
+ * Derived from the TanStack Query state, so no request is added for it. The health check is the
+ * judge: one endpoint failing (a 502 on a single route) is that endpoint's problem, not Flowmon's.
+ * Any query that fails as unreachable only asks for the health check at once (see the query
+ * client), and the health check's newest outcome decides. A browser that is offline pauses
+ * queries instead of failing them, so it counts as unreachable by itself.
  */
 export function connectionOf(cache: QueryCache): Connection {
   let lastOkAt = 0
-  let lastFailAt = 0
-  for (const query of cache.getAll()) {
-    const { dataUpdatedAt, errorUpdatedAt, error, status } = query.state
-    lastOkAt = Math.max(lastOkAt, dataUpdatedAt)
-    if (status === "error" && isUnreachable(error)) lastFailAt = Math.max(lastFailAt, errorUpdatedAt)
-  }
-  return { lastOkAt, unreachable: lastFailAt > lastOkAt }
+  for (const query of cache.getAll()) lastOkAt = Math.max(lastOkAt, query.state.dataUpdatedAt)
+  const health = cache.find({ queryKey: healthKey, exact: true })?.state
+  const healthDown = health?.status === "error" && isUnreachable(health.error)
+  return { lastOkAt, unreachable: healthDown || !onlineManager.isOnline() }
 }
