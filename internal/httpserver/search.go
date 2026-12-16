@@ -535,7 +535,7 @@ func (s searcher) exporterMatches(needle string) searchGroup {
 		if e.Name != "" {
 			title, detail = e.Name, e.Address+" · Exporter"
 		}
-		rs = append(rs, searchResult{Title: title, Detail: detail, Path: "/sources#exporter-" + e.Address})
+		rs = append(rs, searchResult{Title: title, Detail: detail, Path: "/sources/exporters/" + url.PathEscape(e.Address)})
 	}
 	return group(resultExporter, rs).cap(&searchMore{"Show all Exporters", "/sources#exporters"})
 }

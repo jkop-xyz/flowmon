@@ -232,7 +232,7 @@ func TestSearchText(t *testing.T) {
 
 	// Exporters, Data Sources, Registrable Domains and ASN Owners. Devices come first.
 	got = searchFor(t, h, "example")
-	want := []string{"/dns/example.net", "/dns/example.org", "/flows?asn=64500", "/sources#exporter-192.0.2.1", "/sources?adguard=d1#kind-adguard"}
+	want := []string{"/dns/example.net", "/dns/example.org", "/flows?asn=64500", "/sources/exporters/192.0.2.1", "/sources?adguard=d1#kind-adguard"}
 	if !equal(got.paths(), want) {
 		t.Errorf("example: %v, want %v", got.paths(), want)
 	}

@@ -36,9 +36,9 @@ func TestEventLinksLeadToTheCause(t *testing.T) {
 		ev   Event
 		want string
 	}{
-		{"flows stopped", sampleEvent(KindFlowsStopped, FlowsStoppedData{From: "192.0.2.1"}), "/sources#exporter-192.0.2.1"},
+		{"flows stopped", sampleEvent(KindFlowsStopped, FlowsStoppedData{From: "192.0.2.1"}), "/sources/exporters/192.0.2.1"},
 		{"flows stopped, no Exporter known", sampleEvent(KindFlowsStopped, FlowsStoppedData{}), "/sources#exporters"},
-		{"flows resumed", sampleEvent(KindFlowsResumed, FlowsResumedData{Exporter: "192.0.2.1"}), "/sources#exporter-192.0.2.1"},
+		{"flows resumed", sampleEvent(KindFlowsResumed, FlowsResumedData{Exporter: "192.0.2.1"}), "/sources/exporters/192.0.2.1"},
 		{"source unhealthy", sampleEvent(KindSourceUnhealthy, SourceData{KindID: "adguard"}), "/sources?adguard=subject-1#kind-adguard"},
 		{"new device", sampleEvent(KindNewDevice, NewDeviceData{Device: dev}), "/devices/02:00:00:00:00:01"},
 		{"first time", sampleEvent(KindNewDomain, NewDomainsData{Device: dev}), "/devices/02:00:00:00:00:01" + win},
@@ -80,7 +80,7 @@ func TestSystemLogsLinkIsForAdminsAndAfterTheEventsOwn(t *testing.T) {
 	if len(l) != 2 || l[0].Label != "Exporter" || l[1].Label != SystemLogsLabel || l[1].Path != want {
 		t.Errorf("with access: %+v, want the Exporter link then %s", l, want)
 	}
-	if got := linkPath(ev); got != "/sources#exporter-192.0.2.1" {
+	if got := linkPath(ev); got != "/sources/exporters/192.0.2.1" {
 		t.Errorf("a message's link = %q, want the first link only", got)
 	}
 }
