@@ -792,6 +792,9 @@ export async function deleteHostLabel(id: string) {
   if (!response.ok) await parse(path, response)
 }
 
+/** A Device as a Log Line or a Host Name refers to it. */
+export type DeviceRef = { mac: string; label?: string; vendor?: string }
+
 export type HostName = {
   name?: string
   /** label wins over dns; absent when there is no name. */
@@ -799,6 +802,8 @@ export type HostName = {
   status: ReverseDNSName["status"]
   /** The Host Label that named it, which may be on a wider prefix. */
   label?: { id: string; prefix: string; name: string }
+  /** For an address: the Device that used it last. */
+  device?: DeviceRef
 }
 
 export function fetchHostNames(hosts: string[], signal?: AbortSignal) {

@@ -1,14 +1,11 @@
-import { getJSON } from "@/lib/api"
+import { getJSON, type DeviceRef } from "@/lib/api"
 
 /** The syslog scale Log Lines use, most severe first (internal/logstore). */
 export const severityNames = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"] as const
 export type SeverityName = (typeof severityNames)[number]
 
-/** The Device a Log Line came from, matched by its sender address or its host name. */
-export type LogDevice = { mac: string; label?: string; vendor?: string }
-
 /** What a Device is called: the name it was given, else its vendor, else its MAC. */
-export function deviceTitle(d: LogDevice): string {
+export function deviceTitle(d: DeviceRef): string {
   return d.label || (d.vendor ? `${d.vendor} device` : d.mac)
 }
 
@@ -30,7 +27,8 @@ export type LogLine = {
   fields?: Record<string, string>
   traceId?: string
   spanId?: string
-  device?: LogDevice
+  /** The Device it came from, matched by its sender address or its host name. */
+  device?: DeviceRef
   ips?: LogIP[]
 }
 

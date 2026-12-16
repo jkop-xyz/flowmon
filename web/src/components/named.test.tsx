@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen } from "@testing-library/react"
+import type { ReactNode } from "react"
+import { MemoryRouter } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { NamedExporter, NamedHost, NamedRemote, NamedSource } from "@/components/named"
+import type { HostName } from "@/lib/api"
+import { expectNoInternalIds } from "@/test/no-internal-ids"
+
+const fetchMock = vi.fn()
+const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }))
+const calls = (path: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith(path))
+
+/** Answers the name endpoints from these tables, by the address asked for. */
+function serve({ hosts = {}, remotes = {}, labels = {} }: { hosts?: Record<string, HostName>; remotes?: Record<string, HostName>; labels?: Record<string, string> }) {
+  fetchMock.mockImplementation((url: string) => {
+    const asked = new URL(url, "http://x").searchParams
+    const pick = (table: Record<string, HostName>, param: string) =>
+      Object.fromEntries(asked.getAll(param).flatMap((a) => (table[a] ? [[a, table[a]]] : [])))
+    if (url.startsWith("/api/host-names")) return json({ names: pick(hosts, "host") })
+    if (url.startsWith("/api/reverse-dns")) return json({ names: pick(remotes, "ip") })
+    if (url.startsWith("/api/device-labels")) return json({ labels })
+    return json({})
+  })
+}
+
+const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices", enabled: true, settings: {}, created: "", secretsSet: [], locked: false, health: { state: "ok", since: "" } }
+
+function renderWith(ui: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["exporters"], { exporters: [{ address: "192.0.2.1", name: "edge-router" }, { address: "192.0.2.2", name: "" }] })
+  client.setQueryData(["sources"], { kinds: [{ name: "syslog", title: "Syslog", category: "logs", description: "", fields: [] }], sources: [syslog] })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock.mockReset())
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe("NamedHost", () => {
+  const mac = "02:00:5e:00:00:20"
+
+  it("names an address by its Device's name first", async () => {
+    serve({
+      hosts: { "192.0.2.20": { name: "Desk", source: "label", status: "resolved", device: { mac, vendor: "Acme" } } },
+      labels: { [mac]: "Mail server" },
+    })
+    renderWith(<NamedHost address="192.0.2.20" />)
+    const link = await screen.findByRole("link", { name: "Mail server, 192.0.2.20" })
+    expect(link.getAttribute("href")).toBe(`/devices/${mac}`)
+  })
+
+  it("then by its Host Label, then reverse DNS", async () => {
+    serve({
+      hosts: {
+        "192.0.2.21": { name: "Desk", source: "label", status: "resolved", device: { mac, vendor: "Acme" } },
+        "192.0.2.22": { name: "printer.lan", source: "dns", status: "resolved" },
+      },
+    })
+    renderWith(
+      <>
+        <NamedHost address="192.0.2.21" />
+        <NamedHost address="192.0.2.22" />
+      </>,
+    )
+    expect(await screen.findByRole("link", { name: "Desk, 192.0.2.21" })).toBeTruthy()
+    const dns = await screen.findByRole("link", { name: "printer.lan, 192.0.2.22" })
+    expect(dns.getAttribute("href")).toBe("/hosts/192.0.2.22")
+  })
+
+  it("falls back to the Device's vendor, then to the bare address", async () => {
+    serve({
+      hosts: {
+        "192.0.2.23": { status: "none", device: { mac, vendor: "Acme" } },
+        "192.0.2.24": { status: "none" },
+      },
+    })
+    renderWith(
+      <>
+        <NamedHost address="192.0.2.23" />
+        <NamedHost address="192.0.2.24" />
+      </>,
+    )
+    expect(await screen.findByRole("link", { name: "Acme device, 192.0.2.23" })).toBeTruthy()
+    const bare = await screen.findByRole("link", { name: "192.0.2.24" })
+    expect(bare.getAttribute("href")).toBe("/hosts/192.0.2.24")
+    expect(screen.queryByLabelText("Resolving")).toBeNull()
+  })
+
+  it("asks for every address on screen in one request", async () => {
+    serve({ hosts: { "192.0.2.30": { name: "a.lan", source: "dns", status: "resolved" } } })
+    const addresses = Array.from({ length: 12 }, (_, i) => `192.0.2.${30 + i}`)
+    renderWith(
+      <>
+        {addresses.map((a) => (
+          <NamedHost key={a} address={a} />
+        ))}
+        <NamedHost address="192.0.2.30" tight />
+      </>,
+    )
+    await screen.findAllByRole("link", { name: "a.lan, 192.0.2.30" })
+    const asked = calls("/api/host-names")
+    expect(asked).toHaveLength(1)
+    expect(new URL(asked[0], "http://x").searchParams.getAll("host").sort()).toEqual([...addresses].sort())
+  })
+
+  it("keeps the address in the tooltip when tight", async () => {
+    serve({ hosts: { "192.0.2.40": { name: "nas.lan", source: "dns", status: "resolved" } } })
+    renderWith(<NamedHost address="192.0.2.40" tight />)
+    const link = await screen.findByRole("link", { name: "nas.lan, 192.0.2.40" })
+    expect(link.textContent).toBe("nas.lan")
+    expect(link.getAttribute("title")).toContain("192.0.2.40")
+  })
+})
+
+describe("NamedRemote", () => {
+  it("names a Remote IP by reverse DNS before the name it was looked up as", async () => {
+    serve({ remotes: { "198.51.100.1": { name: "edge-1.cdn.example", status: "resolved" }, "198.51.100.2": { status: "none" } } })
+    renderWith(
+      <>
+        <NamedRemote address="198.51.100.1" answer="video.example" />
+        <NamedRemote address="198.51.100.2" answer="video.example" />
+      </>,
+    )
+    const rdns = await screen.findByRole("link", { name: "edge-1.cdn.example, 198.51.100.1" })
+    expect(rdns.getAttribute("href")).toBe("/remote/198.51.100.1")
+    expect(screen.getByTitle("Looked up as video.example")).toBeTruthy()
+    expect(await screen.findByRole("link", { name: "video.example, 198.51.100.2" })).toBeTruthy()
+    expect(calls("/api/reverse-dns")).toHaveLength(1)
+  })
+})
+
+describe("NamedExporter", () => {
+  it("shows the name with the address in the tooltip, linking to its page", () => {
+    renderWith(<NamedExporter address="192.0.2.1" />)
+    const link = screen.getByRole("link", { name: "edge-router, 192.0.2.1" })
+    expect(link.textContent).toBe("edge-router")
+    expect(link.getAttribute("title")).toBe("192.0.2.1")
+    expect(link.getAttribute("href")).toBe("/sources/exporters/192.0.2.1")
+  })
+
+  it("shows the address of one without a name", () => {
+    renderWith(<NamedExporter address="192.0.2.2" />)
+    expect(screen.getByRole("link", { name: "192.0.2.2" })).toBeTruthy()
+  })
+})
+
+describe("NamedSource", () => {
+  it("shows the name and kind, linking to its Sources row", () => {
+    const { container } = renderWith(<NamedSource id={syslog.id} />)
+    const link = screen.getByRole("link", { name: "Network devices (Syslog)" })
+    expect(link.getAttribute("href")).toBe(`/sources?syslog=${syslog.id}#kind-syslog`)
+    expectNoInternalIds(container)
+  })
+
+  it("never shows the ID of a source it doesn't know", () => {
+    const { container } = renderWith(
+      <>
+        <NamedSource id="5e1a3d1cc7027547" />
+        <NamedSource id="flowmon" />
+      </>,
+    )
+    expect(screen.getByText("unknown source")).toBeTruthy()
+    expect(screen.getByText("Flowmon")).toBeTruthy()
+    expectNoInternalIds(container)
+  })
+})
