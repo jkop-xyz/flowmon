@@ -5,12 +5,14 @@ import { Link, useNavigate, useSearchParams } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
-import { Field, FormActions, FormError, Section, TimeAgo } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, Section, TimeAgo } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { NamedStatus, Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useRowTitle } from "@/hooks/use-row-title"
 import { Switch } from "@/components/ui/switch"
 import { IssuedKey, ReceiveAddress } from "@/components/source-receive"
 import { cn } from "@/lib/utils"
@@ -298,6 +300,7 @@ function SourceForm({
   }, { success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" })
   const confirm = useConfirm()
   const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
+  const row = useRowTitle()
   const required = kind.fields.filter((f) => !f.generated && f.type !== "select" && f.type !== "bool" && f.required && !(stored(f) && !moved))
   const { errors, check, clear } = useFieldErrors<string>({
     name: id("name"),
@@ -354,10 +357,11 @@ function SourceForm({
                   id={id(f.key)}
                   checked={settings[f.key] === "true"}
                   onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
+                  {...choiceNaming(id(f.key), !!f.help, row)}
                 />
                 <span>
-                  {f.label}
-                  {f.help && <span className="block text-xs text-muted-foreground">{f.help}</span>}
+                  <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
+                  {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
                 </span>
               </label>
             ) : (
@@ -386,8 +390,13 @@ function SourceForm({
           )}
       </div>
       <label htmlFor={id("enabled")} className="flex items-center gap-3 text-sm">
-        <Switch id={id("enabled")} checked={enabled} onCheckedChange={setEnabled} />
-        Collect from it
+        <Switch
+          id={id("enabled")}
+          checked={enabled}
+          onCheckedChange={setEnabled}
+          aria-labelledby={row ? `${row} ${id("enabled")}-title` : undefined}
+        />
+        <span id={`${id("enabled")}-title`}>Collect from it</span>
       </label>
       {test.data && (
         <p

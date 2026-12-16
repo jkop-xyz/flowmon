@@ -5,6 +5,8 @@ import { cn } from "cn"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { RememberOpener } from "@/components/remember-opener"
+import { closeFocus } from "@/lib/focus-return"
 import { inToaster } from "@/lib/toast"
 import { XIcon } from "lucide-react"
 
@@ -56,6 +58,7 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const opener = React.useRef<HTMLElement | null>(null)
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -67,12 +70,14 @@ function SheetContent({
           className
         )}
         {...props}
+        onCloseAutoFocus={(e) => closeFocus(e, opener.current, props.onCloseAutoFocus)}
         onInteractOutside={(e) => {
           // A click on a toast is not a click outside: Undo and Show must not close what is open.
           if (inToaster(e.target)) e.preventDefault()
           props.onInteractOutside?.(e)
         }}
       >
+        <RememberOpener intoRef={opener} />
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close data-slot="sheet-close" asChild>

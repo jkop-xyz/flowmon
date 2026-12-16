@@ -234,7 +234,7 @@ export function TokenTable({
             <TableHead>Created</TableHead>
             <TableHead>Expires</TableHead>
             <TableHead>Last used</TableHead>
-            <TableHead className="sticky right-0 w-0 bg-card" />
+            <TableHead className="sticky right-0 w-0 bg-card"><span className="sr-only">Actions</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>

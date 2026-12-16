@@ -6,13 +6,14 @@ import { MemoryRouter, Route, Routes } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AppLayout } from "@/components/app-layout"
+import { Page } from "@/components/page"
 import { AuthGate } from "@/components/auth-gate"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { createQueryClient } from "@/lib/query-client"
 
 /** Flowmon as the browser sees it: answering, refusing with its own JSON, or not reachable at all. */
-type Server = "up" | "down" | "proxy-503" | "app-store-503" | "unauthorized"
+type Server = "up" | "down" | "proxy-503" | "app-store-503" | "unauthorized" | "setup"
 let server: Server = "up"
 let calls: string[] = []
 /** One path that answers with a proxy's 502 while everything else is fine. */
@@ -26,7 +27,7 @@ function answer(path: string): Response | Promise<Response> {
   if (server === "down") return Promise.reject(new TypeError("Failed to fetch"))
   if (server === "proxy-503") return new Response("<html>Service Unavailable</html>", { status: 503 })
   if (server === "app-store-503") return json({ error: "the App Store isn't available" }, 503)
-  if (path === "/api/setup/status") return json({ step: "done" })
+  if (path === "/api/setup/status") return json(server === "setup" ? { step: "database", sslModes: [] } : { step: "done" })
   if (path === "/api/auth/session") {
     return server === "unauthorized" ? json({ error: "unauthenticated" }, 401) : json({ user: { username: "ann", permissions: ["read"] } })
   }
@@ -124,6 +125,53 @@ describe("a loaded app", () => {
     await advance(10)
     expect(screen.queryByText("The app")).toBeNull()
     expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy()
+  })
+})
+
+describe("focus when the app opens", () => {
+  function renderSignedApp() {
+    const client = createQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider><TooltipProvider>
+          <AuthGate>
+            <MemoryRouter initialEntries={["/hosts"]}>
+              <Routes>
+                <Route element={<AppLayout />}>
+                  <Route path="*" element={<Page>Page body</Page>} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </AuthGate>
+        </TooltipProvider></ThemeProvider>
+      </QueryClientProvider>,
+    )
+    return client
+  }
+
+  it("is left alone on a plain first load", async () => {
+    renderSignedApp()
+    await advance(10)
+    expect(screen.getByRole("heading", { level: 1 })).toBeTruthy()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it("names the setup screen once, since its heading already says Flowmon", async () => {
+    server = "setup"
+    renderSignedApp()
+    await advance(10)
+    expect(document.title).toBe("Set up Flowmon")
+  })
+
+  it("moves to the page's heading right after a sign-in", async () => {
+    server = "unauthorized"
+    const client = renderSignedApp()
+    await advance(10)
+    expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy()
+    server = "up"
+    await act(() => client.invalidateQueries())
+    await advance(10)
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }))
   })
 })
 

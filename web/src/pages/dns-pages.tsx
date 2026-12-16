@@ -18,6 +18,7 @@ import { dnsColors } from "@/lib/chart-colors"
 import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import { useHostNames } from "@/lib/hosts"
+import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 const series: TrafficSeries<"queries" | "blocked">[] = [
@@ -305,6 +306,7 @@ export function DNSPage() {
 /** One name and the names under it: who looked it up, what it answered, and its traffic. */
 export function DNSDomainPage() {
   const { domain = "" } = useParams()
+  usePageSubject(domain)
   const { search } = useLocation()
   const query = useDNS({ domain })
   const { range } = useTimeRange()

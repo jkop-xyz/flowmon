@@ -2,7 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { EnvLock } from "@/components/collection-settings"
-import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -139,13 +140,14 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
           checked={form.createUsers}
           disabled={locked}
           onCheckedChange={(v) => set("createUsers", v)}
+          {...choiceNaming("sso-create-users")}
         />
         <span>
-          Create users on first sign-in
-          <span className="block text-xs text-muted-foreground">
+          <ChoiceTitle id="sso-create-users">Create users on first sign-in</ChoiceTitle>
+          <ChoiceHint id="sso-create-users">
             Off, someone the provider knows but Flowmon doesn't is told to ask an admin, or links their own account from
             their profile.
-          </span>
+          </ChoiceHint>
         </span>
       </label>
       {text("sso-button-label", "Button label", "buttonLabel", { placeholder: "Sign in with SSO" })}

@@ -86,7 +86,7 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
     <Table className="table-fixed">
       <TableHeader>
         <TableRow>
-          <TableHead className="w-7" />
+          <TableHead className="w-7"><span className="sr-only">Details</span></TableHead>
           <TableHead className={withDate ? "w-[10.5rem]" : "w-[6.5rem]"}>Time</TableHead>
           {cols.severity && <TableHead className="w-[5.75rem]">Severity</TableHead>}
           {cols.host && <TableHead className="w-[9rem]">Host</TableHead>}

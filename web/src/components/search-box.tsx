@@ -19,7 +19,6 @@ import {
   moveIndex,
   opensSearch,
   rememberRecent,
-  restoreFocus,
   searchView,
   type SearchRow,
 } from "@/lib/search"
@@ -51,12 +50,7 @@ function useDebounced<T>(value: T, ms: number): T {
  */
 export function SearchBox() {
   const [open, setOpen] = useState(false)
-  // The dialog has no Trigger, so Radix can't know what to give focus back to.
-  const opener = useRef<HTMLElement | null>(null)
-  const show = () => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setOpen(true)
-  }
+  const show = () => setOpen(true)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -84,12 +78,12 @@ export function SearchBox() {
       <Button type="button" variant="ghost" size="icon" className="sm:hidden" aria-label="Search" onClick={show}>
         <SearchIcon />
       </Button>
-      {open && <SearchDialog onClose={() => setOpen(false)} onCloseAutoFocus={(e) => { e.preventDefault(); restoreFocus(opener.current) }} />}
+      {open && <SearchDialog onClose={() => setOpen(false)} />}
     </>
   )
 }
 
-function SearchDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCloseAutoFocus: (e: Event) => void }) {
+function SearchDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const { search: currentSearch } = useLocation()
   const session = useSession()
@@ -173,7 +167,6 @@ function SearchDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCl
     <CommandDialog
       open
       onOpenChange={(o) => !o && onClose()}
-      onCloseAutoFocus={onCloseAutoFocus}
       title="Search"
       description="Search for an IP address, a MAC address or a name. Use the arrow keys to move and Enter to open."
     >

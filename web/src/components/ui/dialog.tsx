@@ -4,6 +4,8 @@ import * as React from "react"
 import { cn } from "cn"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
+import { RememberOpener } from "@/components/remember-opener"
+import { closeFocus } from "@/lib/focus-return"
 import { inToaster } from "@/lib/toast"
 
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>) {
@@ -15,6 +17,7 @@ function DialogContent({
   children,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content>) {
+  const opener = React.useRef<HTMLElement | null>(null)
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
@@ -28,12 +31,14 @@ function DialogContent({
           className
         )}
         {...props}
+        onCloseAutoFocus={(e) => closeFocus(e, opener.current, props.onCloseAutoFocus)}
         onInteractOutside={(e) => {
           // A click on a toast is not a click outside: Undo and Show must not close what is open.
           if (inToaster(e.target)) e.preventDefault()
           props.onInteractOutside?.(e)
         }}
       >
+        <RememberOpener intoRef={opener} />
         {children}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>

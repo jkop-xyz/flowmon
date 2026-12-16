@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from "react"
 import { useLocation } from "react-router"
 
 import { DocsLink, InfoHint, type DocsTarget } from "@/components/info-hint"
+import { RowTitleContext } from "@/hooks/use-row-title"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { hashTargets, rowOpen, type RowChoice } from "@/lib/rows"
 import { cn } from "@/lib/utils"
@@ -156,7 +157,7 @@ export function CollapsibleRow({
         forceMount={opened || undefined}
         className={cn("flex flex-col gap-3 pb-4 data-[state=closed]:hidden", small ? "px-3 pt-1" : icon ? "pr-4 pl-15" : "px-4", "max-sm:pl-4")}
       >
-        {children}
+        <RowTitleContext value={`${names}-title`}>{children}</RowTitleContext>
       </CollapsibleContent>
     </Collapsible>
   )

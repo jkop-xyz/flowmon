@@ -99,7 +99,7 @@ function PageTitle({ actions }: { actions?: ReactNode }) {
       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-area text-white">
         <Icon className="size-5" />
       </span>
-      <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">{title}</h1>
+      <h1 tabIndex={-1} className="min-w-0 truncate text-xl font-semibold tracking-tight outline-none">{title}</h1>
       {/* The actions wrap under the title when the row is too narrow, instead of squeezing it. */}
       {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -276,6 +276,22 @@ export function Field({
       )}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
+  )
+}
+
+/**
+ * The title and the hint of a switch or radio, for `choiceNaming` (lib/choice.ts): the control is
+ * named by the title alone and described by the hint, not named by the whole label.
+ */
+export function ChoiceTitle({ id, children }: { id: string; children: ReactNode }) {
+  return <span id={`${id}-title`}>{children}</span>
+}
+
+export function ChoiceHint({ id, className, children }: { id: string; className?: string; children: ReactNode }) {
+  return (
+    <span id={`${id}-hint`} className={cn("block text-xs text-muted-foreground", className)}>
+      {children}
+    </span>
   )
 }
 

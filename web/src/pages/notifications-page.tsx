@@ -5,6 +5,7 @@ import { ChannelsTab } from "@/components/notification-channels"
 import { ReportsTab } from "@/components/notification-reports"
 import { RulesTab } from "@/components/notification-rules"
 import { Page, WriteGate } from "@/components/page"
+import { notificationTabs } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 
 type Tab = { id: string; title: string; content: React.ReactNode }
@@ -13,7 +14,7 @@ type Tab = { id: string; title: string; content: React.ReactNode }
 const tabs: Tab[] = [
   {
     id: "rules",
-    title: "Rules",
+    title: notificationTabs.rules,
     content: (
       <div className="flex flex-col gap-4">
         <WriteGate permission="settings:write">
@@ -25,8 +26,8 @@ const tabs: Tab[] = [
       </div>
     ),
   },
-  { id: "reports", title: "Reports", content: <WriteGate permission="rules:write"><ReportsTab /></WriteGate> },
-  { id: "channels", title: "Channels", content: <WriteGate permission="channels:write"><ChannelsTab /></WriteGate> },
+  { id: "reports", title: notificationTabs.reports, content: <WriteGate permission="rules:write"><ReportsTab /></WriteGate> },
+  { id: "channels", title: notificationTabs.channels, content: <WriteGate permission="channels:write"><ChannelsTab /></WriteGate> },
 ]
 
 export function NotificationsPage() {

@@ -164,7 +164,7 @@ function SessionsCard() {
                 <TableHead>Address</TableHead>
                 <TableHead>Started</TableHead>
                 <TableHead>Last seen</TableHead>
-                <TableHead className="w-0" />
+                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

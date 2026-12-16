@@ -38,6 +38,7 @@ import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
 import { useReverseDNS } from "@/lib/reverse-dns"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
+import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 import { useSaveMutation } from "@/lib/query-client"
 
@@ -49,6 +50,7 @@ const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
 export function LocalHostPage() {
   const host = useParams()["*"] ?? ""
   const names = useHostNames([host])
+  usePageSubject(names[host]?.name || host)
   return (
     <Page>
       <IdentityCard host={host} name={names[host]} />
@@ -525,6 +527,7 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
   const label = useDeviceLabels()[mac]
   const name = current ? names[current]?.name : undefined
   const title = label ?? name ?? (device.data?.vendor ? `${device.data.vendor} device` : mac)
+  usePageSubject(title)
   const [editing, setEditing] = useState(false)
   return (
     <Card>
@@ -840,7 +843,7 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
               <TableHead>Also counted as this Device</TableHead>
               <TableHead>Why</TableHead>
               <TableHead>Since</TableHead>
-              <TableHead />
+              <TableHead><span className="sr-only">Actions</span></TableHead>
             </>
           }
         >

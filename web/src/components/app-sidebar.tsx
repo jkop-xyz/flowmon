@@ -15,6 +15,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
+  useSidebar,
 } from "@/components/ui/sidebar"
 import { useSession } from "@/hooks/use-can"
 import { ofKind, ofKinds, sourceKinds, useAttention } from "@/lib/attention"
@@ -33,6 +34,8 @@ export function AppSidebar() {
   // Links keep the query string so the global time range survives navigation.
   const { pathname, search } = useLocation()
   const active = routeMeta(pathname).activePath
+  // The phone's sheet has done its job once a link is followed, and while it is open it keeps focus off the page.
+  const { setOpenMobile } = useSidebar()
   const items = visibleNavItems(useSession()?.permissions ?? [])
   const attention = useAttention()
   const badges: Record<string, Badge> = {
@@ -46,7 +49,7 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <NavLink to="/">
+              <NavLink to="/" onClick={() => setOpenMobile(false)}>
                 <Logo className="size-8!" />
                 <span className="font-semibold">Flowmon</span>
               </NavLink>
@@ -54,6 +57,7 @@ export function AppSidebar() {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col">
       <SidebarContent>
         {navGroups.map((group, i) => {
           const groupItems = items.filter((item) => item.group === group)
@@ -78,7 +82,7 @@ export function AppSidebar() {
                       !item.ready && "text-muted-foreground",
                     )}
                   >
-                    <NavLink to={{ pathname: item.path, search }} end>
+                    <NavLink to={{ pathname: item.path, search }} end onClick={() => setOpenMobile(false)}>
                       <AreaChip
                         area={item.area}
                         icon={item.icon}
@@ -107,6 +111,7 @@ export function AppSidebar() {
           )
         })}
       </SidebarContent>
+      </nav>
     </Sidebar>
   )
 }

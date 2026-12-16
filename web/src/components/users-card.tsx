@@ -135,7 +135,7 @@ export function UsersCard() {
                 <TableHead>Last sign-in</TableHead>
                 <TableHead>API tokens</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="w-0" />
+                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

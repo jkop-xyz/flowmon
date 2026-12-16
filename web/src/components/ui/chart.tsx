@@ -71,7 +71,9 @@ function ChartContainer({
         <RechartsPrimitive.ResponsiveContainer
           initialDimension={initialDimension}
         >
-          {children}
+          {/* Recharts' own keyboard layer is a second, unnamed Tab stop on the svg; a chart that
+              takes keys (TrafficChart) puts them on its own named wrapper. */}
+          {React.cloneElement(children as React.ReactElement<{ accessibilityLayer?: boolean }>, { accessibilityLayer: false })}
         </RechartsPrimitive.ResponsiveContainer>
       </div>
     </ChartContext.Provider>
