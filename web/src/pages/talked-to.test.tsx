@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { ConfirmProvider } from "@/components/confirm-dialog"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { HostPeers, PeerRow } from "@/lib/api"
+import type { Permission } from "@/lib/auth"
+import { DevicePage, LocalHostPage } from "@/pages/host-pages"
+
+const operator: Permission[] = ["read", "labels:write", "logs:read"]
+const viewer: Permission[] = ["read"]
+const iso = "2026-01-01T00:00:00Z"
+
+const row = (r: Partial<PeerRow> & Pick<PeerRow, "peer" | "kind">): PeerRow => ({
+  protocol: 6,
+  servicePort: 443,
+  receivedBytes: 0,
+  sentBytes: 0,
+  totalBytes: 0,
+  flows: 1,
+  ...r,
+})
+const rows: PeerRow[] = [
+  row({
+    peer: "198.51.100.1",
+    kind: "remote",
+    servicePort: 443,
+    country: "AU",
+    receivedBytes: 1000,
+    sentBytes: 100,
+    totalBytes: 1100,
+  }),
+  row({
+    peer: "198.51.100.1",
+    kind: "remote",
+    servicePort: 53,
+    protocol: 17,
+    country: "AU",
+    sentBytes: 30,
+    totalBytes: 30,
+  }),
+  row({ peer: "198.51.100.1", kind: "remote", servicePort: 8443, country: "AU", sentBytes: 20, totalBytes: 20 }),
+  row({ peer: "198.51.100.2", kind: "remote", servicePort: 443, country: "US", sentBytes: 500, totalBytes: 500 }),
+  row({ peer: "192.0.2.20", kind: "local", servicePort: 445, receivedBytes: 70, totalBytes: 70 }),
+]
+const exact: HostPeers = { from: iso, to: iso, exact: true, items: rows }
+
+const summary = {
+  from: iso,
+  to: iso,
+  source: "minute",
+  addresses: [],
+  receivedBytes: 10,
+  sentBytes: 20,
+  remoteBytes: 30,
+  internalBytes: 0,
+  flows: 4,
+  estimatedBytes: 0,
+  ports: [],
+  localPeers: [],
+  countries: [],
+  asns: [],
+}
+
+let peers: HostPeers
+let urls: string[]
+
+beforeEach(() => {
+  peers = exact
+  urls = []
+  const answers: [RegExp, () => unknown][] = [
+    [/^\/api\/local-hosts\/peers$/, () => ({ result: peers, incompleteFrom: iso })],
+    [/^\/api\/local-hosts\/summary$/, () => ({ result: summary, incompleteFrom: iso })],
+    [
+      /^\/api\/local-hosts\/traffic$/,
+      () => ({ result: { from: iso, to: iso, stepSeconds: 60, points: [] }, incompleteFrom: iso }),
+    ],
+    [
+      /^\/api\/devices\/[^/]+$/,
+      () => ({ mac: "aa:bb:cc:dd:ee:ff", addresses: [{ address: "192.0.2.7", firstSeen: iso, lastSeen: iso }] }),
+    ],
+    [/^\/api\/service-names/, () => ({ names: [] })],
+  ]
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      urls.push(String(url))
+      const hit = answers.find(([re]) => re.test(String(url).split("?")[0]))
+      return Promise.resolve(
+        new Response(JSON.stringify(hit ? hit[1]() : { error: "not in this test" }), {
+          status: hit ? 200 : 404,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+    }),
+  )
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => {}
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function Where() {
+  const { pathname, search } = useLocation()
+  return <output aria-label="where">{pathname + search}</output>
+}
+
+function renderAt(path: string, permissions: Permission[] = operator) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["session"], { username: "ann", permissions })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <TooltipProvider>
+          <ConfirmProvider>
+            <Where />
+            <Routes>
+              <Route path="/devices/:mac" element={<DevicePage />} />
+              <Route path="/hosts/*" element={<LocalHostPage />} />
+            </Routes>
+          </ConfirmProvider>
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const where = () => screen.getByLabelText("where").textContent
+const table = async () => within(await screen.findByRole("table"))
+const hrefOf = (name: RegExp | string) => screen.getByRole("link", { name }).getAttribute("href")!
+const params = (href: string) => new URLSearchParams(href.split("?")[1])
+
+describe("Talked to", () => {
+  it("is one table with a Peer on each row, its services, country and bytes, and counts its Peers in the tab", async () => {
+    renderAt("/hosts/192.0.2.7?tab=talked-to")
+    const t = await table()
+    // Three Peers, though five (Peer, service) rows: the busiest Peer first, with its two busiest services and "+ 1 more".
+    const body = t.getAllByRole("row").slice(1)
+    expect(body).toHaveLength(3)
+    expect(within(body[0]!).getByText("198.51.100.1", { selector: "td *" })).toBeTruthy()
+    expect(body[0]!.textContent).toContain("443/tcp")
+    expect(body[0]!.textContent).toContain("53/udp")
+    expect(body[0]!.textContent).toContain("+ 1 more")
+    expect(body[0]!.textContent).toContain("AU")
+    expect(body[0]!.textContent).toContain("1.1 KiB") // 1150 bytes received and sent
+    expect(body[2]!.textContent).toContain("192.0.2.20")
+    expect(body[2]!.textContent).toContain("445/tcp")
+    expect(screen.getByRole("tab", { name: /Talked to/ }).textContent).toMatch(/Talked to\s*·\s*3/)
+    // The old tables are gone.
+    expect(screen.queryByText("Local Peers")).toBeNull()
+    expect(screen.queryByText("Remote IPs")).toBeNull()
+  })
+
+  it("groups by service when ?by=service, a row per service with the Peers behind it", async () => {
+    renderAt("/hosts/192.0.2.7?tab=talked-to&by=service")
+    const t = await table()
+    const body = t.getAllByRole("row").slice(1)
+    // 443/tcp has two Peers (1100 + 500), then 445, 53/udp and 8443.
+    expect(body).toHaveLength(4)
+    expect(body[0]!.textContent).toContain("443/tcp")
+    expect(body[0]!.textContent).toContain("+ 1 more")
+    expect(body[0]!.textContent).toContain("1.6 KiB")
+    expect(screen.getByRole("columnheader", { name: "Service" })).toBeTruthy()
+    expect(screen.getByRole("combobox", { name: "Group by" }).textContent).toContain("Service")
+  })
+
+  it("changes the grouping from the Group by choice and keeps it in ?by=", async () => {
+    const user = userEvent.setup()
+    renderAt("/hosts/192.0.2.7?tab=talked-to")
+    await table()
+    await user.click(screen.getByRole("combobox", { name: "Group by" }))
+    await user.click(await screen.findByRole("option", { name: "Service" }))
+    await waitFor(() => expect(where()).toContain("by=service"))
+    expect(screen.getByRole("columnheader", { name: "Peers" })).toBeTruthy()
+    await user.click(screen.getByRole("combobox", { name: "Group by" }))
+    await user.click(await screen.findByRole("option", { name: "Peer" }))
+    await waitFor(() => expect(where()).not.toContain("by="))
+  })
+
+  it("opens the Flow Explorer on exactly the host and the Peer, and the Logs on the lines from the host that mention it", async () => {
+    renderAt("/hosts/192.0.2.7?tab=talked-to&range=6h")
+    await table()
+    // A Remote IP: the pair, all its services; the page's time range and nothing of its tab or grouping.
+    const remote = params(hrefOf("Flows with 198.51.100.1"))
+    expect(Object.fromEntries(remote)).toEqual({ host: "192.0.2.7", remote: "198.51.100.1", range: "6h" })
+    // A Local Peer: the same, which the Flow Explorer matches in either direction of an Internal Flow.
+    expect(Object.fromEntries(params(hrefOf("Flows with 192.0.2.20")))).toEqual({
+      host: "192.0.2.7",
+      remote: "192.0.2.20",
+      range: "6h",
+    })
+    expect(hrefOf("Flows with 198.51.100.1").startsWith("/flows?")).toBe(true)
+    const logs = hrefOf("Logs mentioning 198.51.100.1")
+    expect(logs.startsWith("/logs?")).toBe(true)
+    expect(Object.fromEntries(params(logs))).toEqual({ address: "192.0.2.7", mention: "198.51.100.1", range: "6h" })
+  })
+
+  it("filters by the Device on a Device's page", async () => {
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=talked-to")
+    await table()
+    expect(Object.fromEntries(params(hrefOf("Flows with 198.51.100.2")))).toMatchObject({
+      device: "aa:bb:cc:dd:ee:ff",
+      remote: "198.51.100.2",
+    })
+    expect(Object.fromEntries(params(hrefOf("Logs mentioning 198.51.100.2")))).toMatchObject({
+      device: "aa:bb:cc:dd:ee:ff",
+      mention: "198.51.100.2",
+    })
+    expect(
+      urls.some(
+        (u) => u.startsWith("/api/local-hosts/peers?") && u.includes("host=device%3Aaa%3Abb%3Acc%3Add%3Aee%3Aff"),
+      ),
+    ).toBe(true)
+  })
+
+  it("opens a service's Flows by its port and protocol when grouped by service", async () => {
+    renderAt("/hosts/192.0.2.7?tab=talked-to&by=service")
+    await table()
+    expect(Object.fromEntries(params(hrefOf("Flows with 53/17")))).toMatchObject({
+      host: "192.0.2.7",
+      port: "53",
+      protocol: "17",
+    })
+    // A service has no Peer to look for in the logs.
+    expect(screen.queryByRole("link", { name: /^Logs/ })).toBeNull()
+  })
+
+  it("leaves out the Logs pivot for someone who can't read logs", async () => {
+    renderAt("/hosts/192.0.2.7?tab=talked-to", viewer)
+    await table()
+    expect(screen.getAllByRole("link", { name: /^Flows with / }).length).toBe(3)
+    expect(screen.queryByRole("link", { name: /^Logs mentioning/ })).toBeNull()
+  })
+
+  it("says it is approximate for a range with no raw Flows: no services, nothing to group by", async () => {
+    peers = {
+      from: iso,
+      to: iso,
+      exact: false,
+      items: [
+        row({
+          peer: "198.51.100.1",
+          kind: "remote",
+          protocol: 0,
+          servicePort: 0,
+          country: "AU",
+          receivedBytes: 5,
+          totalBytes: 5,
+        }),
+        row({ peer: "192.0.2.20", kind: "local", protocol: 0, servicePort: 0, sentBytes: 3, totalBytes: 3 }),
+      ],
+    }
+    renderAt("/hosts/192.0.2.7?tab=talked-to&by=service&range=30d")
+    const t = await table()
+    expect(screen.getByText(/^Approximate: this range is longer than a day/)).toBeTruthy()
+    expect(t.getAllByRole("row").slice(1)).toHaveLength(2) // Peers, whatever ?by= says
+    expect(screen.getByRole("combobox", { name: "Group by" }).hasAttribute("disabled")).toBe(true)
+    // The Flows pivot still names the pair.
+    expect(Object.fromEntries(params(hrefOf("Flows with 198.51.100.1")))).toMatchObject({
+      host: "192.0.2.7",
+      remote: "198.51.100.1",
+    })
+  })
+
+  it("says when it left out quieter rows", async () => {
+    peers = { ...exact, truncated: true }
+    renderAt("/hosts/192.0.2.7?tab=talked-to")
+    expect(await screen.findByText(/^Showing the busiest 5 rows/)).toBeTruthy()
+    expect(screen.getByRole("tab", { name: /Talked to/ }).textContent).toMatch(/Talked to\s*·\s*3\+/)
+  })
+
+  it("follows the time range window from the URL, which is where the chart selection will write it", async () => {
+    renderAt("/hosts/192.0.2.7?tab=talked-to&from=2026-01-01T10:00:00Z&to=2026-01-01T10:30:00Z")
+    await table()
+    const asked = urls.filter((u) => u.startsWith("/api/local-hosts/peers?"))
+    expect(asked.length).toBeGreaterThan(0)
+    for (const u of asked) {
+      const p = new URLSearchParams(u.split("?")[1])
+      expect([p.get("from"), p.get("to")]).toEqual(["2026-01-01T10:00:00.000Z", "2026-01-01T10:30:00.000Z"])
+    }
+  })
+
+  it("says so when nothing talked to it", async () => {
+    peers = { ...exact, items: [] }
+    renderAt("/hosts/192.0.2.7?tab=talked-to")
+    expect(await screen.findByText("No traffic with other hosts in this time range.")).toBeTruthy()
+    expect(screen.queryByRole("table")).toBeNull()
+    expect(screen.getByRole("tab", { name: /Talked to/ }).textContent).toMatch(/Talked to\s*·\s*0/)
+  })
+})

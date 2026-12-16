@@ -8,6 +8,7 @@ import { AuditHistoryLink } from "@/components/audit-log-card"
 import { LabelForm } from "@/components/host-label-form"
 import { BarList, BarRow } from "@/components/bar-list"
 import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
+import { TalkedToCard } from "@/components/talked-to"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
 import { useDNS } from "@/lib/dns"
@@ -16,12 +17,11 @@ import { GuardedSheet } from "@/components/guarded-sheet"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { fetchLogCount } from "@/lib/logs"
-import { NamedHost, NamedRemote } from "@/components/named"
+import { NamedHost } from "@/components/named"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
-import { CoverageNote } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
 import { ServicePort } from "@/components/service-port"
 import { EstimateNote } from "@/components/estimate"
@@ -35,14 +35,15 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
-import { ApiError, fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevice, splitDevice, createHostLabel, deleteHostLabel, fetchHostRemoteIPs, fetchHostSummary, fetchHostTraffic, type HostItem, type Device, type FirstSeen, type HostName } from "@/lib/api"
+import { ApiError, fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevice, splitDevice, createHostLabel, deleteHostLabel, fetchHostSummary, fetchHostTraffic, type HostItem, type Device, type FirstSeen, type HostName } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
 import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
 import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
-import { useHostName, useLocalName, useLocalNames } from "@/lib/names"
+import { useHostName, useLocalName } from "@/lib/names"
 import { serviceKey, useServiceNames } from "@/lib/services"
+import { talkedToCount, useHostPeers } from "@/lib/talked-to"
 import { sortRows, useSort } from "@/lib/sort"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
@@ -135,6 +136,7 @@ function useDeviceLogCount(mac: string): string | undefined {
     },
     enabled: allowed,
     refetchInterval: 60_000,
+    // dimmed by the Log lines card (its `refreshing`)
     placeholderData: (previous) => previous,
   })
   if (!allowed || (query.error instanceof ApiError && query.error.status === 503)) return undefined
@@ -159,20 +161,16 @@ function useHostSummary(host: string) {
  */
 function useHostTabs(host: string, extra: DetailTab[], identity?: ReactNode): DetailTab[] {
   const summary = useHostSummary(host)
+  const peers = useHostPeers(host)
   const dns = useDNS({ host })
-  const s = summary.data?.result
   const tabs: DetailTab[] = [
     { id: "activity", label: "Activity", content: <HostActivity host={host} summary={summary} identity={identity} /> },
     {
       id: "talked-to",
       label: "Talked to",
+      count: talkedToCount(peers.data?.result),
       hashes: ["remote-ips", "local-peers"],
-      content: (
-        <div className="grid items-start gap-6 2xl:grid-cols-2">
-          <RemotePeersCard host={host} />
-          <LocalPeersCard query={summary} peers={s?.localPeers} />
-        </div>
-      ),
+      content: <TalkedToCard host={host} peers={peers} />,
     },
   ]
   // DNS is left out where nothing collects it and it has no lookups.
@@ -454,50 +452,6 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
 
 type SummaryQuery = { isPending: boolean; isError: boolean; error: Error | null }
 
-function LocalPeersCard({ query, peers = [] }: { query: SummaryQuery; peers?: HostItem[] }) {
-  const label = useTimeRange().range.phrase
-  const names = useLocalNames(peers.map((p) => p.host ?? ""))
-  const [sort, onSort] = useSort<"host" | BytesColumn>({ key: "total", asc: false }, ["host"])
-  const rows = sortRows(peers, (p) => (sort.key === "host" ? (names[p.host ?? ""]?.name ?? p.host) : bytesOf(p, sort.key)), sort.asc)
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Local Peers</CardTitle>
-        <CardDescription>Other Local Hosts it talked to, {label}.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={4} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load its Local Peers" error={query.error!} />
-        ) : peers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No Internal traffic in this time range.</p>
-        ) : (
-          <DataTable
-            head={
-              <>
-                <SortableHead column="host" sort={sort} onSort={onSort}>
-                  Local Host
-                </SortableHead>
-                <BytesHeads sort={sort} onSort={onSort} />
-              </>
-            }
-          >
-            {rows.map((it) => (
-              <TableRow key={it.host}>
-                <TableCell className="max-w-64">
-                  <NamedHost address={it.host ?? ""} addresses={it.addresses} />
-                </TableCell>
-                <BytesCells item={it} />
-              </TableRow>
-            ))}
-          </DataTable>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
 /** A ranked list from the Local Host's summary, as bars split into received and sent. */
 function BarCard({
   title,
@@ -544,61 +498,6 @@ function BarCard({
             ))}
           </BarList>
         )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function RemotePeersCard({ host }: { host: string }) {
-  const { range } = useTimeRange()
-  const label = range.phrase
-  const { exporter } = useExporterFilter()
-  // Byte columns rank on the server (the top 20 by that column); Remote IP sorts those.
-  const [sort, onSort] = useSort<"ip" | BytesColumn>({ key: "total", asc: false }, ["ip"])
-  const server = sort.key === "ip" ? { by: "total" as BytesColumn, asc: false } : { by: sort.key, asc: sort.asc }
-  const query = useQuery({
-    queryKey: ["host-remote-ips", host, range.value, exporter, server.by, server.asc],
-    queryFn: ({ signal }) => fetchHostRemoteIPs(host, { ...resolveRange(range), exporter }, server.by, server.asc, signal),
-    refetchInterval: 60_000,
-    placeholderData: (previous) => previous,
-  })
-  const fetched = query.data?.result.items ?? []
-  const rows = sort.key === "ip" ? sortRows(fetched, (i) => i.remoteIp, sort.asc) : fetched
-  return (
-    <Card refreshing={query.isPlaceholderData}>
-      <CardHeader>
-        <CardTitle>Remote IPs</CardTitle>
-        <CardDescription>The busiest Remote IPs it talked to, {label}.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {query.isPending ? (
-          <SectionSkeleton rows={4} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load its Remote IPs" error={query.error} />
-        ) : query.data.result.items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No traffic with Remote IPs in this time range.</p>
-        ) : (
-          <DataTable
-            head={
-              <>
-                <SortableHead column="ip" sort={sort} onSort={onSort}>
-                  Remote IP
-                </SortableHead>
-                <BytesHeads sort={sort} onSort={onSort} />
-              </>
-            }
-          >
-            {rows.map((it) => (
-              <TableRow key={it.remoteIp}>
-                <TableCell className="max-w-64">
-                  <NamedRemote address={it.remoteIp} />
-                </TableCell>
-                <BytesCells item={it} />
-              </TableRow>
-            ))}
-          </DataTable>
-        )}
-        {query.data && <CoverageNote coverage={query.data.result} rangeFrom={resolveRange(range).from} />}
       </CardContent>
     </Card>
   )

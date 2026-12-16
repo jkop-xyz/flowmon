@@ -39,6 +39,9 @@ type PeerRow struct {
 	// Protocol and ServicePort name the service (0 and 0 when the Flows had no ports).
 	Protocol    uint8  `json:"protocol"`
 	ServicePort uint16 `json:"servicePort"`
+	// Addresses is how many addresses a Host Label's prefix stands for, when the Peer is one
+	// (only in the answer from Rollups, which groups Local Peers by label).
+	Addresses int `json:"addresses,omitempty"`
 	// Country is the Remote IP's; empty for a Local Host.
 	Country       string  `json:"country,omitempty"`
 	ReceivedBytes float64 `json:"receivedBytes"`

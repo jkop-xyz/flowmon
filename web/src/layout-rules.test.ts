@@ -22,6 +22,7 @@ const cardFiles: Record<string, string> = {
   "pages/host-pages.tsx": "the Device and Local Host detail pages are all tiles",
   "pages/remote-pages.tsx": "the Remote IP detail page is all tiles",
   "pages/snmp-pages.tsx": "the SNMP device page is tiles",
+  "components/talked-to.tsx": "the Talked to tile on the Device and Local Host pages",
   "components/log-link-cards.tsx": "tiles on the Device and Remote IP pages",
   "components/routeros-cards.tsx": "tiles on the SNMP device page",
   "pages/auth-pages.tsx": "sign-in and setup screens, outside the app layout",

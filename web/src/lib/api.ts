@@ -869,12 +869,35 @@ export function fetchHostTraffic(host: string, range: RangeParams, signal?: Abor
   return getJSON<WithIncomplete<HostTraffic>>(`/api/local-hosts/traffic?${hostParams(host, range)}`, signal)
 }
 
-export function fetchHostRemoteIPs(host: string, range: RangeParams, sort: RemoteSort, asc: boolean, signal?: AbortSignal) {
-  const params = hostParams(host, range)
-  params.set("sort", sort)
-  if (asc) params.set("order", "asc")
-  params.set("limit", "20")
-  return getJSON<WithIncomplete<RemoteResult>>(`/api/local-hosts/remote-ips?${params}`, signal)
+/** One Peer of a Local Host or Device over one service: the Talked to table's row. */
+export type PeerRow = {
+  peer: string
+  kind: "remote" | "local"
+  /** 0 and 0 for a row from the summaries, which have no service per Peer. */
+  protocol: number
+  servicePort: number
+  /** How many addresses a Host Label's prefix stands for, when the Peer is one. */
+  addresses?: number
+  country?: string
+  receivedBytes: number
+  sentBytes: number
+  totalBytes: number
+  flows: number
+  estimatedBytes?: number
+}
+
+export type HostPeers = {
+  from: string
+  to: string
+  /** False when the range was too long for raw Flows: Peers come from the summaries, without services. */
+  exact: boolean
+  /** There were more rows than it returns. */
+  truncated?: boolean
+  items: PeerRow[]
+}
+
+export function fetchHostPeers(host: string, range: RangeParams, signal?: AbortSignal) {
+  return getJSON<WithIncomplete<HostPeers>>(`/api/local-hosts/peers?${hostParams(host, range)}`, signal)
 }
 
 /** A name the user gave a Service Port; protocol 0 names it for every protocol. */

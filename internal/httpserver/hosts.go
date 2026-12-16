@@ -296,7 +296,7 @@ func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flow
 			ReceivedBytes: it.ReceivedBytes, SentBytes: it.SentBytes, TotalBytes: it.TotalBytes, Flows: it.Flows, EstimatedBytes: it.EstimatedBytes})
 	}
 	for _, it := range detail.LocalPeers {
-		res.Items = append(res.Items, flowdata.PeerRow{Peer: it.Host, Kind: flowdata.PeerKindLocal,
+		res.Items = append(res.Items, flowdata.PeerRow{Peer: it.Host, Kind: flowdata.PeerKindLocal, Addresses: it.Addresses,
 			ReceivedBytes: it.ReceivedBytes, SentBytes: it.SentBytes, TotalBytes: it.TotalBytes, Flows: it.Flows, EstimatedBytes: it.EstimatedBytes})
 	}
 	slices.SortStableFunc(res.Items, func(a, b flowdata.PeerRow) int { return cmp.Compare(b.TotalBytes, a.TotalBytes) })
