@@ -142,7 +142,7 @@ export function ChannelsTab() {
                 </Alert>
               )}
               {toggle.isError && toggle.variables?.id === c.id && (
-                <Alert variant="destructive">
+                <Alert variant="destructive" role="note">
                   <AlertDescription>Didn't save: {toggle.error.message}. It is back as it was.</AlertDescription>
                 </Alert>
               )}

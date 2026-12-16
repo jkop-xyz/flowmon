@@ -4,6 +4,8 @@ import * as React from "react"
 import { cn } from "cn"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
+import { inToaster } from "@/lib/toast"
+
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
 }
@@ -26,6 +28,11 @@ function DialogContent({
           className
         )}
         {...props}
+        onInteractOutside={(e) => {
+          // A click on a toast is not a click outside: Undo and Show must not close what is open.
+          if (inToaster(e.target)) e.preventDefault()
+          props.onInteractOutside?.(e)
+        }}
       >
         {children}
       </DialogPrimitive.Content>

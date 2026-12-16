@@ -168,7 +168,7 @@ export function RuleCard({
         {rule.batches && <span className="text-muted-foreground">· batches within 10 min</span>}
       </div>
       {error && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="note">
           <AlertDescription>Didn't save: {error}. It is back as it was.</AlertDescription>
         </Alert>
       )}
@@ -289,7 +289,7 @@ export function RulesTab() {
         action={<AddButton noun="Rule" onClick={() => setEditing("new")} />}
       />
       {(remove.isError || setTold.isError) && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="note">
           <AlertDescription>{(remove.error ?? setTold.error)?.message}</AlertDescription>
         </Alert>
       )}

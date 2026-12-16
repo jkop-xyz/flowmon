@@ -344,7 +344,7 @@ function ReportCard({
         </Alert>
       )}
       {error && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="note">
           <AlertDescription>Didn't save: {error}. It is back as it was.</AlertDescription>
         </Alert>
       )}
@@ -370,7 +370,7 @@ function ReportCard({
         </ul>
       )}
       {send.isError && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="note">
           <AlertDescription>{send.error.message}</AlertDescription>
         </Alert>
       )}
@@ -445,7 +445,7 @@ export function ReportsTab() {
         action={<AddButton noun="Report" onClick={() => setEditing("new")} />}
       />
       {remove.isError && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="note">
           <AlertDescription>{remove.error.message}</AlertDescription>
         </Alert>
       )}

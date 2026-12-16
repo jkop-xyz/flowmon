@@ -49,8 +49,15 @@ export function UsersCard() {
     mutationFn: ({ user, ...c }: { user: Account; role?: Role; disabled?: boolean }) => updateUser(user.id, c),
     onSuccess: refresh,
   }, {
+    // The server ends a user's sessions when their role or their disabled flag changes.
     success: ({ user, role, disabled }) =>
-      role ? `${user.username} is now ${role}.` : `${user.username} ${disabled ? "disabled" : "enabled"}.`,
+      role ? `${user.username} is now ${role} and signed out.` : disabled ? `${user.username} disabled and signed out.` : `${user.username} enabled.`,
+    undone: ({ user, role, disabled }) =>
+      role
+        ? `${user.username} is ${user.role} again and can sign in again.`
+        : disabled
+          ? `${user.username} can sign in again.`
+          : `${user.username} disabled and signed out.`,
     undo: async ({ user, role, disabled }) => {
       await updateUser(user.id, role ? { role: user.role } : { disabled: !disabled })
       await refresh()
@@ -249,7 +256,10 @@ export function UsersCard() {
                             onClick={async () => {
                               const ok = await confirm({
                                 title: `Delete ${u.username}?`,
-                                body: <p>They are signed out and can't sign in again. Add them again to give them access back.</p>,
+                                body: <p>
+                                    They are signed out and can't sign in again. Their API tokens, notification settings, personal Channels and
+                                    Overview layout are deleted with them. Adding them again gives access back, not those.
+                                  </p>,
                                 confirmLabel: `Delete ${u.username}`,
                                 destructive: true,
                               })
