@@ -55,6 +55,27 @@ export function groupEvents(events: NotificationEvent[], windowMs = groupWindowM
   return groups
 }
 
+/** The groups that belong together in one line: the same Rule and kind, for different subjects. */
+export function byRuleAndKind(groups: EventGroup[]) {
+  const lines = new Map<string, EventGroup[]>()
+  for (const g of groups) {
+    const { rule, kind } = g.events[0]
+    lines.set(`${rule}\u0000${kind}`, [...(lines.get(`${rule}\u0000${kind}`) ?? []), g])
+  }
+  return [...lines.values()]
+}
+
+/**
+ * One line for groups of one Rule and kind. Several of them (the same notice for several Devices)
+ * read as one: "DNS bypasses AdGuard Home: 55× from 4 Devices".
+ */
+export function repeatedSummary(groups: EventGroup[]) {
+  if (groups.length === 1) return groupSummary(groups[0])
+  const total = groups.reduce((n, g) => n + g.events.length, 0)
+  const noun = groups[0].events[0].kind === "bypass" ? "Devices" : "sources"
+  return `${groups[0].events[0].kindLabel}: ${total}× from ${groups.length} ${noun}`
+}
+
 /** A group in a line: "Phone bypassed AdGuard Home 42× to 15 addresses", or the title and the count. */
 export function groupSummary(g: EventGroup) {
   const [latest] = g.events

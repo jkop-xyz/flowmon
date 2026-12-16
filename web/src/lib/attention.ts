@@ -14,7 +14,7 @@ import {
 } from "@/lib/api"
 import { exporterId } from "@/lib/anchors"
 import { useExporters } from "@/lib/exporters"
-import { groupEvents, groupSummary } from "@/lib/event-groups"
+import { byRuleAndKind, groupEvents, repeatedSummary } from "@/lib/event-groups"
 import { sourcesLink, useSources } from "@/lib/sources"
 
 /** Something that needs a person: what it is, what to call it, and where to deal with it. */
@@ -155,16 +155,14 @@ export function attentionItems({ exporters, sources, interfaces, channels = [], 
       (c): AttentionItem => ({ kind: "channel-failing", subject: c.name, href: channelsLink, error: c.error }),
     ),
     // A problem is listed above as what it is; what repeats here is the notices.
-    ...groupEvents(events)
-      .filter((g) => !g.problem && g.events.length >= repeatedFrom)
-      .map(
-        (g): AttentionItem => ({
-          kind: "events-repeated",
-          subject: groupSummary(g),
-          href: activityLink,
-          count: g.events.length,
-        }),
-      ),
+    ...byRuleAndKind(groupEvents(events).filter((g) => !g.problem && g.events.length >= repeatedFrom)).map(
+      (line): AttentionItem => ({
+        kind: "events-repeated",
+        subject: repeatedSummary(line),
+        href: activityLink,
+        count: line.reduce((n, g) => n + g.events.length, 0),
+      }),
+    ),
   ]
 }
 
@@ -251,7 +249,7 @@ export function setupSteps({
   const pending = exporters.filter((e) => e.approval === "pending")
   const approved = exporters.filter((e) => e.approval === "approved")
   const noWan = exporters.filter((e) => lacksWan(e, interfaces[e.address]))
-  const listen = listeners.map((l) => l.address).join(", ")
+  const listen = listeners.map((l) => l.address.replace(/\/udp$/, "")).join(", ")
   const hasAdguard = sources.some((s) => s.kind === "adguard")
   const hasChannel = (channels ?? []).length > 0
   const name = (e: ExporterStatus) => e.name || e.address

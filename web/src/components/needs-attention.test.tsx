@@ -205,6 +205,18 @@ describe("Needs attention", () => {
     expect(screen.queryByText("Needs attention")).toBeNull()
   })
 
+  it("reads the same notice for several Devices as one line", () => {
+    const other = (n: number) => event(n, { subject: "02:00:00:00:00:02", title: "TV bypasses AdGuard Home" })
+    renderBlock({
+      dismissed: true,
+      exporters: [exporter("198.51.100.1", "approved")],
+      events: [event(1), event(2), event(3), other(4), other(5), other(6)],
+    })
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain("DNS bypasses AdGuard Home: 6× from 2 Devices")
+  })
+
   it("leaves events that happened fewer than three times out", () => {
     renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "approved")], events: [event(1), event(2)] })
     expect(screen.getByText("Everything is collecting normally.")).toBeTruthy()
