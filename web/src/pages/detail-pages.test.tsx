@@ -1,0 +1,280 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { ConfirmProvider } from "@/components/confirm-dialog"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { Permission } from "@/lib/auth"
+import { DNSDomainPage } from "@/pages/dns-pages"
+import { DevicePage, LocalHostPage } from "@/pages/host-pages"
+import { RemoteIPPage } from "@/pages/remote-pages"
+import { SNMPDevicePage } from "@/pages/snmp-pages"
+
+const operator: Permission[] = ["read", "labels:write", "logs:read"]
+const viewer: Permission[] = ["read", "logs:read"]
+
+const iso = "2026-01-01T00:00:00Z"
+const coverage = { from: iso, to: iso, source: "raw", approximate: false }
+const summary = {
+  from: iso,
+  to: iso,
+  source: { kind: "host" },
+  addresses: [],
+  receivedBytes: 10,
+  sentBytes: 20,
+  remoteBytes: 30,
+  internalBytes: 0,
+  flows: 4,
+  estimatedBytes: 0,
+  ports: [],
+  localPeers: [],
+  countries: [],
+  asns: [],
+}
+const dnsSummary = {
+  from: iso,
+  to: iso,
+  stepSeconds: 60,
+  queries: 120,
+  blocked: 44,
+  clients: 2,
+  points: [],
+  topNames: [
+    { name: "a.example.com", queries: 100, blocked: 0, clients: 1, last: iso },
+    { name: "b.example.com", queries: 20, blocked: 44, clients: 1, last: iso },
+  ],
+  topBlocked: [],
+  topClients: [],
+  upstreams: [],
+  answers: [],
+}
+const health = { state: "ok", since: iso, lastSuccess: iso }
+const snmpDevice = {
+  source: { id: "sw1", name: "core-switch", enabled: true, health },
+  address: "198.51.100.9",
+  interfaces: [
+    { ifIndex: 1, name: "ether1", up: true },
+    { ifIndex: 2, name: "ether2", up: false },
+  ],
+  wifi: [],
+}
+
+/** What the server answers, by path. Anything else is a 404, which a page shows as its own empty or error state. */
+const routes: [RegExp, unknown][] = [
+  [/^\/api\/devices\/[^/]+\/first-seen$/, { items: [] }],
+  [/^\/api\/devices\/[^/]+$/, { mac: "aa:bb:cc:dd:ee:ff", vendor: "Acme", addresses: [{ address: "192.0.2.7", firstSeen: iso, lastSeen: iso }] }],
+  [/^\/api\/local-hosts\/summary$/, { result: summary, incompleteFrom: iso }],
+  [/^\/api\/local-hosts\/traffic$/, { result: { from: iso, to: iso, stepSeconds: 60, points: [] }, incompleteFrom: iso }],
+  [/^\/api\/dns$/, { result: dnsSummary, dnsSources: 1 }],
+  [/^\/api\/logs\/count$/, { count: 3, cutShort: [] }],
+  [/^\/api\/remote-ips\/[^/]+$/, {
+    result: {
+      ...coverage, remoteIp: "203.0.113.5", receivedBytes: 5, sentBytes: 6, flows: 2, estimatedBytes: 0,
+      localHosts: [{ host: "192.0.2.7", receivedBytes: 5, sentBytes: 6, totalBytes: 11, flows: 2 }],
+    },
+    incompleteFrom: iso,
+  }],
+  [/^\/api\/remote-ips\/[^/]+\/names$/, { names: [], days: 7 }],
+  [/^\/api\/flows$/, { items: [], total: 0 }],
+  [/^\/api\/snmp-devices\/[^/]+$/, snmpDevice],
+  [/^\/api\/snmp-devices\/[^/]+\/health$/, { points: [], restarts: [] }],
+]
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      const path = String(url).split("?")[0]
+      const hit = routes.find(([re]) => re.test(path))
+      return Promise.resolve(
+        new Response(JSON.stringify(hit ? hit[1] : { error: "not in this test" }), {
+          status: hit ? 200 : 404,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+    }),
+  )
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+  Element.prototype.scrollIntoView = () => {}
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function Where() {
+  const { pathname, search, hash } = useLocation()
+  return <output aria-label="where">{pathname + search + hash}</output>
+}
+
+function renderAt(path: string, permissions: Permission[] = operator) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["session"], { username: "ann", permissions })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <TooltipProvider>
+          <ConfirmProvider>
+            <Where />
+            <Routes>
+              <Route path="/devices/:mac" element={<DevicePage />} />
+              <Route path="/hosts/*" element={<LocalHostPage />} />
+              <Route path="/remote/:ip" element={<RemoteIPPage />} />
+              <Route path="/dns/:domain" element={<DNSDomainPage />} />
+              <Route path="/snmp/:id" element={<SNMPDevicePage />} />
+            </Routes>
+          </ConfirmProvider>
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const where = () => screen.getByLabelText("where").textContent
+/** A tab by what it shows, "Log lines · 3": the bar's text, whitespace squeezed. */
+const tab = (text: RegExp) =>
+  waitFor(() => {
+    const hit = screen.getAllByRole("tab").find((t) => text.test((t.textContent ?? "").replace(/\s+/g, " ").trim()))
+    if (!hit) throw new Error(`no tab matches ${text}: ${screen.queryAllByRole("tab").map((t) => t.textContent).join(" | ")}`)
+    return hit
+  })
+
+type Case = { name: string; path: string; subject: string; tabs: RegExp[] }
+const pages: Case[] = [
+  { name: "a Device", path: "/devices/aa:bb:cc:dd:ee:ff", subject: "Acme device", tabs: [/^Activity/, /^Talked to/, /^DNS · 44 blocked/, /^Log lines · 3/, /^First seen · 0/] },
+  { name: "a Local Host", path: "/hosts/192.0.2.7", subject: "192.0.2.7", tabs: [/^Activity/, /^Talked to/, /^DNS · 44 blocked/] },
+  { name: "a Remote IP", path: "/remote/203.0.113.5", subject: "203.0.113.5", tabs: [/^Activity/, /^Talked to · 1/, /^Log lines · 3/, /^Flows · 0/] },
+  { name: "a Domain", path: "/dns/example.com", subject: "example.com", tabs: [/^Activity/, /^Names · 2/, /^Who looked it up · 0/, /^Answers · 0/] },
+  { name: "an SNMP device", path: "/snmp/sw1", subject: "core-switch", tabs: [/^Health/, /^Interfaces · 2/] },
+]
+
+describe.each(pages)("$name page", ({ path, subject, tabs }) => {
+  it("names the subject in its h1 and shows its tabs with counts", async () => {
+    renderAt(path)
+    expect(await screen.findByRole("heading", { level: 1, name: subject })).toBeTruthy()
+    for (const t of tabs) expect(await tab(t)).toBeTruthy()
+  })
+
+  it("has one h1 and no skipped heading level", async () => {
+    renderAt(path)
+    await screen.findByRole("heading", { level: 1, name: subject })
+    await tab(tabs[0]!)
+    const levels = screen.getAllByRole("heading").map((h) => Number(h.tagName.slice(1)))
+    expect(levels.filter((l) => l === 1)).toHaveLength(1)
+    levels.forEach((l, i) => expect(l - (levels[i - 1] ?? 0)).toBeLessThanOrEqual(1))
+  })
+
+  it("shows only the selected tab's panel, and a tab chosen by hand lands in ?tab=", async () => {
+    const user = userEvent.setup()
+    renderAt(path)
+    const last = await tab(tabs[tabs.length - 1]!)
+    expect(screen.getAllByRole("tabpanel")).toHaveLength(1)
+    await user.click(last)
+    await waitFor(() => expect(where()).toContain(`tab=${last.id.split("trigger-")[1]}`))
+    expect(screen.getAllByRole("tabpanel")).toHaveLength(1)
+    expect(last.getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("keeps focus on the tab after an arrow key moves the selection", async () => {
+    const user = userEvent.setup()
+    renderAt(path)
+    const first = await tab(tabs[0]!)
+    first.focus()
+    await user.keyboard("{ArrowRight}")
+    const second = await tab(tabs[1]!)
+    await waitFor(() => expect(document.activeElement).toBe(second))
+    expect(second.getAttribute("aria-selected")).toBe("true")
+  })
+})
+
+describe("?tab=", () => {
+  it("opens the tab it names and survives the page being drawn again", async () => {
+    renderAt("/remote/203.0.113.5?tab=flows")
+    const flows = await tab(/^Flows/)
+    expect(flows.getAttribute("aria-selected")).toBe("true")
+    expect(where()).toContain("tab=flows")
+  })
+
+  it("falls back to the first tab for a name the page doesn't have", async () => {
+    renderAt("/dns/example.com?tab=nope")
+    expect((await tab(/^Activity/)).getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("keeps the time range when switching tabs", async () => {
+    const user = userEvent.setup()
+    renderAt("/dns/example.com?range=7d")
+    await user.click(await tab(/^Answers/))
+    await waitFor(() => expect(where()).toContain("tab=answers"))
+    expect(where()).toContain("range=7d")
+  })
+})
+
+describe("old anchors", () => {
+  it.each([
+    ["/devices/aa:bb:cc:dd:ee:ff#recent-log-lines", /^Log lines/, "log-lines"],
+    ["/devices/aa:bb:cc:dd:ee:ff#remote-ips", /^Talked to/, "talked-to"],
+    ["/devices/aa:bb:cc:dd:ee:ff#local-peers", /^Talked to/, "talked-to"],
+    ["/hosts/192.0.2.7#remote-ips", /^Talked to/, "talked-to"],
+    ["/hosts/192.0.2.7#local-peers", /^Talked to/, "talked-to"],
+  ])("%s opens its tab and becomes ?tab=", async (path, name, id) => {
+    renderAt(path)
+    expect((await tab(name)).getAttribute("aria-selected")).toBe("true")
+    await waitFor(() => expect(where()).toBe(`${path.split("#")[0]}?tab=${id}`))
+  })
+
+  it("opens the first tab for an anchor the page doesn't know", async () => {
+    renderAt("/hosts/192.0.2.7#nonsense")
+    expect((await tab(/^Activity/)).getAttribute("aria-selected")).toBe("true")
+  })
+})
+
+describe("an empty section", () => {
+  it("costs a count in the bar and no panel", async () => {
+    renderAt("/devices/aa:bb:cc:dd:ee:ff")
+    const empty = await tab(/^First seen · 0/)
+    expect(empty.getAttribute("aria-selected")).toBe("false")
+    // Only the open tab has a panel, so the empty one takes no space below the bar.
+    expect(screen.getAllByRole("tabpanel")).toHaveLength(1)
+    const closed = document.getElementById(empty.getAttribute("aria-controls")!)
+    expect(closed === null || (closed.hidden && closed.childElementCount === 0)).toBe(true)
+  })
+
+  it("leaves out the Log lines tab for someone who can't read logs", async () => {
+    renderAt("/remote/203.0.113.5", ["read"])
+    await tab(/^Activity/)
+    expect(screen.queryAllByRole("tab").find((t) => /^Log lines/.test(t.textContent ?? ""))).toBeUndefined()
+  })
+})
+
+describe("the ⋯ menu", () => {
+  it("holds Merge MAC addresses on a Device, for someone who can label", async () => {
+    const user = userEvent.setup()
+    renderAt("/devices/aa:bb:cc:dd:ee:ff")
+    await user.click(await screen.findByRole("button", { name: "Device actions" }))
+    expect(await screen.findByRole("menuitem", { name: "Merge MAC addresses" })).toBeTruthy()
+  })
+
+  it("gives a viewer no menu and no Name it", async () => {
+    renderAt("/devices/aa:bb:cc:dd:ee:ff", viewer)
+    await screen.findByRole("heading", { level: 1, name: "Acme device" })
+    await tab(/^Activity/)
+    expect(screen.queryByRole("button", { name: "Device actions" })).toBeNull()
+    expect(screen.queryByRole("button", { name: /Name it|Rename/ })).toBeNull()
+  })
+
+  it("gives a viewer no label button on a Local Host", async () => {
+    renderAt("/hosts/192.0.2.7", viewer)
+    await screen.findByRole("heading", { level: 1, name: "192.0.2.7" })
+    expect(screen.queryByRole("button", { name: /label/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Local Host actions" })).toBeNull()
+  })
+
+  it("lets an operator add a label to a Local Host", async () => {
+    renderAt("/hosts/192.0.2.7")
+    expect(await screen.findByRole("button", { name: "Add label" })).toBeTruthy()
+  })
+})

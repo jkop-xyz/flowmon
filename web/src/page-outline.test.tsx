@@ -8,7 +8,7 @@ import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { RetentionCard } from "@/components/collection-settings"
 import type { Permission } from "@/lib/auth"
-import { DevicePage } from "@/pages/host-pages"
+import { DevicePage, LocalHostPage } from "@/pages/host-pages"
 import { ExporterPage } from "@/pages/exporter-page"
 import { ProfilePage } from "@/pages/profile-page"
 import { SettingsLayout } from "@/pages/settings-page"
@@ -51,6 +51,7 @@ function renderAt(path: string) {
           <ConfirmProvider>
             <Routes>
               <Route path="/devices/:mac" element={<DevicePage />} />
+              <Route path="/hosts/*" element={<LocalHostPage />} />
               <Route path="/sources/exporters/:address" element={<ExporterPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsLayout />}>
@@ -68,6 +69,7 @@ const levels = () => screen.getAllByRole("heading").map((h) => Number(h.tagName.
 
 describe.each([
   ["a Device", "/devices/aa:bb:cc:dd:ee:ff"],
+  ["a Local Host", "/hosts/192.0.2.7"],
   ["an Exporter", "/sources/exporters/198.51.100.1"],
   ["the Profile", "/profile"],
   ["a Settings page", "/settings/retention"],
