@@ -10,7 +10,7 @@ export function RefreshNote() {
   return (
     <span
       data-slot="refresh-note"
-      className="pointer-events-none absolute top-20 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-foreground shadow-xs"
+      className="pointer-events-none absolute top-[min(5rem,50%)] left-1/2 z-10 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-foreground shadow-xs"
     >
       <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
       {range.window ? `Loading ${range.phrase}…` : `Loading the ${range.phrase}…`}

@@ -17,6 +17,7 @@ import {
 } from "@/lib/api"
 import { exporterId } from "@/lib/anchors"
 import { useExporters } from "@/lib/exporters"
+import { isUnreachable } from "@/lib/connection"
 import { byRuleAndKind, groupEvents, repeatedSummary } from "@/lib/event-groups"
 import { useSaveMutation } from "@/lib/query-client"
 import { isReceiving, sourcesLink, useSources } from "@/lib/sources"
@@ -129,7 +130,8 @@ export function readChecks(checks: Check[]) {
   return {
     ready: checks.every((c) => !c.query.isPending),
     unchecked: checks
-      .filter((c) => c.query.isError)
+      // Flowmon being out of reach is the connection banner's to say, once, not one "Unknown" per lookup.
+      .filter((c) => c.query.isError && !isUnreachable(c.query.error))
       .map((c): Unchecked => ({ what: c.what, href: c.href, reason: c.query.error instanceof Error ? c.query.error.message : "no answer" })),
   }
 }
