@@ -27,10 +27,10 @@ const kinds = ["otlp", "journal", "syslog"].map((name) => ({ name, title: name, 
 const fetchMock = vi.fn()
 const logRequests = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith("/api/logs?"))
 
-function renderLogs({ permissions, lines, sources }: { permissions: Permission[]; lines: unknown[]; sources: unknown[] }) {
+function renderLogs({ permissions, lines, sources, sourceFacets = [] }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[] }) {
   fetchMock.mockImplementation((url: string) => {
     const body = url.startsWith("/api/logs/facets")
-      ? { sources: [], hosts: [], apps: [], units: [], containers: [], cutShort: [] }
+      ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [] }
       : { lines, next: "", scanned: 0, cutShort: [] }
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }))
   })
@@ -53,6 +53,10 @@ const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices"
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock.mockReset())
+  // Radix's Select, which the filter menus are, needs these in jsdom.
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => {}
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
 })
@@ -95,7 +99,23 @@ describe("Logs and Flowmon's own lines", () => {
     const source = screen.getByRole("link", { name: "Network devices (syslog)" })
     expect(source.getAttribute("href")).toBe(`/sources?syslog=${syslog.id}#kind-syslog`)
     expect(screen.getByRole("button", { name: "Filter on source Network devices (syslog)" })).toBeTruthy()
-    expectNoInternalIds(container)
+    expectNoInternalIds(container, [syslog.id])
+  })
+
+  it("names the Data Sources in the source filter menu, numbering the deleted ones", async () => {
+    const gone = ["00ff00ff00ff00ff", "5e1a3d1cc7027547"]
+    renderLogs({
+      permissions: admin,
+      lines: [line],
+      sources: [syslog],
+      sourceFacets: [{ value: syslog.id, count: 4 }, ...gone.map((value) => ({ value, count: 2 }))],
+    })
+    await screen.findByText("session opened")
+    await userEvent.click(await screen.findByRole("combobox", { name: "Data Source" }))
+    expect(await screen.findByRole("option", { name: /Network devices \(syslog\)/ })).toBeTruthy()
+    expect(screen.getByRole("option", { name: /deleted source 1/ })).toBeTruthy()
+    expect(screen.getByRole("option", { name: /deleted source 2/ })).toBeTruthy()
+    expectNoInternalIds(document.body, [syslog.id, ...gone])
   })
 
   it("shows an empty state that links to the three log senders on Sources, when only Flowmon's own lines exist", async () => {

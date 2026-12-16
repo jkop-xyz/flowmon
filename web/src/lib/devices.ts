@@ -4,14 +4,19 @@ import { fetchDeviceLabels } from "@/lib/api"
 
 export const deviceLabelsKey = ["device-labels"]
 
-/** The names given to Devices, by MAC; empty until loaded. */
-export function useDeviceLabels(): Record<string, string> {
+/** The names given to Devices, by MAC, and whether they have loaded. */
+export function useDeviceLabelState(): { labels: Record<string, string>; loaded: boolean } {
   const query = useQuery({
     queryKey: deviceLabelsKey,
     queryFn: ({ signal }) => fetchDeviceLabels(signal),
     staleTime: 60_000,
   })
-  return query.data?.labels ?? {}
+  return { labels: query.data?.labels ?? {}, loaded: query.isSuccess }
+}
+
+/** The names given to Devices, by MAC; empty until loaded. */
+export function useDeviceLabels(): Record<string, string> {
+  return useDeviceLabelState().labels
 }
 
 /** Whether a MAC contains what was typed, in any notation: "5e-00", "5e:00" and "5e00" find 02:00:5e:00:00:01. needle is lower case. */

@@ -3,7 +3,7 @@ import { useState } from "react"
 import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
-import { HostLink } from "@/components/host"
+import { NamedHost } from "@/components/named"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
@@ -12,21 +12,23 @@ import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DeviceHealthSummary, type DNSName, type InterfaceProblem } from "@/lib/api"
 import { dnsColors } from "@/lib/chart-colors"
-import { useDeviceLabels } from "@/lib/devices"
 import { formatBitsPerSecond, formatNumber } from "@/lib/format"
-import { useHostNames } from "@/lib/hosts"
+import { useLocalName } from "@/lib/names"
 import { dnsQuery, useUsageNow } from "@/lib/overview"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
+
+/** Who is behind a domain's traffic: the Device's name, else the host's. */
+function Who({ mac, host }: { mac?: string; host: string }) {
+  const found = useLocalName(host, { device: mac ? { mac } : undefined })
+  return <span className="truncate text-xs text-muted-foreground">{found.name ?? host}</span>
+}
 
 /** The Devices and domains behind the last few minutes' traffic with the internet. */
 export function UsageNowCard() {
   const query = useUsageNow()
   const devices = query.data?.devices ?? []
   const domains = query.data?.domains ?? []
-  const names = useHostNames([...devices.map((d) => d.host), ...domains.map((d) => d.topHost)])
-  const labels = useDeviceLabels()
-  const who = (mac: string | undefined, host: string) => (mac && labels[mac]) || names[host]?.name || host
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -47,14 +49,9 @@ export function UsageNowCard() {
                 <BarRow
                   key={d.mac ?? d.host}
                   label={
-                    <HostLink
-                      host={d.host}
-                      name={names[d.host]}
-                      device={
-                        d.mac
-                          ? { mac: d.mac, vendor: d.vendor, privateMac: d.privateMac, label: labels[d.mac] }
-                          : undefined
-                      }
+                    <NamedHost
+                      address={d.host}
+                      device={d.mac ? { mac: d.mac, vendor: d.vendor, privateMac: d.privateMac } : undefined}
                     />
                   }
                   total={d.inBps + d.outBps}
@@ -79,7 +76,7 @@ export function UsageNowCard() {
                           >
                             {d.domain}
                           </Link>
-                          <span className="truncate text-xs text-muted-foreground">{who(d.topMac, d.topHost)}</span>
+                          <Who mac={d.topMac} host={d.topHost} />
                         </span>
                       }
                       total={d.inBps + d.outBps}

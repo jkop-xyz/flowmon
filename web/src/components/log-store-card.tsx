@@ -162,7 +162,7 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
               {info.sources.map((s) => (
                 <tr key={s.source} className="border-t">
                   <td className="py-1">
-                    <NamedSource id={s.source} />
+                    <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />
                   </td>
                   <td className="py-1 text-right">{s.accepted.toLocaleString()}</td>
                   <td className="py-1 text-right">{s.refused.toLocaleString()}</td>

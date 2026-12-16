@@ -1,7 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query"
 
 import { fetchHostNames, fetchReverseDNS, type DataSource, type DeviceRef, type HostName, type SourceKind } from "@/lib/api"
-import { useDeviceLabels } from "@/lib/devices"
+import { useDeviceLabelState } from "@/lib/devices"
 import { useExporters } from "@/lib/exporters"
 import { flowmonSource } from "@/lib/logs"
 import { useSources } from "@/lib/sources"
@@ -28,10 +28,11 @@ export type AddressName = {
 /**
  * The best name of an address: the Device's name, the Host Label, reverse DNS, the name it
  * was looked up as (`answer`), and last "<vendor> device". `labels` are the Device names,
- * by MAC, as the Devices page has them.
+ * by MAC, as the Devices page has them. Once they have loaded they decide, so a name that
+ * was cleared is gone; `undefined` while they load, when the server's label stands in.
  */
-export function bestName(found: HostName | undefined, labels: Record<string, string>, answer?: string): AddressName {
-  const device = found?.device && { ...found.device, label: labels[found.device.mac] ?? found.device.label }
+export function bestName(found: HostName | undefined, labels: Record<string, string> | undefined, answer?: string): AddressName {
+  const device = found?.device && { ...found.device, label: labels ? labels[found.device.mac] : found.device.label }
   const pending = !found || found.status === "pending"
   const pick = (name: string | undefined, source: NameSource): AddressName | undefined =>
     name ? { name, source, pending: false, device } : undefined
@@ -86,27 +87,39 @@ const nameQuery = (kind: "local" | "remote", address: string) => ({
   refetchInterval: (q: { state: { data?: HostName } }) => (q.state.data?.status === "pending" ? 1500 : false),
 })
 
+/** What the server says of a Local Host, for a page that explains where its name came from. */
+export function useHostName(address: string): HostName | undefined {
+  return useQuery(nameQuery("local", address)).data
+}
+
 /**
  * The name of a Local Host: an address, or a Host Label's prefix. `device` is the Device the
- * row stands for, when it knows; `answer` the name the address was looked up as.
+ * row stands for, when it knows; `null` says to leave the Device out (a list on that
+ * Device's own page). `dnsOnly` leaves out a Host Label's name, which every address in its
+ * prefix would repeat. `answer` is the name the address was looked up as.
  */
-export function useLocalName(address: string, { device, answer }: { device?: DeviceRef; answer?: string } = {}): AddressName {
-  const labels = useDeviceLabels()
-  const data = useQuery(nameQuery("local", address)).data
-  return bestName(device ? { ...(data ?? { status: "pending" }), device } : data, labels, answer)
+export function useLocalName(
+  address: string,
+  { device, dnsOnly, answer }: { device?: DeviceRef | null; dnsOnly?: boolean; answer?: string } = {},
+): AddressName {
+  const { labels, loaded } = useDeviceLabelState()
+  let found = useHostName(address)
+  if (device === null && found) found = { ...found, device: undefined }
+  if (dnsOnly && found?.source === "label") found = { ...found, name: undefined, source: undefined }
+  return bestName(device ? { ...(found ?? { status: "pending" }), device } : found, loaded ? labels : undefined, answer)
 }
 
 /** The name of a Remote IP: reverse DNS, else the name it was looked up as. */
 export function useRemoteName(address: string, answer?: string): AddressName {
-  return bestName(useQuery(nameQuery("remote", address)).data, {}, answer)
+  return bestName(useQuery(nameQuery("remote", address)).data, undefined, answer)
 }
 
 /** The names of many Local Hosts, for a table that sorts by name. They share the queries of useLocalName. */
 export function useLocalNames(addresses: string[]): Record<string, AddressName> {
-  const labels = useDeviceLabels()
+  const { labels, loaded } = useDeviceLabelState()
   const unique = [...new Set(addresses)].filter(Boolean)
   const found = useQueries({ queries: unique.map((a) => nameQuery("local", a)) })
-  return Object.fromEntries(unique.map((a, i) => [a, bestName(found[i].data, labels)]))
+  return Object.fromEntries(unique.map((a, i) => [a, bestName(found[i].data, loaded ? labels : undefined)]))
 }
 
 /** What an Exporter is called: its name, else its address. */
@@ -117,24 +130,33 @@ export function useExporterName(address: string): { name?: string; address: stri
 }
 
 export type SourceName = {
-  /** "Network devices (Syslog)", "Flowmon", or "unknown source": never the ID. */
+  /** "Network devices (Syslog)", "Flowmon", "deleted source", or "unknown source" when the list didn't load: never the ID. */
   text: string
   /** The source's row on the Sources page, when it still exists. */
   source?: DataSource
   kind?: SourceKind
 }
 
-/** What a Data Source is called, from the sources list; an ID it doesn't hold is an "unknown source". */
-export function sourceName(id: string, data?: { kinds: SourceKind[]; sources: DataSource[] }): SourceName {
+/**
+ * What a Data Source is called, from the sources list. An ID the list doesn't hold is a
+ * "deleted source"; when `among` (the IDs shown together) holds several, each is numbered,
+ * "deleted source 2", so they can be told apart without their IDs.
+ */
+export function sourceName(id: string, data?: { kinds: SourceKind[]; sources: DataSource[] }, among: string[] = [id]): SourceName {
   if (id === flowmonSource) return { text: "Flowmon" }
-  const source = data?.sources.find((s) => s.id === id)
-  if (!source) return { text: "unknown source" }
-  const kind = data?.kinds.find((k) => k.name === source.kind)
+  if (!data) return { text: "unknown source" } // the list failed to load: it can't say it is gone
+  const source = data.sources.find((s) => s.id === id)
+  if (!source) {
+    const deleted = [...new Set(among)].filter((x) => x !== flowmonSource && !data.sources.some((s) => s.id === x))
+    return { text: deleted.length > 1 ? `deleted source ${deleted.indexOf(id) + 1}` : "deleted source" }
+  }
+  const kind = data.kinds.find((k) => k.name === source.kind)
   return { text: kind ? `${source.name} (${kind.title})` : source.name, source, kind }
 }
 
-/** sourceName with the sources list loaded; `loading` until it is. */
-export function useSourceName(id: string): SourceName & { loading: boolean } {
+/** sourceName with the sources list loaded; `loading` until it is, when it says nothing. */
+export function useSourceName(id: string, among?: string[]): SourceName & { loading: boolean } {
   const sources = useSources()
-  return { ...sourceName(id, sources.data), loading: sources.isPending }
+  if (sources.isPending) return { text: "", loading: true }
+  return { ...sourceName(id, sources.data, among), loading: false }
 }

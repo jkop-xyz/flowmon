@@ -39,7 +39,7 @@ describe("LogStoreCard", () => {
       </QueryClientProvider>,
     )
     expect(screen.getByText("Network devices")).toBeTruthy()
-    expect(screen.getByText("unknown source")).toBeTruthy()
-    expectNoInternalIds(container)
+    expect(screen.getByText("deleted source")).toBeTruthy()
+    expectNoInternalIds(container, [syslog.id, "00ff00ff00ff00ff"])
   })
 })

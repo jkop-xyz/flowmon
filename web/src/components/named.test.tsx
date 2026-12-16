@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -41,6 +42,7 @@ function renderWith(ui: ReactNode) {
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock.mockReset())
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(() => {
   cleanup()
@@ -94,7 +96,7 @@ describe("NamedHost", () => {
     expect(await screen.findByRole("link", { name: "Acme device, 192.0.2.23" })).toBeTruthy()
     const bare = await screen.findByRole("link", { name: "192.0.2.24" })
     expect(bare.getAttribute("href")).toBe("/hosts/192.0.2.24")
-    expect(screen.queryByLabelText("Resolving")).toBeNull()
+    expect(screen.queryByText("Resolving")).toBeNull()
   })
 
   it("asks for every address on screen in one request", async () => {
@@ -119,7 +121,24 @@ describe("NamedHost", () => {
     renderWith(<NamedHost address="192.0.2.40" tight />)
     const link = await screen.findByRole("link", { name: "nas.lan, 192.0.2.40" })
     expect(link.textContent).toBe("nas.lan")
-    expect(link.getAttribute("title")).toContain("192.0.2.40")
+    expect(link.hasAttribute("title")).toBe(false)
+    await userEvent.tab()
+    expect(link).toBe(document.activeElement)
+    expect((await screen.findByRole("tooltip")).textContent).toContain("192.0.2.40")
+  })
+
+  it("leaves the Device out when asked to, so a Device's own page doesn't link to itself", async () => {
+    serve({ hosts: { "192.0.2.41": { name: "nas.lan", source: "dns", status: "resolved", device: { mac, vendor: "Acme" } } }, labels: { [mac]: "Mail server" } })
+    renderWith(<NamedHost address="192.0.2.41" device={null} />)
+    const link = await screen.findByRole("link", { name: "nas.lan, 192.0.2.41" })
+    expect(link.getAttribute("href")).toBe("/hosts/192.0.2.41")
+  })
+
+  it("drops a Device name that was cleared once the labels have loaded", async () => {
+    serve({ hosts: { "192.0.2.42": { name: "nas.lan", source: "dns", status: "resolved", device: { mac, label: "Stale name" } } }, labels: {} })
+    renderWith(<NamedHost address="192.0.2.42" />)
+    expect(await screen.findByRole("link", { name: "nas.lan, 192.0.2.42" })).toBeTruthy()
+    expect(screen.queryByText("Stale name")).toBeNull()
   })
 })
 
@@ -141,12 +160,14 @@ describe("NamedRemote", () => {
 })
 
 describe("NamedExporter", () => {
-  it("shows the name with the address in the tooltip, linking to its page", () => {
+  it("shows the name with the address in the tooltip, linking to its page", async () => {
     renderWith(<NamedExporter address="192.0.2.1" />)
     const link = screen.getByRole("link", { name: "edge-router, 192.0.2.1" })
     expect(link.textContent).toBe("edge-router")
-    expect(link.getAttribute("title")).toBe("192.0.2.1")
+    expect(link.hasAttribute("title")).toBe(false)
     expect(link.getAttribute("href")).toBe("/sources/exporters/192.0.2.1")
+    await userEvent.tab()
+    expect((await screen.findByRole("tooltip")).textContent).toBe("192.0.2.1")
   })
 
   it("shows the address of one without a name", () => {
@@ -160,18 +181,46 @@ describe("NamedSource", () => {
     const { container } = renderWith(<NamedSource id={syslog.id} />)
     const link = screen.getByRole("link", { name: "Network devices (Syslog)" })
     expect(link.getAttribute("href")).toBe(`/sources?syslog=${syslog.id}#kind-syslog`)
-    expectNoInternalIds(container)
+    expectNoInternalIds(container, [syslog.id])
   })
 
-  it("never shows the ID of a source it doesn't know", () => {
+  it("calls a source that was deleted a deleted source, never by its ID", () => {
     const { container } = renderWith(
       <>
         <NamedSource id="5e1a3d1cc7027547" />
         <NamedSource id="flowmon" />
       </>,
     )
-    expect(screen.getByText("unknown source")).toBeTruthy()
+    expect(screen.getByText("deleted source")).toBeTruthy()
     expect(screen.getByText("Flowmon")).toBeTruthy()
-    expectNoInternalIds(container)
+    expectNoInternalIds(container, ["5e1a3d1cc7027547"])
+  })
+
+  it("numbers the deleted sources of one list", () => {
+    const among = ["5e1a3d1cc7027547", "00ff00ff00ff00ff", syslog.id]
+    const { container } = renderWith(
+      <>
+        {among.map((id) => (
+          <NamedSource key={id} id={id} among={among} />
+        ))}
+      </>,
+    )
+    expect(screen.getByText("deleted source 1")).toBeTruthy()
+    expect(screen.getByText("deleted source 2")).toBeTruthy()
+    expectNoInternalIds(container, among.slice(0, 2))
+  })
+
+  it("shows the loading placeholder, not a name, while the sources list loads", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    fetchMock.mockImplementation(() => new Promise(() => {}))
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <NamedSource id="5e1a3d1cc7027547" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText("Loading")).toBeTruthy()
+    expect(screen.queryByText("deleted source")).toBeNull()
   })
 })

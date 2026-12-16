@@ -202,7 +202,7 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
     {
       name: "source",
       value: line.source,
-      label: source.text,
+      label: source.loading ? "this Data Source" : source.text,
       node: <NamedSource key="source" id={line.source} />,
       filter: () => actions.filterDimension("source", line.source),
     },

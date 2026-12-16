@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { Link, useLocation } from "react-router"
 
 import { Badge } from "@/components/ui/badge"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { exporterPath } from "@/lib/anchors"
 import { hostPath } from "@/lib/hosts"
 import { flowmonSource } from "@/lib/logs"
@@ -17,9 +18,31 @@ import { cn } from "@/lib/utils"
 
 const placeholder = "inline-block h-3 w-24 animate-pulse rounded bg-muted"
 
+/** A name on its way: a pulsing bar that says `what` to a screen reader. */
+export function NamePending({ what, className }: { what: "Loading" | "Resolving"; className?: string }) {
+  return (
+    <span className={cn(placeholder, className)}>
+      <span className="sr-only">{what}</span>
+    </span>
+  )
+}
+
+/** Shows `text` as a tooltip that opens on focus as well as hover, so a keyboard or touch user reaches it too. */
+function Tip({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        <TooltipContent>{text}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 /**
  * An address as a link: its name with the address under it in a quieter style, or, `tight`,
- * the name alone with the address in its tooltip. The accessible name holds both.
+ * the name alone with the address in its tooltip (which keyboard focus opens). The accessible
+ * name holds both.
  */
 function AddressLink({
   to,
@@ -40,16 +63,16 @@ function AddressLink({
   const addressLine = detail ? `${address} · ${detail}` : address
   const name = found.name
   if (tight) {
-    return (
+    const link = (
       <Link
         to={to}
         aria-label={name ? `${name}, ${addressLine}` : undefined}
-        title={name ? `${name} · ${addressLine}` : addressLine}
         className={cn("block truncate underline-offset-4 hover:underline", !name && "font-mono text-ident", className)}
       >
         {name ?? address}
       </Link>
     )
+    return name ? <Tip text={`${name} · ${addressLine}`}>{link}</Tip> : link
   }
   return (
     <Link
@@ -72,7 +95,7 @@ function AddressLink({
             {address}
           </span>
           {detail && <span className="truncate text-xs text-muted-foreground">{detail}</span>}
-          {found.pending && <span className={placeholder} aria-label="Resolving" />}
+          {found.pending && <NamePending what="Resolving" />}
         </>
       )}
     </Link>
@@ -88,6 +111,7 @@ const addressCount = (n?: number) => (n ? `${n} ${n === 1 ? "address" : "address
 export function NamedHost({
   address,
   device,
+  dnsOnly,
   exporterHost,
   addresses,
   tight,
@@ -95,8 +119,13 @@ export function NamedHost({
   className,
 }: {
   address: string
-  /** The Device the row stands for, when it is listed by Device; else the one that used the address last. */
-  device?: { mac: string; vendor?: string; privateMac?: boolean }
+  /**
+   * The Device the row stands for, when it is listed by Device; else the one that used the
+   * address last. `null` leaves the Device out: a list on that Device's own page.
+   */
+  device?: { mac: string; vendor?: string; privateMac?: boolean } | null
+  /** Names it by reverse DNS only, leaving out a Host Label that every address in its prefix would repeat. */
+  dnsOnly?: boolean
   exporterHost?: boolean
   /** How many addresses a Host Label's prefix, or a Device, merges. */
   addresses?: number
@@ -106,7 +135,7 @@ export function NamedHost({
   className?: string
 }) {
   const location = useLocation()
-  const found = useLocalName(address, { device })
+  const found = useLocalName(address, { device, dnsOnly })
   const mac = found.device?.mac
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
@@ -166,28 +195,29 @@ export function NamedRemote({
   )
 }
 
-/** An Exporter by its name, with its address in the tooltip, linking to its page. One without a name shows its address. */
+/** An Exporter by its name, with its address in the tooltip (focus opens it), linking to its page. One without a name shows its address. */
 export function NamedExporter({ address, className }: { address: string; className?: string }) {
   const { name } = useExporterName(address)
-  return (
+  const link = (
     <Link
       to={exporterPath(address)}
-      title={address}
       aria-label={name ? `${name}, ${address}` : undefined}
       className={cn("underline-offset-4 hover:underline", !name && "font-mono text-ident", className)}
     >
       {name ?? address}
     </Link>
   )
+  return name ? <Tip text={address}>{link}</Tip> : link
 }
 
 /**
  * A Data Source by its name and kind, "Network devices (Syslog)", linking to its row on the
- * Sources page. One that no longer exists is an "unknown source"; its ID never shows.
+ * Sources page. One that no longer exists is a "deleted source", numbered when `among` (the
+ * IDs listed together) holds several; its ID never shows.
  */
-export function NamedSource({ id, className }: { id: string; className?: string }) {
-  const { text, source, kind, loading } = useSourceName(id)
-  if (loading) return <span className={cn(placeholder, className)} aria-label="Loading" />
+export function NamedSource({ id, among, className }: { id: string; among?: string[]; className?: string }) {
+  const { text, source, kind, loading } = useSourceName(id, among)
+  if (loading) return <NamePending what="Loading" className={className} />
   if (!source) return <span className={cn(id !== flowmonSource && "text-muted-foreground", className)}>{text}</span>
   const content: ReactNode = kind ? (
     <>

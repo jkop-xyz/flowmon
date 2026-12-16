@@ -10,7 +10,6 @@ import { BarList, BarRow } from "@/components/bar-list"
 import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
-import { HostLink } from "@/components/host"
 import { NamedHost, NamedRemote } from "@/components/named"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
@@ -34,9 +33,9 @@ import { fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevic
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
-import { hostPath, useHostLabels, useHostNames, useLabelInvalidation } from "@/lib/hosts"
+import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
 import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
-import { useLocalNames } from "@/lib/names"
+import { useHostName, useLocalName, useLocalNames } from "@/lib/names"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
 import { usePageSubject } from "@/hooks/use-page-subject"
@@ -50,11 +49,11 @@ const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
 
 export function LocalHostPage() {
   const host = useParams()["*"] ?? ""
-  const names = useHostNames([host])
-  usePageSubject(names[host]?.name || host)
+  const name = useHostName(host)
+  usePageSubject(name?.name || host)
   return (
     <Page>
-      <IdentityCard host={host} name={names[host]} />
+      <IdentityCard host={host} name={name} />
       <HostBody host={host} />
     </Page>
   )
@@ -324,7 +323,6 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
 }
 
 function AddressesCard({ addresses }: { addresses: { address: string; receivedBytes: number; sentBytes: number; totalBytes: number }[] }) {
-  const names = useHostNames(addresses.map((a) => a.address))
   const [sort, onSort] = useSort<"address" | BytesColumn>({ key: "total", asc: false }, ["address"])
   const rows = sortRows(addresses, (a) => (sort.key === "address" ? a.address : bytesOf(a, sort.key)), sort.asc)
   return (
@@ -350,8 +348,8 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
             {rows.map((a) => (
               <TableRow key={a.address}>
                 <TableCell>
-                  {/* The prefix's label names every address in it; reverse DNS may know more. */}
-                  <HostLink host={a.address} name={names[a.address]?.source === "dns" ? names[a.address] : undefined} />
+                  {/* The prefix's label names every address in it; reverse DNS may know more. No link back to a Device's own page. */}
+                  <NamedHost address={a.address} device={null} dnsOnly />
                 </TableCell>
                 <BytesCells item={a} />
               </TableRow>
@@ -519,10 +517,9 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
   const { search } = useLocation()
   const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), refetchInterval: 60_000 })
   const addresses = device.data?.addresses ?? []
-  const names = useHostNames(addresses.map((a) => a.address))
   const current = addresses[0]?.address
   const label = useDeviceLabels()[mac]
-  const name = current ? names[current]?.name : undefined
+  const name = useLocalName(current ?? "", { device: null }).name
   const title = label ?? name ?? (device.data?.vendor ? `${device.data.vendor} device` : mac)
   usePageSubject(title)
   const [editing, setEditing] = useState(false)
@@ -579,7 +576,7 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
             {addresses.map((a) => (
               <TableRow key={a.address}>
                 <TableCell className="max-w-72">
-                  <HostLink host={a.address} name={names[a.address]} />
+                  <NamedHost address={a.address} device={null} />
                 </TableCell>
                 <TableCell>
                   <TimeAgo iso={a.firstSeen} now={device.dataUpdatedAt} />

@@ -1,14 +1,11 @@
 import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
-import { HostLink } from "@/components/host"
-import { NamedRemote } from "@/components/named"
+import { NamedHost, NamedRemote } from "@/components/named"
 import { ServicePort } from "@/components/service-port"
 import type { TopDimension, TopItem } from "@/lib/api"
 import { countryName } from "@/lib/countries"
-import { useDeviceLabels } from "@/lib/devices"
 import { protocolName } from "@/lib/format"
-import { useHostNames } from "@/lib/hosts"
 import { explorerFor } from "@/lib/explorer-link"
 import { serviceKey, useServiceNames } from "@/lib/services"
 
@@ -48,8 +45,6 @@ export function TopList({
 }) {
   const location = useLocation()
   const search = searchOverride ?? location.search
-  const hostNames = useHostNames(dimension === "hosts" || dimension === "devices" ? items.map((i) => i.host ?? "") : [])
-  const deviceLabels = useDeviceLabels()
   const serviceNames = useServiceNames(
     dimension === "ports" ? items.map((i) => ({ protocol: i.protocol, port: i.servicePort })) : [],
   )
@@ -60,13 +55,12 @@ export function TopList({
       case "hosts":
       case "devices":
         return (
-          <HostLink
+          <NamedHost
             search={search}
-            host={item.host ?? ""}
-            name={hostNames[item.host ?? ""]}
+            address={item.host ?? ""}
             exporterHost={item.localIsExporterHost}
             addresses={item.addresses}
-            device={item.mac ? { mac: item.mac, vendor: item.vendor, privateMac: item.privateMac, label: deviceLabels[item.mac] } : undefined}
+            device={item.mac ? { mac: item.mac, vendor: item.vendor, privateMac: item.privateMac } : undefined}
           />
         )
       case "remotes":
