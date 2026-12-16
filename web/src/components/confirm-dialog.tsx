@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { closeAutoFocus, returnTarget } from "@/lib/focus-return"
+import { closeFocus, returnTarget } from "@/lib/focus-return"
 import { ConfirmContext, type Confirm, type ConfirmOptions } from "@/hooks/use-confirm"
 
 type Asking = { options: ConfirmOptions; open: boolean; answer: (ok: boolean) => void }
@@ -33,7 +33,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       <Dialog open={asking?.open ?? false} onOpenChange={(open) => !open && asking?.answer(false)}>
         <DialogContent
           role="alertdialog"
-          onCloseAutoFocus={(e) => closeAutoFocus(back.current)(e)}
+          onCloseAutoFocus={closeFocus(back)}
           className="top-1/2 left-1/2 w-[28rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border p-5"
         >
           <DialogTitle>{asking?.options.title}</DialogTitle>

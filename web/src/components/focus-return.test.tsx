@@ -8,6 +8,7 @@ import { ConfirmProvider } from "@/components/confirm-dialog"
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { closeFocus } from "@/lib/focus-return"
 import { useDraft } from "@/hooks/use-draft"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 
@@ -128,5 +129,25 @@ describe("a sheet with a draft", () => {
     const { user } = await dirty()
     await user.click(await screen.findByRole("button", { name: "Keep editing" }))
     await waitFor(() => expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true))
+  })
+})
+
+describe("closeFocus", () => {
+  it("treats focus still inside a dialog as on its way out", () => {
+    document.body.innerHTML = '<button id="opener">Add Rule</button><div role="alertdialog"><button id="discard">Discard</button></div>'
+    const opener = document.getElementById("opener") as HTMLElement
+    document.getElementById("discard")?.focus()
+    const event = new Event("focus", { cancelable: true })
+    closeFocus({ current: opener })(event)
+    expect(document.activeElement).toBe(opener)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it("leaves focus that someone moved to the page on purpose", () => {
+    document.body.innerHTML = '<button id="opener">Add Rule</button><h1 id="h" tabindex="-1">Devices</h1>'
+    const heading = document.getElementById("h") as HTMLElement
+    heading.focus()
+    closeFocus({ current: document.getElementById("opener") })(new Event("focus", { cancelable: true }))
+    expect(document.activeElement).toBe(heading)
   })
 })
