@@ -80,7 +80,7 @@ export function ServiceNamesCard() {
                 <TableHead>Your name</TableHead>
                 <TableHead>IANA name</TableHead>
                 <TableHead>Changed</TableHead>
-                <TableHead className="w-0" />
+                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

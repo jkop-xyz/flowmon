@@ -7,7 +7,6 @@ import {
   enterAction,
   flatRows,
   forgetRecents,
-  restoreFocus,
   searchView,
   type SearchResponse,
   inTextField,
@@ -199,16 +198,6 @@ describe("results for the text in the field", () => {
     // Nothing found by the server: the browser's own Search logs row is a real answer.
     const none = searchView("kitchen", response("kitchen"), logsRow)
     expect(enterAction(none.ready, flatRows(none.groups), 0)).toMatchObject({ do: "open", row: { kind: "logs" } })
-  })
-})
-
-describe("focus after the dialog closes", () => {
-  it("goes back to what had it, if it is still on the page", () => {
-    const calls: string[] = []
-    restoreFocus({ isConnected: true, focus: () => calls.push("focus") })
-    restoreFocus({ isConnected: false, focus: () => calls.push("gone") })
-    restoreFocus(null)
-    expect(calls).toEqual(["focus"])
   })
 })
 

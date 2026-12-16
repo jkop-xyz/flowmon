@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, CheckCircle2, KeyRound } from "lucide-react"
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 
-import { Field, FormActions, FormError, Logo } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, Logo } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -358,24 +359,28 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
           htmlFor="db-sqlite"
           className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-[[data-state=checked]]:border-primary"
         >
-          <RadioGroupItem id="db-sqlite" value="sqlite" className="mt-0.5" />
+          <RadioGroupItem id="db-sqlite" value="sqlite" className="mt-0.5" {...choiceNaming("db-sqlite")} />
           <span className="flex flex-col gap-1">
-            <span className="font-medium">Built-in (SQLite)</span>
-            <span className="text-xs font-normal text-muted-foreground">
-              Stored in the data volume. Nothing to set up.
+            <span className="font-medium">
+              <ChoiceTitle id="db-sqlite">Built-in (SQLite)</ChoiceTitle>
             </span>
+            <ChoiceHint id="db-sqlite" className="font-normal">
+              Stored in the data volume. Nothing to set up.
+            </ChoiceHint>
           </span>
         </Label>
         <Label
           htmlFor="db-postgres"
           className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-[[data-state=checked]]:border-primary"
         >
-          <RadioGroupItem id="db-postgres" value="postgres" className="mt-0.5" />
+          <RadioGroupItem id="db-postgres" value="postgres" className="mt-0.5" {...choiceNaming("db-postgres")} />
           <span className="flex flex-col gap-1">
-            <span className="font-medium">PostgreSQL</span>
-            <span className="text-xs font-normal text-muted-foreground">
-              Your existing server, backed up with the rest.
+            <span className="font-medium">
+              <ChoiceTitle id="db-postgres">PostgreSQL</ChoiceTitle>
             </span>
+            <ChoiceHint id="db-postgres" className="font-normal">
+              Your existing server, backed up with the rest.
+            </ChoiceHint>
           </span>
         </Label>
       </RadioGroup>

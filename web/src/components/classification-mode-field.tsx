@@ -1,6 +1,8 @@
 import { ChevronRight } from "lucide-react"
 import { Link } from "react-router"
 
+import { ChoiceHint, ChoiceTitle } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { Badge } from "@/components/ui/badge"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -38,27 +40,27 @@ export function ClassificationModeField({
               htmlFor={`${idPrefix}-${mode}`}
               className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm has-[[data-state=checked]]:border-primary has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
             >
-              <RadioGroupItem id={`${idPrefix}-${mode}`} value={mode} disabled={disabled} className="mt-0.5" />
+              <RadioGroupItem id={`${idPrefix}-${mode}`} value={mode} disabled={disabled} className="mt-0.5" {...choiceNaming(`${idPrefix}-${mode}`)} />
               <span className="flex flex-col gap-1">
                 <span className="flex items-center gap-2 font-medium">
-                  {help.label}
+                  <ChoiceTitle id={`${idPrefix}-${mode}`}>{help.label}</ChoiceTitle>
                   {mode === "interface" && interfaceAvailable && <Badge variant="outline">Recommended</Badge>}
                 </span>
-                {disabled ? (
-                  <span className="text-xs text-muted-foreground">
-                    Not available: this Exporter sends no interface numbers.
-                  </span>
-                ) : (
-                  <>
-                    <span className="text-xs">Asks: “{help.asks}”</span>
-                    <span className="text-xs text-muted-foreground">
-                      <span className="text-foreground">Goes wrong</span> {lowerFirst(help.goesWrong)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      <span className="text-foreground">Needs</span> {lowerFirst(help.needs)}
-                    </span>
-                  </>
-                )}
+                <ChoiceHint id={`${idPrefix}-${mode}`} className="flex flex-col gap-1">
+                  {disabled ? (
+                    "Not available: this Exporter sends no interface numbers."
+                  ) : (
+                    <>
+                      <span className="text-foreground">Asks: “{help.asks}”</span>
+                      <span>
+                        <span className="text-foreground">Goes wrong</span> {lowerFirst(help.goesWrong)}
+                      </span>
+                      <span>
+                        <span className="text-foreground">Needs</span> {lowerFirst(help.needs)}
+                      </span>
+                    </>
+                  )}
+                </ChoiceHint>
               </span>
             </label>
           )

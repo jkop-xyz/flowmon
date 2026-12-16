@@ -248,7 +248,7 @@ function HostLabelsCard() {
               <SortableHead column="changed" sort={sort} onSort={onSort}>
                 Changed
               </SortableHead>
-              <TableHead className="w-0" />
+              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
             </>
           }
         >

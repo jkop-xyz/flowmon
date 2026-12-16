@@ -5,7 +5,8 @@ import { Link, useNavigate, useSearchParams } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
-import { Field, FormActions, FormError, Section, TimeAgo } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, Section, TimeAgo } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { NamedStatus, Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -354,10 +355,11 @@ function SourceForm({
                   id={id(f.key)}
                   checked={settings[f.key] === "true"}
                   onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
+                  {...choiceNaming(id(f.key), !!f.help)}
                 />
                 <span>
-                  {f.label}
-                  {f.help && <span className="block text-xs text-muted-foreground">{f.help}</span>}
+                  <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
+                  {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
                 </span>
               </label>
             ) : (

@@ -3,7 +3,8 @@ import { CircleCheck, CircleX, Lock, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
-import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { Badge } from "@/components/ui/badge"
@@ -413,10 +414,11 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
                 id={id(f.key)}
                 checked={values[f.key] === "true"}
                 onCheckedChange={(v) => setValues({ ...values, [f.key]: v ? "true" : "false" })}
+                {...choiceNaming(id(f.key), !!f.help)}
               />
               <span>
-                {f.label}
-                {f.help && <span className="block text-xs text-muted-foreground">{f.help}</span>}
+                <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
+                {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
               </span>
             </label>
           ) : (

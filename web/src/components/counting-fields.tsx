@@ -1,4 +1,5 @@
-import { Field } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -62,13 +63,14 @@ export function CountingFields({
           checked={value.multiplePoints}
           onCheckedChange={(multiplePoints) => onChange({ ...value, multiplePoints })}
           className="mt-0.5"
+          {...choiceNaming(`${idPrefix}-multiple`)}
         />
         <span className="flex flex-col gap-0.5">
-          <span>Observes multiple points</span>
-          <span className="text-xs text-muted-foreground">
+          <ChoiceTitle id={`${idPrefix}-multiple`}>Observes multiple points</ChoiceTitle>
+          <ChoiceHint id={`${idPrefix}-multiple`}>
             It reports the same packets more than once, such as softflowd on every tap of a hypervisor or a router
             exporting on several interfaces. Flowmon then removes the duplicates, matching them before and after NAT.
-          </span>
+          </ChoiceHint>
         </span>
       </label>
     </div>

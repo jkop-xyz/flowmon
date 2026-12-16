@@ -120,11 +120,6 @@ export function enterAction(ready: boolean, rows: readonly SearchRow[], active: 
   return row ? { do: "open", row } : { do: "nothing" }
 }
 
-/** Gives focus back to what had it before the dialog opened, if it is still on the page. */
-export function restoreFocus(opener: { isConnected: boolean; focus: () => void } | null): void {
-  if (opener?.isConnected) opener.focus()
-}
-
 /** The index an arrow key moves to, wrapping at both ends. -1 is no row yet. */
 export function moveIndex(current: number, delta: 1 | -1, length: number): number {
   if (length <= 0) return -1

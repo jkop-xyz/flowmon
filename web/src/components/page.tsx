@@ -279,6 +279,22 @@ export function Field({
   )
 }
 
+/**
+ * The title and the hint of a switch or radio, for `choiceNaming` (lib/choice.ts): the control is
+ * named by the title alone and described by the hint, not named by the whole label.
+ */
+export function ChoiceTitle({ id, children }: { id: string; children: ReactNode }) {
+  return <span id={`${id}-title`}>{children}</span>
+}
+
+export function ChoiceHint({ id, className, children }: { id: string; className?: string; children: ReactNode }) {
+  return (
+    <span id={`${id}-hint`} className={cn("block text-xs text-muted-foreground", className)}>
+      {children}
+    </span>
+  )
+}
+
 export function FormActions({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>
 }

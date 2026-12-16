@@ -843,7 +843,7 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
               <TableHead>Also counted as this Device</TableHead>
               <TableHead>Why</TableHead>
               <TableHead>Since</TableHead>
-              <TableHead />
+              <TableHead><span className="sr-only">Actions</span></TableHead>
             </>
           }
         >

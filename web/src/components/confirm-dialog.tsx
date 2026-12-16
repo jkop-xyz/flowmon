@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { closeAutoFocus, returnTarget } from "@/lib/focus-return"
 import { ConfirmContext, type Confirm, type ConfirmOptions } from "@/hooks/use-confirm"
 
 type Asking = { options: ConfirmOptions; open: boolean; answer: (ok: boolean) => void }
@@ -32,10 +33,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       <Dialog open={asking?.open ?? false} onOpenChange={(open) => !open && asking?.answer(false)}>
         <DialogContent
           role="alertdialog"
-          onCloseAutoFocus={(e) => {
-            e.preventDefault()
-            back.current?.focus()
-          }}
+          onCloseAutoFocus={(e) => closeAutoFocus(back.current)(e)}
           className="top-1/2 left-1/2 w-[28rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border p-5"
         >
           <DialogTitle>{asking?.options.title}</DialogTitle>
@@ -57,16 +55,4 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       </Dialog>
     </ConfirmContext.Provider>
   )
-}
-
-/**
- * What to focus when the dialog closes. A menu item unmounts with its menu, so from a menu
- * that is the menu's trigger; otherwise it is whatever has focus now.
- */
-function returnTarget(): HTMLElement | null {
-  const active = document.activeElement
-  if (!(active instanceof HTMLElement)) return null
-  const menu = active.closest('[role="menu"]')
-  if (!menu) return active
-  return document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) ?? active
 }
