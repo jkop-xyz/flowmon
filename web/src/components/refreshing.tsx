@@ -4,13 +4,19 @@ import type { ReactNode } from "react"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
 
-/** What is loading, over the old data: "Loading the last 6 hours…". */
-export function RefreshNote() {
+/**
+ * What is loading, over the old data: "Loading the last 6 hours…". Centred near the top of a card
+ * or page; `corner` puts it in the top right of a block that has no header to keep clear.
+ */
+export function RefreshNote({ corner }: { corner?: boolean }) {
   const { range } = useTimeRange()
   return (
     <span
       data-slot="refresh-note"
-      className="pointer-events-none absolute top-[min(5rem,50%)] left-1/2 z-10 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-foreground shadow-xs"
+      className={cn(
+        "pointer-events-none absolute z-10 inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-foreground shadow-xs",
+        corner ? "top-2 right-2" : "top-[min(5rem,50%)] left-1/2 -translate-x-1/2 -translate-y-1/2",
+      )}
     >
       <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
       {range.window ? `Loading ${range.phrase}…` : `Loading the ${range.phrase}…`}
@@ -28,7 +34,7 @@ export function Refreshing({ loading, children, className }: { loading: boolean;
   return (
     <div className={cn("relative flex min-w-0 flex-col *:flex-1", loading && "stale", className)} aria-busy={loading || undefined}>
       {children}
-      {loading && <RefreshNote />}
+      {loading && <RefreshNote corner />}
     </div>
   )
 }
