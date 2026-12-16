@@ -3,9 +3,18 @@ import { useSyncExternalStore } from "react"
 /** Marks the Toaster, so a click on a toast isn't a click outside the sheet or dialog that is open. */
 export const toasterAttribute = "data-toaster"
 
+const withinToaster = (target: EventTarget | null) => target instanceof Element && !!target.closest(`[${toasterAttribute}]`)
+
+// A touch tap is "outside" only at its click, after the toast's own handler removed the button
+// from the page, so where the press began is noted while the button is still there.
+let pressInToaster = false
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", (e) => void (pressInToaster = withinToaster(e.target)), true)
+}
+
 /** Whether an event from a modal's "interact outside" came from the Toaster. */
 export function inToaster(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest(`[${toasterAttribute}]`)
+  return target instanceof Element && !target.isConnected ? pressInToaster : withinToaster(target)
 }
 
 export type ToastKind = "success" | "error"
