@@ -40,6 +40,13 @@ func toLabelJSON(l appstore.HostLabel) labelJSON {
 	return labelJSON{ID: l.ID, Prefix: hosts.KeyString(l.Prefix), Name: l.Name, CreatedAt: l.CreatedAt, UpdatedAt: l.UpdatedAt}
 }
 
+// hostNameJSON is a Host Name with, for an address, the Device that used it last: the UI
+// names an address by its Device first (#312).
+type hostNameJSON struct {
+	hosts.Name
+	Device *deviceRefJSON `json:"device,omitempty"`
+}
+
 // hostGroups returns the prefixes whose addresses count as one Local Host.
 func hostGroups(ctx context.Context, opts Options) []netip.Prefix {
 	if opts.Hosts == nil || opts.Hosts.Directory == nil {
@@ -131,20 +138,29 @@ func registerHosts(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, "at most 200 Local Hosts at a time")
 			return
 		}
-		keys := make([]netip.Prefix, len(raw))
-		for i, s := range raw {
-			k, err := hosts.ParseKey(s)
-			if err != nil {
-				errorJSON(w, http.StatusBadRequest, err.Error())
-				return
+		// A value that is no Local Host is left out of the answer, so one bad value
+		// never blanks the names of the rest of a batch.
+		keys := make(map[string]netip.Prefix, len(raw))
+		prefixes := make([]netip.Prefix, 0, len(raw))
+		for _, s := range raw {
+			if k, err := hosts.ParseKey(s); err == nil {
+				keys[s] = k
+				prefixes = append(prefixes, k)
 			}
-			keys[i] = k
 		}
-		names := ho.Directory.Names(r.Context(), keys)
+		names := ho.Directory.Names(r.Context(), prefixes)
+		snap := opts.links.snapshot(r.Context())
+		now := opts.Now()
 		// Keyed by the Local Host as the client sent it, so it can match its own strings.
-		out := make(map[string]hosts.Name, len(raw))
-		for i, s := range raw {
-			out[s] = names[keys[i]]
+		out := make(map[string]hostNameJSON, len(keys))
+		for s, k := range keys {
+			n := hostNameJSON{Name: names[k]}
+			if snap != nil && k.IsSingleIP() {
+				if m, ok := snap.lastDeviceAt(k.Addr(), now); ok {
+					n.Device = snap.deviceRef(m)
+				}
+			}
+			out[s] = n
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})

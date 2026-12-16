@@ -3,6 +3,7 @@ import { ScrollText } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
+import { NamedHost } from "@/components/named"
 import { SeverityBadge } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
@@ -142,7 +143,7 @@ export function FlowLogLines({ localHost, start, end }: { localHost?: string; st
         <span className="font-medium">Log lines from this host at this time</span>
         <span className="text-muted-foreground">
           {" "}
-          · {atLeast}{formatNumber(n)} from <span className="font-mono">{localHost}</span>
+          · {atLeast}{formatNumber(n)} from <NamedHost address={localHost} tight className="inline-flex" />
         </span>
       </span>
       <Button asChild size="sm" variant="outline">

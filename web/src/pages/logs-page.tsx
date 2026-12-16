@@ -1,5 +1,4 @@
 import { ScrollText } from "lucide-react"
-import { useMemo } from "react"
 import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
@@ -22,7 +21,6 @@ export function LogsPage() {
   const canAdd = useCan("sources:write")
   const canSeeSystem = useCan("system:logs")
   const sources = useSources()
-  const sourceNames = useMemo(() => new Map((sources.data?.sources ?? []).map((s) => [s.id, s.name])), [sources.data])
   const hasLogSource = (sources.data?.sources ?? []).some((s) => sources.data?.kinds.find((k) => k.name === s.kind)?.category === "logs")
   const logKind = sources.data?.kinds.find((k) => k.category === "logs")
   const addLink = logKind ? sourcesLink(logKind.name) : "/sources"
@@ -38,7 +36,6 @@ export function LogsPage() {
       <LogBrowser
         api={logsApi}
         ownLines={canSeeSystem}
-        sourceNames={sourceNames}
         emptyWhenNoLines={
           showEmpty ? (
             <EmptyState

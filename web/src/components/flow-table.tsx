@@ -10,20 +10,18 @@ import {
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react"
 import type { ReactNode } from "react"
 
-import { HostLink } from "@/components/host"
+import { NamedExporter, NamedHost, NamedRemote } from "@/components/named"
 import { FlowLogLines } from "@/components/log-link-cards"
 import { QueryError, SectionSkeleton } from "@/components/page"
-import { RemoteIPLink } from "@/components/remote"
 import { ServicePort } from "@/components/service-port"
 import { Badge } from "@/components/ui/badge"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { EstimateMark } from "@/components/estimate"
-import { fetchFlow, type Direction, type FlowDetail, type FlowItem, type HostName, type ServiceName } from "@/lib/api"
+import { fetchFlow, type Direction, type FlowDetail, type FlowItem, type ServiceName } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
 import { formatBytes, formatDateTime, formatNumber, protocolName } from "@/lib/format"
-import { useHostNames } from "@/lib/hosts"
 import { serviceKey, useServiceNames } from "@/lib/services"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -56,10 +54,10 @@ function Endpoint({ address, port, children }: { address?: string; port: number;
   )
 }
 
-type Lookups = { hosts: Record<string, HostName>; services: Record<string, ServiceName> }
+type Lookups = { services: Record<string, ServiceName> }
 
 /** The table's columns; ids double as the API's sort names where they sort. */
-function columns({ hosts, services }: Lookups): ColumnDef<FlowItem>[] {
+function columns({ services }: Lookups): ColumnDef<FlowItem>[] {
   return [
     {
       id: "end",
@@ -86,7 +84,7 @@ function columns({ hosts, services }: Lookups): ColumnDef<FlowItem>[] {
         if (!f.localHost) return <Endpoint address={f.src} port={f.srcPort} />
         return (
           <Endpoint port={f.localPort}>
-            <HostLink host={f.localHost} name={hosts[f.localHost]} exporterHost={f.localIsExporterHost} />
+            <NamedHost address={f.localHost} exporterHost={f.localIsExporterHost} />
           </Endpoint>
         )
       },
@@ -99,16 +97,9 @@ function columns({ hosts, services }: Lookups): ColumnDef<FlowItem>[] {
         const f = row.original
         if (!f.peer) return <Endpoint address={f.dst} port={f.dstPort} />
         return (
-          <>
-            <Endpoint port={f.peerPort}>
-              {f.direction === "internal" ? <HostLink host={f.peer} name={hosts[f.peer]} /> : <RemoteIPLink ip={f.peer} />}
-            </Endpoint>
-            {f.domain && (
-              <span className="block max-w-56 truncate text-xs text-muted-foreground" title={`Looked up as ${f.domain}`}>
-                {f.domain}
-              </span>
-            )}
-          </>
+          <Endpoint port={f.peerPort}>
+            {f.direction === "internal" ? <NamedHost address={f.peer} /> : <NamedRemote address={f.peer} answer={f.domain} />}
+          </Endpoint>
         )
       },
     },
@@ -161,7 +152,7 @@ function columns({ hosts, services }: Lookups): ColumnDef<FlowItem>[] {
       id: "exporter",
       header: "Exporter",
       enableSorting: false,
-      cell: ({ row }) => <span className="font-mono text-ident">{row.original.exporter}</span>,
+      cell: ({ row }) => <NamedExporter address={row.original.exporter} className="block max-w-40 truncate" />,
     },
   ]
 }
@@ -184,14 +175,13 @@ export function FlowTable({
   /** Column ids to leave out, e.g. "peer" on a Remote IP's page. */
   hidden?: string[]
 }) {
-  const hosts = useHostNames(items.flatMap((f) => [f.localHost ?? "", f.direction === "internal" ? (f.peer ?? "") : ""]))
   const services = useServiceNames(items.map((f) => ({ protocol: f.protocol, port: f.servicePort })))
   // TanStack Table's API can't be memoized by the React Compiler, which therefore leaves
   // this component alone; that is fine for one table per page.
   // oxlint-disable-next-line react/incompatible-library
   const table = useReactTable({
     data: items,
-    columns: columns({ hosts, services }),
+    columns: columns({ services }),
     getCoreRowModel: getCoreRowModel(),
     getRowId: (f, i) => `${f.id}/${i}`,
     manualSorting: true,
@@ -342,7 +332,12 @@ function FlowDetailView({ d }: { d: FlowDetail }) {
         ] as [string, ReactNode][])
       : []),
     ["Interfaces", `in ${d.ingressInterface || "–"}, out ${d.egressInterface || "–"}`],
-    ["Exporter", <span key="e" className="font-mono text-ident">{`${d.exporter} (domain ${d.observationDomain})`}</span>],
+    [
+      "Exporter",
+      <span key="e">
+        <NamedExporter address={d.exporter} /> <span className="text-muted-foreground">(domain {d.observationDomain})</span>
+      </span>,
+    ],
   )
   return (
     <>

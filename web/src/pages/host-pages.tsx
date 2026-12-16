@@ -10,12 +10,12 @@ import { BarList, BarRow } from "@/components/bar-list"
 import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
-import { HostLink } from "@/components/host"
+import { NamedHost, NamedRemote } from "@/components/named"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
-import { CoverageNote, RemoteIPLink } from "@/components/remote"
+import { CoverageNote } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
 import { ServicePort } from "@/components/service-port"
 import { EstimateNote } from "@/components/estimate"
@@ -33,9 +33,9 @@ import { fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevic
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
-import { hostPath, useHostLabels, useHostNames, useLabelInvalidation } from "@/lib/hosts"
+import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
 import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
-import { useReverseDNS } from "@/lib/reverse-dns"
+import { useHostName, useLocalName, useLocalNames } from "@/lib/names"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
 import { usePageSubject } from "@/hooks/use-page-subject"
@@ -49,11 +49,11 @@ const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
 
 export function LocalHostPage() {
   const host = useParams()["*"] ?? ""
-  const names = useHostNames([host])
-  usePageSubject(names[host]?.name || host)
+  const name = useHostName(host)
+  usePageSubject(name?.name || host)
   return (
     <Page>
-      <IdentityCard host={host} name={names[host]} />
+      <IdentityCard host={host} name={name} />
       <HostBody host={host} />
     </Page>
   )
@@ -323,7 +323,6 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
 }
 
 function AddressesCard({ addresses }: { addresses: { address: string; receivedBytes: number; sentBytes: number; totalBytes: number }[] }) {
-  const names = useHostNames(addresses.map((a) => a.address))
   const [sort, onSort] = useSort<"address" | BytesColumn>({ key: "total", asc: false }, ["address"])
   const rows = sortRows(addresses, (a) => (sort.key === "address" ? a.address : bytesOf(a, sort.key)), sort.asc)
   return (
@@ -349,8 +348,8 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
             {rows.map((a) => (
               <TableRow key={a.address}>
                 <TableCell>
-                  {/* The prefix's label names every address in it; reverse DNS may know more. */}
-                  <HostLink host={a.address} name={names[a.address]?.source === "dns" ? names[a.address] : undefined} />
+                  {/* The prefix's label names every address in it; reverse DNS may know more. No link back to a Device's own page. */}
+                  <NamedHost address={a.address} device={null} dnsOnly />
                 </TableCell>
                 <BytesCells item={a} />
               </TableRow>
@@ -365,7 +364,7 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
 type SummaryQuery = { isPending: boolean; isError: boolean; error: Error | null }
 
 function LocalPeersCard({ query, peers = [], label }: { query: SummaryQuery; peers?: HostItem[]; label: string }) {
-  const names = useHostNames(peers.map((p) => p.host ?? ""))
+  const names = useLocalNames(peers.map((p) => p.host ?? ""))
   const [sort, onSort] = useSort<"host" | BytesColumn>({ key: "total", asc: false }, ["host"])
   const rows = sortRows(peers, (p) => (sort.key === "host" ? (names[p.host ?? ""]?.name ?? p.host) : bytesOf(p, sort.key)), sort.asc)
   return (
@@ -395,7 +394,7 @@ function LocalPeersCard({ query, peers = [], label }: { query: SummaryQuery; pee
             {rows.map((it) => (
               <TableRow key={it.host}>
                 <TableCell className="max-w-64">
-                  <HostLink host={it.host ?? ""} name={names[it.host ?? ""]} addresses={it.addresses} />
+                  <NamedHost address={it.host ?? ""} addresses={it.addresses} />
                 </TableCell>
                 <BytesCells item={it} />
               </TableRow>
@@ -470,7 +469,6 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
-  const names = useReverseDNS(query.data?.result.items.map((i) => i.remoteIp) ?? [])
   const fetched = query.data?.result.items ?? []
   const rows = sort.key === "ip" ? sortRows(fetched, (i) => i.remoteIp, sort.asc) : fetched
   return (
@@ -500,10 +498,7 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
             {rows.map((it) => (
               <TableRow key={it.remoteIp}>
                 <TableCell className="max-w-64">
-                  <div className="flex flex-col gap-0.5">
-                    <RemoteIPLink ip={it.remoteIp} />
-                    <ReverseDNS name={names[it.remoteIp]} />
-                  </div>
+                  <NamedRemote address={it.remoteIp} />
                 </TableCell>
                 <BytesCells item={it} />
               </TableRow>
@@ -522,10 +517,9 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
   const { search } = useLocation()
   const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), refetchInterval: 60_000 })
   const addresses = device.data?.addresses ?? []
-  const names = useHostNames(addresses.map((a) => a.address))
   const current = addresses[0]?.address
   const label = useDeviceLabels()[mac]
-  const name = current ? names[current]?.name : undefined
+  const name = useLocalName(current ?? "", { device: null }).name
   const title = label ?? name ?? (device.data?.vendor ? `${device.data.vendor} device` : mac)
   usePageSubject(title)
   const [editing, setEditing] = useState(false)
@@ -582,7 +576,7 @@ function DeviceIdentityCard({ mac }: { mac: string }) {
             {addresses.map((a) => (
               <TableRow key={a.address}>
                 <TableCell className="max-w-72">
-                  <HostLink host={a.address} name={names[a.address]} />
+                  <NamedHost address={a.address} device={null} />
                 </TableCell>
                 <TableCell>
                   <TimeAgo iso={a.firstSeen} now={device.dataUpdatedAt} />

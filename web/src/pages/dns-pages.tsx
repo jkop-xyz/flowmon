@@ -3,9 +3,8 @@ import { AlertTriangle } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
-import { HostLink } from "@/components/host"
+import { NamedHost, NamedRemote } from "@/components/named"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
-import { RemoteIPLink } from "@/components/remote"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -17,7 +16,7 @@ import { fetchDNS, fetchDNSServers, type DNSClient, type DNSName, type DNSServer
 import { dnsColors } from "@/lib/chart-colors"
 import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
-import { useHostNames } from "@/lib/hosts"
+import { useLocalNames } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
@@ -145,7 +144,7 @@ function NameTable({
 }
 
 function ClientTable({ clients }: { clients: DNSClient[] }) {
-  const names = useHostNames(clients.map((c) => c.client))
+  const names = useLocalNames(clients.map((c) => c.client))
   if (clients.length === 0) return <p className="text-sm text-muted-foreground">No lookups in this time range.</p>
   return (
     <div className="overflow-x-auto">
@@ -161,7 +160,7 @@ function ClientTable({ clients }: { clients: DNSClient[] }) {
           {clients.map((c) => (
             <TableRow key={c.client}>
               <TableCell className="max-w-64">
-                <HostLink host={c.client} name={names[c.client]} />
+                <NamedHost address={c.client} />
                 {c.clientName && !names[c.client]?.name && (
                   <span className="block truncate text-xs text-muted-foreground">AdGuard Home: {c.clientName}</span>
                 )}
@@ -365,10 +364,7 @@ export function DNSDomainPage() {
                       {query.data.result.answers!.map((a) => (
                         <TableRow key={a.address}>
                           <TableCell>
-                            <RemoteIPLink
-                              ip={a.address}
-                              className="font-mono text-ident underline-offset-4 hover:underline"
-                            />
+                            <NamedRemote address={a.address} />
                           </TableCell>
                           <TableCell className="text-right tabular-nums">{formatNumber(a.queries)}</TableCell>
                           <TableCell>

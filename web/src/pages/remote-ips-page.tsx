@@ -6,8 +6,8 @@ import { useNavigate, useLocation } from "react-router"
 import { EstimateMark, EstimateNote } from "@/components/estimate"
 import { SortableHead } from "@/components/sortable-head"
 import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
-import { CoverageNote, DBIPNote, RemoteIPLink } from "@/components/remote"
-import { ReverseDNS } from "@/components/reverse-dns"
+import { NamedRemote } from "@/components/named"
+import { CoverageNote, DBIPNote } from "@/components/remote"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
@@ -15,7 +15,6 @@ import { fetchRemoteIPs, type RemoteSort } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
-import { useReverseDNS } from "@/lib/reverse-dns"
 import { sortRows, useSort } from "@/lib/sort"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
@@ -74,7 +73,6 @@ export function RemoteIPsPage() {
     placeholderData: (previous) => previous,
   })
   const rangeFrom = resolveRange(range).from
-  const names = useReverseDNS(query.data?.result.items.map((i) => i.remoteIp) ?? [])
   const fetched = query.data?.result.items ?? []
   const items = !text
     ? fetched
@@ -121,10 +119,7 @@ export function RemoteIPsPage() {
                 {items.map((it) => (
                   <TableRow key={it.remoteIp}>
                     <TableCell className="max-w-56">
-                      <div className="flex flex-col gap-0.5">
-                        <RemoteIPLink ip={it.remoteIp} />
-                        <ReverseDNS name={names[it.remoteIp]} />
-                      </div>
+                      <NamedRemote address={it.remoteIp} />
                     </TableCell>
                     <TableCell>{countryLabel(it.country)}</TableCell>
                     <TableCell className="max-w-52 truncate" title={asnLabel(it)}>

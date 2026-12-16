@@ -96,8 +96,13 @@ func TestHostEndpoints(t *testing.T) {
 	if n := names.Names["10.0.0.7"]; n.Name != "host.10.0.0.7" || n.Source != "dns" {
 		t.Errorf("reverse DNS: %+v", n)
 	}
-	if rec := get(t, h, "/api/host-names?host=example.com"); rec.Code != http.StatusBadRequest {
-		t.Errorf("bad host: %d", rec.Code)
+	rec = get(t, h, "/api/host-names?host=example.com&host=10.0.0.1")
+	names.Names = nil
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &names) != nil {
+		t.Fatalf("a bad host blanked the batch: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, bad := names.Names["example.com"]; bad || names.Names["10.0.0.1"].Name != "Desk" {
+		t.Errorf("bad host is left out, the rest stays: %+v", names.Names)
 	}
 
 	rec = get(t, h, "/api/local-hosts/summary?host=2001:db8::/64&from=2026-11-18T10:00:00Z")

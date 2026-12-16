@@ -6,7 +6,7 @@ import { Link, useLocation, useSearchParams } from "react-router"
 import { LabelForm } from "@/components/host-label-form"
 import { AddButton } from "@/components/add-button"
 import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
-import { HostLink } from "@/components/host"
+import { NamedHost } from "@/components/named"
 import { FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { SortableHead } from "@/components/sortable-head"
 import { Button } from "@/components/ui/button"
@@ -17,7 +17,8 @@ import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchQuietDevices, createHostLabel, deleteHostLabel, fetchTop, type HostLabel } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf } from "@/lib/format"
-import { hostPath, useHostLabels, useHostNames, useLabelInvalidation } from "@/lib/hosts"
+import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
+import { useLocalNames } from "@/lib/names"
 import { macMatches, useDeviceLabels } from "@/lib/devices"
 import { sortRows, useSort } from "@/lib/sort"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
@@ -61,7 +62,7 @@ export function LocalHostsPage() {
     placeholderData: (previous) => previous,
   })
   const items = query.data?.result.items ?? []
-  const names = useHostNames([...items.map((i) => i.host ?? ""), ...(quiet.data?.devices ?? []).map((d) => d.address)])
+  const names = useLocalNames([...items.map((i) => i.host ?? ""), ...(quiet.data?.devices ?? []).map((d) => d.address)])
   const deviceLabels = useDeviceLabels()
   const [sort, onSort] = useSort<"host" | BytesColumn>({ key: "total", asc: false }, ["host"])
   const needle = filter.trim().toLowerCase()
@@ -155,13 +156,12 @@ export function LocalHostsPage() {
             {shown.map((it) => (
               <TableRow key={`${it.mac}/${it.host}`}>
                 <TableCell className="max-w-80">
-                  <HostLink
-                    host={it.host ?? ""}
-                    name={names[it.host ?? ""]}
+                  <NamedHost
+                    address={it.host ?? ""}
                     exporterHost={it.localIsExporterHost}
                     addresses={it.addresses}
                     device={
-                      it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac, label: deviceLabels[it.mac] } : undefined
+                      it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac } : undefined
                     }
                   />
                 </TableCell>
@@ -176,10 +176,9 @@ export function LocalHostsPage() {
             {quietShown.map((d) => (
               <TableRow key={`quiet/${d.mac}`}>
                 <TableCell className="max-w-80">
-                  <HostLink
-                    host={d.address}
-                    name={names[d.address]}
-                    device={{ mac: d.mac, vendor: d.vendor, privateMac: d.privateMac, label: deviceLabels[d.mac] }}
+                  <NamedHost
+                    address={d.address}
+                    device={{ mac: d.mac, vendor: d.vendor, privateMac: d.privateMac }}
                   />
                 </TableCell>
                 <TableCell className="text-sm text-muted-foreground">

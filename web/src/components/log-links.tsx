@@ -4,7 +4,8 @@ import { Link } from "react-router"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { addressPath, aroundSearch, flowsAround } from "@/lib/log-links"
-import { deviceTitle, type LogDevice, type LogIP } from "@/lib/logs"
+import type { DeviceRef } from "@/lib/api"
+import { deviceTitle, type LogIP } from "@/lib/logs"
 
 /**
  * An address in a log line as a link with a small menu: its page, the Flows around the
@@ -37,7 +38,7 @@ export function IPMenu({ ip, time, onMention }: { ip: LogIP; time: string; onMen
 
 
 /** A line's Device as a link to its page: its name, or its vendor, or its MAC. */
-export function DeviceLink({ device }: { device: LogDevice }) {
+export function DeviceLink({ device }: { device: DeviceRef }) {
   return (
     <Link to={`/devices/${device.mac}`} className="underline-offset-4 hover:underline" title={`${deviceTitle(device)} · ${device.mac}`}>
       {deviceTitle(device)}

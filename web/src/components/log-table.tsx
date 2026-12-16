@@ -2,11 +2,13 @@ import { ChevronRight, Filter, ListTree } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 
 import { DeviceLink, IPMenu } from "@/components/log-links"
+import { NamedSource } from "@/components/named"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatDateTime } from "@/lib/format"
 import { formatLogTime, lineOrigin, severityStyle, type Dimension, type LogLine } from "@/lib/logs"
+import { useSourceName } from "@/lib/names"
 import { cn } from "@/lib/utils"
 
 /** Whether the viewport is at least this wide, in px. Columns are left out rather than hidden, so a row that spans the table counts the right number. */
@@ -193,10 +195,17 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
     const ip = line.ips?.find((x) => x.field === name)
     return ip && <IPMenu ip={ip} time={line.time} onMention={actions.filterMention} />
   }
+  const source = useSourceName(line.source)
   const entries: Entry[] = [
     { name: "time", value: formatDateTime(line.time) },
     { name: "received", value: formatDateTime(line.received) },
-    { name: "source", value: line.source, filter: () => actions.filterDimension("source", line.source) },
+    {
+      name: "source",
+      value: line.source,
+      label: source.loading ? "this Data Source" : source.text,
+      node: <NamedSource key="source" id={line.source} />,
+      filter: () => actions.filterDimension("source", line.source),
+    },
     { name: "sender", value: line.sender, node: ipNode("sender") },
     ...(line.device ? [{ name: "device", value: line.device.mac, node: <DeviceLink key="device" device={line.device} />, filter: () => actions.filterDevice(line.device!.mac) }] : []),
     { name: "host", value: line.host, filter: () => actions.filterDimension("host", line.host) },
@@ -231,7 +240,7 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
                   size="icon-xs"
                   variant="ghost"
                   className="size-5 shrink-0 text-muted-foreground"
-                  aria-label={`Filter on ${e.name} ${e.value}`}
+                  aria-label={`Filter on ${e.name} ${e.label ?? e.value}`}
                   title="Filter on this"
                   onClick={e.filter}
                 >

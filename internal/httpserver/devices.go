@@ -26,6 +26,8 @@ type DeviceStore interface {
 	// DeviceAddresses is every address every Device used, and when.
 	DeviceAddresses(ctx context.Context) ([]flowstore.DeviceAddress, error)
 	IsRouterMAC(ctx context.Context, mac flow.MAC) (bool, error)
+	// RouterMACs is every router MAC in one query.
+	RouterMACs(ctx context.Context) ([]flowstore.RouterMAC, error)
 	DeviceMerges(ctx context.Context) ([]flowstore.DeviceMerge, error)
 	MergeDevice(ctx context.Context, mac, into flow.MAC, reason string, at time.Time) error
 	SplitDevice(ctx context.Context, mac flow.MAC) error

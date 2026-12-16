@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { Link } from "react-router"
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, XAxis, YAxis } from "recharts"
 
+import { NamedExporter } from "@/components/named"
 import {
   ChartContainer,
   ChartLegend,
@@ -369,7 +370,13 @@ function ChangesNote({ changes }: { changes: ClassificationChange[] }) {
   return (
     <p className="mt-1 text-xs text-muted-foreground">
       {n === 1 ? "The dashed line marks a classification change" : `The ${n} dashed lines mark classification changes`}
-      {exporters.length === 1 ? ` of Exporter ${exporters[0]}` : ""}.{" "}
+      {exporters.length === 1 && (
+        <>
+          {" "}
+          of Exporter <NamedExporter address={exporters[0]} className="underline" />
+        </>
+      )}
+      .{" "}
       <Link to={to} className="underline underline-offset-2 hover:text-foreground">
         See the classification history
       </Link>

@@ -81,7 +81,7 @@ type logLineJSON struct {
 	SpanID       string            `json:"spanId,omitempty"`
 	// Device is the Device the line came from, and IPs the addresses it names; the Logs
 	// page sets both (loglinks.go).
-	Device *logDeviceJSON `json:"device,omitempty"`
+	Device *deviceRefJSON `json:"device,omitempty"`
 	IPs    []logIPJSON    `json:"ips,omitempty"`
 }
 
@@ -362,7 +362,7 @@ type logRoutes struct {
 }
 
 func registerLogSearch(rt *router, opts Options) {
-	registerLogRoutes(rt, opts, logRoutes{prefix: "/api/logs", perm: auth.LogsRead, src: storeSource{opts.LogStore.Engine}, links: newLogLinks(opts)})
+	registerLogRoutes(rt, opts, logRoutes{prefix: "/api/logs", perm: auth.LogsRead, src: storeSource{opts.LogStore.Engine}, links: opts.links})
 }
 
 // lineJSON is lines as the routes send them, with Devices and addresses when the routes have links.
