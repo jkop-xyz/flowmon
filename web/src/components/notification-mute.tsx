@@ -34,13 +34,13 @@ export function MuteButton({ subject, name, compact = false }: { subject: string
     mutationFn: (length: MuteLength) => muteNotifications(subject, length),
     onSuccess: refresh,
   }, {
-      success: `${name} muted. Its events are still recorded.`,
-      undo: async () => {
-        await unmuteNotifications(subject)
-        refresh()
-      },
-      failed: `Couldn't mute ${name}`,
-    })
+    success: `${name} muted. Its events are still recorded.`,
+    undo: async () => {
+      await unmuteNotifications(subject)
+      refresh()
+    },
+    failed: `Couldn't mute ${name}`,
+  })
   const unmute = useSaveMutation({
     mutationFn: () => unmuteNotifications(subject),
     onSuccess: refresh,

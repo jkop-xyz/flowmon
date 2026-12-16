@@ -223,13 +223,13 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
     mutationFn: () => deleteHostLabel(own!.id),
     onSuccess: invalidate,
   }, {
-      success: `Host Label ${own?.name} removed.`,
-      undo: async () => {
-        await createHostLabel({ prefix: host, name: own!.name })
-        invalidate()
-      },
-      failed: "Couldn't remove the Host Label",
-    })
+    success: `Host Label ${own?.name} removed.`,
+    undo: async () => {
+      await createHostLabel({ prefix: host, name: own!.name })
+      invalidate()
+    },
+    failed: "Couldn't remove the Host Label",
+  })
   const isPrefix = host.includes("/")
 
   let origin: ReactNode
@@ -755,13 +755,13 @@ function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; 
       onDone()
     },
   }, {
-      success: (next) => (next ? "Device name saved." : "Device name removed."),
-      undo: async () => {
-        await setDeviceLabel(mac, label ?? "")
-        void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
-      },
-      failed: "Couldn't save the Device name",
-    })
+    success: (next) => (next ? "Device name saved." : "Device name removed."),
+    undo: async () => {
+      await setDeviceLabel(mac, label ?? "")
+      void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
+    },
+    failed: "Couldn't save the Device name",
+  })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate(name.trim())
@@ -816,13 +816,13 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
       refresh()
     },
   }, {
-      success: "MAC address merged into this Device.",
-      undo: async () => {
-        await splitDevice(other.trim().toLowerCase())
-        refresh()
-      },
-      failed: "Couldn't merge the MAC address",
-    })
+    success: "MAC address merged into this Device.",
+    undo: async () => {
+      await splitDevice(other.trim().toLowerCase())
+      refresh()
+    },
+    failed: "Couldn't merge the MAC address",
+  })
   const split = useSaveMutation({
     mutationFn: (m: string) => splitDevice(m),
     onSuccess: refresh,

@@ -271,13 +271,13 @@ function LabelRow({ label, now }: { label: HostLabel; now: number }) {
     mutationFn: () => deleteHostLabel(label.id),
     onSuccess: invalidate,
   }, {
-      success: `Host Label ${label.name} removed.`,
-      undo: async () => {
-        await createHostLabel({ prefix: label.prefix, name: label.name })
-        invalidate()
-      },
-      failed: `Couldn't remove ${label.name}`,
-    })
+    success: `Host Label ${label.name} removed.`,
+    undo: async () => {
+      await createHostLabel({ prefix: label.prefix, name: label.name })
+      invalidate()
+    },
+    failed: `Couldn't remove ${label.name}`,
+  })
   if (editing) {
     return (
       <TableRow>

@@ -251,9 +251,9 @@ function ConfirmForm({ kind, onDone, onCancel }: { kind: "disable" | "codes"; on
     mutationFn: async () => (kind === "disable" ? (await disableTwoFactor(password, code), null) : (await newRecoveryCodes(code)).recoveryCodes),
     onSuccess: (list) => (list ? setCodes(list) : onDone()),
   }, {
-      success: kind === "disable" ? "Two-factor sign-in is off." : "New recovery codes made. The old ones no longer work.",
-      failed: kind === "disable" ? "Couldn't turn off two-factor sign-in" : "Couldn't make new recovery codes",
-    })
+    success: kind === "disable" ? "Two-factor sign-in is off." : "New recovery codes made. The old ones no longer work.",
+    failed: kind === "disable" ? "Couldn't turn off two-factor sign-in" : "Couldn't make new recovery codes",
+  })
   if (codes) return <RecoveryCodes codes={codes} onDone={onDone} />
   const submit = (e: FormEvent) => {
     e.preventDefault()

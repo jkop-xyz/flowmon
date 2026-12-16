@@ -57,14 +57,14 @@ export function ChannelsTab() {
     mutationFn: (c: Channel) => sharedChannels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
   }, {
-      success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
-      undo: async (c) => {
-        await sharedChannels.update(c.id, inputOf(c, c.enabled))
-        refresh()
-      },
-      failed: "Couldn't change the Channel",
-      show: (c) => channelCardId(c.id),
-    })
+    success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
+    undo: async (c) => {
+      await sharedChannels.update(c.id, inputOf(c, c.enabled))
+      refresh()
+    },
+    failed: "Couldn't change the Channel",
+    show: (c) => channelCardId(c.id),
+  })
   const test = useMutation({ mutationFn: (c: Channel) => sharedChannels.test(c.id), onSettled: refresh })
 
   if (channels.isPending || kinds.isPending) return <SectionSkeleton rows={3} />
@@ -529,14 +529,14 @@ function UserEmailChannel({ channels }: { channels: Channel[] }) {
     mutationFn: (channel: string) => saveUserEmailChannel(channel),
     onSuccess: (r) => queryClient.setQueryData(["user-email-channel"], r),
   }, {
-      success: (c) => (c ? "Users' email goes through that Channel." : "Users get no email."),
-      undo: async () => {
-        const r = await saveUserEmailChannel(chosen.data?.channel ?? "")
-        queryClient.setQueryData(["user-email-channel"], r)
-      },
-      failed: "Couldn't save that",
-      show: "user-email-channel",
-    })
+    success: (c) => (c ? "Users' email goes through that Channel." : "Users get no email."),
+    undo: async () => {
+      const r = await saveUserEmailChannel(chosen.data?.channel ?? "")
+      queryClient.setQueryData(["user-email-channel"], r)
+    },
+    failed: "Couldn't save that",
+    show: "user-email-channel",
+  })
   const smtp = channels.filter((c) => c.kind === "email")
   if (smtp.length === 0 || chosen.isPending) return null
   const value = chosen.data?.channel ?? ""

@@ -231,10 +231,10 @@ function InterfaceRow({
     mutationFn: () => setInterfaceName(address, iface.index, name),
     onSuccess: onSaved,
   }, {
-      success: `Interface ${iface.index} named ${name.trim()}.`,
-      failed: `Couldn't name interface ${iface.index}`,
-      show: `interface-name-${iface.index}`,
-    })
+    success: `Interface ${iface.index} named ${name.trim()}.`,
+    failed: `Couldn't name interface ${iface.index}`,
+    show: `interface-name-${iface.index}`,
+  })
   const commit = () => {
     // On failure the field goes back to the saved name.
     if (name.trim() && name !== iface.name) rename.mutate(undefined, { onError: () => setName(iface.name) })

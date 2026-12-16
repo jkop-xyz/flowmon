@@ -419,14 +419,14 @@ export function ReportsTab() {
     mutationFn: ({ report, input }: Change) => updateReport(report.id, input),
     onSuccess: refresh,
   }, {
-      success: (c) => `${c.report.name} is ${c.input.enabled ? "on" : "off"}.`,
-      undo: async (c) => {
-        await updateReport(c.report.id, inputOf(c.report))
-        refresh()
-      },
-      failed: "Couldn't save the Report",
-      show: (c) => reportCardId(c.report.id),
-    })
+    success: (c) => `${c.report.name} is ${c.input.enabled ? "on" : "off"}.`,
+    undo: async (c) => {
+      await updateReport(c.report.id, inputOf(c.report))
+      refresh()
+    },
+    failed: "Couldn't save the Report",
+    show: (c) => reportCardId(c.report.id),
+  })
 
   if (reports.isPending || channels.isPending || users.isPending || sections.isPending) return <SectionSkeleton rows={2} />
   if (reports.isError) return <QueryError title="Couldn't load the Reports" error={reports.error} />

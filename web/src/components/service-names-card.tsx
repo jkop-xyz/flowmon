@@ -37,13 +37,13 @@ export function ServiceNamesCard() {
     mutationFn: (n: UserServiceName) => deleteServiceName(n.protocol, n.port),
     onSuccess: invalidate,
   }, {
-      success: (n) => `Name of ${portLabel(n)} removed.`,
-      undo: async (n) => {
-        await setServiceName(n.protocol, n.port, n.name)
-        invalidate()
-      },
-      failed: "Couldn't remove the name",
-    })
+    success: (n) => `Name of ${portLabel(n)} removed.`,
+    undo: async (n) => {
+      await setServiceName(n.protocol, n.port, n.name)
+      invalidate()
+    },
+    failed: "Couldn't remove the name",
+  })
   const confirm = useConfirm()
 
   return (

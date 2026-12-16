@@ -52,14 +52,14 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
     mutationFn: (c: Channel) => api.channels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
   }, {
-      success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
-      undo: async (c) => {
-        await api.channels.update(c.id, inputOf(c, c.enabled))
-        refresh()
-      },
-      failed: "Couldn't change the Channel",
-      show: (c) => `user-channel-${c.id}`,
-    })
+    success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
+    undo: async (c) => {
+      await api.channels.update(c.id, inputOf(c, c.enabled))
+      refresh()
+    },
+    failed: "Couldn't change the Channel",
+    show: (c) => `user-channel-${c.id}`,
+  })
   const test = useMutation({ mutationFn: (c: Channel) => api.channels.test(c.id), onSettled: refresh })
 
   if (query.isPending) return <SectionSkeleton rows={3} />

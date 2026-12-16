@@ -193,10 +193,10 @@ export function RulesTab() {
       return setMine(told ? muted : [...muted, rule])
     },
   }, {
-      success: (v) => (v.told ? `You'll be told about ${v.name}.` : `You won't be told about ${v.name}. The others still are.`),
-      undo: (v) => setMine(v.before),
-      failed: "Couldn't change that",
-    })
+    success: (v) => (v.told ? `You'll be told about ${v.name}.` : `You won't be told about ${v.name}. The others still are.`),
+    undo: (v) => setMine(v.before),
+    failed: "Couldn't change that",
+  })
   const templates = useQuery({ queryKey: ["notification-templates"], queryFn: ({ signal }) => fetchRuleTemplates(signal), staleTime: Infinity })
   // "new", a Rule's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
@@ -217,11 +217,11 @@ export function RulesTab() {
   const save = useSaveMutation({
     mutationFn: (c: Change) => put(c.id, c.update),
   }, {
-      success: (c) => ruleSaved(c.name, c.update),
-      undo: (c) => put(c.id, c.before),
-      failed: "Couldn't save the Rule",
-      show: (c) => ruleCardId(c.id),
-    })
+    success: (c) => ruleSaved(c.name, c.update),
+    undo: (c) => put(c.id, c.before),
+    failed: "Couldn't save the Rule",
+    show: (c) => ruleCardId(c.id),
+  })
 
   if (rules.isPending || channels.isPending || users.isPending || templates.isPending) return <SectionSkeleton rows={3} />
   if (rules.isError) return <QueryError title="Couldn't load the Rules" error={rules.error} />

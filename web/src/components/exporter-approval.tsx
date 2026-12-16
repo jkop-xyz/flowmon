@@ -46,14 +46,14 @@ function useDecisions(exporter: ExporterStatus) {
     mutationFn: () => ignoreExporter(exporter.address),
     onSuccess: invalidate,
   }, {
-      success: `${name} ignored.`,
-      // Receive approves; a pending Exporter goes back to pending only by being forgotten.
-      undo: async () => {
-        await (exporter.approval === "pending" ? forgetExporter : receiveExporter)(exporter.address)
-        await invalidate()
-      },
-      failed: `Couldn't ignore ${name}`,
-    })
+    success: `${name} ignored.`,
+    // Receive approves; a pending Exporter goes back to pending only by being forgotten.
+    undo: async () => {
+      await (exporter.approval === "pending" ? forgetExporter : receiveExporter)(exporter.address)
+      await invalidate()
+    },
+    failed: `Couldn't ignore ${name}`,
+  })
   const forget = useSaveMutation({
     mutationFn: () => forgetExporter(exporter.address),
     onSuccess: invalidate,

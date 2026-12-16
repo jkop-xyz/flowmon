@@ -70,13 +70,13 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
       onClose()
     },
   }, {
-      success: (c) => c.said,
-      undo: async () => {
-        await updateNotificationRule(rule.id, { messages: Object.fromEntries(rule.kinds.filter((k) => k.override.title || k.override.body).map((k) => [k.kind, k.override])) })
-        onSaved()
-      },
-      failed: "Couldn't save the message",
-    })
+    success: (c) => c.said,
+    undo: async () => {
+      await updateNotificationRule(rule.id, { messages: Object.fromEntries(rule.kinds.filter((k) => k.override.title || k.override.body).map((k) => [k.kind, k.override])) })
+      onSaved()
+    },
+    failed: "Couldn't save the message",
+  })
   const cancel = useDraft(drafts)
   const stored = () => {
     const out: Drafts = {}

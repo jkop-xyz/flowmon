@@ -49,14 +49,14 @@ export function UsersCard() {
     mutationFn: ({ user, ...c }: { user: Account; role?: Role; disabled?: boolean }) => updateUser(user.id, c),
     onSuccess: refresh,
   }, {
-      success: ({ user, role, disabled }) =>
-        role ? `${user.username} is now ${role}.` : `${user.username} ${disabled ? "disabled" : "enabled"}.`,
-      undo: async ({ user, role, disabled }) => {
-        await updateUser(user.id, role ? { role: user.role } : { disabled: !disabled })
-        await refresh()
-      },
-      failed: "Couldn't change the user",
-    })
+    success: ({ user, role, disabled }) =>
+      role ? `${user.username} is now ${role}.` : `${user.username} ${disabled ? "disabled" : "enabled"}.`,
+    undo: async ({ user, role, disabled }) => {
+      await updateUser(user.id, role ? { role: user.role } : { disabled: !disabled })
+      await refresh()
+    },
+    failed: "Couldn't change the user",
+  })
   const remove = useSaveMutation({
     mutationFn: (user: Account) => deleteUser(user.id),
     onSuccess: refresh,
@@ -65,9 +65,9 @@ export function UsersCard() {
     mutationFn: (user: Account) => resetTwoFactor(user.id),
     onSuccess: refresh,
   }, {
-      success: (u) => `Two-factor sign-in turned off for ${u.username}.`,
-      failed: "Couldn't turn off two-factor sign-in",
-    })
+    success: (u) => `Two-factor sign-in turned off for ${u.username}.`,
+    failed: "Couldn't turn off two-factor sign-in",
+  })
   const confirm = useConfirm()
   const users = query.data?.users ?? []
 
