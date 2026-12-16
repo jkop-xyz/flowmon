@@ -16,6 +16,7 @@ import {
   type OverviewSectionId,
 } from "@/lib/overview-layout"
 import { cn } from "@/lib/utils"
+import { saved } from "@/lib/query-client"
 
 /** What the editor shows about one section. */
 export type EditorSection = {
@@ -57,10 +58,11 @@ export function OverviewEditor({
       }
       return saveOverviewLayout(draft)
     },
-    onSuccess: (saved) => {
-      queryClient.setQueryData(overviewLayoutKey, saved)
+    onSuccess: (layout) => {
+      queryClient.setQueryData(overviewLayoutKey, layout)
       onClose()
     },
+    meta: saved({ success: "Overview saved.", failed: "Couldn't save the Overview" }),
   })
 
   useEffect(() => {

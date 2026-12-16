@@ -10,7 +10,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useConfirm } from "@/hooks/use-confirm"
 import type { Permission } from "@/lib/auth"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
+import { saved } from "@/lib/query-client"
 import {
   createToken,
   expiries,
@@ -31,7 +34,12 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
   const [creating, setCreating] = useState(false)
   const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["api-tokens"] })
-  const revoke = useMutation({ mutationFn: (t: ApiToken) => revokeToken(t.id), onSuccess: refresh })
+  const confirm = useConfirm()
+  const revoke = useMutation({
+    mutationFn: (t: ApiToken) => revokeToken(t.id),
+    onSuccess: refresh,
+    meta: saved<ApiToken>({ success: (t) => `Revoked "${t.name}".`, failed: "Couldn't revoke the token" }),
+  })
 
   return (
     <Section
@@ -64,8 +72,14 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
           tokens={query.data.tokens}
           now={query.dataUpdatedAt}
           pending={revoke.isPending}
-          onRevoke={(t) => {
-            if (confirm(`Revoke "${t.name}"? Anything using it stops working at once.`)) revoke.mutate(t)
+          onRevoke={async (t) => {
+            const ok = await confirm({
+              title: `Revoke "${t.name}"?`,
+              body: <p>Anything using it stops working at once. A revoked token can't come back: make a new one.</p>,
+              confirmLabel: "Revoke token",
+              destructive: true,
+            })
+            if (ok) revoke.mutate(t)
           }}
         />
       )}
@@ -115,6 +129,7 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
   const [name, setName] = useState("")
   const [expiry, setExpiry] = useState<TokenExpiry>("90d")
   const [picked, setPicked] = useState<Permission[]>(() => own.filter((p) => p === "read"))
+  const { errors, check, clear } = useFieldErrors({ name: "token-name" })
   const save = useMutation({
     mutationFn: () => createToken({ name: name.trim(), expiry, permissions: picked }),
     onSuccess: async (r) => {
@@ -124,22 +139,25 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    if (check({ name: missing(name, "Name the token, so you know what it is for.") })) save.mutate()
   }
   const toggle = (p: Permission, on: boolean) => setPicked(own.filter((q) => (q === p ? on : picked.includes(q))))
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
-        <Field id="token-name" label="Name" hint="What it is for, such as Home Assistant.">
+        <Field id="token-name" label="Name" hint="What it is for, such as Home Assistant." error={errors.name}>
           <Input
             id="token-name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value)
+              clear("name")
+            }}
             maxLength={64}
             autoComplete="off"
             autoFocus
-            required
+            {...invalid("token-name", errors.name)}
           />
         </Field>
         <Field id="token-expiry" label="Expires">
@@ -186,7 +204,7 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
         <Button type="button" size="sm" variant="ghost" onClick={() => onDone()}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={save.isPending || !name.trim() || picked.length === 0}>
+        <Button type="submit" size="sm" disabled={save.isPending || picked.length === 0}>
           Create token
         </Button>
       </FormActions>

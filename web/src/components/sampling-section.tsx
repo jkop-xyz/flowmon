@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { setSamplingRate, type ExporterStatus } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
+import { saved } from "@/lib/query-client"
 
 /**
  * Whether an Exporter samples packets, and the rate to assume when it samples without
@@ -18,6 +19,7 @@ export function SamplingSection({ exporter }: { exporter: ExporterStatus }) {
   const save = useMutation({
     mutationFn: (rate: number) => setSamplingRate(exporter.address, rate),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["exporters"] }),
+    meta: saved({ success: "Sampling rate saved.", failed: "Couldn't save the sampling rate" }),
   })
   const st = exporter.sampling
   const announced = st?.announcedRate ?? 0
@@ -48,7 +50,7 @@ export function SamplingSection({ exporter }: { exporter: ExporterStatus }) {
         aside={st && st.flows > 0 ? `${formatNumber(st.sampledFlows)} of ${formatNumber(st.flows)} Flows scaled up` : undefined}
       />
       <p className="text-sm text-muted-foreground">{status}</p>
-      <form onSubmit={submit} className="flex flex-col gap-2">
+      <form noValidate onSubmit={submit} className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <label htmlFor={`sampling-${exporter.address}`}>When it doesn't say, assume 1 in</label>
           <Input

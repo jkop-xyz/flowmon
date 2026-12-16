@@ -8,17 +8,26 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { useConfirm } from "@/hooks/use-confirm"
 import { retryGeoIP, saveGeoIP, type GeoIPStatus } from "@/lib/api"
+import { saved, type SaveMeta } from "@/lib/query-client"
 
-function useGeoIPMutation<A>(fn: (a: A) => Promise<GeoIPStatus>) {
+function useGeoIPMutation<A>(fn: (a: A) => Promise<GeoIPStatus>, meta: SaveMeta) {
   const client = useQueryClient()
-  return useMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(["geoip"], s) })
+  return useMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(["geoip"], s), meta })
 }
 
 /** Whether Flowmon downloads databases itself, and the MaxMind account it downloads GeoLite2 with. */
 export function GeoIPSettings({ status }: { status: GeoIPStatus }) {
-  const toggle = useGeoIPMutation(saveGeoIP)
-  const retry = useGeoIPMutation(retryGeoIP)
+  const toggle = useGeoIPMutation(
+    saveGeoIP,
+    saved<{ download?: boolean }>({
+      success: (v) => (v.download ? "Flowmon downloads the databases." : "Flowmon stops downloading the databases."),
+      failed: "Couldn't change the download setting",
+      show: "geoip-download",
+    }),
+  )
+  const retry = useGeoIPMutation(retryGeoIP, saved({ success: "Checking for new databases.", failed: "Couldn't start the check" }))
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
@@ -63,10 +72,11 @@ export function GeoIPSettings({ status }: { status: GeoIPStatus }) {
 function MaxMindForm({ status }: { status: GeoIPStatus }) {
   const [accountId, setAccountId] = useState(status.maxMindAccountId ?? "")
   const [licenseKey, setLicenseKey] = useState("")
-  const save = useGeoIPMutation(saveGeoIP)
+  const confirm = useConfirm()
+  const save = useGeoIPMutation(saveGeoIP, saved({ success: "MaxMind account saved.", failed: "Couldn't save the MaxMind account" }))
   const locked = status.locks.maxMind
-  const saved = status.maxMindAccountId ?? ""
-  const changed = accountId.trim() !== saved || licenseKey.trim() !== ""
+  const stored = status.maxMindAccountId ?? ""
+  const changed = accountId.trim() !== stored || licenseKey.trim() !== ""
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate(
@@ -74,9 +84,17 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
       { onSuccess: () => setLicenseKey("") },
     )
   }
-  const remove = () => save.mutate({ maxMindAccountId: "" }, { onSuccess: () => setAccountId("") })
+  const remove = async () => {
+    const ok = await confirm({
+      title: "Remove the MaxMind account?",
+      body: <p>Flowmon forgets the account and its license key and uses DB-IP Lite instead. Databases already downloaded stay until replaced. Enter the account again to bring it back.</p>,
+      confirmLabel: "Remove account",
+      destructive: true,
+    })
+    if (ok) save.mutate({ maxMindAccountId: "" }, { onSuccess: () => setAccountId("") })
+  }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div>
         <h3 className="text-sm font-medium">MaxMind GeoLite2 account</h3>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -126,13 +144,13 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
           {status.maxMindWarning && <p className="text-sm text-warning-foreground">{status.maxMindWarning}</p>}
           <FormError error={save.error} />
           <FormActions>
-            {saved && (
+            {stored && (
               <Button type="button" size="sm" variant="ghost" onClick={remove} disabled={save.isPending}>
                 Remove account
               </Button>
             )}
             <Button type="submit" size="sm" disabled={!changed || save.isPending || accountId.trim() === ""}>
-              {saved ? "Save" : "Save and download"}
+              {stored ? "Save" : "Save and download"}
             </Button>
           </FormActions>
         </>

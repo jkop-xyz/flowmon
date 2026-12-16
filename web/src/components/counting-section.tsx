@@ -6,6 +6,7 @@ import { FormActions, FormError, Section, SectionHeading } from "@/components/pa
 import { Button } from "@/components/ui/button"
 import { setCounting, type Counting, type ExporterStatus } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
+import { saved as savedMeta } from "@/lib/query-client"
 import { parseSubnets } from "@/lib/subnets"
 
 /** How an approved Exporter's Flows are counted when several Exporters see the same traffic. */
@@ -26,6 +27,7 @@ export function CountingSection({ exporter }: { exporter: ExporterStatus }) {
   const save = useMutation({
     mutationFn: () => setCounting(exporter.address, next),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["exporters"] }),
+    meta: savedMeta({ success: "Counting saved.", failed: "Couldn't save the counting" }),
   })
   const c = exporter.counting
 

@@ -195,7 +195,7 @@ function FilterForm({ filters, onApply }: { filters: FlowFilters; onApply: (f: F
   }
   const active = filterKeys.some((k) => k !== "direction" && filters[k])
   return (
-    <form onSubmit={submit} className="grid grid-cols-2 gap-3 lg:grid-cols-[repeat(7,minmax(0,1fr))_auto]">
+    <form noValidate onSubmit={submit} className="grid grid-cols-2 gap-3 lg:grid-cols-[repeat(7,minmax(0,1fr))_auto]">
       <Field id="f-host" label="Local Host">
         <Input
           id="f-host"

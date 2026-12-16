@@ -21,6 +21,7 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { useCan } from "@/hooks/use-can"
 import { formatNumber } from "@/lib/format"
 import { parseSubnets } from "@/lib/subnets"
+import { saved } from "@/lib/query-client"
 
 /**
  * Refetches the Exporters. Mutations return its promise from onSuccess, so they stay
@@ -40,10 +41,29 @@ function useInvalidate() {
 function useDecisions(exporter: ExporterStatus) {
   const invalidate = useInvalidate()
   const confirm = useConfirm()
-  const ignore = useMutation({ mutationFn: () => ignoreExporter(exporter.address), onSuccess: invalidate })
-  const forget = useMutation({ mutationFn: () => forgetExporter(exporter.address), onSuccess: invalidate })
-  const receive = useMutation({ mutationFn: () => receiveExporter(exporter.address), onSuccess: invalidate })
   const name = exporter.name || exporter.address
+  const ignore = useMutation({
+    mutationFn: () => ignoreExporter(exporter.address),
+    onSuccess: invalidate,
+    meta: saved({
+      success: `${name} ignored.`,
+      undo: async () => {
+        await receiveExporter(exporter.address)
+        await invalidate()
+      },
+      failed: `Couldn't ignore ${name}`,
+    }),
+  })
+  const forget = useMutation({
+    mutationFn: () => forgetExporter(exporter.address),
+    onSuccess: invalidate,
+    meta: saved({ success: `${name} forgotten.`, failed: `Couldn't forget ${name}` }),
+  })
+  const receive = useMutation({
+    mutationFn: () => receiveExporter(exporter.address),
+    onSuccess: invalidate,
+    meta: saved({ success: `${name} is received again.`, failed: `Couldn't receive ${name} again` }),
+  })
   return {
     ignore,
     forget,
@@ -105,6 +125,7 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
         subnets: counting.role === "internal" ? parseSubnets(subnetsText) : [],
       }),
     onSuccess: invalidate,
+    meta: saved({ success: `${name.trim() || exporter.address} approved.`, failed: "Couldn't approve the Exporter" }),
   })
   const { ignore, receive, askIgnore } = useDecisions(exporter)
   const pending = exporter.approval === "pending"

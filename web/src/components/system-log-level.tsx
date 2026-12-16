@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatDateTime, formatNumber } from "@/lib/format"
+import { saved } from "@/lib/query-client"
 import {
   fetchSystemLogLevel,
   formatRevert,
@@ -52,6 +53,7 @@ function LevelDetails({ state }: { state: SystemLogLevel }) {
   const mutation = useMutation({
     mutationFn: () => setSystemLogLevel(level, duration),
     onSuccess: (s) => client.setQueryData(systemLogLevelKey, s),
+    meta: saved({ success: "Log level set.", failed: "Couldn't set the log level" }),
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -74,7 +76,7 @@ function LevelDetails({ state }: { state: SystemLogLevel }) {
           <span className="text-muted-foreground">Until Flowmon restarts, then <span className="capitalize">{state.base}</span>.</span>
         )}
       </div>
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+      <form noValidate onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <Field id="sl-level" label="Set the level to">
           <Select value={level} onValueChange={(v) => setLevel(v as LogLevel)}>
             <SelectTrigger id="sl-level" size="sm" className="w-32 capitalize">
@@ -124,10 +126,12 @@ function RetentionForm({ state }: { state: SystemLogLevel }) {
   const mutation = useMutation({
     mutationFn: () => setSystemLogRetention(Number(days)),
     onSuccess: (s) => client.setQueryData(systemLogLevelKey, s),
+    meta: saved({ success: "Retention saved.", failed: "Couldn't save the retention" }),
   })
   const changed = Number(days) !== state.retentionDays
   return (
     <form
+      noValidate
       onSubmit={(e) => {
         e.preventDefault()
         mutation.mutate()

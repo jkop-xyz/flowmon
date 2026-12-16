@@ -12,6 +12,7 @@ import {
 import { useCan } from "@/hooks/use-can"
 import { muteNotifications, unmuteNotifications, type MuteLength } from "@/lib/api"
 import { muteEnds, mutesKey, useMutes } from "@/lib/mutes"
+import { saved } from "@/lib/query-client"
 
 const lengths: { value: MuteLength; label: string }[] = [
   { value: "1h", label: "For 1 hour" },
@@ -29,8 +30,23 @@ export function MuteButton({ subject, name, compact = false }: { subject: string
   const mutes = useMutes()
   const queryClient = useQueryClient()
   const refresh = () => void queryClient.invalidateQueries({ queryKey: mutesKey })
-  const mute = useMutation({ mutationFn: (length: MuteLength) => muteNotifications(subject, length), onSuccess: refresh })
-  const unmute = useMutation({ mutationFn: () => unmuteNotifications(subject), onSuccess: refresh })
+  const mute = useMutation({
+    mutationFn: (length: MuteLength) => muteNotifications(subject, length),
+    onSuccess: refresh,
+    meta: saved({
+      success: `${name} muted. Its events are still recorded.`,
+      undo: async () => {
+        await unmuteNotifications(subject)
+        refresh()
+      },
+      failed: `Couldn't mute ${name}`,
+    }),
+  })
+  const unmute = useMutation({
+    mutationFn: () => unmuteNotifications(subject),
+    onSuccess: refresh,
+    meta: saved({ success: `${name} unmuted.`, failed: `Couldn't unmute ${name}` }),
+  })
   const current = mutes[subject]
   if (!can) return null
 

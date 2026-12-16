@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { createHostLabel, updateHostLabel, type HostLabel } from "@/lib/api"
 import { useLabelInvalidation } from "@/lib/hosts"
+import { saved } from "@/lib/query-client"
 
 /** Adds a Host Label, or edits one. */
 export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix?: string; onDone: () => void }) {
@@ -21,6 +22,7 @@ export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix
       invalidate()
       onDone()
     },
+    meta: saved({ success: label ? "Host Label saved." : "Host Label added.", failed: "Couldn't save the Host Label" }),
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -28,7 +30,7 @@ export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix
   }
   const id = label?.id ?? "new"
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form noValidate onSubmit={submit} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id={`label-name-${id}`} label="Name">
           <Input

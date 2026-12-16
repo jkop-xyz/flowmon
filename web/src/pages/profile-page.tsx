@@ -10,8 +10,11 @@ import { Field, FormActions, FormError, Page, QueryError, Section, SectionSkelet
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useConfirm } from "@/hooks/use-confirm"
+import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { endOtherSessions, endSession, fetchProfile, fetchSessions, roleLabel, saveEmail, type Profile } from "@/lib/users"
+import { saved } from "@/lib/query-client"
 
 /** Your own account: email address, password and where you are signed in. */
 export function ProfilePage() {
@@ -51,10 +54,13 @@ function AccountCard({ profile, now }: { profile: Profile; now: number }) {
       queryClient.setQueryData(["profile"], r)
       setEmail(r.profile.email)
     },
+    meta: saved({ success: "Email saved.", failed: "Couldn't save the email" }),
   })
+  const { errors, check, clear } = useFieldErrors({ email: "profile-email" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    const text = email.trim()
+    if (check({ email: text !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) && "Enter an address such as you@example.org, or leave it empty." })) save.mutate()
   }
   const changed = email.trim() !== profile.email
   return (
@@ -77,15 +83,17 @@ function AccountCard({ profile, now }: { profile: Profile; now: number }) {
         </>
       }
     >
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <Field id="profile-email" label="Email address" hint="Optional. Flowmon uses it for notifications you choose to get.">
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        <Field id="profile-email" label="Email address" error={errors.email} hint="Optional. Flowmon uses it for notifications you choose to get.">
           <Input
             id="profile-email"
+            {...invalid("profile-email", errors.email)}
             type="email"
             autoComplete="email"
             value={email}
             onChange={(e) => {
               save.reset()
+              clear("email")
               setEmail(e.target.value)
             }}
             placeholder="e.g. you@example.org"
@@ -106,8 +114,17 @@ function SessionsCard() {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["sessions"], queryFn: ({ signal }) => fetchSessions(signal) })
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["sessions"] })
-  const end = useMutation({ mutationFn: endSession, onSuccess: refresh })
-  const endOthers = useMutation({ mutationFn: endOtherSessions, onSuccess: refresh })
+  const confirm = useConfirm()
+  const end = useMutation({
+    mutationFn: endSession,
+    onSuccess: refresh,
+    meta: saved({ success: "Session ended.", failed: "Couldn't end the session" }),
+  })
+  const endOthers = useMutation({
+    mutationFn: endOtherSessions,
+    onSuccess: refresh,
+    meta: saved({ success: "Other sessions ended.", failed: "Couldn't end the other sessions" }),
+  })
   const sessions = query.data?.sessions ?? []
   const others = sessions.filter((s) => !s.current).length
 
@@ -121,7 +138,15 @@ function SessionsCard() {
             size="sm"
             variant="outline"
             disabled={others === 0 || endOthers.isPending}
-            onClick={() => endOthers.mutate()}
+            onClick={async () => {
+              const ok = await confirm({
+                title: `End ${others === 1 ? "the other session" : `${others} other sessions`}?`,
+                body: <p>Every browser signed in as you except this one is signed out. They can sign in again.</p>,
+                confirmLabel: "End other sessions",
+                destructive: true,
+              })
+              if (ok) endOthers.mutate()
+            }}
           >
             End all other sessions
           </Button>
@@ -165,7 +190,15 @@ function SessionsCard() {
                   </TableCell>
                   <TableCell>
                     {!s.current && (
-                      <Button size="sm" variant="ghost" disabled={end.isPending} onClick={() => end.mutate(s.id)}>
+                      <Button size="sm" variant="ghost" disabled={end.isPending} onClick={async () => {
+                          const ok = await confirm({
+                            title: `End the session on ${s.browser}?`,
+                            body: <p>That browser is signed out at once. It can sign in again.</p>,
+                            confirmLabel: "End session",
+                            destructive: true,
+                          })
+                          if (ok) end.mutate(s.id)
+                        }}>
                         End
                       </Button>
                     )}

@@ -37,7 +37,7 @@ function OpenIPForm() {
     navigate({ pathname: `/remote/${ip}`, search })
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-1">
+    <form noValidate onSubmit={submit} className="flex flex-col gap-1">
       <div className="flex gap-2">
         <Input
           value={value}

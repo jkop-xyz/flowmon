@@ -30,7 +30,7 @@ function SearchBox({ view, onChange }: { view: LogView; onChange: (v: LogView) =
     onChange({ ...view, q: mode === "text" ? draft : "", regex: mode === "regex" ? draft : "" })
   }
   return (
-    <form onSubmit={submit} className="flex min-w-[15rem] flex-1 gap-2" role="search">
+    <form noValidate onSubmit={submit} className="flex min-w-[15rem] flex-1 gap-2" role="search">
       <Select value={mode} onValueChange={(v) => setMode(v as SearchMode)}>
         <SelectTrigger size="sm" aria-label="Search mode" className="w-[5.5rem] shrink-0">
           <SelectValue />

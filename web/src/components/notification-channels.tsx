@@ -5,13 +5,18 @@ import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
+import { GuardedSheet } from "@/components/guarded-sheet"
+import { useDraft } from "@/hooks/use-draft"
 import { useCan } from "@/hooks/use-can"
+import { useConfirm } from "@/hooks/use-confirm"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
+import { saved } from "@/lib/query-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -29,6 +34,9 @@ import {
 import { inputOf, target } from "@/lib/channels"
 
 const channelsKey = ["notification-channels"]
+
+/** The element an error toast's Show goes to. */
+const channelCardId = (id: string) => `channel-card-${id}`
 
 /**
  * The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one.
@@ -48,6 +56,15 @@ export function ChannelsTab() {
   const toggle = useMutation({
     mutationFn: (c: Channel) => sharedChannels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
+    meta: saved<Channel>({
+      success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
+      undo: async (c) => {
+        await sharedChannels.update(c.id, inputOf(c, c.enabled))
+        refresh()
+      },
+      failed: "Couldn't change the Channel",
+      show: (c) => channelCardId(c.id),
+    }),
   })
   const test = useMutation({ mutationFn: (c: Channel) => sharedChannels.test(c.id), onSettled: refresh })
 
@@ -96,7 +113,7 @@ export function ChannelsTab() {
       ) : (
         <ul className="flex flex-col gap-3">
           {channels.data.map((c) => (
-            <li key={c.id} className="flex flex-col gap-3 rounded-lg border p-4">
+            <li key={c.id} id={channelCardId(c.id)} className="flex flex-col gap-3 rounded-lg border p-4">
               <div className="flex items-start gap-3">
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -123,6 +140,11 @@ export function ChannelsTab() {
                   <AlertDescription>{c.problem}</AlertDescription>
                 </Alert>
               )}
+              {toggle.isError && toggle.variables?.id === c.id && (
+                <Alert variant="destructive">
+                  <AlertDescription>Didn't save: {toggle.error.message}. It is back as it was.</AlertDescription>
+                </Alert>
+              )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <LastTest channel={c} now={now} sending={test.isPending && test.variables?.id === c.id} />
                 <div className="ml-auto flex items-center gap-2">
@@ -144,7 +166,7 @@ export function ChannelsTab() {
           ))}
         </ul>
       )}
-      <FormError error={toggle.error ?? test.error} />
+      <FormError error={test.error} />
       <UserEmailChannel channels={channels.data} />
       <ChannelSheet
         key={editing ?? "closed"}
@@ -198,7 +220,7 @@ export function ChannelSheet({
   const [kindName, setKindName] = useState(channel?.kind ?? kinds[0]?.kind ?? "")
   const kind = kinds.find((k) => k.kind === kindName)
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
+    <GuardedSheet thing="Channel" open={open} onClose={onClose}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         <SheetHeader>
           <SheetTitle>{channel ? `Edit ${channel.name}` : "Add a Channel"}</SheetTitle>
@@ -220,7 +242,7 @@ export function ChannelSheet({
           />
         )}
       </SheetContent>
-    </Sheet>
+    </GuardedSheet>
   )
 }
 
@@ -267,12 +289,14 @@ function ChannelForm({
     }
     return { kind: kind.kind, name, enabled, settings, secrets }
   }
+  const confirm = useConfirm()
   const save = useMutation({
     mutationFn: () => (channel ? api.update(channel.id, input()) : api.create(input())),
     onSuccess: () => {
       onSaved()
       onClose()
     },
+    meta: saved({ success: channel ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Channel" }),
   })
   const remove = useMutation({
     mutationFn: () => api.remove(channel!.id),
@@ -280,16 +304,27 @@ function ChannelForm({
       onSaved()
       onClose()
     },
+    meta: saved({ success: `${channel?.name} deleted.`, failed: "Couldn't delete the Channel" }),
+  })
+  useDraft({ name, enabled, settings, typed, cleared })
+  const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
+  const required = kind.fields.filter((f) => f.required && f.type !== "secret")
+  const { errors, check, clear } = useFieldErrors<string>({
+    name: id("name"),
+    ...Object.fromEntries(required.map((f) => [f.key, id(f.key)])),
   })
   const test = useMutation({ mutationFn: () => api.testInput({ ...input(), id: channel?.id }) })
-  const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    const found = {
+      name: missing(name, "Give the Channel a name."),
+      ...Object.fromEntries(required.map((f) => [f.key, missing(settings[f.key] ?? "", `Fill in ${f.label}.`)])),
+    }
+    if (check(found)) save.mutate()
   }
 
   return (
-    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+    <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
         {!channel && (
           <Field id={id("kind")} label="Kind">
@@ -307,8 +342,17 @@ function ChannelForm({
             </Select>
           </Field>
         )}
-        <Field id={id("name")} label="Name">
-          <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} />
+        <Field id={id("name")} label="Name" error={errors.name}>
+          <Input
+            id={id("name")}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value)
+              clear("name")
+            }}
+            maxLength={80}
+            {...invalid(id("name"), errors.name)}
+          />
         </Field>
         {kind.fields.map((f) => {
           if (f.type === "select") {
@@ -385,18 +429,21 @@ function ChannelForm({
           const common = {
             id: id(f.key),
             autoComplete: "off",
-            required: f.required,
             placeholder: f.placeholder,
             value: settings[f.key] ?? "",
+            ...invalid(id(f.key), errors[f.key]),
           }
           return (
-            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help} error={errors[f.key]}>
               {f.type === "list" ? (
                 <Textarea
                   {...common}
                   rows={2}
                   spellCheck={false}
-                  onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
+                  onChange={(e) => {
+                    setSettings({ ...settings, [f.key]: e.target.value })
+                    clear(f.key)
+                  }}
                 />
               ) : (
                 <Input
@@ -405,7 +452,10 @@ function ChannelForm({
                   inputMode={f.type === "number" ? "numeric" : undefined}
                   pattern={f.type === "number" ? "[0-9]*" : undefined}
                   className={f.type === "url" ? "font-mono" : undefined}
-                  onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
+                  onChange={(e) => {
+                    setSettings({ ...settings, [f.key]: e.target.value })
+                    clear(f.key)
+                  }}
                 />
               )}
             </Field>
@@ -435,8 +485,14 @@ function ChannelForm({
               variant="ghost"
               className="mr-auto text-destructive"
               disabled={remove.isPending}
-              onClick={() => {
-                if (confirm(`Delete ${channel.name}? Rules that send to it will have nowhere to go.`)) remove.mutate()
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Delete ${channel.name}?`,
+                  body: <p>Rules that send to it will have nowhere to go. Add it again to bring it back; Rules need picking it again.</p>,
+                  confirmLabel: `Delete ${channel.name}`,
+                  destructive: true,
+                })
+                if (ok) remove.mutate()
               }}
             >
               <Trash2 />
@@ -468,6 +524,15 @@ function UserEmailChannel({ channels }: { channels: Channel[] }) {
   const save = useMutation({
     mutationFn: (channel: string) => saveUserEmailChannel(channel),
     onSuccess: (r) => queryClient.setQueryData(["user-email-channel"], r),
+    meta: saved<string>({
+      success: (c) => (c ? "Users' email goes through that Channel." : "Users get no email."),
+      undo: async () => {
+        const r = await saveUserEmailChannel(chosen.data?.channel ?? "")
+        queryClient.setQueryData(["user-email-channel"], r)
+      },
+      failed: "Couldn't save that",
+      show: "user-email-channel",
+    }),
   })
   const smtp = channels.filter((c) => c.kind === "email")
   if (smtp.length === 0 || chosen.isPending) return null

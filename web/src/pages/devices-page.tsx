@@ -11,15 +11,17 @@ import { FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "
 import { SortableHead } from "@/components/sortable-head"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
+import { useConfirm } from "@/hooks/use-confirm"
 import { Input } from "@/components/ui/input"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
-import { fetchQuietDevices, deleteHostLabel, fetchTop, type HostLabel } from "@/lib/api"
+import { fetchQuietDevices, createHostLabel, deleteHostLabel, fetchTop, type HostLabel } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf } from "@/lib/format"
 import { hostPath, useHostLabels, useHostNames, useLabelInvalidation } from "@/lib/hosts"
 import { macMatches, useDeviceLabels } from "@/lib/devices"
 import { sortRows, useSort } from "@/lib/sort"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { saved } from "@/lib/query-client"
 
 export function LocalHostsPage() {
   const { range } = useTimeRange()
@@ -264,7 +266,19 @@ function LabelRow({ label, now }: { label: HostLabel; now: number }) {
   const { search } = useLocation()
   const [editing, setEditing] = useState(false)
   const invalidate = useLabelInvalidation()
-  const remove = useMutation({ mutationFn: () => deleteHostLabel(label.id), onSuccess: invalidate })
+  const confirm = useConfirm()
+  const remove = useMutation({
+    mutationFn: () => deleteHostLabel(label.id),
+    onSuccess: invalidate,
+    meta: saved({
+      success: `Host Label ${label.name} removed.`,
+      undo: async () => {
+        await createHostLabel({ prefix: label.prefix, name: label.name })
+        invalidate()
+      },
+      failed: `Couldn't remove ${label.name}`,
+    }),
+  })
   if (editing) {
     return (
       <TableRow>
@@ -297,7 +311,15 @@ function LabelRow({ label, now }: { label: HostLabel; now: number }) {
             variant="ghost"
             aria-label={`Remove ${label.name}`}
             disabled={remove.isPending}
-            onClick={() => remove.mutate()}
+            onClick={async () => {
+              const ok = await confirm({
+                title: `Remove the Host Label ${label.name}?`,
+                body: <p>{label.prefix} is shown by its address again. Add the label again to bring it back.</p>,
+                confirmLabel: "Remove label",
+                destructive: true,
+              })
+              if (ok) remove.mutate()
+            }}
           >
             <Trash2 />
           </Button>

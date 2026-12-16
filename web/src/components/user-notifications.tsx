@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
+import { saved } from "@/lib/query-client"
 import {
   fetchNotificationRules,
   myNotifications,
@@ -38,11 +39,29 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: key })
+  type Change = { update: { useEmail?: boolean; mutedRules?: string[] }; back: { useEmail?: boolean; mutedRules?: string[] }; show: string; said: string }
+  const put = async (u: Change["update"]) => {
+    const n = await api.save(u)
+    queryClient.setQueryData(key, n)
+    return n
+  }
   const save = useMutation({
-    mutationFn: (u: { useEmail?: boolean; mutedRules?: string[] }) => api.save(u),
-    onSuccess: (n) => queryClient.setQueryData(key, n),
+    mutationFn: (c: Change) => put(c.update),
+    meta: saved<Change>({ success: (c) => c.said, undo: (c) => put(c.back), failed: "Couldn't save that", show: (c) => c.show }),
   })
-  const toggle = useMutation({ mutationFn: (c: Channel) => api.channels.update(c.id, inputOf(c, !c.enabled)), onSuccess: refresh })
+  const toggle = useMutation({
+    mutationFn: (c: Channel) => api.channels.update(c.id, inputOf(c, !c.enabled)),
+    onSuccess: refresh,
+    meta: saved<Channel>({
+      success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
+      undo: async (c) => {
+        await api.channels.update(c.id, inputOf(c, c.enabled))
+        refresh()
+      },
+      failed: "Couldn't change the Channel",
+      show: (c) => `user-channel-${c.id}`,
+    }),
+  })
   const test = useMutation({ mutationFn: (c: Channel) => api.channels.test(c.id), onSettled: refresh })
 
   if (query.isPending) return <SectionSkeleton rows={3} />
@@ -64,9 +83,17 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
       <Section sub title={"Email"} className="gap-2">
         <label className="flex items-center gap-3 text-sm">
           <Switch
+            id="user-email-switch"
             checked={n.email.use}
             disabled={save.isPending || !n.email.address}
-            onCheckedChange={(useEmail) => save.mutate({ useEmail })}
+            onCheckedChange={(useEmail) =>
+              save.mutate({
+                update: { useEmail },
+                back: { useEmail: !useEmail },
+                show: "user-email-switch",
+                said: useEmail ? `Email to ${who} is on.` : `Email to ${who} is off.`,
+              })
+            }
             aria-label={`Send ${who} messages by email`}
           />
           <span>
@@ -110,7 +137,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
                     </p>
                   </div>
                   <label className="flex shrink-0 items-center gap-2 text-sm">
-                    <Switch checked={c.enabled} disabled={toggle.isPending || !!c.problem} onCheckedChange={() => toggle.mutate(c)} aria-label={`${c.name} is on`} />
+                    <Switch id={`user-channel-${c.id}`} checked={c.enabled} disabled={toggle.isPending || !!c.problem} onCheckedChange={() => toggle.mutate(c)} aria-label={`${c.name} is on`} />
                     <span className="sr-only sm:not-sr-only">{c.enabled ? "On" : "Off"}</span>
                   </label>
                 </div>
@@ -149,10 +176,18 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
                 <li key={r.id}>
                   <label className="flex items-start gap-3 text-sm">
                     <Switch
+                      id={`user-rule-${r.id}`}
                       className="mt-0.5"
                       checked={told}
                       disabled={save.isPending}
-                      onCheckedChange={(on) => save.mutate({ mutedRules: on ? n.mutedRules.filter((m) => m !== r.id) : [...n.mutedRules, r.id] })}
+                      onCheckedChange={(on) =>
+                        save.mutate({
+                          update: { mutedRules: on ? n.mutedRules.filter((m) => m !== r.id) : [...n.mutedRules, r.id] },
+                          back: { mutedRules: n.mutedRules },
+                          show: `user-rule-${r.id}`,
+                          said: on ? `${who === "you" ? "You'll" : `${who} will`} be told about ${r.name}.` : `${who === "you" ? "You" : who} won't be told about ${r.name}.`,
+                        })
+                      }
                       aria-label={`Tell ${who} about ${r.name}`}
                     />
                     <span className="min-w-0">
