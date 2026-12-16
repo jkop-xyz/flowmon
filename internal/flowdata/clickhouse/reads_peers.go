@@ -40,25 +40,28 @@ func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.
 	} else if fq.LocalHosts == nil {
 		fq.LocalHosts = []string{} // no subject, no Peers
 	}
-	// The subject is the Local Host, or the Peer of an Internal Flow it received; in the
-	// first case the other end is the Peer. The bytes of an Internal Flow are sent by its Local Host.
-	subject := "ifNull(" + a.in("local_host", q.LocalHosts) + ", 0)"
+	// As in Rollups (rollup.Contributions): a Flow counts on the row of its Local Host, and
+	// an Internal Flow also on its Peer's (role 1), as received and with no Flow. An Internal
+	// Flow with both ends in the subject gives both rows.
+	localIn := "ifNull(" + a.in("local_host", q.LocalHosts) + ", 0)"
+	peerIn := "ifNull(" + a.in("peer", q.LocalHosts) + ", 0)"
 	if q.Device != "" {
-		subject = a.in("local_mac", append([]string{q.Device}, q.DeviceMACs...))
+		macs := append([]string{q.Device}, q.DeviceMACs...)
+		localIn, peerIn = a.in("local_mac", macs), a.in("peer_mac", macs)
 	}
 	where := flowWhere(fq, &a) // after subject: the placeholders are positional
 	inWin, share := windowShare(from, to)
-	query := fmt.Sprintf(`SELECT other, kind, protocol, svc, max(country), sumIf(sh * b, side = 'rx'), sumIf(sh * b, side = 'tx'),
-	sum(fl), sumIf(sh * b, sampled)
-FROM (SELECT %[1]s AS subj, if(direction = 3 AND NOT subj, ifNull(local_host, ''), ifNull(peer, '')) AS other, if(direction = 3, 'local', 'remote') AS kind,
-		protocol, %[2]s AS svc, if(direction = 3, '', peer_country) AS country,
-		if(direction = 1 OR (direction = 3 AND NOT subj), 'rx', 'tx') AS side, sampling_rate > 1 AS sampled, toFloat64(bytes) AS b,
-		%[3]s AS sh, if(%[4]s, 1.0, 0.0) AS fl
-	FROM %[5]s WHERE %[6]s)
+	query := fmt.Sprintf(`SELECT other, kind, protocol, svc, max(country), sumIf(sh * b, rx), sumIf(sh * b, NOT rx), sum(fl), sumIf(sh * b, sampled)
+FROM (SELECT arrayJoin(arrayConcat(if(%[1]s, [0], []), if(direction = 3 AND %[2]s, [1], []))) AS role,
+		if(role = 1, ifNull(local_host, ''), ifNull(peer, '')) AS other, if(direction = 3, 'local', 'remote') AS kind,
+		protocol, %[3]s AS svc, if(direction = 3, '', peer_country) AS country,
+		role = 1 OR direction = 1 AS rx, sampling_rate > 1 AS sampled, toFloat64(bytes) AS b,
+		%[4]s AS sh, if(role = 0 AND %[5]s, 1.0, 0.0) AS fl
+	FROM %[6]s WHERE %[7]s)
 WHERE other != '' AND (sh > 0 OR fl > 0)
 GROUP BY other, kind, protocol, svc
-ORDER BY sumIf(sh * b, true) DESC, other, protocol, svc
-LIMIT %[7]d`, subject, servicePortSQL, share, inWin, s.qual("flows"), where, limit+1)
+ORDER BY sum(sh * b) DESC, other, protocol, svc
+LIMIT %[8]d`, localIn, peerIn, servicePortSQL, share, inWin, s.qual("flows"), where, limit+1)
 	rows, err := s.read.Query(s.rctx(ctx), query, []any(a)...)
 	if err != nil {
 		return flowdata.PeersResult{}, fmt.Errorf("host peers query: %w", err)
