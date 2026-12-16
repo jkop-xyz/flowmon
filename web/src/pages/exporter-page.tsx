@@ -161,30 +161,35 @@ function ExporterView({ address }: { address: string }) {
   const name = exporter.name || exporter.address
   const approved = exporter.approval === "approved"
   return (
-    <Page subject={name} actions={<ExporterActions exporter={exporter} />}>
-      <p className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-        <span className="font-mono text-ident">{exporter.address}</span>
-        {exporter.seen ? (
-          <>
-            <span>
-              First seen <TimeAgo iso={exporter.firstSeen} now={now} />
-            </span>
-            <span>
-              Last seen <TimeAgo iso={exporter.lastSeen} now={now} />
-            </span>
-          </>
-        ) : (
-          <span>Not seen since Flowmon started</span>
-        )}
-        <ApprovalBadge exporter={exporter} receiving={receiving} />
-        {approved && (
-          <Badge variant="outline">
-            {roleLabels[exporter.role] ?? exporter.role}
-            {exporter.role !== "internal" && exporter.classificationMode && <> · {modeHelp[exporter.classificationMode].label}</>}
-          </Badge>
-        )}
-        {noWan && <Status tone="warning" label="No WAN marked" />}
-      </p>
+    <Page
+      subject={name}
+      actions={<ExporterActions exporter={exporter} />}
+      facts={
+        <>
+          <span className="font-mono text-ident">{exporter.address}</span>
+          {exporter.seen ? (
+            <>
+              <span>
+                First seen <TimeAgo iso={exporter.firstSeen} now={now} />
+              </span>
+              <span>
+                Last seen <TimeAgo iso={exporter.lastSeen} now={now} />
+              </span>
+            </>
+          ) : (
+            <span>Not seen since Flowmon started</span>
+          )}
+          <ApprovalBadge exporter={exporter} receiving={receiving} />
+          {approved && (
+            <Badge variant="outline">
+              {roleLabels[exporter.role] ?? exporter.role}
+              {exporter.role !== "internal" && exporter.classificationMode && <> · {modeHelp[exporter.classificationMode].label}</>}
+            </Badge>
+          )}
+          {noWan && <Status tone="warning" label="No WAN marked" />}
+        </>
+      }
+    >
       <div className="self-start">
         <AuditHistoryLink filter={{ target: exporter.address }} />
       </div>

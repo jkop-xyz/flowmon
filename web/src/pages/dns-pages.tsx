@@ -389,21 +389,23 @@ export function DNSDomainPage() {
           <Link to={{ pathname: "/flows", search: `?${explorer}` }}>Its traffic in the Flow Explorer</Link>
         </Button>
       }
+      facts={
+        query.isSuccess && (
+          <>
+            <span>
+              {formatNumber(query.data.result.queries)} lookups of it and the names under it, {range.phrase}
+            </span>
+            <span>{formatNumber(query.data.result.blocked)} blocked</span>
+          </>
+        )
+      }
     >
       {query.isPending ? (
         <SectionSkeleton rows={4} />
       ) : query.isError ? (
         <QueryError title={`Couldn't load ${domain}`} error={query.error} />
       ) : (
-        <>
-          <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-            <span>
-              {formatNumber(query.data.result.queries)} lookups of it and the names under it, {range.phrase}
-            </span>
-            <span>{formatNumber(query.data.result.blocked)} blocked</span>
-          </div>
-          <DetailTabs label={`${domain}: sections`} tabs={tabs} />
-        </>
+        <DetailTabs label={`${domain}: sections`} tabs={tabs} />
       )}
     </Page>
   )

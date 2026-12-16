@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,7 +9,8 @@ import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Permission } from "@/lib/auth"
 import { DNSDomainPage } from "@/pages/dns-pages"
-import { DevicePage, LocalHostPage } from "@/pages/host-pages"
+import { DevicePage } from "@/pages/device-page"
+import { LocalHostPage } from "@/pages/host-pages"
 import { RemoteIPPage } from "@/pages/remote-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
 
@@ -30,7 +31,6 @@ const summary = {
   flows: 4,
   estimatedBytes: 0,
   ports: [],
-  localPeers: [],
   countries: [],
   asns: [],
 }
@@ -162,10 +162,15 @@ describe.each(pages)("$name page", ({ path, subject, tabs }) => {
   it("has one h1 and no skipped heading level", async () => {
     renderAt(path)
     await screen.findByRole("heading", { level: 1, name: subject })
-    await tab(tabs[0]!)
-    const levels = screen.getAllByRole("heading").map((h) => Number(h.tagName.slice(1)))
-    expect(levels.filter((l) => l === 1)).toHaveLength(1)
-    levels.forEach((l, i) => expect(l - (levels[i - 1] ?? 0)).toBeLessThanOrEqual(1))
+    // Every tab's panel, as it opens: the h1 is the page's, and no tab's headings skip a level.
+    const user = userEvent.setup()
+    for (const t of tabs) {
+      await user.click(await tab(t))
+      await waitFor(() => expect(screen.getAllByRole("tabpanel")).toHaveLength(1))
+      const levels = screen.getAllByRole("heading").map((h) => Number(h.tagName.slice(1)))
+      expect(levels.filter((l) => l === 1)).toHaveLength(1)
+      levels.forEach((l, i) => expect(l - (levels[i - 1] ?? 0)).toBeLessThanOrEqual(1))
+    }
   })
 
   it("shows only the selected tab's panel, and a tab chosen by hand lands in ?tab=", async () => {
@@ -213,17 +218,11 @@ describe("?tab=", () => {
   })
 })
 
-describe("old anchors", () => {
-  it.each([
-    ["/devices/aa:bb:cc:dd:ee:ff#recent-log-lines", /^Log lines/, "log-lines"],
-    ["/devices/aa:bb:cc:dd:ee:ff#remote-ips", /^Talked to/, "talked-to"],
-    ["/devices/aa:bb:cc:dd:ee:ff#local-peers", /^Talked to/, "talked-to"],
-    ["/hosts/192.0.2.7#remote-ips", /^Talked to/, "talked-to"],
-    ["/hosts/192.0.2.7#local-peers", /^Talked to/, "talked-to"],
-  ])("%s opens its tab and becomes ?tab=", async (path, name, id) => {
-    renderAt(path)
-    expect((await tab(name)).getAttribute("aria-selected")).toBe("true")
-    await waitFor(() => expect(where()).toBe(`${path.split("#")[0]}?tab=${id}`))
+describe("a #hash", () => {
+  it("opens the tab of that name and becomes ?tab=", async () => {
+    renderAt("/hosts/192.0.2.7#talked-to")
+    expect((await tab(/^Talked to/)).getAttribute("aria-selected")).toBe("true")
+    await waitFor(() => expect(where()).toBe("/hosts/192.0.2.7?tab=talked-to"))
   })
 
   it("opens the first tab for an anchor the page doesn't know", async () => {
@@ -247,6 +246,45 @@ describe("an empty section", () => {
     renderAt("/remote/203.0.113.5", ["read"])
     await tab(/^Activity/)
     expect(screen.queryAllByRole("tab").find((t) => /^Log lines/.test(t.textContent ?? ""))).toBeUndefined()
+  })
+})
+
+describe("a count still loading", () => {
+  it.each(["/devices/aa:bb:cc:dd:ee:ff", "/remote/203.0.113.5"])("%s shows its Log lines tab with no count yet", async (path) => {
+    const answer = globalThis.fetch
+    vi.stubGlobal("fetch", (url: string) => (String(url).startsWith("/api/logs/count") ? new Promise<Response>(() => {}) : answer(url)))
+    renderAt(path)
+    const logs = await tab(/^Log lines/)
+    expect(logs.textContent?.trim()).toBe("Log lines")
+  })
+})
+
+describe("the MACs counted as a Device", () => {
+  const merged = [{ mac: "02:00:5e:00:00:20", reason: "manual", mergedAt: iso }]
+  const withMerged = () =>
+    routes.unshift([/^\/api\/devices\/[^/]+$/, { mac: "aa:bb:cc:dd:ee:ff", vendor: "Acme", addresses: [], merged }])
+  afterEach(() => routes.shift())
+
+  it("shows a viewer which MAC counts as it, with no Undo and no form", async () => {
+    withMerged()
+    const user = userEvent.setup()
+    renderAt("/devices/aa:bb:cc:dd:ee:ff", viewer)
+    await user.click(await screen.findByRole("button", { name: "1 more MAC counts as it" }))
+    const sheet = await screen.findByRole("dialog")
+    expect(within(sheet).getByText("02:00:5e:00:00:20")).toBeTruthy()
+    expect(within(sheet).getByText("Merged by hand")).toBeTruthy()
+    expect(within(sheet).queryByRole("button", { name: "Undo" })).toBeNull()
+    expect(within(sheet).queryByRole("button", { name: "Merge" })).toBeNull()
+  })
+
+  it("gives an operator the Undo and the form in the same place", async () => {
+    withMerged()
+    const user = userEvent.setup()
+    renderAt("/devices/aa:bb:cc:dd:ee:ff")
+    await user.click(await screen.findByRole("button", { name: "1 more MAC counts as it" }))
+    const sheet = await screen.findByRole("dialog")
+    expect(within(sheet).getByRole("button", { name: "Undo" })).toBeTruthy()
+    expect(within(sheet).getByRole("button", { name: "Merge" })).toBeTruthy()
   })
 })
 

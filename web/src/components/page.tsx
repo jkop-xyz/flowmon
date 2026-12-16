@@ -48,6 +48,7 @@ export function Page({
   narrow,
   actions,
   subject,
+  facts,
   refreshing,
 }: {
   children: ReactNode
@@ -57,6 +58,8 @@ export function Page({
   actions?: ReactNode
   /** What a detail page is about, as its h1 ("edge-router"), with the page's own name as a small label above it. */
   subject?: string
+  /** One line of what the subject is under its title: address, status, when it was seen. Each fact is its own element. */
+  facts?: ReactNode
   /** The page's queries show the previous range's data (`isPlaceholderData`): drain the colour under the title and say what is loading. */
   refreshing?: boolean
 }) {
@@ -71,10 +74,16 @@ export function Page({
       aria-busy={refreshing || undefined}
     >
       <PageTitle actions={actions} subject={subject} />
+      {facts && <PageFacts>{facts}</PageFacts>}
       {children}
       {refreshing && <RefreshNote />}
     </div>
   )
+}
+
+/** The line under a detail page's title. */
+function PageFacts({ children }: { children: ReactNode }) {
+  return <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">{children}</div>
 }
 
 /** The page's name beside a tile in its area's colour, after a way back for a page below another. */

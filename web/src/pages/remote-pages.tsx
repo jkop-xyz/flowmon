@@ -62,7 +62,6 @@ export function RemoteIPPage() {
         id: "talked-to",
         label: "Talked to",
         count: formatNumber(d.localHosts.length),
-        hashes: ["local-hosts"],
         content: <LocalHostsCard d={d} rangeFrom={rangeFrom} label={range.phrase} />,
       },
     )
@@ -76,16 +75,13 @@ export function RemoteIPPage() {
   }
 
   return (
-    <Page subject={ip} refreshing={detail.isPlaceholderData}>
+    <Page subject={ip} facts={detail.isSuccess && <RemoteFacts d={detail.data.result} />} refreshing={detail.isPlaceholderData}>
       {detail.isPending ? (
         <SectionSkeleton rows={4} />
       ) : detail.isError ? (
         <QueryError title={`Couldn't load ${ip}`} error={detail.error} />
       ) : (
-        <>
-          <RemoteFacts d={detail.data.result} />
-          <DetailTabs label={`${ip}: sections`} tabs={tabs} />
-        </>
+        <DetailTabs label={`${ip}: sections`} tabs={tabs} />
       )}
     </Page>
   )
@@ -100,7 +96,7 @@ function RemoteFacts({ d }: { d: RemoteDetail }) {
   const storedDiffers =
     d.current && (d.country || d.asn) && (d.country !== d.current.country || d.asn !== d.current.asn)
   return (
-    <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+    <>
       {name?.status === "resolved" ? (
         <span className="font-mono text-ident text-foreground">{name.name}</span>
       ) : name?.status === "pending" || !name ? (
@@ -116,7 +112,7 @@ function RemoteFacts({ d }: { d: RemoteDetail }) {
           Its Flows were stored as {countryLabel(d.country)} · {asnLabel(d)}; the GeoIP database has changed since.
         </span>
       )}
-    </div>
+    </>
   )
 }
 

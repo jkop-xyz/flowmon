@@ -179,25 +179,27 @@ export function SNMPDevicePage() {
           <Link to={sourcesLink("snmp", d.source.id)}>Its settings</Link>
         </Button>
       }
+      facts={
+        <>
+          <NamedStatus status={d.source.enabled ? sourceStatus[h.state] : "off"} />
+          <span className="font-mono text-ident">{d.address}</span>
+          {d.exporter && (
+            <span>
+              The Exporter{" "}
+              <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
+                {d.exporter}
+              </Link>
+            </span>
+          )}
+          {h.lastSuccess && (
+            <span>
+              Polled <TimeAgo iso={h.lastSuccess} now={query.dataUpdatedAt} />
+            </span>
+          )}
+          {h.state === "failing" && h.error && <span className="text-destructive">{h.error}</span>}
+        </>
+      }
     >
-      <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-        <NamedStatus status={d.source.enabled ? sourceStatus[h.state] : "off"} />
-        <span className="font-mono text-ident">{d.address}</span>
-        {d.exporter && (
-          <span>
-            The Exporter{" "}
-            <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
-              {d.exporter}
-            </Link>
-          </span>
-        )}
-        {h.lastSuccess && (
-          <span>
-            Polled <TimeAgo iso={h.lastSuccess} now={query.dataUpdatedAt} />
-          </span>
-        )}
-        {h.state === "failing" && h.error && <span className="text-destructive">{h.error}</span>}
-      </div>
       <DetailTabs label={`${d.source.name}: sections`} tabs={tabs} />
     </Page>
   )

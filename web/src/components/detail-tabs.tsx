@@ -7,14 +7,12 @@ import { cn } from "@/lib/utils"
 
 /**
  * One section of a detail page, as a tab. `count` follows the label after a dot ("DNS · 44 blocked",
- * "Log lines · 0"); leave it out where a count says nothing (Activity). `hashes` are the anchors that
- * used to scroll to this section before it was a tab, so an old link still opens it.
+ * "Log lines · 0"); leave it out where a count says nothing (Activity), and while it is still loading.
  */
 export type DetailTab = {
   id: string
   label: string
   count?: ReactNode
-  hashes?: string[]
   content: ReactNode
 }
 
@@ -39,7 +37,7 @@ export function DetailTabs({ tabs, label }: { tabs: DetailTab[]; label: string }
   )
   // An old anchor becomes the tab it named, so the address shows what is open.
   const anchor = hash.replace(/^#/, "")
-  const legacy = anchor !== "" && !search.has(tabParam) && tabs.some((t) => t.id === anchor || t.hashes?.includes(anchor))
+  const legacy = anchor !== "" && !search.has(tabParam) && tabs.some((t) => t.id === anchor)
   useEffect(() => {
     if (legacy && value) select(value)
   }, [legacy, value, select])
