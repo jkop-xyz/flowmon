@@ -15,7 +15,7 @@ import {
   type ListenerStatus,
   type NotificationEvent,
 } from "@/lib/api"
-import { exporterId } from "@/lib/anchors"
+import { exporterPath } from "@/lib/anchors"
 import { useExporters } from "@/lib/exporters"
 import { useConnection } from "@/hooks/use-connection"
 import { isUnreachable } from "@/lib/connection"
@@ -156,10 +156,10 @@ export const sourceKinds: AttentionKind[] = ["exporter-waiting", "exporter-no-wa
 export const channelsLink = "/notifications/channels"
 export const activityLink = "/activity"
 
-const exporterLink = (address: string) => `/sources#${exporterId(address)}`
+const exporterLink = exporterPath
 
 /** Whether Flows from this Exporter are sorted by Interface Role, so its Interfaces decide what counts as WAN. */
-const sortsByInterface = (e: ExporterStatus) =>
+export const sortsByInterface = (e: ExporterStatus) =>
   e.approval === "approved" && e.role === "edge" && e.classificationMode === "interface"
 
 /**

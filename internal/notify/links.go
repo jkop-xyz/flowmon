@@ -10,7 +10,7 @@ import (
 type EventLink struct {
 	// Label says what the link opens: "Exporter".
 	Label string `json:"label"`
-	// Path is the page, such as "/sources#exporter-192.0.2.1", without the Public URL.
+	// Path is the page, such as "/sources/exporters/192.0.2.1", without the Public URL.
 	Path string `json:"path"`
 }
 
@@ -89,7 +89,7 @@ func exporterPath(address string) string {
 	if address == "" {
 		return "/sources#exporters"
 	}
-	return "/sources#exporter-" + address
+	return "/sources/exporters/" + url.PathEscape(address)
 }
 
 // sourcePath opens a Data Source in the section of its kind, with the source picked.

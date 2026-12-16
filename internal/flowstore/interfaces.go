@@ -90,18 +90,52 @@ func (s *Store) InterfaceRoles(ctx context.Context) (map[netip.Addr]map[string]s
 	return out, rows.Err()
 }
 
-// SetInterfaceRoles replaces all roles of an Exporter.
-func (s *Store) SetInterfaceRoles(ctx context.Context, exporter netip.Addr, roles map[string]string) error {
+// InterfaceIndexRoles returns the roles of Interfaces that have no name: exporter →
+// interface number → role.
+func (s *Store) InterfaceIndexRoles(ctx context.Context) (map[netip.Addr]map[uint32]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT exporter, if_index, role FROM interface_index_roles`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[netip.Addr]map[uint32]string{}
+	for rows.Next() {
+		var exp, role string
+		var index uint32
+		if err := rows.Scan(&exp, &index, &role); err != nil {
+			return nil, err
+		}
+		a, err := netip.ParseAddr(exp)
+		if err != nil {
+			continue
+		}
+		if out[a] == nil {
+			out[a] = map[uint32]string{}
+		}
+		out[a][index] = role
+	}
+	return out, rows.Err()
+}
+
+// SetInterfaceRoles replaces all roles of an Exporter, those by name and those by number.
+func (s *Store) SetInterfaceRoles(ctx context.Context, exporter netip.Addr, byName map[string]string, byIndex map[uint32]string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM interface_roles WHERE exporter = ?`, exporter.String()); err != nil {
-		return err
+	for _, table := range []string{"interface_roles", "interface_index_roles"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE exporter = ?`, exporter.String()); err != nil {
+			return err
+		}
 	}
-	for name, role := range roles {
+	for name, role := range byName {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO interface_roles VALUES (?, ?, ?)`, exporter.String(), name, role); err != nil {
+			return err
+		}
+	}
+	for index, role := range byIndex {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO interface_index_roles VALUES (?, ?, ?)`, exporter.String(), index, role); err != nil {
 			return err
 		}
 	}

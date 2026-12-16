@@ -91,7 +91,7 @@ func TestRolesByName(t *testing.T) {
 	r, _ := Load(ctx, s)
 	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceUser, t0)
 	_, _ = r.SetName(ctx, exp, 2, "bridge", SourceUser, t0)
-	if err := r.SetRoles(ctx, exp, map[string]Role{"ether1": RoleWAN, "bridge": RoleLAN, "wg0": RoleTunnel}); err != nil {
+	if err := r.SetRoles(ctx, exp, map[string]Role{"ether1": RoleWAN, "bridge": RoleLAN, "wg0": RoleTunnel}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.RoleAt(exp, 1, t0.Add(time.Minute)); got != classify.IfWAN {
@@ -109,7 +109,7 @@ func TestRolesByName(t *testing.T) {
 	if r.RoleAt(exp, 5, t0.Add(2*time.Hour)) != classify.IfWAN || r.RoleAt(exp, 1, t0.Add(2*time.Hour)) != classify.IfUnknown {
 		t.Error("roles must follow the interface name")
 	}
-	if err := r.SetRoles(ctx, exp, map[string]Role{"x": "dmz"}); err != ErrBadRole {
+	if err := r.SetRoles(ctx, exp, map[string]Role{"x": "dmz"}, nil); err != ErrBadRole {
 		t.Errorf("bad role: %v", err)
 	}
 	r2, _ := Load(ctx, s)

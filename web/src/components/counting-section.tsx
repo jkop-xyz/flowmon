@@ -60,7 +60,7 @@ export function CountingSection({ exporter }: { exporter: ExporterStatus }) {
         onSubnetsText={setSubnetsText}
       />
       <p className="text-xs text-muted-foreground">
-        Applies to Flows from now on, and charts mark when. To count stored Flows again, reprocess this Exporter below.
+        Applies to Flows from now on, and charts mark when. To count stored Flows again, reprocess it from the Classification row above.
       </p>
       <FormError error={save.error} />
       <FormActions>

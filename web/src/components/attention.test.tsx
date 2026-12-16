@@ -2,13 +2,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AppSidebar } from "@/components/app-sidebar"
 import { ConfirmProvider } from "@/components/confirm-dialog"
-import { ApprovalPanel, ExporterActions } from "@/components/exporter-approval"
+import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
 import { StatusBanners } from "@/components/status-banners"
 import { useConfirm } from "@/hooks/use-confirm"
 import { SidebarProvider } from "@/components/ui/sidebar"
@@ -52,7 +52,7 @@ describe("waiting router banner", () => {
     renderWith(<StatusBanners />, { exporters: [exporter("198.51.100.1", "pending", "edge-router")] })
     expect(screen.getByText("edge-router is waiting for approval")).toBeTruthy()
     expect(screen.getByText(/Flows are dropped until you approve it/)).toBeTruthy()
-    expect(screen.getByRole("link", { name: "Review" }).getAttribute("href")).toBe("/sources#exporter-198.51.100.1")
+    expect(screen.getByRole("link", { name: "Review" }).getAttribute("href")).toBe("/sources/exporters/198.51.100.1")
   })
 
   it("counts several routers and links to the first", () => {
@@ -156,9 +156,29 @@ describe("Ignore and Forget", () => {
   })
 })
 
+describe("the Approve step", () => {
+  it("picks By interface once the Templates carry interfaces", async () => {
+    const bare: ExporterStatus = { ...exporter("198.51.100.1", "pending", "edge-router"), templates: [] }
+    const withInterfaces = { ...bare, templates: [{ options: false, findings: [] }] } as unknown as ExporterStatus
+    function TemplatesArrive() {
+      const [current, setCurrent] = useState(bare)
+      return (
+        <>
+          <button onClick={() => setCurrent(withInterfaces)}>arrive</button>
+          <ApproveStep exporter={current} />
+        </>
+      )
+    }
+    renderWith(<TemplatesArrive />)
+    expect(screen.getByRole("radio", { name: /By address/ }).getAttribute("aria-checked")).toBe("true")
+    await userEvent.click(screen.getByRole("button", { name: "arrive" }))
+    expect(screen.getByRole("radio", { name: /By interface/ }).getAttribute("aria-checked")).toBe("true")
+  })
+})
+
 describe("Ignore text", () => {
   it("tells the truth about a waiting Exporter: nothing saved, approve or forget to take it back", async () => {
-    renderWith(<ApprovalPanel exporter={{ ...exporter("198.51.100.1", "pending", "edge-router"), templates: [] }} />)
+    renderWith(<ApproveStep exporter={{ ...exporter("198.51.100.1", "pending", "edge-router"), templates: [] }} />)
     await userEvent.click(screen.getByRole("button", { name: "Ignore" }))
     const dialog = screen.getByRole("alertdialog", { name: "Ignore edge-router?" })
     expect(dialog.textContent).toMatch(/drops everything edge-router sends without decoding/)

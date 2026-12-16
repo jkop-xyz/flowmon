@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { Link, useLocation } from "react-router"
+import { Link, Navigate, useLocation } from "react-router"
 
 import { RowList } from "@/components/collapsible-row"
 import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
@@ -9,7 +9,7 @@ import { ExportersRow } from "@/pages/exporters-page"
 import { ofKind, useAttention } from "@/lib/attention"
 import { useExporters } from "@/lib/exporters"
 import { decodeHash } from "@/lib/rows"
-import { classificationHistoryId, exporterId, exportersAnchor } from "@/lib/anchors"
+import { exportersAnchor, legacyExporterPath } from "@/lib/anchors"
 import { kindAnchor, sections, sourceTotals, useSources } from "@/lib/sources"
 import { cn } from "@/lib/utils"
 
@@ -22,14 +22,18 @@ export function SourcesPage() {
   const exporters = useExporters()
   const attention = useAttention()
   // Rows move as the Exporters and the list load, so a link to a row scrolls once both have.
-  const { hash, key } = useLocation()
+  const { hash, key, search } = useLocation()
   const loaded = query.isSuccess && !exporters.isPending
   useEffect(() => {
-    const anchored = [kindAnchor(""), exporterId(""), classificationHistoryId(""), exportersAnchor].some((prefix) =>
+    const anchored = [kindAnchor(""), exportersAnchor].some((prefix) =>
       hash.startsWith(`#${prefix}`),
     )
     if (loaded && anchored) document.getElementById(decodeHash(hash).slice(1))?.scrollIntoView()
   }, [hash, key, loaded])
+
+  // An Exporter's link from before it had a page ("/sources#exporter-192.0.2.1") goes to the page.
+  const legacy = legacyExporterPath(hash)
+  if (legacy) return <Navigate to={{ ...legacy, search }} replace />
 
   if (query.isPending)
     return (

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, History, RefreshCw } from "lucide-react"
-import { Fragment, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -15,6 +15,7 @@ import {
   SectionSkeleton,
   TimeAgo,
 } from "@/components/page"
+import { Stat, StatGrid } from "@/components/stat"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -30,17 +31,33 @@ import {
   type InterfaceView,
 } from "@/lib/api"
 import { roleHelp, snmpAndRoles } from "@/lib/classification-help"
-import { formatDateTime, formatNumber } from "@/lib/format"
+import { formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
 
 const NO_ROLE = "__none__"
 
-/** Interfaces, Interface Roles and the Classification Mode of an approved Exporter. */
-export function InterfacesSection({ address }: { address: string }) {
+/**
+ * Interfaces, Interface Roles and the Classification Mode of an approved Exporter. In `setup` the
+ * suggested WAN Interface is already picked, a box shows what the picked roles would sort, and
+ * saving is the step's way on.
+ */
+export function InterfacesSection({
+  address,
+  setup = false,
+  lastPacket,
+  onSkip,
+}: {
+  address: string
+  setup?: boolean
+  /** When the Exporter last sent anything, if it has. */
+  lastPacket?: string
+  /** Leaves setup without Interfaces, when no Flows arrive. */
+  onSkip?: () => void
+}) {
   const query = useQuery({
     queryKey: ["interfaces", address],
     queryFn: ({ signal }) => fetchInterfaces(address, signal),
-    refetchInterval: (q) => (q.state.data?.reprocess.running ? 2_000 : 15_000),
+    refetchInterval: (q) => (q.state.data?.reprocess.running ? 2_000 : setup ? 5_000 : 15_000),
   })
   if (query.isPending) {
     return (
@@ -59,33 +76,97 @@ export function InterfacesSection({ address }: { address: string }) {
     )
   }
   // Remount the editor when the saved state changes, so drafts start from it.
-  const key = `${query.data.classificationMode}|${query.data.interfaces.map((i) => `${i.index}:${i.name}:${i.role}`).join(",")}`
-  return <InterfacesEditor key={key} address={address} data={query.data} now={query.dataUpdatedAt} />
+  const key = `${query.data.classificationMode}|${query.data.interfaces.map((i) => `${i.index}:${i.role}`).join(",")}`
+  return <InterfacesEditor
+      key={key}
+      address={address}
+      data={query.data}
+      now={query.dataUpdatedAt}
+      setup={setup}
+      lastPacket={lastPacket}
+      onSkip={onSkip}
+    />
 }
 
-function InterfacesEditor({ address, data, now }: { address: string; data: InterfacesResponse; now: number }) {
+/** How long setup waits for the first Flows before it says the router may not be exporting. */
+export const flowsTimeoutMs = 60_000
+
+/** After a minute with no Flows: when the last packet came, where to look, and the way on without Interfaces. */
+function NoFlowsYet({ lastPacket, now, onSkip }: { lastPacket?: string; now: number; onSkip?: () => void }) {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), flowsTimeoutMs)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!late) return null
+  return (
+    <Alert variant="warning">
+      <AlertTriangle />
+      <AlertTitle>No Flows yet</AlertTitle>
+      <AlertDescription className="flex flex-col gap-2">
+        <span>
+          {lastPacket ? (
+            <>
+              Last packet <TimeAgo iso={lastPacket} now={now} />.
+            </>
+          ) : (
+            "No packets yet."
+          )}{" "}
+          Check that the router's flow export is on and points at this collector. Templates and SNMP are on the page
+          once you skip.
+        </span>
+        {onSkip && (
+          <div>
+            <Button size="sm" variant="outline" onClick={onSkip}>
+              Skip for now
+            </Button>
+          </div>
+        )}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+/** The Interface Role each number holds, starting from the saved ones. In setup an unmarked WAN starts as the suggested Interface. */
+function startingRoles(data: InterfacesResponse, setup: boolean): Record<number, InterfaceRole> {
+  const roles = Object.fromEntries(data.interfaces.map((i) => [i.index, i.role]))
+  const suggested = data.interfaces.find((i) => i.suggestedWan)
+  if (setup && suggested && !data.interfaces.some((i) => i.role === "wan") && !suggested.role) roles[suggested.index] = "wan"
+  return roles
+}
+
+function InterfacesEditor({
+  address,
+  data,
+  now,
+  setup,
+  lastPacket,
+  onSkip,
+}: {
+  address: string
+  data: InterfacesResponse
+  now: number
+  setup: boolean
+  lastPacket?: string
+  onSkip?: () => void
+}) {
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<ClassificationMode>(data.classificationMode)
-  const [roles, setRoles] = useState<Record<string, InterfaceRole>>(() =>
-    Object.fromEntries(data.interfaces.filter((i) => i.name).map((i) => [i.name, i.role])),
-  )
-  const [justSaved, setJustSaved] = useState(false)
+  const [roles, setRoles] = useState(() => startingRoles(data, setup))
   const refresh = (next: InterfacesResponse) => queryClient.setQueryData(["interfaces", address], next)
 
   const save = useSaveMutation({
     mutationFn: () => setClassification(address, mode, roles),
     onSuccess: (next) => {
-      setJustSaved(true)
       refresh(next)
     },
-  }, { success: "Interface classification saved.", failed: "Couldn't save the classification" })
+  }, { success: setup ? "WAN saved." : "Interface classification saved.", failed: "Couldn't save the classification" })
   const reprocess = useSaveMutation({
     mutationFn: () => startReprocess(address),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["interfaces", address] }),
   }, { success: "Reprocessing started.", failed: "Couldn't start reprocessing" })
 
-  const dirty =
-    mode !== data.classificationMode || data.interfaces.some((i) => i.name && (roles[i.name] ?? "") !== i.role)
+  const dirty = mode !== data.classificationMode || data.interfaces.some((i) => (roles[i.index] ?? "") !== i.role)
   const hasWAN = Object.values(roles).includes("wan")
   const rp = data.reprocess
   const thisJob = rp.exporter === address
@@ -96,6 +177,12 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
         title="Interfaces"
         aside="Flows counted since Flowmon started. Interface 0 is the Exporter itself."
       />
+      {setup && (
+        <p className="text-sm text-muted-foreground">
+          Mark the Interface that faces the internet as WAN. Flows that cross it are inbound or outbound; the rest stay
+          inside. A name is optional, and you can add one any time.
+        </p>
+      )}
 
       {data.changes.length > 0 && (
         <Alert variant="warning">
@@ -119,9 +206,14 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
       )}
 
       {!data.hasInterfaceNumbers ? (
-        <p className="text-sm text-muted-foreground">
-          This Exporter's Flows carry no interface numbers, so it can only be classified by address.
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            {setup
+              ? "Waiting for the first Flows: the Interfaces are listed as they show up in them."
+              : "This Exporter's Flows carry no interface numbers, so it can only be classified by address."}
+          </p>
+          {setup && <NoFlowsYet lastPacket={lastPacket} now={now} onSkip={onSkip} />}
+        </>
       ) : (
         <div className="overflow-x-auto">
           <Table>
@@ -140,8 +232,8 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
                   key={i.index}
                   address={address}
                   iface={i}
-                  role={i.name ? (roles[i.name] ?? "") : ""}
-                  onRole={(role) => setRoles({ ...roles, [i.name]: role })}
+                  role={roles[i.index] ?? ""}
+                  onRole={(role) => setRoles({ ...roles, [i.index]: role })}
                   onSaved={refresh}
                 />
               ))}
@@ -150,15 +242,18 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
         </div>
       )}
       {data.hasInterfaceNumbers && <RoleKey />}
+      {setup && <WanTraffic interfaces={data.interfaces} roles={roles} />}
 
-      <Field label="Classification" hint="Applies to Flows from now on.">
-        <ClassificationModeField
-          idPrefix={`interfaces-${address}`}
-          value={mode}
-          onChange={setMode}
-          interfaceAvailable={data.hasInterfaceNumbers}
-        />
-      </Field>
+      {!setup && (
+        <Field label="Classification" hint="Applies to Flows from now on.">
+          <ClassificationModeField
+            idPrefix={`interfaces-${address}`}
+            value={mode}
+            onChange={setMode}
+            interfaceAvailable={data.hasInterfaceNumbers}
+          />
+        </Field>
+      )}
       {mode === "interface" && !hasWAN && (
         <p className="text-sm text-muted-foreground">
           Mark at least one WAN Interface. Flows crossing interfaces without a role are still classified by address.
@@ -166,12 +261,12 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
       )}
       <FormError error={save.error} />
       <FormActions>
-        <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-          {save.isPending ? "Saving…" : "Save classification"}
+        <Button size="sm" disabled={!dirty || (setup && !hasWAN) || save.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? "Saving…" : setup ? "Save and continue" : "Save classification"}
         </Button>
       </FormActions>
 
-      {(justSaved || (thisJob && (rp.running || rp.finishedAt))) && (
+      {!setup && (
         <Alert>
           <History />
           <AlertTitle>
@@ -257,6 +352,9 @@ function InterfaceRow({
             onKeyDown={(e) => e.key === "Enter" && commit()}
           />
           {iface.suggestedWan && <Badge variant="outline">Suggested WAN</Badge>}
+          {iface.role === "wan" && !iface.name && (
+            <span className="text-xs text-muted-foreground">Name it, or add SNMP, so it survives a reconnect</span>
+          )}
           {iface.source && iface.source !== "user" && (
             <span className="text-xs text-muted-foreground">from {iface.source}</span>
           )}
@@ -265,13 +363,11 @@ function InterfaceRow({
       </TableCell>
       <TableCell>
         <Select
-          // An empty value shows the placeholder, which says why an unnamed Interface can't take a role.
-          value={iface.name ? role || NO_ROLE : ""}
-          disabled={!iface.name}
+          value={role || NO_ROLE}
           onValueChange={(v) => onRole(v === NO_ROLE ? "" : (v as InterfaceRole))}
         >
           <SelectTrigger size="sm" className="w-full" aria-label={`Role of interface ${iface.index}`}>
-            <SelectValue placeholder={iface.name ? "No role" : "Name it first"} />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {roleHelp.map((r) => (
@@ -302,5 +398,24 @@ function RoleKey() {
       </dl>
       <p>{snmpAndRoles}</p>
     </div>
+  )
+}
+
+/** What the picked roles would sort so far: Flows entering the WAN Interfaces are inbound, Flows leaving them outbound. */
+function WanTraffic({ interfaces, roles }: { interfaces: InterfaceView[]; roles: Record<number, InterfaceRole> }) {
+  const wan = interfaces.filter((i) => roles[i.index] === "wan")
+  const sum = (pick: (i: InterfaceView) => number) => wan.reduce((total, i) => total + pick(i), 0)
+  return (
+    <section aria-label="What these roles sort" className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-4">
+      <h3 className="text-sm font-medium">With these roles</h3>
+      {wan.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Pick a WAN Interface to see inbound and outbound traffic.</p>
+      ) : (
+        <StatGrid>
+          <Stat label="Inbound" value={formatBytes(sum((i) => i.bytesIn))} detail={`${formatNumber(sum((i) => i.flowsIn))} Flows`} />
+          <Stat label="Outbound" value={formatBytes(sum((i) => i.bytesOut))} detail={`${formatNumber(sum((i) => i.flowsOut))} Flows`} />
+        </StatGrid>
+      )}
+    </section>
   )
 }

@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { RetentionCard } from "@/components/collection-settings"
 import type { Permission } from "@/lib/auth"
 import { DevicePage } from "@/pages/host-pages"
+import { ExporterPage } from "@/pages/exporter-page"
 import { ProfilePage } from "@/pages/profile-page"
 import { SettingsLayout } from "@/pages/settings-page"
 
@@ -31,6 +32,15 @@ afterEach(() => {
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(["session"], { username: "ann", permissions: everything })
+  client.setQueryData(["exporters"], {
+    listeners: [], started: "2026-01-01T00:00:00Z", droppedOverExporterLimit: 0, maxExporters: 64, droppedOverPendingLimit: 0, maxPending: 16,
+    exporters: [{
+      address: "198.51.100.1", approval: "approved", seen: true, name: "edge-router", role: "edge", classificationMode: "address",
+      firstSeen: "2026-01-01T00:00:00Z", lastSeen: new Date().toISOString(), lastSource: "198.51.100.1", observationDomains: [],
+      deviations: [], templates: [], templateCount: 0, findings: [], timing: null, sampling: null, subnets: [], samplingRate: 0,
+      multiplePoints: false, pendingDroppedRecords: 0, ignoredDatagrams: 0, datagrams: 1, bytes: 1, messages: 1, records: 1, counting: null,
+    }],
+  })
   client.setQueryData(["profile"], {
     profile: { username: "ann", role: "admin", permissions: everything, email: "", lastLoginAt: null, createdAt: "2026-01-01T00:00:00Z" },
   })
@@ -41,6 +51,7 @@ function renderAt(path: string) {
           <ConfirmProvider>
             <Routes>
               <Route path="/devices/:mac" element={<DevicePage />} />
+              <Route path="/sources/exporters/:address" element={<ExporterPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsLayout />}>
                 <Route path="retention" element={<RetentionCard />} />
@@ -57,6 +68,7 @@ const levels = () => screen.getAllByRole("heading").map((h) => Number(h.tagName.
 
 describe.each([
   ["a Device", "/devices/aa:bb:cc:dd:ee:ff"],
+  ["an Exporter", "/sources/exporters/198.51.100.1"],
   ["the Profile", "/profile"],
   ["a Settings page", "/settings/retention"],
 ])("the outline of %s", (_name, path) => {

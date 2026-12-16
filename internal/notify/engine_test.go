@@ -328,7 +328,7 @@ func TestFlowsStoppedThenResumedSendsOneMessageEach(t *testing.T) {
 	if body := good.got[0].Body; !strings.Contains(body, "192.0.2.1") {
 		t.Errorf("stopped body = %q", body)
 	}
-	if good.got[0].Link != "https://flowmon.example/sources#exporter-192.0.2.1" {
+	if good.got[0].Link != "https://flowmon.example/sources/exporters/192.0.2.1" {
 		t.Errorf("link = %q", good.got[0].Link)
 	}
 }

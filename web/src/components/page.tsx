@@ -47,6 +47,7 @@ export function Page({
   className,
   narrow,
   actions,
+  subject,
   refreshing,
 }: {
   children: ReactNode
@@ -54,6 +55,8 @@ export function Page({
   narrow?: boolean
   /** Buttons at the right end of the title row. */
   actions?: ReactNode
+  /** What a detail page is about, as its h1 ("edge-router"), with the page's own name as a small label above it. */
+  subject?: string
   /** The page's queries show the previous range's data (`isPlaceholderData`): drain the colour under the title and say what is loading. */
   refreshing?: boolean
 }) {
@@ -67,7 +70,7 @@ export function Page({
       )}
       aria-busy={refreshing || undefined}
     >
-      <PageTitle actions={actions} />
+      <PageTitle actions={actions} subject={subject} />
       {children}
       {refreshing && <RefreshNote />}
     </div>
@@ -75,7 +78,7 @@ export function Page({
 }
 
 /** The page's name beside a tile in its area's colour, after a way back for a page below another. */
-function PageTitle({ actions }: { actions?: ReactNode }) {
+function PageTitle({ actions, subject }: { actions?: ReactNode; subject?: string }) {
   const { pathname, search, key } = useLocation()
   const navigate = useNavigate()
   const { title, icon: Icon, parent } = routeMeta(pathname)
@@ -99,7 +102,14 @@ function PageTitle({ actions }: { actions?: ReactNode }) {
       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-area text-white">
         <Icon className="size-5" />
       </span>
-      <h1 tabIndex={-1} className="min-w-0 truncate text-xl font-semibold tracking-tight outline-none">{title}</h1>
+      {subject ? (
+        <div className="flex min-w-0 flex-col">
+          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title}</span>
+          <h1 tabIndex={-1} className="min-w-0 truncate text-xl font-semibold tracking-tight outline-none">{subject}</h1>
+        </div>
+      ) : (
+        <h1 tabIndex={-1} className="min-w-0 truncate text-xl font-semibold tracking-tight outline-none">{title}</h1>
+      )}
       {/* The actions wrap under the title when the row is too narrow, instead of squeezing it. */}
       {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

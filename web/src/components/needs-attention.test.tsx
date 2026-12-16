@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MemoryRouter } from "react-router"
+import { MemoryRouter, useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
@@ -89,10 +89,16 @@ function renderBlock({ exporters = [], sources = [], channels = [], events = [],
       <MemoryRouter>
         <ConfirmProvider>
           <Block />
+          <Where />
         </ConfirmProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   )
+}
+
+function Where() {
+  const { pathname, search } = useLocation()
+  return <output aria-label="where">{pathname + search}</output>
 }
 
 const fetchMock = vi.fn()
@@ -138,6 +144,8 @@ describe("Getting started", () => {
       const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/198.51.100.1/approve") || String(url).includes("approve"))
       expect(call?.[1].method).toBe("POST")
     })
+    // The rest of the setup, the WAN Interface, continues on the router's page.
+    await waitFor(() => expect(screen.getByLabelText("where").textContent).toBe("/sources/exporters/198.51.100.1?setup"))
   })
 
   it("isn't shown for a router that is already approved, even one with no WAN Interface marked", () => {
