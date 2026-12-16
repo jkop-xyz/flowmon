@@ -1,7 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { TokenTable } from "@/components/api-tokens-card"
 import { FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { useConfirm } from "@/hooks/use-confirm"
+import { useSaveMutation } from "@/lib/query-client"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { fetchUserTokens, revokeUserToken, type ApiToken } from "@/lib/tokens"
 import type { Account } from "@/lib/users"
@@ -27,13 +29,14 @@ function UserTokens({ user }: { user: Account }) {
   const queryClient = useQueryClient()
   const key = ["user-tokens", user.id]
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchUserTokens(user.id, signal) })
-  const revoke = useMutation({
+  const confirm = useConfirm()
+  const revoke = useSaveMutation({
     mutationFn: (t: ApiToken) => revokeUserToken(user.id, t.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: key })
       queryClient.invalidateQueries({ queryKey: ["users"] })
     },
-  })
+  }, { success: (t) => `Revoked "${t.name}" of ${user.username}.`, failed: "Couldn't revoke the token" })
   return (
     <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-4">
       {query.isPending ? (
@@ -45,8 +48,14 @@ function UserTokens({ user }: { user: Account }) {
           tokens={query.data.tokens}
           now={query.dataUpdatedAt}
           pending={revoke.isPending}
-          onRevoke={(t) => {
-            if (confirm(`Revoke "${t.name}" of ${user.username}? Anything using it stops working at once.`)) revoke.mutate(t)
+          onRevoke={async (t) => {
+            const ok = await confirm({
+              title: `Revoke "${t.name}" of ${user.username}?`,
+              body: <p>Anything using it stops working at once. A revoked token can't come back: {user.username} makes a new one.</p>,
+              confirmLabel: "Revoke token",
+              destructive: true,
+            })
+            if (ok) revoke.mutate(t)
           }}
         />
       )}

@@ -44,7 +44,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           </DialogDescription>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={() => asking?.answer(false)}>
-              Cancel
+              {asking?.options.cancelLabel ?? "Cancel"}
             </Button>
             <Button
               variant={asking?.options.destructive ? "destructive" : "default"}

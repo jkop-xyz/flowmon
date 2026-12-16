@@ -26,7 +26,10 @@ import {
   type SourceKind,
 } from "@/lib/api"
 import { useCan } from "@/hooks/use-can"
+import { useConfirm } from "@/hooks/use-confirm"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { sourceStatus, statusWords } from "@/lib/status"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   kindAnchor,
   kindDocs,
@@ -269,41 +272,59 @@ function SourceForm({
   const stored = (f: SourceField) => f.type === "secret" && !!source?.secretsSet.includes(f.key)
   const input = (): SourceInput => ({ kind: kind.name, name, enabled, settings })
   const refresh = () => void queryClient.invalidateQueries({ queryKey: sourcesKey })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => (source ? updateSource(source.id, input()) : createSource(input())),
-    onSuccess: (saved) => {
+    onSuccess: (next) => {
       refresh()
       void queryClient.invalidateQueries({ queryKey: ["domains"] })
-      onIssued(saved)
-      onDone(saved)
+      onIssued(next)
+      onDone(next)
     },
-  })
-  const rotate = useMutation({
+  }, { success: source ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Data Source" })
+  const rotate = useSaveMutation({
     mutationFn: () => rotateSource(source!.id),
-    onSuccess: (saved) => {
+    onSuccess: (next) => {
       refresh()
-      onIssued(saved)
+      onIssued(next)
     },
-  })
-  const remove = useMutation({
+  }, { success: `New key made for ${source?.name}.`, failed: "Couldn't make a new key" })
+  const remove = useSaveMutation({
     mutationFn: () => deleteSource(source!.id),
     onSuccess: () => {
       refresh()
       onDone()
     },
+  }, { success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" })
+  const confirm = useConfirm()
+  const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
+  const required = kind.fields.filter((f) => !f.generated && f.type !== "select" && f.type !== "bool" && f.required && !(stored(f) && !moved))
+  const { errors, check, clear } = useFieldErrors<string>({
+    name: id("name"),
+    ...Object.fromEntries(required.map((f) => [f.key, id(f.key)])),
   })
   const test = useMutation({ mutationFn: () => testSource({ ...input(), id: source?.id }) })
-  const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    const found = {
+      name: missing(name, "Give the Data Source a name."),
+      ...Object.fromEntries(required.map((f) => [f.key, missing(settings[f.key] ?? "", `Fill in ${f.label}.`)])),
+    }
+    if (check(found)) save.mutate()
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={id("name")} label="Name">
-          <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} required />
+        <Field id={id("name")} label="Name" error={errors.name}>
+          <Input
+            id={id("name")}
+            {...invalid(id("name"), errors.name)}
+            value={name}
+            onChange={(e) => {
+              clear("name")
+              setName(e.target.value)
+            }}
+          />
         </Field>
         {kind.fields
           .filter((f) => !f.generated)
@@ -339,13 +360,13 @@ function SourceForm({
                 </span>
               </label>
             ) : (
-              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help} error={errors[f.key]}>
                 <Input
                   id={id(f.key)}
+                  {...invalid(id(f.key), errors[f.key])}
                   type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
                   autoComplete={f.type === "secret" ? "new-password" : "off"}
                   className={f.type === "url" ? "font-mono" : undefined}
-                  required={f.required && !(stored(f) && !moved)}
                   placeholder={
                     stored(f)
                       ? moved
@@ -354,7 +375,10 @@ function SourceForm({
                       : undefined
                   }
                   value={settings[f.key]}
-                  onChange={(e) => setSettings({ ...settings, [f.key]: e.target.value })}
+                  onChange={(e) => {
+                    clear(f.key)
+                    setSettings({ ...settings, [f.key]: e.target.value })
+                  }}
                 />
               </Field>
             ),
@@ -388,9 +412,14 @@ function SourceForm({
             variant="outline"
             size="sm"
             disabled={rotate.isPending}
-            onClick={() => {
-              if (confirm(`Make a new key for ${source.name}? The sender stops working until it has the new one.`))
-                rotate.mutate()
+            onClick={async () => {
+              const ok = await confirm({
+                title: `Make a new key for ${source.name}?`,
+                body: <p>The sender stops working until it has the new one. The old key can't be brought back.</p>,
+                confirmLabel: "Make new key",
+                destructive: true,
+              })
+              if (ok) rotate.mutate()
             }}
           >
             <RefreshCw />
@@ -407,8 +436,14 @@ function SourceForm({
             variant="ghost"
             className="mr-auto text-destructive"
             disabled={remove.isPending}
-            onClick={() => {
-              if (confirm(`Delete ${source.name}? What it collected stays until its retention ends.`)) remove.mutate()
+            onClick={async () => {
+              const ok = await confirm({
+                title: `Delete ${source.name}?`,
+                body: <p>It stops collecting. What it collected stays until its retention ends. Add it again to collect from it again.</p>,
+                confirmLabel: `Delete ${source.name}`,
+                destructive: true,
+              })
+              if (ok) remove.mutate()
             }}
           >
             <Trash2 />

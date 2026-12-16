@@ -5,6 +5,7 @@ import { FormError, Section } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { fetchMySSO, ssoErrorMessage, startLink, unlinkSSO } from "@/lib/sso"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Profile → Single sign-on: link this account to the identity provider, or unlink it. Hidden while SSO is off. */
 export function SSOCard() {
@@ -16,10 +17,10 @@ export function SSOCard() {
     // The provider asks you to sign in there, then sends you back to this page.
     onSuccess: ({ url }) => window.location.assign(url),
   })
-  const unlink = useMutation({
+  const unlink = useSaveMutation({
     mutationFn: unlinkSSO,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["my-sso"] }),
-  })
+  }, { success: "Single sign-on unlinked.", failed: "Couldn't unlink single sign-on" })
   const sso = query.data
   if (!sso?.enabled) return null
   const linkError = ssoErrorMessage(params.get("sso_error"))

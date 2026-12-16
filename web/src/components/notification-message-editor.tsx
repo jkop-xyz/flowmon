@@ -1,13 +1,16 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 
 import { Field, FormActions, FormError } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { GuardedSheet } from "@/components/guarded-sheet"
+import { useDraft } from "@/hooks/use-draft"
+import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
 import { previewMessage, updateNotificationRule, type MessageOverride, type NotificationKind, type NotificationRule } from "@/lib/api"
+import { useSaveMutation } from "@/lib/query-client"
 import { overrideOf } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
@@ -31,7 +34,7 @@ function useSettled<T>(value: T, ms: number): T {
 /** Edits the title and body of a Rule's messages, with the placeholders they can use and a live preview. */
 export function MessageSheet({ rule, open, onClose, onSaved }: { rule: NotificationRule; open: boolean; onClose: () => void; onSaved: () => void }) {
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
+    <GuardedSheet thing="message" open={open} onClose={onClose}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>Edit message</SheetTitle>
@@ -39,7 +42,7 @@ export function MessageSheet({ rule, open, onClose, onSaved }: { rule: Notificat
         </SheetHeader>
         <MessageForm rule={rule} onClose={onClose} onSaved={onSaved} />
       </SheetContent>
-    </Sheet>
+    </GuardedSheet>
   )
 }
 
@@ -59,13 +62,22 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
     retry: false,
   })
 
-  const save = useMutation({
-    mutationFn: (messages: Drafts) => updateNotificationRule(rule.id, { messages }),
+  type Change = { messages: Drafts; said: string }
+  const save = useSaveMutation({
+    mutationFn: ({ messages }: Change) => updateNotificationRule(rule.id, { messages }),
     onSuccess: () => {
       onSaved()
       onClose()
     },
+  }, {
+    success: (c) => c.said,
+    undo: async () => {
+      await updateNotificationRule(rule.id, { messages: Object.fromEntries(rule.kinds.filter((k) => k.override.title || k.override.body).map((k) => [k.kind, k.override])) })
+      onSaved()
+    },
+    failed: "Couldn't save the message",
   })
+  const cancel = useDraft(drafts)
   const stored = () => {
     const out: Drafts = {}
     for (const k of rule.kinds) {
@@ -78,7 +90,7 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
     const out = stored()
     delete out[kind.kind]
     setDrafts({ ...drafts, [kind.kind]: { title: kind.title, body: kind.body } })
-    save.mutate(out)
+    save.mutate({ messages: out, said: `${rule.name} sends its built-in message again.` })
   }
   const set = (part: "title" | "body", value: string) => {
     save.reset()
@@ -90,14 +102,14 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate(stored())
+    save.mutate({ messages: stored(), said: `The message for ${rule.name} is saved.` })
   }
   const customised = !!(kind.override.title || kind.override.body)
   const p = preview.data
   const stale = settled !== draft
 
   return (
-    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+    <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
         {rule.kinds.length > 1 && (
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Message">
@@ -159,6 +171,9 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
       </div>
       <div className="border-t p-4">
         <FormActions>
+          <Button type="button" variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
           {customised && (
             <Button type="button" variant="outline" disabled={save.isPending} onClick={reset}>
               Reset to default

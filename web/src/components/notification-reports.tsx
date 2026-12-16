@@ -10,8 +10,13 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { GuardedSheet } from "@/components/guarded-sheet"
+import { useDraft } from "@/hooks/use-draft"
+import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
+import { useConfirm } from "@/hooks/use-confirm"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   createReport,
   deleteReport,
@@ -157,27 +162,40 @@ function ReportForm({
 }) {
   const [v, setV] = useState<ReportInput>(() => (report ? inputOf(report) : blank(channels)))
   const preview = useMutation({ mutationFn: () => previewReport(v) })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => (report ? updateReport(report.id, v) : createReport(v)),
     onSuccess: () => {
       onSaved()
       onClose()
     },
-  })
+  }, { success: report ? `${v.name.trim()} saved.` : `${v.name.trim()} added.`, failed: "Couldn't save the Report" })
+  const cancel = useDraft(v)
+  const { errors, check, clear } = useFieldErrors({ name: "report-name", at: "report-at" })
   const set = (patch: Partial<ReportInput>) => {
     preview.reset()
     setV({ ...v, ...patch })
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    if (check({ name: missing(v.name, "Name the Report."), at: !v.at && "Pick the time of day it is sent." })) save.mutate()
   }
   const freq = frequencies.find((f) => f.value === v.frequency)!
   return (
-    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+    <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
-        <Field id="report-name" label="Name">
-          <Input id="report-name" value={v.name} maxLength={80} placeholder="e.g. Weekly summary" autoComplete="off" onChange={(e) => set({ name: e.target.value })} />
+        <Field id="report-name" label="Name" error={errors.name}>
+          <Input
+            id="report-name"
+            value={v.name}
+            maxLength={80}
+            placeholder="e.g. Weekly summary"
+            autoComplete="off"
+            onChange={(e) => {
+              set({ name: e.target.value })
+              clear("name")
+            }}
+            {...invalid("report-name", errors.name)}
+          />
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field id="report-frequency" label="Sent" hint={`Covers ${freq.covers}, on the server's clock.`}>
@@ -194,8 +212,17 @@ function ReportForm({
               </SelectContent>
             </Select>
           </Field>
-          <Field id="report-at" label="At">
-            <Input id="report-at" type="time" required value={v.at} onChange={(e) => set({ at: e.target.value })} />
+          <Field id="report-at" label="At" error={errors.at}>
+            <Input
+              id="report-at"
+              type="time"
+              value={v.at}
+              onChange={(e) => {
+                set({ at: e.target.value })
+                clear("at")
+              }}
+              {...invalid("report-at", errors.at)}
+            />
           </Field>
           {v.frequency === "weekly" && (
             <Field id="report-weekday" label="On">
@@ -237,6 +264,9 @@ function ReportForm({
       </div>
       <div className="border-t p-4">
         <FormActions>
+          <Button type="button" variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
           <Button type="button" variant="outline" disabled={preview.isPending} onClick={() => preview.mutate()}>
             <Eye />
             {preview.isPending ? "Writing…" : "Preview"}
@@ -257,6 +287,7 @@ function ReportCard({
   now,
   save,
   saving,
+  error,
   onEdit,
   onDelete,
   onChanged,
@@ -267,16 +298,21 @@ function ReportCard({
   now: number
   save: (r: ReportInput) => void
   saving: boolean
+  /** Why the last change to this Report didn't save; it shows on the card. */
+  error?: string
   onEdit: () => void
   onDelete: () => void
   onChanged: () => void
 }) {
-  const send = useMutation({ mutationFn: () => sendReportNow(report.id), onSuccess: onChanged })
+  const send = useSaveMutation({
+    mutationFn: () => sendReportNow(report.id),
+    onSuccess: onChanged,
+  }, { success: `${report.name} sent.`, failed: "Couldn't send the Report", show: reportCardId(report.id) })
   const names = report.recipients.map((id) =>
     id.startsWith("user:") ? (users.find((u) => userRecipient(u.id) === id)?.username ?? "a deleted user") : (channels.find((c) => c.id === id)?.name ?? "Deleted channel"),
   )
   return (
-    <li className={cn("flex flex-col gap-3 rounded-lg border p-4", !report.enabled && "opacity-80")}>
+    <li id={reportCardId(report.id)} className={cn("flex flex-col gap-3 rounded-lg border p-4", !report.enabled && "opacity-80", error && "border-destructive/50")}>
       <div className="flex items-start gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -307,6 +343,11 @@ function ReportCard({
           <AlertDescription>{report.problem}</AlertDescription>
         </Alert>
       )}
+      {error && (
+        <Alert variant="destructive" role="note">
+          <AlertDescription>Didn't save: {error}. It is back as it was.</AlertDescription>
+        </Alert>
+      )}
       {report.lastRun?.items.some((i) => i.state !== "sent") && (
         <ul className="flex flex-col gap-1 text-sm">
           {report.lastRun.items
@@ -329,7 +370,7 @@ function ReportCard({
         </ul>
       )}
       {send.isError && (
-        <Alert variant="destructive">
+        <Alert variant="destructive" role="note">
           <AlertDescription>{send.error.message}</AlertDescription>
         </Alert>
       )}
@@ -351,6 +392,9 @@ function ReportCard({
   )
 }
 
+/** The element an error toast's Show goes to. */
+const reportCardId = (id: string) => `report-card-${id}`
+
 /**
  * The Reports tab: scheduled summaries, each with its schedule, when it was last sent and
  * what became of it for each Channel. Send now sends the last complete period once, to
@@ -365,8 +409,26 @@ export function ReportsTab() {
   // "new", a Report's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: reportsKey })
-  const remove = useMutation({ mutationFn: (id: string) => deleteReport(id), onSuccess: refresh })
-  const save = useMutation({ mutationFn: ({ id, r }: { id: string; r: ReportInput }) => updateReport(id, r), onSuccess: refresh })
+  const confirm = useConfirm()
+  const remove = useSaveMutation({
+    mutationFn: (r: Report) => deleteReport(r.id),
+    onSuccess: refresh,
+  }, { success: (r) => `${r.name} deleted.`, failed: "Couldn't delete the Report" })
+  type Change = { report: Report; input: ReportInput }
+  const save = useSaveMutation({
+    mutationFn: ({ report, input }: Change) => updateReport(report.id, input),
+    onSuccess: refresh,
+  }, {
+    success: (c) => `${c.report.name} is ${c.input.enabled ? "on" : "off"}.`,
+    undo: async (c) => {
+      // Only "on" or "off" goes back; a rename or a new time since stays.
+      const now = queryClient.getQueryData<Report[]>(reportsKey)?.find((r) => r.id === c.report.id) ?? c.report
+      await updateReport(c.report.id, { ...inputOf(now), enabled: c.report.enabled })
+      refresh()
+    },
+    failed: "Couldn't save the Report",
+    show: (c) => reportCardId(c.report.id),
+  })
 
   if (reports.isPending || channels.isPending || users.isPending || sections.isPending) return <SectionSkeleton rows={2} />
   if (reports.isError) return <QueryError title="Couldn't load the Reports" error={reports.error} />
@@ -382,9 +444,9 @@ export function ReportsTab() {
         hint="Another example is the busiest Devices every Monday morning. Email gets the full Report with a chart; other Channels get a short version with a link to the period in Flowmon."
         action={<AddButton noun="Report" onClick={() => setEditing("new")} />}
       />
-      {(save.isError || remove.isError) && (
-        <Alert variant="destructive">
-          <AlertDescription>{(save.error ?? remove.error)?.message}</AlertDescription>
+      {remove.isError && (
+        <Alert variant="destructive" role="note">
+          <AlertDescription>{remove.error.message}</AlertDescription>
         </Alert>
       )}
       {reports.data.length === 0 ? (
@@ -400,18 +462,25 @@ export function ReportsTab() {
               channels={channels.data}
               users={users.data}
               now={reports.dataUpdatedAt}
-              saving={save.isPending && save.variables?.id === r.id}
-              save={(input) => save.mutate({ id: r.id, r: input })}
+              saving={save.isPending && save.variables?.report.id === r.id}
+              error={save.isError && save.variables?.report.id === r.id ? save.error.message : undefined}
+              save={(input) => save.mutate({ report: r, input })}
               onEdit={() => setEditing(r.id)}
               onChanged={refresh}
-              onDelete={() => {
-                if (confirm(`Delete the Report “${r.name}”?`)) remove.mutate(r.id)
+              onDelete={async () => {
+                const ok = await confirm({
+                  title: `Delete the Report “${r.name}”?`,
+                  body: <p>It stops being sent. Reports already sent stay where they arrived.</p>,
+                  confirmLabel: "Delete Report",
+                  destructive: true,
+                })
+                if (ok) remove.mutate(r)
               }}
             />
           ))}
         </ul>
       )}
-      <Sheet open={editing !== null && (editing === "new" || !!edited)} onOpenChange={(o) => !o && setEditing(null)}>
+      <GuardedSheet thing="Report" open={editing !== null && (editing === "new" || !!edited)} onClose={() => setEditing(null)}>
         <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>{edited ? "Edit Report" : "Add Report"}</SheetTitle>
@@ -428,7 +497,7 @@ export function ReportsTab() {
             />
           )}
         </SheetContent>
-      </Sheet>
+      </GuardedSheet>
     </div>
   )
 }

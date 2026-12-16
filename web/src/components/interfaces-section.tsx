@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, History, RefreshCw } from "lucide-react"
 import { Fragment, useState } from "react"
 
@@ -31,6 +31,7 @@ import {
 } from "@/lib/api"
 import { roleHelp, snmpAndRoles } from "@/lib/classification-help"
 import { formatDateTime, formatNumber } from "@/lib/format"
+import { useSaveMutation } from "@/lib/query-client"
 
 const NO_ROLE = "__none__"
 
@@ -68,20 +69,20 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
   const [roles, setRoles] = useState<Record<string, InterfaceRole>>(() =>
     Object.fromEntries(data.interfaces.filter((i) => i.name).map((i) => [i.name, i.role])),
   )
-  const [saved, setSaved] = useState(false)
+  const [justSaved, setJustSaved] = useState(false)
   const refresh = (next: InterfacesResponse) => queryClient.setQueryData(["interfaces", address], next)
 
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => setClassification(address, mode, roles),
     onSuccess: (next) => {
-      setSaved(true)
+      setJustSaved(true)
       refresh(next)
     },
-  })
-  const reprocess = useMutation({
+  }, { success: "Interface classification saved.", failed: "Couldn't save the classification" })
+  const reprocess = useSaveMutation({
     mutationFn: () => startReprocess(address),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["interfaces", address] }),
-  })
+  }, { success: "Reprocessing started.", failed: "Couldn't start reprocessing" })
 
   const dirty =
     mode !== data.classificationMode || data.interfaces.some((i) => i.name && (roles[i.name] ?? "") !== i.role)
@@ -170,7 +171,7 @@ function InterfacesEditor({ address, data, now }: { address: string; data: Inter
         </Button>
       </FormActions>
 
-      {(saved || (thisJob && (rp.running || rp.finishedAt))) && (
+      {(justSaved || (thisJob && (rp.running || rp.finishedAt))) && (
         <Alert>
           <History />
           <AlertTitle>
@@ -226,9 +227,17 @@ function InterfaceRow({
   onSaved: (next: InterfacesResponse) => void
 }) {
   const [name, setName] = useState(iface.name)
-  const rename = useMutation({ mutationFn: () => setInterfaceName(address, iface.index, name), onSuccess: onSaved })
+  const rename = useSaveMutation({
+    mutationFn: () => setInterfaceName(address, iface.index, name),
+    onSuccess: onSaved,
+  }, {
+    success: `Interface ${iface.index} named ${name.trim()}.`,
+    failed: `Couldn't name interface ${iface.index}`,
+    show: `interface-name-${iface.index}`,
+  })
   const commit = () => {
-    if (name.trim() && name !== iface.name) rename.mutate()
+    // On failure the field goes back to the saved name.
+    if (name.trim() && name !== iface.name) rename.mutate(undefined, { onError: () => setName(iface.name) })
   }
 
   return (
@@ -237,6 +246,7 @@ function InterfaceRow({
       <TableCell>
         <div className="flex items-center gap-2">
           <Input
+            id={`interface-name-${iface.index}`}
             className="h-8 w-full max-w-56 min-w-32 font-mono text-ident"
             placeholder="Name this interface"
             value={name}

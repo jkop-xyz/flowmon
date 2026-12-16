@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { MoreHorizontal, ShieldQuestion } from "lucide-react"
 import { useState } from "react"
 
@@ -21,6 +21,7 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { useCan } from "@/hooks/use-can"
 import { formatNumber } from "@/lib/format"
 import { parseSubnets } from "@/lib/subnets"
+import { useSaveMutation } from "@/lib/query-client"
 
 /**
  * Refetches the Exporters. Mutations return its promise from onSuccess, so they stay
@@ -40,10 +41,27 @@ function useInvalidate() {
 function useDecisions(exporter: ExporterStatus) {
   const invalidate = useInvalidate()
   const confirm = useConfirm()
-  const ignore = useMutation({ mutationFn: () => ignoreExporter(exporter.address), onSuccess: invalidate })
-  const forget = useMutation({ mutationFn: () => forgetExporter(exporter.address), onSuccess: invalidate })
-  const receive = useMutation({ mutationFn: () => receiveExporter(exporter.address), onSuccess: invalidate })
   const name = exporter.name || exporter.address
+  const ignore = useSaveMutation({
+    mutationFn: () => ignoreExporter(exporter.address),
+    onSuccess: invalidate,
+  }, {
+    success: `${name} ignored.`,
+    // Receive approves; a pending Exporter goes back to pending only by being forgotten.
+    undo: async () => {
+      await (exporter.approval === "pending" ? forgetExporter : receiveExporter)(exporter.address)
+      await invalidate()
+    },
+    failed: `Couldn't ignore ${name}`,
+  })
+  const forget = useSaveMutation({
+    mutationFn: () => forgetExporter(exporter.address),
+    onSuccess: invalidate,
+  }, { success: `${name} forgotten.`, failed: `Couldn't forget ${name}` })
+  const receive = useSaveMutation({
+    mutationFn: () => receiveExporter(exporter.address),
+    onSuccess: invalidate,
+  }, { success: `${name} is received again.`, failed: `Couldn't receive ${name} again` })
   return {
     ignore,
     forget,
@@ -96,7 +114,7 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
   const [mode, setMode] = useState<ClassificationMode>(sendsInterfaces ? "interface" : "address")
   const [counting, setCountingState] = useState<Counting>({ role: "edge", subnets: [], multiplePoints: false })
   const [subnetsText, setSubnetsText] = useState("")
-  const approve = useMutation({
+  const approve = useSaveMutation({
     mutationFn: () =>
       approveExporter(exporter.address, {
         name,
@@ -105,7 +123,7 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
         subnets: counting.role === "internal" ? parseSubnets(subnetsText) : [],
       }),
     onSuccess: invalidate,
-  })
+  }, { success: `${name.trim() || exporter.address} approved.`, failed: "Couldn't approve the Exporter" })
   const { ignore, receive, askIgnore } = useDecisions(exporter)
   const pending = exporter.approval === "pending"
   const busy = approve.isPending || ignore.isPending || receive.isPending
@@ -182,7 +200,7 @@ export function ExporterActions({ exporter }: { exporter: ExporterStatus }) {
   return (
     <div className="ml-auto flex items-center gap-2">
       {error && (
-        <p role="alert" className="text-xs text-destructive">
+        <p className="text-xs text-destructive">
           {error.message}
         </p>
       )}

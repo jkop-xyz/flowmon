@@ -5,6 +5,7 @@ import { cn } from "cn"
 import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { inToaster } from "@/lib/toast"
 import { XIcon } from "lucide-react"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -66,6 +67,11 @@ function SheetContent({
           className
         )}
         {...props}
+        onInteractOutside={(e) => {
+          // A click on a toast is not a click outside: Undo and Show must not close what is open.
+          if (inToaster(e.target)) e.preventDefault()
+          props.onInteractOutside?.(e)
+        }}
       >
         {children}
         {showCloseButton && (

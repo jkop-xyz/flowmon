@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   fetchNotificationRules,
   myNotifications,
@@ -23,6 +24,12 @@ import { inputOf, target } from "@/lib/channels"
 
 /** The query that holds a user's notification settings: yours is shared with the Rules tab. */
 const keyOf = (api: UserNotificationsApi) => (api.base === myNotifications.base ? ["my-notifications"] : ["user-notifications", api.base])
+
+/** The muted Rules with `rule` told or muted, the rest as they are. */
+function told(now: UserNotifications, rule: string, on: boolean) {
+  const muted = now.mutedRules.filter((m) => m !== rule)
+  return on ? muted : [...muted, rule]
+}
 
 /**
  * How one user is reached when a Rule or Report names them: their email address, if they
@@ -38,11 +45,31 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: key })
-  const save = useMutation({
-    mutationFn: (u: { useEmail?: boolean; mutedRules?: string[] }) => api.save(u),
-    onSuccess: (n) => queryClient.setQueryData(key, n),
+  type Patch = { useEmail?: boolean; mutedRules?: string[] }
+  /** One thing that changed, as a function of the settings as they are when it runs, so Undo never puts back an older snapshot. */
+  type Change = { apply: (now: UserNotifications) => Patch; revert: (now: UserNotifications) => Patch; show: string; said: string }
+  const put = async (patch: (now: UserNotifications) => Patch) => {
+    const now = queryClient.getQueryData<UserNotifications>(key) ?? (await api.fetch())
+    const n = await api.save(patch(now))
+    queryClient.setQueryData(key, n)
+    return n
+  }
+  const save = useSaveMutation({
+    mutationFn: (c: Change) => put(c.apply),
+  }, { success: (c) => c.said, undo: (c) => put(c.revert), failed: "Couldn't save that", show: (c) => c.show })
+  const toggle = useSaveMutation({
+    mutationFn: (c: Channel) => api.channels.update(c.id, inputOf(c, !c.enabled)),
+    onSuccess: refresh,
+  }, {
+    success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
+    undo: async (c) => {
+      const now = queryClient.getQueryData<UserNotifications>(key)?.channels.find((x) => x.id === c.id) ?? c
+      await api.channels.update(c.id, inputOf(now, c.enabled))
+      refresh()
+    },
+    failed: "Couldn't change the Channel",
+    show: (c) => `user-channel-${c.id}`,
   })
-  const toggle = useMutation({ mutationFn: (c: Channel) => api.channels.update(c.id, inputOf(c, !c.enabled)), onSuccess: refresh })
   const test = useMutation({ mutationFn: (c: Channel) => api.channels.test(c.id), onSettled: refresh })
 
   if (query.isPending) return <SectionSkeleton rows={3} />
@@ -64,9 +91,17 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
       <Section sub title={"Email"} className="gap-2">
         <label className="flex items-center gap-3 text-sm">
           <Switch
+            id="user-email-switch"
             checked={n.email.use}
             disabled={save.isPending || !n.email.address}
-            onCheckedChange={(useEmail) => save.mutate({ useEmail })}
+            onCheckedChange={(useEmail) =>
+              save.mutate({
+                apply: () => ({ useEmail }),
+                revert: () => ({ useEmail: !useEmail }),
+                show: "user-email-switch",
+                said: useEmail ? `Email to ${who} is on.` : `Email to ${who} is off.`,
+              })
+            }
             aria-label={`Send ${who} messages by email`}
           />
           <span>
@@ -110,7 +145,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
                     </p>
                   </div>
                   <label className="flex shrink-0 items-center gap-2 text-sm">
-                    <Switch checked={c.enabled} disabled={toggle.isPending || !!c.problem} onCheckedChange={() => toggle.mutate(c)} aria-label={`${c.name} is on`} />
+                    <Switch id={`user-channel-${c.id}`} checked={c.enabled} disabled={toggle.isPending || !!c.problem} onCheckedChange={() => toggle.mutate(c)} aria-label={`${c.name} is on`} />
                     <span className="sr-only sm:not-sr-only">{c.enabled ? "On" : "Off"}</span>
                   </label>
                 </div>
@@ -144,15 +179,23 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
         ) : (
           <ul className="flex flex-col gap-2">
             {naming.map((r) => {
-              const told = !n.mutedRules.includes(r.id)
+              const isTold = !n.mutedRules.includes(r.id)
               return (
                 <li key={r.id}>
                   <label className="flex items-start gap-3 text-sm">
                     <Switch
+                      id={`user-rule-${r.id}`}
                       className="mt-0.5"
-                      checked={told}
+                      checked={isTold}
                       disabled={save.isPending}
-                      onCheckedChange={(on) => save.mutate({ mutedRules: on ? n.mutedRules.filter((m) => m !== r.id) : [...n.mutedRules, r.id] })}
+                      onCheckedChange={(on) =>
+                        save.mutate({
+                          apply: (now) => ({ mutedRules: told(now, r.id, on) }),
+                          revert: (now) => ({ mutedRules: told(now, r.id, !on) }),
+                          show: `user-rule-${r.id}`,
+                          said: on ? `${who === "you" ? "You'll" : `${who} will`} be told about ${r.name}.` : `${who === "you" ? "You" : who} won't be told about ${r.name}.`,
+                        })
+                      }
                       aria-label={`Tell ${who} about ${r.name}`}
                     />
                     <span className="min-w-0">

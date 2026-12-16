@@ -1,6 +1,7 @@
-import { AlertTriangle, ArrowLeft } from "lucide-react"
+import { useMutationState } from "@tanstack/react-query"
+import { AlertTriangle, ArrowLeft, Check } from "lucide-react"
 import type React from "react"
-import type { ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
 
 import { InfoHint, type DocsTarget } from "@/components/info-hint"
@@ -210,11 +211,56 @@ export function FormError({ error }: { error: Error | null | undefined }) {
   return <p className="text-sm text-destructive">{error.message}</p>
 }
 
-export function Field({ id, label, hint, children }: { id?: string; label: string; hint?: ReactNode; children: ReactNode }) {
+/**
+ * "Saved" beside a form's buttons for a few seconds after its save went through, so a greyed
+ * Save isn't the only sign. It follows the mutation by key, so it survives the form being
+ * rebuilt around the saved values. `hidden` is true while the form has new changes.
+ */
+export function SavedNote({ mutationKey, hidden = false }: { mutationKey: readonly unknown[]; hidden?: boolean }) {
+  const at = useMutationState({ filters: { mutationKey, status: "success" }, select: (m) => m.state.submittedAt }).at(-1)
+  const [mountedAt] = useState(() => Date.now())
+  const [expired, setExpired] = useState<number>()
+  useEffect(() => {
+    if (!at) return
+    const t = setTimeout(() => setExpired(at), Math.max(0, at + 4000 - Date.now()))
+    return () => clearTimeout(t)
+  }, [at])
+  // A save from before this form appeared (or one that was already shown) is old news.
+  const fresh = at !== undefined && at > mountedAt - 5000 && expired !== at
+  return (
+    <span role="status" className="mr-auto text-sm text-muted-foreground">
+      {fresh && !hidden && (
+        <span className="flex items-center gap-1">
+          <Check className="size-4 text-success" /> Saved
+        </span>
+      )}
+    </span>
+  )
+}
+
+export function Field({
+  id,
+  label,
+  hint,
+  error,
+  children,
+}: {
+  id?: string
+  label: string
+  hint?: ReactNode
+  /** What is wrong with this field, in Flowmon's words. Put `invalid(id, error)` on the input. */
+  error?: string
+  children: ReactNode
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <Label htmlFor={id}>{label}</Label>
       {children}
+      {error && (
+        <p id={id && `${id}-error`} className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   )

@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
@@ -16,6 +16,7 @@ import {
   type OverviewSectionId,
 } from "@/lib/overview-layout"
 import { cn } from "@/lib/utils"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** What the editor shows about one section. */
 export type EditorSection = {
@@ -49,7 +50,7 @@ export function OverviewEditor({
   const refocus = useRef<{ id: OverviewSectionId; dir: "up" | "down" } | null>(null)
   const buttons = useRef(new Map<string, HTMLButtonElement>())
 
-  const done = useMutation({
+  const done = useSaveMutation({
     mutationFn: async () => {
       if (isDefault(draft)) {
         await resetOverviewLayout()
@@ -57,11 +58,11 @@ export function OverviewEditor({
       }
       return saveOverviewLayout(draft)
     },
-    onSuccess: (saved) => {
-      queryClient.setQueryData(overviewLayoutKey, saved)
+    onSuccess: (layout) => {
+      queryClient.setQueryData(overviewLayoutKey, layout)
       onClose()
     },
-  })
+  }, { success: "Overview saved.", failed: "Couldn't save the Overview" })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

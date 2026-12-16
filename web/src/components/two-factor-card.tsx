@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { encodeQr, qrPath } from "@/lib/qr"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   beginTwoFactor,
   disableTwoFactor,
@@ -82,7 +83,10 @@ export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCan
   const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[] | null>(null)
   const begin = useMutation({ mutationFn: beginTwoFactor, onSuccess: setSetup })
-  const enable = useMutation({ mutationFn: () => enableTwoFactor(code), onSuccess: (r) => setCodes(r.recoveryCodes) })
+  const enable = useSaveMutation({
+    mutationFn: () => enableTwoFactor(code),
+    onSuccess: (r) => setCodes(r.recoveryCodes),
+  }, { success: "Two-factor sign-in is on.", failed: "Couldn't turn on two-factor sign-in" })
 
   if (codes) return <RecoveryCodes codes={codes} onDone={onDone} />
   if (!setup) {
@@ -111,7 +115,7 @@ export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCan
     enable.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="flex flex-col items-start gap-4 sm:flex-row">
         <QrImage text={setup.uri} />
         <div className="flex min-w-0 flex-col gap-3 text-sm">
@@ -136,7 +140,6 @@ export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCan
           id="two-factor-code"
           inputMode="numeric"
           autoComplete="one-time-code"
-          pattern="[0-9 ]*"
           maxLength={7}
           className="max-w-40 font-mono tracking-widest"
           value={code}
@@ -144,7 +147,6 @@ export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCan
             enable.reset()
             setCode(e.target.value)
           }}
-          required
           autoFocus
         />
       </Field>
@@ -245,9 +247,12 @@ function ConfirmForm({ kind, onDone, onCancel }: { kind: "disable" | "codes"; on
   const [password, setPassword] = useState("")
   const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[] | null>(null)
-  const run = useMutation({
+  const run = useSaveMutation({
     mutationFn: async () => (kind === "disable" ? (await disableTwoFactor(password, code), null) : (await newRecoveryCodes(code)).recoveryCodes),
     onSuccess: (list) => (list ? setCodes(list) : onDone()),
+  }, {
+    success: kind === "disable" ? "Two-factor sign-in is off." : "New recovery codes made. The old ones no longer work.",
+    failed: kind === "disable" ? "Couldn't turn off two-factor sign-in" : "Couldn't make new recovery codes",
   })
   if (codes) return <RecoveryCodes codes={codes} onDone={onDone} />
   const submit = (e: FormEvent) => {
@@ -255,7 +260,7 @@ function ConfirmForm({ kind, onDone, onCancel }: { kind: "disable" | "codes"; on
     run.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       {kind === "disable" && (
         <Field id="two-factor-password" label="Password">
           <Input
@@ -264,7 +269,6 @@ function ConfirmForm({ kind, onDone, onCancel }: { kind: "disable" | "codes"; on
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            required
           />
         </Field>
       )}
@@ -275,7 +279,6 @@ function ConfirmForm({ kind, onDone, onCancel }: { kind: "disable" | "codes"; on
           className="max-w-56 font-mono"
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          required
         />
       </Field>
       {kind === "codes" && <p className="text-xs text-muted-foreground">The old recovery codes stop working.</p>}

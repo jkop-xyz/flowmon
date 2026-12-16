@@ -7,6 +7,8 @@ export type ConfirmOptions = {
   body: ReactNode
   /** The verb on the button: "Ignore edge-router", never "OK". */
   confirmLabel: string
+  /** The button that backs out; "Cancel" unless the question has a better word, such as "Keep editing". */
+  cancelLabel?: string
   /** Draws the button in the destructive colour. */
   destructive?: boolean
 }

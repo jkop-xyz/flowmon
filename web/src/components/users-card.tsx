@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, KeyRound, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
@@ -13,7 +13,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useConfirm } from "@/hooks/use-confirm"
 import { fetchSession, type Role } from "@/lib/auth"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
+import { useSaveMutation } from "@/lib/query-client"
 import { signInLabel } from "@/lib/sso"
 import { fetchTwoFactorPolicy, requirements, resetTwoFactor, saveTwoFactorPolicy, type TwoFactorRequirement } from "@/lib/two-factor"
 import {
@@ -42,12 +45,37 @@ export function UsersCard() {
   const [notificationsOf, setNotificationsOf] = useState<Account | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] })
 
-  const change = useMutation({
+  const change = useSaveMutation({
     mutationFn: ({ user, ...c }: { user: Account; role?: Role; disabled?: boolean }) => updateUser(user.id, c),
     onSuccess: refresh,
+  }, {
+    // The server ends a user's sessions when their role or their disabled flag changes.
+    success: ({ user, role, disabled }) =>
+      role ? `${user.username} is now ${role} and signed out.` : disabled ? `${user.username} disabled and signed out.` : `${user.username} enabled.`,
+    undone: ({ user, role, disabled }) =>
+      role
+        ? `${user.username} is ${user.role} again and can sign in again.`
+        : disabled
+          ? `${user.username} can sign in again.`
+          : `${user.username} disabled and signed out.`,
+    undo: async ({ user, role, disabled }) => {
+      await updateUser(user.id, role ? { role: user.role } : { disabled: !disabled })
+      await refresh()
+    },
+    failed: "Couldn't change the user",
   })
-  const remove = useMutation({ mutationFn: (user: Account) => deleteUser(user.id), onSuccess: refresh })
-  const reset2fa = useMutation({ mutationFn: (user: Account) => resetTwoFactor(user.id), onSuccess: refresh })
+  const remove = useSaveMutation({
+    mutationFn: (user: Account) => deleteUser(user.id),
+    onSuccess: refresh,
+  }, { success: (u) => `${u.username} deleted.`, failed: "Couldn't delete the user" })
+  const reset2fa = useSaveMutation({
+    mutationFn: (user: Account) => resetTwoFactor(user.id),
+    onSuccess: refresh,
+  }, {
+    success: (u) => `Two-factor sign-in turned off for ${u.username}.`,
+    failed: "Couldn't turn off two-factor sign-in",
+  })
+  const confirm = useConfirm()
   const users = query.data?.users ?? []
 
   return (
@@ -192,13 +220,18 @@ export function UsersCard() {
                             aria-label={`Reset two-factor sign-in of ${u.username}`}
                             title="Reset two-factor sign-in"
                             disabled={reset2fa.isPending}
-                            onClick={() => {
-                              if (
-                                confirm(
-                                  `Turn off two-factor sign-in for ${u.username}? Their recovery codes stop working and they are signed out. Use this when they lost their phone and codes.`,
-                                )
-                              )
-                                reset2fa.mutate(u)
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: `Turn off two-factor sign-in for ${u.username}?`,
+                                body: (
+                                  <p>
+                                    Their recovery codes stop working and they are signed out. Use this when they lost their phone and codes. They can set it up again.
+                                  </p>
+                                ),
+                                confirmLabel: "Turn off two-factor",
+                                destructive: true,
+                              })
+                              if (ok) reset2fa.mutate(u)
                             }}
                           >
                             <ShieldOff />
@@ -220,8 +253,17 @@ export function UsersCard() {
                             aria-label={`Delete ${u.username}`}
                             title="Delete"
                             disabled={remove.isPending}
-                            onClick={() => {
-                              if (confirm(`Delete ${u.username}? They are signed out and can't sign in again.`)) remove.mutate(u)
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: `Delete ${u.username}?`,
+                                body: <p>
+                                    They are signed out and can't sign in again. Their API tokens, notification settings, personal Channels and
+                                    Overview layout are deleted with them. Adding them again gives access back, not those.
+                                  </p>,
+                                confirmLabel: `Delete ${u.username}`,
+                                destructive: true,
+                              })
+                              if (ok) remove.mutate(u)
                             }}
                           >
                             <Trash2 />
@@ -263,13 +305,13 @@ export function UsersCard() {
 function TwoFactorPolicy() {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["two-factor-policy"], queryFn: ({ signal }) => fetchTwoFactorPolicy(signal) })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (value: TwoFactorRequirement) => saveTwoFactorPolicy(value),
     onSuccess: (r) => {
       queryClient.setQueryData(["two-factor-policy"], r)
       void queryClient.invalidateQueries({ queryKey: ["session"] })
     },
-  })
+  }, { success: "Two-factor requirement saved.", failed: "Couldn't save the two-factor requirement", show: "two-factor-policy" })
   if (!query.data) return null
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -281,7 +323,7 @@ function TwoFactorPolicy() {
         </p>
       </div>
       <Select value={query.data.require} onValueChange={(v) => save.mutate(v as TwoFactorRequirement)} disabled={save.isPending || !query.data.available}>
-        <SelectTrigger className="w-full sm:w-56" aria-label="Who must use two-factor sign-in">
+        <SelectTrigger id="two-factor-policy" className="w-full sm:w-56" aria-label="Who must use two-factor sign-in">
           <SelectValue>{requirements.find((r) => r.value === query.data.require)?.label}</SelectValue>
         </SelectTrigger>
         <SelectContent>
@@ -302,29 +344,37 @@ function AddUserForm({ onDone }: { onDone: (issued?: Issued) => void }) {
   const [username, setUsername] = useState("")
   const [role, setRole] = useState<Role>("viewer")
   const [password, setPassword] = useState(() => generatePassword())
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => addUser({ username: username.trim(), role, password }),
     onSuccess: async (r) => {
       await queryClient.invalidateQueries({ queryKey: ["users"] })
       onDone({ username: r.user.username, password })
     },
-  })
+  }, { success: "User added.", failed: "Couldn't add the user" })
+  const { errors, check, clear } = useFieldErrors({ username: "new-username", password: "new-one-time" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    const found = {
+      username: missing(username, "Enter a username."),
+      password: missing(password, "Enter a one-time password, or Generate one."),
+    }
+    if (check(found)) save.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-[1fr_10rem_1fr]">
-        <Field id="new-username" label="Username" hint="Letters, digits, dots, dashes and underscores.">
+        <Field id="new-username" label="Username" error={errors.username} hint="Letters, digits, dots, dashes and underscores.">
           <Input
             id="new-username"
+            {...invalid("new-username", errors.username)}
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            onChange={(e) => {
+              clear("username")
+              setUsername(e.target.value)
+            }}
             maxLength={64}
             autoComplete="off"
             autoFocus
-            required
           />
         </Field>
         <Field id="new-role" label="Role">
@@ -341,14 +391,22 @@ function AddUserForm({ onDone }: { onDone: (issued?: Issued) => void }) {
             </SelectContent>
           </Select>
         </Field>
-        <OneTimePasswordField id="new-one-time" value={password} onChange={setPassword} />
+        <OneTimePasswordField
+          id="new-one-time"
+          value={password}
+          error={errors.password}
+          onChange={(v) => {
+            clear("password")
+            setPassword(v)
+          }}
+        />
       </div>
       <FormError error={save.error} />
       <FormActions>
         <Button type="button" size="sm" variant="ghost" onClick={() => onDone()}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={save.isPending || !username.trim()}>
+        <Button type="submit" size="sm" disabled={save.isPending}>
           Add user
         </Button>
       </FormActions>
@@ -359,20 +417,29 @@ function AddUserForm({ onDone }: { onDone: (issued?: Issued) => void }) {
 function ResetPasswordForm({ user, onDone }: { user: Account; onDone: (issued?: Issued) => void }) {
   const queryClient = useQueryClient()
   const [password, setPassword] = useState(() => generatePassword())
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => resetPassword(user.id, password),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["users"] })
       onDone({ username: user.username, password })
     },
-  })
+  }, { success: `Password of ${user.username} reset.`, failed: "Couldn't reset the password" })
+  const { errors, check, clear } = useFieldErrors({ password: "reset-one-time" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    if (check({ password: missing(password, "Enter a one-time password, or Generate one.") })) save.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <OneTimePasswordField id="reset-one-time" value={password} onChange={setPassword} />
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <OneTimePasswordField
+        id="reset-one-time"
+        value={password}
+        error={errors.password}
+        onChange={(v) => {
+          clear("password")
+          setPassword(v)
+        }}
+      />
       <p className="text-xs text-muted-foreground">
         {user.username} is signed out everywhere and must change this password at their next sign-in.
       </p>
@@ -389,18 +456,28 @@ function ResetPasswordForm({ user, onDone }: { user: Account; onDone: (issued?: 
   )
 }
 
-function OneTimePasswordField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+function OneTimePasswordField({
+  id,
+  value,
+  error,
+  onChange,
+}: {
+  id: string
+  value: string
+  error?: string
+  onChange: (v: string) => void
+}) {
   return (
-    <Field id={id} label="One-time password" hint="At least 10 characters. They change it at first sign-in.">
+    <Field id={id} label="One-time password" error={error} hint="At least 10 characters. They change it at first sign-in.">
       <div className="flex gap-2">
         <Input
           id={id}
+          {...invalid(id, error)}
           className="font-mono"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           autoComplete="off"
           spellCheck={false}
-          required
         />
         <Button type="button" size="sm" variant="outline" onClick={() => onChange(generatePassword())}>
           Generate

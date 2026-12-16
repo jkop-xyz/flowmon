@@ -1,4 +1,4 @@
-import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClientProvider } from "@tanstack/react-query"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { BrowserRouter, Navigate, Route, Routes } from "react-router"
@@ -7,9 +7,10 @@ import "./index.css"
 import { AppLayout } from "@/components/app-layout"
 import { AuthGate } from "@/components/auth-gate"
 import { ConfirmProvider } from "@/components/confirm-dialog"
+import { Toaster } from "@/components/toaster"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { ApiError } from "@/lib/api"
+import { createQueryClient } from "@/lib/query-client"
 import { navItems } from "@/lib/navigation"
 import { redirects } from "@/lib/redirects"
 import { RequireAccess } from "@/components/require-access"
@@ -47,18 +48,7 @@ const screens: Record<string, React.ReactNode> = {
   "/dns": <DNSPage />,
 }
 
-const queryClient: QueryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
-  // A 401 from any query means the session ended: re-check it, which shows the login page.
-  queryCache: new QueryCache({
-    onError: (error) => {
-      if (error instanceof ApiError && error.status === 401) {
-        void queryClient.invalidateQueries({ queryKey: ["session"] })
-        void queryClient.invalidateQueries({ queryKey: ["setup"] })
-      }
-    },
-  }),
-})
+const queryClient = createQueryClient()
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -68,6 +58,7 @@ createRoot(document.getElementById("root")!).render(
           <AuthGate>
             <BrowserRouter>
               <ConfirmProvider>
+                <Toaster />
                 <Routes>
                   <Route element={<AppLayout />}>
                     <Route element={<RequireAccess />}>

@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query"
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { Download, History, KeyRound } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link, useLocation } from "react-router"
@@ -24,6 +24,7 @@ import {
   type AuditRange,
 } from "@/lib/audit"
 import { cn } from "@/lib/utils"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** A link to the audit log filtered to one user or one target, for admins only. */
 export function AuditHistoryLink({ filter, label = "History", className }: { filter: AuditLinkState; label?: string; className?: string }) {
@@ -74,7 +75,7 @@ export function AuditLogCard() {
       hint="It shows who did it, from where, and what changed. Secret values are never recorded."
       className="gap-4"
     >
-      <form onSubmit={search} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <form noValidate onSubmit={search} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field id="audit-user" label="User">
           <Input id="audit-user" value={draft.user} onChange={(e) => set("user", e.target.value)} placeholder="Any" autoComplete="off" />
         </Field>
@@ -210,13 +211,14 @@ function AuditRow({ entry: e, now }: { entry: AuditEntry; now: number }) {
 function RetentionLine({ days }: { days: number }) {
   const queryClient = useQueryClient()
   const [value, setValue] = useState(String(days))
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => saveAuditRetention(Number(value)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["audit"] }),
-  })
+  }, { success: "Audit retention saved.", failed: "Couldn't save the retention" })
   const valid = Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 3650
   return (
     <form
+      noValidate
       onSubmit={(e) => {
         e.preventDefault()
         save.mutate()

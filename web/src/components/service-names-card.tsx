@@ -1,15 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Pencil, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { useConfirm } from "@/hooks/use-confirm"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { deleteServiceName, fetchServiceNames, setServiceName, type UserServiceName } from "@/lib/api"
 import { serviceKey } from "@/lib/services"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Protocols a Service Name can be set for; 0 is every protocol. */
 const protocols: Record<string, string> = { "6": "TCP", "17": "UDP", "0": "Any protocol" }
@@ -31,10 +33,18 @@ export function ServiceNamesCard() {
   const [editing, setEditing] = useState<UserServiceName | "new" | null>(null)
   const names = query.data?.names ?? []
   const invalidate = useInvalidate()
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: (n: UserServiceName) => deleteServiceName(n.protocol, n.port),
     onSuccess: invalidate,
+  }, {
+    success: (n) => `Name of ${portLabel(n)} removed.`,
+    undo: async (n) => {
+      await setServiceName(n.protocol, n.port, n.name)
+      invalidate()
+    },
+    failed: "Couldn't remove the name",
   })
+  const confirm = useConfirm()
 
   return (
     <Section
@@ -94,7 +104,19 @@ export function ServiceNamesCard() {
                           variant="ghost"
                           aria-label={`Remove the name of ${portLabel(n)}`}
                           disabled={remove.isPending}
-                          onClick={() => remove.mutate(n)}
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: `Remove the name of ${portLabel(n)}?`,
+                              body: (
+                                <p>
+                                  Charts and tables go back to showing {n.ianaName ?? "the bare port"} for it. Add the name again to bring it back.
+                                </p>
+                              ),
+                              confirmLabel: "Remove name",
+                              destructive: true,
+                            })
+                            if (ok) remove.mutate(n)
+                          }}
                         >
                           <Trash2 />
                         </Button>
@@ -118,19 +140,19 @@ function ServiceNameForm({ existing, onDone }: { existing?: UserServiceName; onD
   const invalidate = useInvalidate()
   const portNumber = Number(port)
   const validPort = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => setServiceName(Number(protocol), portNumber, name.trim()),
     onSuccess: () => {
       invalidate()
       onDone()
     },
-  })
+  }, { success: "Service Name saved.", failed: "Couldn't save the Service Name" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form noValidate onSubmit={submit} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-[8rem_10rem_1fr]">
         <Field id="service-port" label="Port">
           <Input

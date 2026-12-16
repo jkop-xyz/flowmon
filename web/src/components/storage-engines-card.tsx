@@ -4,6 +4,8 @@ import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { useConfirm } from "@/hooks/use-confirm"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -27,6 +29,7 @@ import {
 } from "@/lib/api"
 import { initialValues } from "@/lib/storage"
 import { builtinEngine, engineLabel, engineName, engineStores, moveEta, moveProgress } from "@/lib/stores"
+import { useSaveMutation } from "@/lib/query-client"
 
 const storageKey = ["storage"]
 
@@ -117,11 +120,27 @@ function StoreMovePanel({
     void queryClient.invalidateQueries({ queryKey: storageKey })
     void queryClient.invalidateQueries({ queryKey: ["status"] })
   }
-  const start = useMutation({ mutationFn: () => startStoreMove(m.store, chosen), onSuccess: done })
-  const pause = useMutation({ mutationFn: () => pauseStoreMove(m.store), onSuccess: done })
-  const resume = useMutation({ mutationFn: () => resumeStoreMove(m.store), onSuccess: done })
-  const cancel = useMutation({ mutationFn: () => cancelStoreMove(m.store), onSuccess: done })
-  const remove = useMutation({ mutationFn: () => deleteOldCopy(m.store), onSuccess: done })
+  const confirm = useConfirm()
+  const start = useSaveMutation({
+    mutationFn: () => startStoreMove(m.store, chosen),
+    onSuccess: done,
+  }, { success: `Moving the ${m.label} to ${name(chosen)}.`, failed: `Couldn't start moving the ${m.label}` })
+  const pause = useSaveMutation({
+    mutationFn: () => pauseStoreMove(m.store),
+    onSuccess: done,
+  }, { success: `Move of the ${m.label} paused.`, failed: "Couldn't pause the move" })
+  const resume = useSaveMutation({
+    mutationFn: () => resumeStoreMove(m.store),
+    onSuccess: done,
+  }, { success: `Move of the ${m.label} resumed.`, failed: "Couldn't resume the move" })
+  const cancel = useSaveMutation({
+    mutationFn: () => cancelStoreMove(m.store),
+    onSuccess: done,
+  }, { success: `Move of the ${m.label} cancelled.`, failed: "Couldn't cancel the move" })
+  const remove = useSaveMutation({
+    mutationFn: () => deleteOldCopy(m.store),
+    onSuccess: done,
+  }, { success: `Old ${m.label} copy deleted.`, failed: "Couldn't delete the old copy" })
   const moving = m.phase === "moving" || m.phase === "paused"
   const percent = m.daysTotal > 0 ? Math.round((m.daysCopied / m.daysTotal) * 100) : 0
   const eta = moveEta(m)
@@ -166,8 +185,19 @@ function StoreMovePanel({
               size="sm"
               variant="ghost"
               disabled={cancel.isPending}
-              onClick={() => {
-                if (confirm(`Cancel moving the ${m.label}? It stays on ${name(m.active)}. What was copied stays on the new engine until a move to it copies over it.`)) cancel.mutate()
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Cancel moving the ${m.label}?`,
+                  body: (
+                    <p>
+                      It stays on {name(m.active)}. What was copied stays on the new engine until a move to it copies over it. Start the move again to
+                      continue.
+                    </p>
+                  ),
+                  confirmLabel: "Cancel move",
+                  destructive: true,
+                })
+                if (ok) cancel.mutate()
               }}
             >
               Cancel move
@@ -186,8 +216,14 @@ function StoreMovePanel({
               variant="outline"
               className="text-destructive"
               disabled={remove.isPending}
-              onClick={() => {
-                if (confirm(`Delete the old ${m.label} copy on ${name(m.old ?? "")}? This can't be undone.`)) remove.mutate()
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Delete the old ${m.label} copy?`,
+                  body: <p>The copy on {name(m.old ?? "")} is deleted. This can't be undone. The {m.label} on {name(m.active)} is not touched.</p>,
+                  confirmLabel: "Delete old copy",
+                  destructive: true,
+                })
+                if (ok) remove.mutate()
               }}
             >
               <Trash2 />
@@ -234,10 +270,11 @@ function ConnectionRow({ connection: c, engines }: { connection: StorageConnecti
   const queryClient = useQueryClient()
   const engine = engines.find((e) => e.name === c.engine)
   const test = useMutation({ mutationFn: () => testStorage({ id: c.id, engine: c.engine, values: {} }) })
-  const remove = useMutation({
+  const remove = useSaveMutation({
     mutationFn: () => removeStorageConnection(c.id),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: storageKey }),
-  })
+  }, { success: `${c.name} removed.`, failed: `Couldn't remove ${c.name}` })
+  const confirm = useConfirm()
   const shown = engine?.fields.filter((f) => !f.secret && c.values[f.key] && ["host", "port", "database", "user"].includes(f.key))
   return (
     <div className="flex flex-col gap-2 rounded-lg border px-3 py-2.5">
@@ -260,8 +297,14 @@ function ConnectionRow({ connection: c, engines }: { connection: StorageConnecti
               variant="ghost"
               className="text-destructive"
               disabled={remove.isPending}
-              onClick={() => {
-                if (confirm(`Remove ${c.name}? Nothing is stored in it that Flowmon deletes.`)) remove.mutate()
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Remove ${c.name}?`,
+                  body: <p>Flowmon forgets how to reach it. Nothing is stored in it that Flowmon deletes. Add it again to use it again.</p>,
+                  confirmLabel: `Remove ${c.name}`,
+                  destructive: true,
+                })
+                if (ok) remove.mutate()
               }}
             >
               <Trash2 />
@@ -327,24 +370,41 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
   const queryClient = useQueryClient()
   const [name, setName] = useState(engine.label)
   const [values, setValues] = useState(() => initialValues(engine))
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => addStorageConnection({ name, engine: engine.name, values }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: storageKey })
       onDone()
     },
-  })
+  }, { success: `${name.trim()} added.`, failed: "Couldn't add the connection" })
   const test = useMutation({ mutationFn: () => testStorage({ engine: engine.name, values }) })
   const id = (k: string) => `storage-${engine.name}-${k}`
+  const required = engine.fields.filter((f) => f.type !== "bool" && f.required)
+  const { errors, check, clear } = useFieldErrors<string>({
+    name: id("name"),
+    ...Object.fromEntries(required.map((f) => [f.key, id(f.key)])),
+  })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    const found = {
+      name: missing(name, "Give the connection a name."),
+      ...Object.fromEntries(required.map((f) => [f.key, missing(values[f.key] ?? "", `Fill in ${f.label}.`)])),
+    }
+    if (check(found)) save.mutate()
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={id("name")} label="Name">
-          <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} required />
+        <Field id={id("name")} label="Name" error={errors.name}>
+          <Input
+            id={id("name")}
+            {...invalid(id("name"), errors.name)}
+            value={name}
+            onChange={(e) => {
+              clear("name")
+              setName(e.target.value)
+            }}
+          />
         </Field>
         {engine.fields.map((f) =>
           f.type === "bool" ? (
@@ -360,14 +420,17 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
               </span>
             </label>
           ) : (
-            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help} error={errors[f.key]}>
               <Input
                 id={id(f.key)}
+                {...invalid(id(f.key), errors[f.key])}
                 type={f.secret ? "password" : f.type === "number" ? "number" : "text"}
                 autoComplete={f.secret ? "new-password" : "off"}
-                required={f.required}
                 value={values[f.key]}
-                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+                onChange={(e) => {
+                  clear(f.key)
+                  setValues({ ...values, [f.key]: e.target.value })
+                }}
               />
             </Field>
           ),

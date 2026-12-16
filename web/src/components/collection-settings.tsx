@@ -1,24 +1,28 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Lock, Plus, RotateCcw, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
-import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { Field, FormActions, FormError, QueryError, SavedNote, Section, SectionSkeleton } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { fetchSettings, saveSettings, type Settings } from "@/lib/api"
+import { invalid, useFieldErrors } from "@/lib/field-errors"
+import { useSaveMutation } from "@/lib/query-client"
 
 function useSettings() {
   return useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
 }
 
-function useSave() {
+/** Saves one setting; `name` keys it so its form's SavedNote can follow it. The form says "Saved" itself, so there is no success toast. */
+function useSave(name: string, feedback: { failed: string; show: string }) {
   const client = useQueryClient()
-  return useMutation({
+  return useSaveMutation({
+    mutationKey: ["settings", name],
     mutationFn: saveSettings,
     onSuccess: (s) => client.setQueryData(["settings"], s),
-  })
+  }, { success: null, ...feedback })
 }
 
 export function EnvLock({ env }: { env: string }) {
@@ -72,7 +76,7 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
   const [nets, setNets] = useState(value)
   const [adding, setAdding] = useState("")
   const [addError, setAddError] = useState("")
-  const save = useSave()
+  const save = useSave("local-networks", { failed: "Couldn't save the Local Networks", show: "local-network-add" })
   const dirty = nets.join(",") !== value.join(",")
   const isDefault = nets.join(",") === defaults.join(",")
 
@@ -117,9 +121,10 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
         <EnvLock env={env} />
       ) : (
         <>
-          <form onSubmit={add} className="flex flex-col gap-1">
+          <form onSubmit={add} noValidate className="flex flex-col gap-1">
             <div className="flex gap-2">
               <Input
+                id="local-network-add"
                 value={adding}
                 onChange={(e) => setAdding(e.target.value)}
                 placeholder="Add a prefix, e.g. 100.64.0.0/10"
@@ -135,6 +140,7 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
           </form>
           <FormError error={save.error} />
           <FormActions>
+            <SavedNote mutationKey={["settings", "local-networks"]} hidden={dirty} />
             {!isDefault && (
               <Button size="sm" variant="ghost" onClick={() => setNets(defaults)}>
                 <RotateCcw />
@@ -208,28 +214,43 @@ export function RetentionCard() {
 function RetentionForm({ settings }: { settings: Settings }) {
   const initial = Object.fromEntries(retentionFields.map((f) => [f.key, String(days(settings.retention[f.key].seconds))]))
   const [values, setValues] = useState<Record<string, string>>(initial)
-  const save = useSave()
+  const save = useSave("retention", { failed: "Couldn't save the retention", show: "retention-raw" })
+  const { errors, check, clear } = useFieldErrors<string>(
+    Object.fromEntries(retentionFields.map((f) => [f.key, `retention-${f.key}`])),
+  )
   const changed = retentionFields.filter((f) => !settings.retention[f.key].locked && values[f.key] !== initial[f.key])
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    const found = Object.fromEntries(
+      changed.map((f) => {
+        const n = Number(values[f.key])
+        const ok = values[f.key].trim() !== "" && n >= settings.minRetentionDays && n <= settings.maxRetentionDays
+        return [f.key, !ok && `Keep ${f.label} between ${settings.minRetentionDays} and ${settings.maxRetentionDays} days.`]
+      }),
+    )
+    if (!check(found)) return
     save.mutate({ retentionDays: Object.fromEntries(changed.map((f) => [f.key, Number(values[f.key])])) })
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 md:grid-cols-3">
         {retentionFields.map((f) => {
           const s = settings.retention[f.key]
           return (
-            <Field key={f.key} id={`retention-${f.key}`} label={`${f.label} (days)`} hint={s.locked ? <EnvLock env={s.env} /> : undefined}>
+            <Field key={f.key} id={`retention-${f.key}`} label={`${f.label} (days)`} error={errors[f.key]} hint={s.locked ? <EnvLock env={s.env} /> : undefined}>
               <Input
                 id={`retention-${f.key}`}
+                {...invalid(`retention-${f.key}`, errors[f.key])}
                 type="number"
                 min={settings.minRetentionDays}
                 max={settings.maxRetentionDays}
                 step="any"
                 value={values[f.key]}
                 disabled={s.locked}
-                onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+                onChange={(e) => {
+                  clear(f.key)
+                  setValues({ ...values, [f.key]: e.target.value })
+                }}
               />
             </Field>
           )
@@ -237,6 +258,7 @@ function RetentionForm({ settings }: { settings: Settings }) {
       </div>
       <FormError error={save.error} />
       <FormActions>
+        <SavedNote mutationKey={["settings", "retention"]} hidden={changed.length > 0} />
         {changed.length > 0 && (
           <Button type="button" size="sm" variant="ghost" onClick={() => setValues(initial)}>
             Cancel
@@ -292,28 +314,36 @@ export function PublicURLCard() {
 
 function PublicURLForm({ setting }: { setting: Settings["publicUrl"] }) {
   const [value, setValue] = useState(setting.value)
-  const save = useSave()
+  const save = useSave("public-url", { failed: "Couldn't save the Public URL", show: "public-url" })
+  const { errors, check, clear } = useFieldErrors({ url: "public-url" })
   const changed = value.trim() !== setting.value
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    const text = value.trim()
+    if (!check({ url: text !== "" && !/^https?:\/\/[^\s/]+/i.test(text) && "Start with http:// or https://, such as https://flowmon.example.net." })) return
     save.mutate({ publicUrl: value.trim() })
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <Field id="public-url" label="Address" hint={setting.locked ? <EnvLock env={setting.env} /> : undefined}>
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <Field id="public-url" label="Address" error={errors.url} hint={setting.locked ? <EnvLock env={setting.env} /> : undefined}>
         <Input
           id="public-url"
+          {...invalid("public-url", errors.url)}
           type="url"
           className="font-mono"
           placeholder="e.g. https://flowmon.example.net"
           disabled={setting.locked}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            clear("url")
+            setValue(e.target.value)
+          }}
         />
       </Field>
       <FormError error={save.error} />
       {!setting.locked && (
         <FormActions>
+          <SavedNote mutationKey={["settings", "public-url"]} hidden={changed} />
           {changed && (
             <Button type="button" size="sm" variant="ghost" onClick={() => setValue(setting.value)}>
               Cancel
@@ -350,37 +380,43 @@ export function LearningPeriodCard() {
 
 function LearningPeriodForm({ days }: { days: number }) {
   const [value, setValue] = useState(String(days))
-  const save = useSave()
-  const changed = value.trim() !== String(days)
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    save.mutate({ learningDays: Math.round(Number(value) || 0) })
+  const save = useSave("learning-days", { failed: "Couldn't save the learning period", show: "learning-days" })
+  const { errors, check, clear } = useFieldErrors({ days: "learning-days" })
+  // Saves as the rest of the Rules tab does: when you leave the field or press Enter.
+  const commit = () => {
+    if (value.trim() === String(days) || save.isPending) return
+    const n = Number(value)
+    if (!check({ days: !(value.trim() !== "" && Number.isInteger(n) && n >= 0 && n <= 365) && "Enter a whole number of days from 0 to 365." })) return
+    save.mutate({ learningDays: n }, { onError: () => setValue(String(days)) })
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <Field id="learning-days" label="Days">
+    <form
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        commit()
+      }}
+      className="flex flex-col gap-2"
+    >
+      <Field id="learning-days" label="Days" error={errors.days}>
         <Input
           id="learning-days"
+          {...invalid("learning-days", errors.days)}
           type="number"
           min={0}
           max={365}
           inputMode="numeric"
           className="max-w-32"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onBlur={commit}
+          onChange={(e) => {
+            clear("days")
+            setValue(e.target.value)
+          }}
         />
       </Field>
       <FormError error={save.error} />
-      <FormActions>
-        {changed && (
-          <Button type="button" size="sm" variant="ghost" onClick={() => setValue(String(days))}>
-            Cancel
-          </Button>
-        )}
-        <Button type="submit" size="sm" disabled={!changed || save.isPending}>
-          Save
-        </Button>
-      </FormActions>
+      <SavedNote mutationKey={["settings", "learning-days"]} hidden={value.trim() !== String(days)} />
     </form>
   )
 }
@@ -390,41 +426,53 @@ const mbps = (bps: number) => (bps > 0 ? String(bps / 1_000_000) : "")
 function InternetLineForm({ settings }: { settings: Settings }) {
   const initial = { down: mbps(settings.line.downBps), up: mbps(settings.line.upBps) }
   const [values, setValues] = useState(initial)
-  const save = useSave()
+  const save = useSave("line", { failed: "Couldn't save the Internet line", show: "line-down" })
+  const { errors, check, clear } = useFieldErrors({ down: "line-down", up: "line-up" })
   const changed = values.down !== initial.down || values.up !== initial.up
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    const bad = (v: string) => v.trim() !== "" && !(Number(v) >= 0) && "Enter a speed in Mbit/s, such as 500, or leave it empty."
+    if (!check({ down: bad(values.down), up: bad(values.up) })) return
     const bps = (v: string) => Math.round((Number(v) || 0) * 1_000_000)
     save.mutate({ line: { downBps: bps(values.down), upBps: bps(values.up) } })
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 md:grid-cols-2">
-        <Field id="line-down" label="Download (Mbit/s)">
+        <Field id="line-down" label="Download (Mbit/s)" error={errors.down}>
           <Input
             id="line-down"
+            {...invalid("line-down", errors.down)}
             type="number"
             min={0}
             step="any"
             placeholder="e.g. 500"
             value={values.down}
-            onChange={(e) => setValues({ ...values, down: e.target.value })}
+            onChange={(e) => {
+              clear("down")
+              setValues({ ...values, down: e.target.value })
+            }}
           />
         </Field>
-        <Field id="line-up" label="Upload (Mbit/s)">
+        <Field id="line-up" label="Upload (Mbit/s)" error={errors.up}>
           <Input
             id="line-up"
+            {...invalid("line-up", errors.up)}
             type="number"
             min={0}
             step="any"
             placeholder="e.g. 100"
             value={values.up}
-            onChange={(e) => setValues({ ...values, up: e.target.value })}
+            onChange={(e) => {
+              clear("up")
+              setValues({ ...values, up: e.target.value })
+            }}
           />
         </Field>
       </div>
       <FormError error={save.error} />
       <FormActions>
+        <SavedNote mutationKey={["settings", "line"]} hidden={changed} />
         {changed && (
           <Button type="button" size="sm" variant="ghost" onClick={() => setValues(initial)}>
             Cancel

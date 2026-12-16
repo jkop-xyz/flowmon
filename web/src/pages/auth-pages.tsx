@@ -14,6 +14,7 @@ import { useLogout } from "@/hooks/use-logout"
 import { ChangePasswordForm } from "@/components/change-password-form"
 import { TwoFactorSetup } from "@/components/two-factor-card"
 import { ApiError } from "@/lib/api"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { completeLogin } from "@/lib/two-factor"
 import { fetchSignInMethods, ssoErrorMessage, ssoStartPath } from "@/lib/sso"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
@@ -60,9 +61,11 @@ function PasswordPage({
       else void queryClient.invalidateQueries()
     },
   })
+  const { errors, check, clear } = useFieldErrors({ username: "username", password: "password" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    mutation.mutate()
+    const found = { username: missing(username, "Enter your username."), password: missing(password, "Enter your password.") }
+    if (check(found)) mutation.mutate()
   }
   const methods = useQuery({ queryKey: ["sign-in-methods"], queryFn: ({ signal }) => fetchSignInMethods(signal), retry: false })
   const sso = methods.data?.sso
@@ -72,30 +75,36 @@ function PasswordPage({
   return (
     <Screen>
       <Card className="w-full max-w-sm">
-        <form onSubmit={submit}>
+        <form onSubmit={submit} noValidate>
           <CardHeader>
             <CardTitle>Log in</CardTitle>
             <CardDescription>Use the account created during setup.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4 py-6">
-            <Field id="username" label="Username">
+            <Field id="username" label="Username" error={errors.username}>
               <Input
                 id="username"
+                {...invalid("username", errors.username)}
                 autoComplete="username"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
+                onChange={(e) => {
+                  clear("username")
+                  setUsername(e.target.value)
+                }}
                 autoFocus
               />
             </Field>
-            <Field id="password" label="Password">
+            <Field id="password" label="Password" error={errors.password}>
               <Input
                 id="password"
+                {...invalid("password", errors.password)}
                 type="password"
                 autoComplete="current-password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
+                onChange={(e) => {
+                  clear("password")
+                  setPassword(e.target.value)
+                }}
               />
             </Field>
             <FormError error={mutation.error} />
@@ -139,7 +148,7 @@ function SecondFactorPage({ username, challenge, onRestart }: { username: string
   return (
     <Screen>
       <Card className="w-full max-w-sm">
-        <form onSubmit={submit}>
+        <form onSubmit={submit} noValidate>
           <CardHeader>
             <CardTitle>Two-factor sign-in</CardTitle>
             <CardDescription>
@@ -158,7 +167,6 @@ function SecondFactorPage({ username, challenge, onRestart }: { username: string
                   mutation.reset()
                   setCode(e.target.value)
                 }}
-                required
                 autoFocus
                 spellCheck={false}
               />
@@ -291,8 +299,10 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
     mutationFn: () => configureDatabase(token, choice),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["setup"] }),
   })
+  const { errors, check, clear } = useFieldErrors({ host: "pg-host", port: "pg-port", database: "pg-database", user: "pg-user" })
   const set = (field: keyof PostgresFields) => (e: React.ChangeEvent<HTMLInputElement>) => {
     test.reset()
+    if (field in errors) clear(field as "host")
     setPg({ ...pg, [field]: field === "port" ? Number(e.target.value) : e.target.value })
   }
 
@@ -312,10 +322,18 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
 
   return (
     <form
+      noValidate
       className="flex flex-col gap-6"
       onSubmit={(e) => {
         e.preventDefault()
-        save.mutate()
+        const bad = (value: string, message: string) => driver === "postgres" && missing(value, message)
+        const found = {
+          host: bad(pg.host, "Enter the database host."),
+          port: driver === "postgres" && !(Number.isInteger(pg.port) && pg.port >= 1 && pg.port <= 65535) && "Enter a port from 1 to 65535.",
+          database: bad(pg.database, "Enter the database name."),
+          user: bad(pg.user, "Enter the database user."),
+        }
+        if (check(found)) save.mutate()
       }}
     >
       {status.databaseUnavailable && (
@@ -360,18 +378,18 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
       {driver === "postgres" && (
         <div className="grid gap-4 sm:grid-cols-6">
           <div className="sm:col-span-4">
-            <Field id="pg-host" label="Host">
-              <Input id="pg-host" value={pg.host} onChange={set("host")} placeholder="e.g. postgres.lan" required />
+            <Field id="pg-host" label="Host" error={errors.host}>
+              <Input id="pg-host" {...invalid("pg-host", errors.host)} value={pg.host} onChange={set("host")} placeholder="e.g. postgres.lan" />
             </Field>
           </div>
           <div className="sm:col-span-2">
-            <Field id="pg-port" label="Port">
-              <Input id="pg-port" type="number" min={1} max={65535} value={pg.port} onChange={set("port")} required />
+            <Field id="pg-port" label="Port" error={errors.port}>
+              <Input id="pg-port" {...invalid("pg-port", errors.port)} type="number" value={pg.port} onChange={set("port")} />
             </Field>
           </div>
           <div className="sm:col-span-3">
-            <Field id="pg-database" label="Database">
-              <Input id="pg-database" value={pg.database} onChange={set("database")} required />
+            <Field id="pg-database" label="Database" error={errors.database}>
+              <Input id="pg-database" {...invalid("pg-database", errors.database)} value={pg.database} onChange={set("database")} />
             </Field>
           </div>
           <div className="sm:col-span-3">
@@ -380,8 +398,8 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
             </Field>
           </div>
           <div className="sm:col-span-3">
-            <Field id="pg-user" label="User">
-              <Input id="pg-user" value={pg.user} onChange={set("user")} autoComplete="off" required />
+            <Field id="pg-user" label="User" error={errors.user}>
+              <Input id="pg-user" {...invalid("pg-user", errors.user)} value={pg.user} onChange={set("user")} autoComplete="off" />
             </Field>
           </div>
           <div className="sm:col-span-3">
@@ -447,55 +465,67 @@ function AdminStep({ token }: { token: string }) {
   const [username, setUsername] = useState("admin")
   const [password, setPassword] = useState("")
   const [repeat, setRepeat] = useState("")
-  const mismatch = repeat !== "" && password !== repeat
   const mutation = useMutation({
     mutationFn: () => createAdmin(token, username, password),
     onSuccess: () => queryClient.invalidateQueries(),
   })
+  const { errors, check, clear } = useFieldErrors({ username: "admin-username", password: "admin-password", repeat: "admin-repeat" })
 
   return (
     <form
+      noValidate
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!mismatch) mutation.mutate()
+        const found = {
+          username: missing(username, "Enter a username."),
+          password: password.length < 10 && "Use at least 10 characters.",
+          repeat: repeat !== password && "The passwords don't match.",
+        }
+        if (check(found)) mutation.mutate()
       }}
     >
-      <Field id="admin-username" label="Username">
+      <Field id="admin-username" label="Username" error={errors.username}>
         <Input
           id="admin-username"
+          {...invalid("admin-username", errors.username)}
           value={username}
-          onChange={(e) => setUsername(e.target.value)}
+          onChange={(e) => {
+            clear("username")
+            setUsername(e.target.value)
+          }}
           autoComplete="username"
-          required
         />
       </Field>
-      <Field id="admin-password" label="Password" hint="At least 10 characters.">
+      <Field id="admin-password" label="Password" error={errors.password} hint="At least 10 characters.">
         <Input
           id="admin-password"
+          {...invalid("admin-password", errors.password)}
           type="password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => {
+            clear("password")
+            setPassword(e.target.value)
+          }}
           autoComplete="new-password"
-          minLength={10}
-          required
         />
       </Field>
-      <Field id="admin-repeat" label="Repeat password">
+      <Field id="admin-repeat" label="Repeat password" error={errors.repeat}>
         <Input
           id="admin-repeat"
+          {...invalid("admin-repeat", errors.repeat)}
           type="password"
           value={repeat}
-          onChange={(e) => setRepeat(e.target.value)}
+          onChange={(e) => {
+            clear("repeat")
+            setRepeat(e.target.value)
+          }}
           autoComplete="new-password"
-          aria-invalid={mismatch}
-          required
         />
       </Field>
-      {mismatch && <p className="text-sm text-destructive">The passwords don't match.</p>}
       <FormError error={mutation.error} />
       <FormActions>
-        <Button type="submit" disabled={!token || mismatch || mutation.isPending}>
+        <Button type="submit" disabled={!token || mutation.isPending}>
           {mutation.isPending ? "Creating…" : "Create account and open Flowmon"}
         </Button>
       </FormActions>

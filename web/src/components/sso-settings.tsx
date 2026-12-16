@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { EnvLock } from "@/components/collection-settings"
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { fetchSSOSettings, saveSSOSettings, type SSOSettings } from "@/lib/sso"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Settings → Access → Single sign-on: the OpenID Connect provider people can sign in with. */
 export function SSOSettingsCard() {
@@ -42,15 +43,15 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
     createUsers: settings.createUsers,
     buttonLabel: settings.buttonLabel,
   })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => saveSSOSettings({ ...form, scopes: form.scopes.split(/[\s,]+/).filter(Boolean) }),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(["sso-settings"], saved)
+    onSuccess: (next) => {
+      queryClient.setQueryData(["sso-settings"], next)
       queryClient.invalidateQueries({ queryKey: ["sign-in-methods"] })
       queryClient.invalidateQueries({ queryKey: ["my-sso"] })
       setForm((f) => ({ ...f, clientSecret: "" }))
     },
-  })
+  }, { success: "Single sign-on settings saved.", failed: "Couldn't save the single sign-on settings" })
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     save.reset()
     setForm((f) => ({ ...f, [key]: value }))
@@ -76,7 +77,7 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
   )
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       {locked && <EnvLock env={settings.env} />}
       <Field
         label="Redirect URL"

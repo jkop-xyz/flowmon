@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Pencil, Plus, Tag, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
@@ -24,11 +24,12 @@ import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
+import { useConfirm } from "@/hooks/use-confirm"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
-import { fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevice, splitDevice, deleteHostLabel, fetchHostRemoteIPs, fetchHostSummary, fetchHostTraffic, type HostItem, type Device, type FirstSeen, type HostName } from "@/lib/api"
+import { fetchDevice, fetchFirstSeen, fetchDevicesAt, setDeviceLabel, mergeDevice, splitDevice, createHostLabel, deleteHostLabel, fetchHostRemoteIPs, fetchHostSummary, fetchHostTraffic, type HostItem, type Device, type FirstSeen, type HostName } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
@@ -38,6 +39,7 @@ import { useReverseDNS } from "@/lib/reverse-dns"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { useSaveMutation } from "@/lib/query-client"
 
 const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
   { key: "receivedBps", label: "Received", color: "var(--chart-1)" },
@@ -216,7 +218,18 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
   const own = name?.label && name.label.prefix === host ? name.label : undefined
   const labels = useHostLabels()
   const ownLabel = own && labels.data?.labels.find((l) => l.id === own.id)
-  const remove = useMutation({ mutationFn: () => deleteHostLabel(own!.id), onSuccess: invalidate })
+  const confirm = useConfirm()
+  const remove = useSaveMutation({
+    mutationFn: () => deleteHostLabel(own!.id),
+    onSuccess: invalidate,
+  }, {
+    success: `Host Label ${own?.name} removed.`,
+    undo: async () => {
+      await createHostLabel({ prefix: host, name: own!.name })
+      invalidate()
+    },
+    failed: "Couldn't remove the Host Label",
+  })
   const isPrefix = host.includes("/")
 
   let origin: ReactNode
@@ -275,7 +288,21 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
               <span className="hidden sm:inline">{own ? "Edit label" : "Add label"}</span>
             </Button>
             {own && (
-              <Button size="sm" variant="ghost" onClick={() => remove.mutate()} disabled={remove.isPending} aria-label="Remove label">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: `Remove the Host Label ${own.name}?`,
+                    body: <p>{host} loses the name {own.name}. Add the label again to bring it back.</p>,
+                    confirmLabel: "Remove label",
+                    destructive: true,
+                  })
+                  if (ok) remove.mutate()
+                }}
+                disabled={remove.isPending}
+                aria-label="Remove label"
+              >
                 <X />
                 <span className="hidden sm:inline">Remove label</span>
               </Button>
@@ -721,19 +748,26 @@ function DeviceOfAddress({ address }: { address: string }) {
 function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; onDone: () => void }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(label ?? "")
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (next: string) => setDeviceLabel(mac, next),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
       onDone()
     },
+  }, {
+    success: (next) => (next ? "Device name saved." : "Device name removed."),
+    undo: async () => {
+      await setDeviceLabel(mac, label ?? "")
+      void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
+    },
+    failed: "Couldn't save the Device name",
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate(name.trim())
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
+    <form noValidate onSubmit={submit} className="flex flex-col gap-3">
       <Field id={`device-name-${mac}`} label="Name" hint="Shown instead of its address's name or vendor, at every address it uses.">
         <Input
           id={`device-name-${mac}`}
@@ -775,14 +809,24 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
     void queryClient.invalidateQueries({ queryKey: ["device"] })
     void queryClient.invalidateQueries({ queryKey: ["top"] })
   }
-  const merge = useMutation({
+  const merge = useSaveMutation({
     mutationFn: () => mergeDevice(other.trim().toLowerCase(), mac),
     onSuccess: () => {
       setOther("")
       refresh()
     },
+  }, {
+    success: "MAC address merged into this Device.",
+    undo: async () => {
+      await splitDevice(other.trim().toLowerCase())
+      refresh()
+    },
+    failed: "Couldn't merge the MAC address",
   })
-  const split = useMutation({ mutationFn: (m: string) => splitDevice(m), onSuccess: refresh })
+  const split = useSaveMutation({
+    mutationFn: (m: string) => splitDevice(m),
+    onSuccess: refresh,
+  }, { success: "MAC address split off.", failed: "Couldn't split the MAC address" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     merge.mutate()
@@ -821,7 +865,7 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
         </DataTable>
       )}
       {canLabel && (
-        <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
+        <form noValidate onSubmit={submit} className="flex flex-wrap items-end gap-2">
           <Field id={`merge-${mac}`} label="Merge another MAC address into this Device">
             <Input
               id={`merge-${mac}`}
