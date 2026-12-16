@@ -124,7 +124,7 @@ export const emptyView: LogView = {
   own: false,
 }
 
-/** The Data Source ID of Flowmon's own logs. */
+/** The Data Source ID of Flowmon's own logs, which a Rule never matches (internal/logstore FlowmonSource). */
 export const flowmonSource = "flowmon"
 
 /** The filters a link can set that no menu shows. */

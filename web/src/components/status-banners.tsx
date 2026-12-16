@@ -81,11 +81,10 @@ function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
           {canSeeSystemLogs && (
             <>
               {" "}
-              Flowmon's own{" "}
               <Link to="/settings/diagnostics" className="underline underline-offset-4">
-                Diagnostics
+                Settings, Diagnostics
               </Link>{" "}
-              show what the collector saw.
+              shows what the collector saw.
             </>
           )}{" "}
           This warning appears after {formatSeconds(c.warnAfterSeconds)} without Flows

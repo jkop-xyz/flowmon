@@ -5,8 +5,8 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { FLOWMON_SOURCE, ruleFilterValue, ruleFilterView } from "@/lib/log-rule-filter"
-import { facetsOf, fetchLogFacets, logsApi, severityNames, type Dimension, type LogView } from "@/lib/logs"
+import { ruleFilterValue, ruleFilterView } from "@/lib/log-rule-filter"
+import { facetsOf, fetchLogFacets, flowmonSource, logsApi, severityNames, type Dimension, type LogView } from "@/lib/logs"
 import { useSources } from "@/lib/sources"
 
 const ANY = "any"
@@ -86,7 +86,7 @@ export function LogRuleFilter({ id, value, onChange }: { id: string; value: stri
           </SelectContent>
         </Select>
         {menus.map(({ dim, label }) => {
-          const list = facetsOf(facets.data, dim).filter((f) => f.value !== "" && !(dim === "source" && f.value === FLOWMON_SOURCE))
+          const list = facetsOf(facets.data, dim).filter((f) => f.value !== "" && !(dim === "source" && f.value === flowmonSource))
           const current = view[dim]
           const shown = current && !list.some((f) => f.value === current) ? [...list, { value: current, count: 0 }] : list
           return (

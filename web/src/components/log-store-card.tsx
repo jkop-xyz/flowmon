@@ -86,7 +86,7 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
           <AlertTriangle />
           <AlertTitle>The Log Store can't be read</AlertTitle>
           <AlertDescription>
-            Log senders are told to retry later and keep their lines. Admins can read Flowmon's own logs on System logs, from memory.
+            Log senders are told to retry later and keep their lines. Admins can read Flowmon's own logs in Settings, Diagnostics, from memory.
             <span className="mt-1 block font-mono text-xs break-all">{info.unavailable}</span>
           </AlertDescription>
         </Alert>

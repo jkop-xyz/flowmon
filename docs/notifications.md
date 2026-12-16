@@ -222,7 +222,7 @@ Not covered by these templates: a silent Exporter or Data Source. The built-in "
 
 ### Log lines
 
-**Log lines match** counts Log Lines. Only users who can read logs (Admins and Operators) see it and its Events in Flowmon: the Rule's filter, its Events, its mutes and the lines in its messages are theirs alone. A user named as a Recipient who can't read logs gets nothing from a log Rule, and the Activity tab says why. Their Reports leave log Rules' Events out of the Notifications section. A Channel named directly is different: it gets the log lines, and so does everyone who reads it, so name only Channels whose readers may see your logs. The Rule form says so.
+**Log lines match** counts Log Lines. Only users who can read logs (Admins and Operators) see it and its Events in Flowmon: the Rule's filter, its Events, its mutes and the lines in its messages are theirs alone. A user named as a Recipient who can't read logs gets nothing from a log Rule, and the Activity page says why. Their Reports leave log Rules' Events out of the Notifications section. A Channel named directly is different: it gets the log lines, and so does everyone who reads it, so name only Channels whose readers may see your logs. The Rule form says so.
 
 "When *filter* matches more than *N* lines in *window*, per *nothing, Data Source, host, unit, app, container or a field such as `remoteIp`*." The filter is the one the Logs page and `GET /api/logs` take, chosen with the same controls: message text or regex, minimum severity, Data Source, host, app, unit, container and fields. The window is 1 minute to 24 hours. The filter's fields and the *per* field are at most 20, and a field name can't contain `=`, `&`, `#` or spaces.
 

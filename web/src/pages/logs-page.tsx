@@ -61,6 +61,18 @@ export function LogsPage() {
                   </li>
                 ))}
               </ul>
+              {canSeeSystem && (
+                <p>
+                  <Link to="?own=1" className="underline underline-offset-4">
+                    Show Flowmon's own lines
+                  </Link>
+                  , or its log level on{" "}
+                  <Link to="/settings/diagnostics" className="underline underline-offset-4">
+                    Settings, Diagnostics
+                  </Link>
+                  .
+                </p>
+              )}
             </EmptyState>
           ) : undefined
         }

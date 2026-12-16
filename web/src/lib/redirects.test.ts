@@ -14,6 +14,7 @@ const cases: { from: string; url: string; lands: string }[] = [
   { from: "/notifications/activity", url: "/notifications/activity?kind=bypass&problems=1&range=24h#e-1", lands: "/activity?kind=bypass&problems=1&range=24h#e-1" },
   { from: "/system-logs", url: "/system-logs", lands: "/settings/diagnostics" },
   { from: "/system-logs", url: "/system-logs?from=2026-12-07T09:20:00Z&to=2026-12-07T09:35:00Z&q=collector#x", lands: "/settings/diagnostics?from=2026-12-07T09:20:00Z&to=2026-12-07T09:35:00Z&q=collector#x" },
+  { from: "/notifications", url: "/notifications?rule=7#r-7", lands: "/notifications/rules?rule=7#r-7" },
   { from: "/settings/sources/:kind", url: "/settings/sources/adguard", lands: "/sources#kind-adguard" },
   { from: "/settings/sources/:kind", url: "/settings/sources/snmp?source=new", lands: "/sources?snmp=new#kind-snmp" },
   { from: "/settings/sources/:kind", url: "/settings/sources/snmp?source=router-1", lands: "/sources?snmp=router-1#kind-snmp" },

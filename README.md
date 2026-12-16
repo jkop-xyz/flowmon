@@ -129,7 +129,7 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/notifications-activity-dark.png">
-        <img src="docs/images/notifications-activity-light.png" alt="Notifications, Activity tab: a Data Source that failed and recovered and a burst of error log lines, each sent to an ntfy Channel and linked to its cause">
+        <img src="docs/images/notifications-activity-light.png" alt="Activity: a Data Source that failed and recovered and a burst of error log lines, each sent to an ntfy Channel and linked to its cause">
       </picture>
       <p align="center"><b>Activity</b>: every Event, with links to its cause</p>
     </td>
@@ -162,9 +162,9 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/system-logs-wide-dark.png">
-        <img src="docs/images/system-logs-wide-light.png" alt="System logs: the Log level setting above Flowmon's own log lines, with severity, component and message">
+        <img src="docs/images/system-logs-wide-light.png" alt="Settings, Diagnostics (formerly System logs): the Log level setting above Flowmon's own log lines, with severity, component and message">
       </picture>
-      <p align="center"><b>System logs</b>: Flowmon's own logs</p>
+      <p align="center"><b>Diagnostics</b>: Flowmon's own logs, in Settings</p>
     </td>
   </tr>
 </table>
@@ -235,7 +235,7 @@ The Flow Store holds Flows, Rollups, DNS Queries and Interface Counters, and the
 | [Internal Exporters](docs/internal-exporters.md) | Adding a hypervisor's traffic without counting anything twice |
 | [Search](docs/search.md) | What the search box understands, and its API |
 | [Notifications](docs/notifications.md) | Channels, Rules, Message Templates, Reports, users as Recipients, the webhook body and its signature |
-| [Logs](docs/logs.md) | The Logs page, System logs, and sending syslog, a journal or OTLP logs |
+| [Logs](docs/logs.md) | The Logs page, Settings > Diagnostics, and sending syslog, a journal or OTLP logs |
 | [Log search API](docs/log-search.md) | The routes behind the Logs page, for scripts |
 | [ClickHouse](docs/clickhouse.md) | When ClickHouse is worth it, running it next to Flowmon, and moving data there and back |
 | [Single sign-on](docs/sso.md) | Sign in with Authentik, Pocket ID, Keycloak or another OpenID Connect provider, with roles from groups |

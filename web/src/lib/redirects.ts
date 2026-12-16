@@ -28,6 +28,8 @@ export const redirects: Redirect[] = [
   // Activity left the Notifications tabs for Monitor; System logs became Settings, Diagnostics.
   { from: "/notifications/activity", to: () => "/activity" },
   { from: "/system-logs", to: () => "/settings/diagnostics" },
+  // Notifications opens on Rules, the daily screen; Channels are setup.
+  { from: "/notifications", to: () => "/notifications/rules" },
 ]
 
 /**

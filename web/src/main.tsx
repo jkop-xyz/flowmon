@@ -75,7 +75,6 @@ createRoot(document.getElementById("root")!).render(
                       {redirects.map((r) => (
                         <Route key={r.from} path={r.from} element={<RedirectTo />} />
                       ))}
-                      <Route path="/notifications" element={<Navigate to="/notifications/rules" replace />} />
                       <Route path="/notifications/:tab" element={<NotificationsPage />} />
                       <Route path="/settings" element={<SettingsLayout />}>
                         <Route index element={<Navigate to="local-networks" replace />} />

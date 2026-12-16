@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { Gauge, History } from "lucide-react"
+import { Archive, Gauge } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
@@ -53,7 +53,7 @@ export function SystemLogSettings({ query }: { query: SystemLogLevelQuery }) {
       </CollapsibleRow>
       <CollapsibleRow
         id="log-retention"
-        icon={<History />}
+        icon={<Archive />}
         title="Keep Flowmon's logs"
         subtitle="How long the Log Store keeps them."
         summary={<Status tone="idle" label={`${formatNumber(days)} ${days === 1 ? "day" : "days"}`} />}
