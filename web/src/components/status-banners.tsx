@@ -1,14 +1,17 @@
-import { useQuery } from "@tanstack/react-query"
-import { DatabaseZap, HardDrive, ShieldQuestion, Unplug } from "lucide-react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { DatabaseZap, HardDrive, ShieldQuestion, Unplug, WifiOff } from "lucide-react"
+import { useState } from "react"
 import { Link, useLocation } from "react-router"
 
 import { pageWidth, TimeAgo } from "@/components/page"
+import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
+import { useConnection } from "@/hooks/use-connection"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchStatus, type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
 import { ofKind, useAttention, type AttentionItem } from "@/lib/attention"
-import { formatBytes, formatSeconds } from "@/lib/format"
+import { clockTime, formatBytes, formatSeconds } from "@/lib/format"
 
 /** Warnings above every page: the App Store is down, Flows stopped arriving, or the Flow Store outgrew its cap. */
 export function StatusBanners() {
@@ -22,13 +25,45 @@ export function StatusBanners() {
   const waiting = ofKind(useAttention(), "exporter-waiting")
   // The Overview says the same in its Needs attention block (with the Approve button for a waiting router).
   const onOverview = useLocation().pathname === "/"
+  const { lastOkAt, unreachable } = useConnection()
   return (
     <>
+      {unreachable && <ConnectionBanner lastOkAt={lastOkAt} />}
       {waiting.length > 0 && !onOverview && <WaitingBanner waiting={waiting} />}
       {collection?.quiet && !onOverview && <QuietBanner c={collection} now={now} />}
       {appStore?.configured && !appStore.available && <AppStoreBanner store={appStore} now={now} />}
       {flowStore?.overCap && <OverCapBanner s={flowStore} />}
     </>
+  )
+}
+
+/** The browser can't reach Flowmon: a restart, a network drop or a proxy. The page keeps its last data and retries by itself. */
+function ConnectionBanner({ lastOkAt }: { lastOkAt: number }) {
+  const client = useQueryClient()
+  const [trying, setTrying] = useState(false)
+  const tryNow = async () => {
+    setTrying(true)
+    try {
+      await client.refetchQueries({ type: "active" })
+    } finally {
+      setTrying(false)
+    }
+  }
+  return (
+    // Not role="alert": the connection pill's status line already says it, once.
+    <Alert role="region" aria-label="Connection" variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
+      <WifiOff />
+      <AlertTitle>Can't reach Flowmon</AlertTitle>
+      <AlertDescription>
+        <p>
+          The figures below are from {clockTime(lastOkAt)}. This happens while Flowmon restarts, for example for an upgrade.
+          The page keeps trying and updates by itself as soon as Flowmon answers.
+        </p>
+        <Button size="sm" variant="outline" className="mt-2" disabled={trying} onClick={() => void tryNow()}>
+          Try now
+        </Button>
+      </AlertDescription>
+    </Alert>
   )
 }
 

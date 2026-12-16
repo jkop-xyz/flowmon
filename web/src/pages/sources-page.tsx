@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router"
 
 import { RowList } from "@/components/collapsible-row"
 import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { Skeleton } from "@/components/ui/skeleton"
 import { SourceKindRow } from "@/components/source-kind-row"
 import { ExportersRow } from "@/pages/exporters-page"
 import { ofKind, useAttention } from "@/lib/attention"
@@ -54,32 +55,44 @@ export function SourcesPage() {
   const noWan = ofKind(attention, "exporter-no-wan").length
   return (
     <Page>
-      <p className="-mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground [&>span+span]:before:mr-2 [&>span+span]:before:font-normal [&>span+span]:before:text-muted-foreground [&>span+span]:before:content-['·']">
-        <span>
-          <b className="font-semibold text-foreground">{totals.exporters}</b> {totals.exporters === 1 ? "Exporter" : "Exporters"}
-        </span>
-        <span>
-          <b className="font-semibold text-foreground">{totals.dataSources}</b>{" "}
-          {totals.dataSources === 1 ? "Data Source" : "Data Sources"}
-        </span>
-        <span className={cn(failing > 0 && "font-medium text-destructive")}>
-          {failing > 0 ? (
-            <Link to={failingItems[0].href} className="underline underline-offset-4">
-              {failing} failing
-            </Link>
-          ) : (
-            "0 failing"
-          )}
-        </span>
-        {waiting > 0 && (
-          <span className="font-medium text-warning-foreground">
-            <Link to={waitingItems[0].href} className="underline underline-offset-4">
-              {waiting} waiting for approval
-            </Link>
+      {/* The counts need both lists: with only one they read "7 sources" and then jump to "9". */}
+      {exporters.isPending ? (
+        <Skeleton aria-label="Counting sources" className="-mt-2 h-5 w-72" />
+      ) : (
+        <p className="-mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground [&>span+span]:before:mr-2 [&>span+span]:before:font-normal [&>span+span]:before:text-muted-foreground [&>span+span]:before:content-['·']">
+          {/* A failed Exporters list is not "0 Exporters": say it couldn't be counted. */}
+          <span>
+            {exporters.isError ? (
+              "Exporters couldn't be counted"
+            ) : (
+              <>
+                <b className="font-semibold text-foreground">{totals.exporters}</b> {totals.exporters === 1 ? "Exporter" : "Exporters"}
+              </>
+            )}
           </span>
-        )}
-        {noWan > 0 && <span className="font-medium text-warning-foreground">{noWan} without a WAN Interface</span>}
-      </p>
+          <span>
+            <b className="font-semibold text-foreground">{totals.dataSources}</b>{" "}
+            {totals.dataSources === 1 ? "Data Source" : "Data Sources"}
+          </span>
+          <span className={cn(failing > 0 && "font-medium text-destructive")}>
+            {failing > 0 ? (
+              <Link to={failingItems[0].href} className="underline underline-offset-4">
+                {failing} failing
+              </Link>
+            ) : (
+              "0 failing"
+            )}
+          </span>
+          {waiting > 0 && (
+            <span className="font-medium text-warning-foreground">
+              <Link to={waitingItems[0].href} className="underline underline-offset-4">
+                {waiting} waiting for approval
+              </Link>
+            </span>
+          )}
+          {noWan > 0 && <span className="font-medium text-warning-foreground">{noWan} without a WAN Interface</span>}
+        </p>
+      )}
       {sections(kinds).map((section) => (
         <Section key={section.title} title={section.title}>
           <RowList>

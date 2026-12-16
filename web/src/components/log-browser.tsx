@@ -8,6 +8,7 @@ import { ActiveFilters, LogFilters } from "@/components/log-filters"
 import { LogSessionSheet } from "@/components/log-session-sheet"
 import { LogTable, type LineActions } from "@/components/log-table"
 import { QueryError, Section, SectionSkeleton } from "@/components/page"
+import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { useLogTail } from "@/hooks/use-log-tail"
 import { pendingCount } from "@/lib/log-tail"
@@ -150,7 +151,9 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, ownLine
             hideHost={hideHost}
           />
         ) : view.group ? (
-          <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} hideHost={hideHost} />
+          <Refreshing loading={facets.isPlaceholderData}>
+            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} hideHost={hideHost} />
+          </Refreshing>
         ) : lines.isPending ? (
           <SectionSkeleton rows={10} />
         ) : lines.isError ? (
@@ -159,7 +162,9 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, ownLine
           <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
         ) : (
           <>
-            <LogTable lines={all} actions={actions} hideHost={hideHost} />
+            <Refreshing loading={lines.isPlaceholderData}>
+              <LogTable lines={all} actions={actions} hideHost={hideHost} />
+            </Refreshing>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
               <span className="tabular-nums">
                 {formatNumber(all.length)} lines shown · {formatNumber(last?.scanned ?? 0)} searched

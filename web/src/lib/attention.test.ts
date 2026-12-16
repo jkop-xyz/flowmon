@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { Channel, DataSource, ExporterStatus, InterfacesResponse, NotificationEvent } from "@/lib/api"
+import { ApiError, NetworkError, type Channel, type DataSource, type ExporterStatus, type InterfacesResponse, type NotificationEvent } from "@/lib/api"
 import { attentionItems as items, ofKind, readChecks, setupDone, setupSteps, type AttentionInputs } from "./attention"
 
 const now = Date.parse("2026-12-16T12:00:00Z")
@@ -114,6 +114,16 @@ describe("attentionItems", () => {
     expect(checks.ready).toBe(true)
     const [item] = attentionItems({ exporters: [], sources: [], interfaces: {}, unchecked: checks.unchecked })
     expect(item).toMatchObject({ kind: "check-failed", subject: "the Interfaces of edge-router", error: "502 bad gateway" })
+  })
+
+  it("leaves a lookup that failed because Flowmon can't be reached to the connection banner", () => {
+    const failed = (error: unknown) => ({ isPending: false, isError: true, error })
+    const checks = readChecks([
+      { what: "the Exporters", href: "/sources", query: failed(new NetworkError(new TypeError("Failed to fetch"))) },
+      { what: "the Data Sources", href: "/sources", query: failed(new ApiError(504, "504 Gateway Timeout")) },
+      { what: "the Events of the last day", href: "/activity", query: failed(new ApiError(500, "disk full", true)) },
+    ])
+    expect(checks.unchecked.map((u) => u.what)).toEqual(["the Events of the last day"])
   })
 
   it("flags Flows that stopped, and a silent or never-seen approved Exporter", () => {

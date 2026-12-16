@@ -39,11 +39,14 @@ export function TopList({
   items,
   mono = true,
   search: searchOverride,
+  updatedAt,
 }: {
   dimension: TopDimension
   items: TopItem[]
   mono?: boolean
   search?: string
+  /** When the list was fetched, shown under it. */
+  updatedAt?: number
 }) {
   const location = useLocation()
   const search = searchOverride ?? location.search
@@ -106,7 +109,7 @@ export function TopList({
   }
 
   return (
-    <BarList>
+    <BarList updatedAt={updatedAt}>
       {items.map((item) => (
         <BarRow
           key={itemKey(item)}

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { NeedsAttention } from "@/components/needs-attention"
-import type { Channel, CollectionStatus, DataSource, ExporterStatus, NotificationEvent } from "@/lib/api"
+import { NetworkError, type Channel, type CollectionStatus, type DataSource, type ExporterStatus, type NotificationEvent } from "@/lib/api"
 import { useSetupMode } from "@/lib/attention"
 
 const exporter = (address: string, approval: ExporterStatus["approval"], over: Partial<ExporterStatus> = {}) =>
@@ -54,19 +54,27 @@ type World = {
   collection?: Partial<CollectionStatus>
   /** Queries to leave unanswered (they stay loading) or to make fail. */
   loading?: string[]
+  /** The health check says Flowmon can't be reached. */
+  unreachable?: boolean
 }
 
 function Block() {
   return <NeedsAttention mode={useSetupMode()} />
 }
 
-function renderBlock({ exporters = [], sources = [], channels = [], events = [], dismissed = false, wan = {}, collection = {}, loading = [] }: World) {
+function renderBlock({ exporters = [], sources = [], channels = [], events = [], dismissed = false, wan = {}, collection = {}, loading = [], unreachable = false }: World) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(["exporters"], { exporters, listeners: [{ address: "0.0.0.0:2055" }] })
   client.setQueryData(["sources"], { kinds: [], sources })
   client.setQueryData(["status"], { collection: { approvedExporters: 1, quiet: false, warnAfterSeconds: 300, ...collection } })
   if (!loading.includes("channels")) client.setQueryData(["notification-channels"], channels)
   if (!loading.includes("events")) client.setQueryData(["notification-events", "attention"], { events, total: events.length })
+  if (unreachable) {
+    client
+      .getQueryCache()
+      .build(client, { queryKey: ["health"] })
+      .setState({ status: "error", error: new NetworkError(new TypeError("Failed to fetch")), errorUpdatedAt: Date.now() })
+  }
   client.setQueryData(["getting-started"], { dismissed })
   client.setQueryData(["session"], { username: "test", permissions: ["read", "exporters:write", "preferences:write"] })
   for (const [address, hasWan] of Object.entries(wan)) {
@@ -214,6 +222,14 @@ describe("Needs attention", () => {
     renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "approved")], sources: [source("Home", "adguard", "ok")] })
     expect(screen.getByText("Everything is collecting normally.")).toBeTruthy()
     expect(screen.queryByText("Needs attention")).toBeNull()
+  })
+
+  it("is never all-clear while Flowmon can't be reached: one Unknown row says so", () => {
+    renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "approved")], sources: [source("Home", "adguard", "ok")], unreachable: true })
+    expect(screen.queryByText("Everything is collecting normally.")).toBeNull()
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toMatch(/^UnknownCan't reach Flowmon, figures from \d\d:\d\d/)
   })
 
   it("reads the same notice for several Devices as one line", () => {

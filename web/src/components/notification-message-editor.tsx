@@ -58,6 +58,7 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
   const preview = useQuery({
     queryKey: ["message-preview", rule.id, kind.kind, settled.title, settled.body],
     queryFn: ({ signal }) => previewMessage(rule.id, { kind: kind.kind, ...overrideOf(kind, settled) }, signal),
+    // not dimmed: the preview fades itself while it loads
     placeholderData: (previous) => previous,
     retry: false,
   })

@@ -3,42 +3,74 @@ export type Health = {
   version: string
 }
 
-/** An API error carries the HTTP status and the server's message. */
+/**
+ * An API error carries the HTTP status and the server's message. `reported` is true when the
+ * message is Flowmon's own (a JSON `error`); a proxy's error page or a bare status text is not.
+ */
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  reported: boolean
+  constructor(status: number, message: string, reported = false) {
     super(message)
     this.status = status
+    this.reported = reported
   }
 }
 
-async function parse<T>(path: string, response: Response): Promise<T> {
-  if (!response.ok) {
-    let message = `${response.status} ${response.statusText}`
-    try {
-      const body = (await response.json()) as { error?: string }
-      if (body.error) message = body.error
-    } catch {
-      // not JSON: keep the status text
-    }
-    throw new ApiError(response.status, message || path)
+/** The browser got no answer at all: offline, refused, reset or timed out. Flowmon (or a proxy) never replied. */
+export class NetworkError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : "no connection")
+    this.name = "NetworkError"
+    this.cause = cause
   }
+}
+
+/** `fetch`, where a request that never gets an answer is a `NetworkError`, so nothing else reads as an outage. */
+export async function request(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init)
+  } catch (e) {
+    // A cancelled request rejects with an AbortError, which is not an outage. A TypeError is fetch's "no connection".
+    if (e instanceof TypeError) throw new NetworkError(e)
+    throw e
+  }
+}
+
+/** The error a failed response stands for. */
+export async function apiError(path: string, response: Response): Promise<ApiError> {
+  let message = `${response.status} ${response.statusText}`
+  let reported = false
+  try {
+    const body = (await response.json()) as { error?: string }
+    if (body.error) {
+      message = body.error
+      reported = true
+    }
+  } catch {
+    // not JSON: keep the status text
+  }
+  return new ApiError(response.status, message || path, reported)
+}
+
+async function parse<T>(path: string, response: Response): Promise<T> {
+  if (!response.ok) throw await apiError(path, response)
   return (await response.json()) as T
 }
 
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return parse<T>(path, await fetch(path, { signal }))
+  return parse<T>(path, await request(path, { signal }))
 }
 
 export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   return parse<T>(
     path,
-    await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }),
+    await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }),
   )
 }
 
 export async function deleteJSON<T>(path: string): Promise<T> {
-  return parse<T>(path, await fetch(path, { method: "DELETE" }))
+  return parse<T>(path, await request(path, { method: "DELETE" }))
 }
 
 export function fetchHealth(signal?: AbortSignal) {
@@ -224,7 +256,7 @@ export const fetchClassificationHistory = (address: string, signal?: AbortSignal
 /** Removes a recorded change and its chart marker; the Flows keep their classification. */
 export async function deleteClassificationChange(address: string, t: string) {
   const path = `/api/exporters/${encodeURIComponent(address)}/classification-changes?t=${encodeURIComponent(t)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -381,7 +413,7 @@ export const receiveExporter = (address: string) =>
   postJSON<unknown>(`/api/exporters/${encodeURIComponent(address)}/receive`, {})
 
 export async function forgetExporter(address: string) {
-  const response = await fetch(`/api/exporters/${encodeURIComponent(address)}`, { method: "DELETE" })
+  const response = await request(`/api/exporters/${encodeURIComponent(address)}`, { method: "DELETE" })
   if (!response.ok) throw new ApiError(response.status, "couldn't forget the Exporter")
 }
 
@@ -438,7 +470,7 @@ export function fetchInterfaces(address: string, signal?: AbortSignal) {
 export async function putJSON<T>(path: string, body: unknown): Promise<T> {
   return parse<T>(
     path,
-    await fetch(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    await request(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   )
 }
 
@@ -755,7 +787,7 @@ export const updateHostLabel = (id: string, label: { prefix: string; name: strin
 
 export async function deleteHostLabel(id: string) {
   const path = `/api/host-labels/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -867,7 +899,7 @@ export const setServiceName = (protocol: number, port: number, name: string) =>
 
 export async function deleteServiceName(protocol: number, port: number) {
   const path = `/api/service-names/${protocol}/${port}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1096,7 +1128,7 @@ export const rotateSource = (id: string) => postJSON<DataSource>(`/api/sources/$
 
 export async function deleteSource(id: string) {
   const path = `/api/sources/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1182,7 +1214,7 @@ export function channelApi(base: string, list: (signal?: AbortSignal) => Promise
     create: (c) => postJSON<Channel>(`${base}/channels`, c),
     update: (id, c) => putJSON<Channel>(one(id), c),
     remove: async (id) => {
-      const response = await fetch(one(id), { method: "DELETE" })
+      const response = await request(one(id), { method: "DELETE" })
       if (!response.ok) await parse(one(id), response)
     },
     test: (id) => postJSON<{ ok: boolean; message: string }>(`${one(id)}/test`, {}),
@@ -1364,7 +1396,7 @@ export const createNotificationRule = (r: NotificationRuleInput) => postJSON<Not
 
 export async function deleteNotificationRule(id: string) {
   const path = `/api/notifications/rules/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1404,7 +1436,7 @@ export const muteNotifications = (subject: string, duration: MuteLength) =>
 
 export async function unmuteNotifications(subject: string) {
   const path = `/api/notifications/mutes/${encodeURIComponent(subject)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1482,12 +1514,12 @@ export const mergeDevice = (mac: string, into: string) =>
 /** Undoes mac's merge: it counts as its own Device again. */
 export async function splitDevice(mac: string) {
   const path = `/api/devices/${encodeURIComponent(mac)}/merge`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
 async function postJSONNoContent(path: string, body: unknown) {
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  const response = await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1725,7 +1757,7 @@ export async function saveOverviewLayout(sections: SavedSection[]): Promise<Save
 /** Deletes the saved layout, so the user gets the default and new sections in their default places. */
 export async function resetOverviewLayout() {
   const path = "/api/me/overview-layout"
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1784,7 +1816,7 @@ export const updateReport = (id: string, r: ReportInput) => putJSON<Report>(`/ap
 
 export async function deleteReport(id: string) {
   const path = `/api/notifications/reports/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1869,7 +1901,7 @@ export const addStorageConnection = (c: StorageInput) => postJSON<StorageConnect
 
 export async function removeStorageConnection(id: string) {
   const path = `/api/storage/connections/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 

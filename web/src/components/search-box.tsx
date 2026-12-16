@@ -108,6 +108,7 @@ function SearchDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCl
     queryFn: ({ signal }) => fetchSearch(debounced, signal),
     enabled: debounced !== "",
     staleTime: 10_000,
+    // not dimmed: the list under the search box is replaced as you type
     placeholderData: (previous) => previous,
   })
   const extras = useMemo(() => extraGroups(query, permissions), [query, permissions])

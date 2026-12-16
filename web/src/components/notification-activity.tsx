@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { BellRing, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
 import { Link, useSearchParams } from "react-router"
 
+import { Refreshing } from "@/components/refreshing"
 import { MuteButton } from "@/components/notification-mute"
 import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
@@ -280,16 +281,18 @@ export function ActivityFeed() {
         </EmptyState>
       ) : (
         <>
-          <ul className="flex flex-col gap-3">
-            {groups.map((g) =>
-              g.events.length === 1 ? (
-                <EventRow key={g.events[0].id} e={g.events[0]} now={events.dataUpdatedAt} labels={labels} />
-              ) : (
-                // Keyed by what it starts from, which new Events don't change, so an open group stays open.
-                <GroupRow key={`${g.key}:${g.events[g.events.length - 1].id}`} g={g} now={events.dataUpdatedAt} labels={labels} />
-              ),
-            )}
-          </ul>
+          <Refreshing loading={events.isPlaceholderData}>
+            <ul className="flex flex-col gap-3">
+              {groups.map((g) =>
+                g.events.length === 1 ? (
+                  <EventRow key={g.events[0].id} e={g.events[0]} now={events.dataUpdatedAt} labels={labels} />
+                ) : (
+                  // Keyed by what it starts from, which new Events don't change, so an open group stays open.
+                  <GroupRow key={`${g.key}:${g.events[g.events.length - 1].id}`} g={g} now={events.dataUpdatedAt} labels={labels} />
+                ),
+              )}
+            </ul>
+          </Refreshing>
           <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
             <span>
               {loaded.length} of {total}

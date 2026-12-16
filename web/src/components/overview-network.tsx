@@ -42,7 +42,7 @@ export function UsageNowCard() {
           <p className="text-sm text-muted-foreground">No traffic with the internet in the last 5 minutes.</p>
         ) : (
           <>
-            <BarList>
+            <BarList updatedAt={query.dataUpdatedAt}>
               {devices.map((d) => (
                 <BarRow
                   key={d.mac ?? d.host}
@@ -289,7 +289,7 @@ export function DNSOverviewCard() {
     setTopState(next)
   }
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0" refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>DNS</CardTitle>
         <CardDescription>Lookups and blocks, {range.phrase}.</CardDescription>

@@ -194,7 +194,7 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
     placeholderData: (previous) => previous,
   })
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>
           <span className="font-mono text-ident">{iface.name || `#${iface.ifIndex}`}</span>
@@ -290,7 +290,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
     .map((p) => ({ t: p.t, ...Object.fromEntries(temps.map((s, i) => [`t${i}`, p.metrics[s.key]])) }))
   const rangeMs = range.ms
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           Health

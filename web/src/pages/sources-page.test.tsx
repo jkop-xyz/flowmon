@@ -79,14 +79,15 @@ const collector = (exporters: ExporterStatus[]): CollectorStatus => ({
 function renderPage(
   url: string,
   sources: DataSource[],
-  exporters: ExporterStatus[] = [exporter("approved")],
+  /** null: the Exporters haven't loaded yet. */
+  exporters: ExporterStatus[] | null = [exporter("approved")],
   interfaces: InterfacesResponse | undefined = undefined,
   collectorOverride: Partial<CollectorStatus> = {},
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   if (interfaces) client.setQueryData(["interfaces", "198.51.100.1"], interfaces)
   client.setQueryData(["sources"], { kinds, sources })
-  client.setQueryData(["exporters"], { ...collector(exporters), ...collectorOverride })
+  if (exporters) client.setQueryData(["exporters"], { ...collector(exporters), ...collectorOverride })
   client.setQueryData(["session"], { username: "test", permissions: ["sources:write", "exporters:write"] })
   return render(
     <QueryClientProvider client={client}>
@@ -133,6 +134,12 @@ describe("Sources page rows", () => {
     expect(header.textContent).toContain("3 Data Sources")
     expect(within(trigger(/^Syslog/)).getByText("1 failing · 1 healthy")).toBeTruthy()
     expect(within(trigger(/^SNMP devices/)).getByText("None yet")).toBeTruthy()
+  })
+
+  it("shows a skeleton, not counts, until the Exporters have loaded too", () => {
+    renderPage("/sources", healthy, null)
+    expect(screen.getByLabelText("Counting sources")).toBeTruthy()
+    expect(screen.queryByText("Data Sources")).toBeNull()
   })
 
   it("opens a kind by itself when one of its sources fails", () => {

@@ -35,7 +35,7 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
   if (query.error instanceof ApiError && query.error.status === 503) return null
   const lines = query.data?.lines ?? []
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>Recent log lines</CardTitle>
         <CardDescription>The newest lines this Device sent, by its addresses or its name, {range.phrase}.</CardDescription>
@@ -95,7 +95,7 @@ export function RemoteIPLogsCard({ ip }: { ip: string }) {
   const mentions =
     n === undefined ? "Counting" : `${atLeast}${formatNumber(n)} ${n === 1 && !atLeast ? "line mentions" : "lines mention"}`
   return (
-    <Card>
+    <Card refreshing={count.isPlaceholderData}>
       <CardHeader>
         <CardTitle className="flex items-center gap-1.5">
           Log lines

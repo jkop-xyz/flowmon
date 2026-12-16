@@ -13,6 +13,7 @@ export function useServiceNames(ports: { protocol: number; port: number }[]): Re
     queryFn: ({ signal }) => lookupServiceNames(keys, signal),
     enabled: keys.length > 0,
     staleTime: 5 * 60_000,
+    // not dimmed: names for rows that draw themselves
     placeholderData: (previous) => previous,
   })
   return query.data?.names ?? {}
