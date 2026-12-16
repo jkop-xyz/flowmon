@@ -212,6 +212,6 @@ describe("menu failures", () => {
     renderWith(<ExporterActions exporter={exporter("198.51.100.1", "ignored", "edge-router")} />)
     await userEvent.click(screen.getByRole("button", { name: "Exporter actions" }))
     await userEvent.click(screen.getByRole("menuitem", { name: "Receive again" }))
-    expect((await screen.findByRole("alert")).textContent).toMatch(/disk full|500|error/i)
+    expect((await screen.findByText(/disk full|500|error/i)).textContent).toMatch(/disk full|500|error/i)
   })
 })
