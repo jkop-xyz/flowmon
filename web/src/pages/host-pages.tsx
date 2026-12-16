@@ -294,7 +294,7 @@ function IdentityCard({ host, name }: { host: string; name?: HostName }) {
                 onClick={async () => {
                   const ok = await confirm({
                     title: `Remove the Host Label ${own.name}?`,
-                    body: <p>{host} is shown by its address again. Add the label again to bring it back.</p>,
+                    body: <p>{host} loses the name {own.name}. Add the label again to bring it back.</p>,
                     confirmLabel: "Remove label",
                     destructive: true,
                   })

@@ -305,7 +305,7 @@ function ChannelForm({
       onClose()
     },
   }, { success: `${channel?.name} deleted.`, failed: "Couldn't delete the Channel" })
-  useDraft({ name, enabled, settings, typed, cleared })
+  const cancel = useDraft({ name, enabled, settings, typed, cleared })
   const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
   const required = kind.fields.filter((f) => f.required && (f.type !== "secret" || !stored(f) || moved))
   const { errors, check, clear } = useFieldErrors<string>({
@@ -505,6 +505,9 @@ function ChannelForm({
               Delete
             </Button>
           )}
+          <Button type="button" variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
           <Button type="button" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>
             {test.isPending ? "Sending…" : "Send test"}
           </Button>

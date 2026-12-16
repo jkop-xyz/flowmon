@@ -142,7 +142,7 @@ describe("a sheet with unsaved changes", () => {
     await userEvent.type(screen.getByLabelText("Channel name"), "ntfy")
     await userEvent.keyboard("{Escape}")
     expect(await screen.findByText("Discard this Channel?")).toBeTruthy()
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }))
     expect(onClose).not.toHaveBeenCalled()
     await userEvent.keyboard("{Escape}")
     await userEvent.click(await screen.findByRole("button", { name: "Discard" }))

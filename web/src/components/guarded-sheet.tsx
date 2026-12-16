@@ -28,8 +28,9 @@ export function GuardedSheet({
       !dirty.current ||
       (await confirm({
         title: `Discard this ${thing}?`,
-        body: <p>What you changed here isn't saved. Keep editing to go back to it.</p>,
+        body: <p>What you changed here isn't saved.</p>,
         confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
         destructive: true,
       }))
     if (ok) {

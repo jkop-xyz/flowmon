@@ -313,7 +313,7 @@ function LabelRow({ label, now }: { label: HostLabel; now: number }) {
             onClick={async () => {
               const ok = await confirm({
                 title: `Remove the Host Label ${label.name}?`,
-                body: <p>{label.prefix} is shown by its address again. Add the label again to bring it back.</p>,
+                body: <p>{label.prefix} loses the name {label.name}. Add the label again to bring it back.</p>,
                 confirmLabel: "Remove label",
                 destructive: true,
               })

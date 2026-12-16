@@ -87,7 +87,7 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
   const remove = async () => {
     const ok = await confirm({
       title: "Remove the MaxMind account?",
-      body: <p>Flowmon forgets the account and its license key and uses DB-IP Lite instead. Databases already downloaded stay until replaced. Enter the account again to bring it back.</p>,
+      body: <p>Flowmon forgets the account and its license key and uses DB-IP Lite instead. Databases already downloaded stay until replaced. To bring it back you need the account ID and the license key again.</p>,
       confirmLabel: "Remove account",
       destructive: true,
     })
