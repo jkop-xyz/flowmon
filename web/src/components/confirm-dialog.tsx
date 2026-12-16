@@ -33,7 +33,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       <Dialog open={asking?.open ?? false} onOpenChange={(open) => !open && asking?.answer(false)}>
         <DialogContent
           role="alertdialog"
-          onCloseAutoFocus={closeFocus(back)}
+          onCloseAutoFocus={(e) => closeFocus(e, back.current)}
           className="top-1/2 left-1/2 w-[28rem] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border p-5"
         >
           <DialogTitle>{asking?.options.title}</DialogTitle>

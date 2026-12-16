@@ -138,7 +138,7 @@ describe("closeFocus", () => {
     const opener = document.getElementById("opener") as HTMLElement
     document.getElementById("discard")?.focus()
     const event = new Event("focus", { cancelable: true })
-    closeFocus({ current: opener })(event)
+    closeFocus(event, opener)
     expect(document.activeElement).toBe(opener)
     expect(event.defaultPrevented).toBe(true)
   })
@@ -147,7 +147,7 @@ describe("closeFocus", () => {
     document.body.innerHTML = '<button id="opener">Add Rule</button><h1 id="h" tabindex="-1">Devices</h1>'
     const heading = document.getElementById("h") as HTMLElement
     heading.focus()
-    closeFocus({ current: document.getElementById("opener") })(new Event("focus", { cancelable: true }))
+    closeFocus(new Event("focus", { cancelable: true }), document.getElementById("opener"))
     expect(document.activeElement).toBe(heading)
   })
 })

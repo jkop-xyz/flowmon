@@ -1,5 +1,3 @@
-import type { RefObject } from "react"
-
 /**
  * What to focus when a dialog or sheet closes. A menu item unmounts with its menu, so from a menu
  * that is the menu's trigger; otherwise it is whatever has focus now.
@@ -22,23 +20,21 @@ const modal = '[role="dialog"],[role="alertdialog"]'
  * is on its way out, so it doesn't count: Discard, in the question that closes a sheet, must not
  * keep the sheet from giving focus back. `own` is the caller's handler, which may prevent this one.
  */
-export function closeFocus(opener: RefObject<HTMLElement | null>, own?: (event: Event) => void) {
-  return (event: Event) => {
-    own?.(event)
-    if (event.defaultPrevented) return
-    const active = document.activeElement
-    if (active instanceof HTMLElement && active !== document.body && active.isConnected && !active.closest(modal)) {
-      event.preventDefault()
-      return
-    }
-    if (opener.current?.isConnected) {
-      event.preventDefault()
-      opener.current.focus()
-      return
-    }
-    // Radix may still give focus to a Trigger; if that leaves it nowhere, the page is the place.
-    setTimeout(() => {
-      if (document.activeElement === document.body) document.getElementById("main")?.focus()
-    }, 0)
+export function closeFocus(event: Event, opener: HTMLElement | null, own?: (event: Event) => void) {
+  own?.(event)
+  if (event.defaultPrevented) return
+  const active = document.activeElement
+  if (active instanceof HTMLElement && active !== document.body && active.isConnected && !active.closest(modal)) {
+    event.preventDefault()
+    return
   }
+  if (opener?.isConnected) {
+    event.preventDefault()
+    opener.focus()
+    return
+  }
+  // Radix may still give focus to a Trigger; if that leaves it nowhere, the page is the place.
+  setTimeout(() => {
+    if (document.activeElement === document.body) document.getElementById("main")?.focus()
+  }, 0)
 }

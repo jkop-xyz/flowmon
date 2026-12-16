@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle, WifiOff } from "lucide-react"
-import { useRef, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -65,7 +65,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   })
 
   // Once one of the gate's screens has been shown, the app that follows comes right after a sign-in.
-  const gated = useRef(false)
+  const [gated, setGated] = useState(false)
   if (setup.isPending || (done && session.isPending)) {
     return (
       <div className="flex min-h-svh items-center justify-center">
@@ -76,10 +76,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // Pending is handled above, so an error with no data is a first load that failed.
   if (!setup.data) return <LoadFailed error={setup.error} />
   if (done && session.data === undefined) return <LoadFailed error={session.error} />
-  if (!done || !session.data || session.data.mustChangePassword || session.data.mustSetUpTwoFactor) gated.current = true
+  const gate = !done || !session.data || session.data.mustChangePassword || session.data.mustSetUpTwoFactor
+  if (gate && !gated) setGated(true)
   if (!done) return <SetupPage status={setup.data} />
   if (!session.data) return <LoginPage />
   if (session.data.mustChangePassword) return <ChangePasswordPage username={session.data.username} />
   if (session.data.mustSetUpTwoFactor) return <SetUpTwoFactorPage username={session.data.username} />
-  return <JustSignedInContext value={gated.current}>{children}</JustSignedInContext>
+  return <JustSignedInContext value={gated}>{children}</JustSignedInContext>
 }

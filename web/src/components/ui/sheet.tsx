@@ -70,7 +70,7 @@ function SheetContent({
           className
         )}
         {...props}
-        onCloseAutoFocus={closeFocus(opener, props.onCloseAutoFocus)}
+        onCloseAutoFocus={(e) => closeFocus(e, opener.current, props.onCloseAutoFocus)}
         onInteractOutside={(e) => {
           // A click on a toast is not a click outside: Undo and Show must not close what is open.
           if (inToaster(e.target)) e.preventDefault()

@@ -9,11 +9,27 @@ const files = Object.entries(raw).map(([name, text]) => ({ name: name.slice(2), 
 /** The table primitive itself writes a bare <th>; its callers are what is checked. */
 const tableFiles = files.filter((f) => f.name !== "components/ui/table.tsx")
 
+/**
+ * Header cells with nothing in them and no aria-label: <TableHead />, <TableHead className="w-0"></TableHead>
+ * or <TableHead>{""}</TableHead>. A screen reader reads "column header" and nothing else.
+ */
+const unnamedHeaders = (text: string) => {
+  const empty = /<(TableHead|th)\b([^>]*?)(?:\/>|>\s*(?:\{\s*(?:""|''|``)?\s*\}\s*)?<\/\1>)/g
+  return [...text.matchAll(empty)].filter((m) => !/\baria-label(?:ledby)?=/.test(m[2])).map((m) => m[0])
+}
+
 describe("accessibility rules", () => {
+  it("tells a nameless header cell from a named one", () => {
+    expect(unnamedHeaders('<TableHead aria-label="Actions" />')).toEqual([])
+    expect(unnamedHeaders('<TableHead aria-label="Actions"></TableHead><TableHead>Name</TableHead>')).toEqual([])
+    expect(unnamedHeaders("<TableHead />")).toHaveLength(1)
+    expect(unnamedHeaders('<TableHead className="w-0"></TableHead>')).toHaveLength(1)
+    expect(unnamedHeaders('<TableHead>{""}</TableHead>')).toHaveLength(1)
+    expect(unnamedHeaders("<th>{''}</th>")).toHaveLength(1)
+  })
+
   it("gives every table header cell a name: a column with no title says what it holds in sr-only text", () => {
-    // <TableHead /> or <TableHead className="w-0"></TableHead>: a screen reader reads "column header" and nothing else.
-    const empty = /<(?:TableHead|th)\b[^>]*\/>|<(TableHead|th)\b[^>]*>\s*<\/\1>/g
-    const wrong = tableFiles.flatMap((f) => [...f.text.matchAll(empty)].map((m) => `${f.name}: ${m[0]}`))
+    const wrong = tableFiles.flatMap((f) => unnamedHeaders(f.text).map((h) => `${f.name}: ${h}`))
     expect(wrong).toEqual([])
   })
 
