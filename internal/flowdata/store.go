@@ -63,6 +63,8 @@ type Store interface {
 	HostAddresses(ctx context.Context, q HostQuery) ([]string, error)
 	HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error)
 	HostDetail(ctx context.Context, q HostQuery) (HostSummary, error)
+	// HostPeers lists who a Local Host or Device talked to, per service, from raw Flows.
+	HostPeers(ctx context.Context, q PeersQuery) (PeersResult, error)
 	TopRemoteIPs(ctx context.Context, q RemoteQuery) (RemoteResult, error)
 	RemoteIP(ctx context.Context, ip netip.Addr, q RemoteQuery) (RemoteDetail, error)
 	TopDomains(ctx context.Context, q DomainQuery) (DomainResult, error)

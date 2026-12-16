@@ -115,6 +115,10 @@ func (u Unavailable) HostDetail(_ context.Context, _ HostQuery) (r0 HostSummary,
 	return
 }
 
+func (u Unavailable) HostPeers(_ context.Context, _ PeersQuery) (r0 PeersResult, err error) {
+	return
+}
+
 func (u Unavailable) HostTraffic(_ context.Context, _ HostQuery) (r0 HostTrafficResult, err error) {
 	return
 }

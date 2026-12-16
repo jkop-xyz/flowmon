@@ -42,7 +42,7 @@ var groups = []struct {
 }{
 	{"flows", flowCases}, {"bandwidth", bandwidthCases}, {"top", topCases}, {"hosts", hostCases}, {"remote", remoteCases},
 	{"domains", domainCases}, {"dns", dnsCases}, {"interfaces", interfaceCases}, {"health", healthCases}, {"seen", seenCases},
-	{"search", searchCases}, {"days", dayCases}, {"edge", edgeCases}, {"write", writeCases},
+	{"search", searchCases}, {"peers", peerCases}, {"days", dayCases}, {"edge", edgeCases}, {"write", writeCases},
 }
 
 // RunWith runs the suite, skipping what skips names.

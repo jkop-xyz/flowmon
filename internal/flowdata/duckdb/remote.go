@@ -185,12 +185,7 @@ func (s *Store) rawRemoteSQL(a *sqlArgs, w0, w1 time.Time, f remoteFilter) strin
 	}
 	p0, p1 := a.add(w0.UTC()), a.add(w1.UTC())
 	where := fmt.Sprintf(`direction IN (1, 2) AND end_ts >= %s AND start_ts < %s`, p0, p1) + f.where(a, "peer")
-	spread := fmt.Sprintf(`INTERVAL %d SECOND`, int(rollup.MaxSpread.Seconds()))
-	inWindow := fmt.Sprintf(`(end_ts >= %s AND end_ts < %s)`, p0, p1)
-	share := fmt.Sprintf(`CASE WHEN end_ts <= start_ts OR end_ts - start_ts > %s
-		THEN CASE WHEN %s THEN 1.0 ELSE 0.0 END
-		ELSE date_diff('microsecond', greatest(start_ts, %s), least(end_ts, %s))::DOUBLE / date_diff('microsecond', start_ts, end_ts) END`,
-		spread, inWindow, p0, p1)
+	inWindow, share := windowShare(p0, p1)
 	var parts []string
 	for _, t := range tables {
 		parts = append(parts, fmt.Sprintf(`SELECT exporter, local_host, local_is_exporter_host, peer, peer_country, peer_asn, direction, bytes, packets,
@@ -201,6 +196,18 @@ func (s *Store) rawRemoteSQL(a *sqlArgs, w0, w1 time.Time, f remoteFilter) strin
 		share * CASE WHEN direction = 1 THEN packets ELSE 0 END AS prx, share * CASE WHEN direction = 2 THEN packets ELSE 0 END AS ptx, flows,
 		share * CASE WHEN direction = 1 AND sampled THEN bytes ELSE 0 END AS erx, share * CASE WHEN direction = 2 AND sampled THEN bytes ELSE 0 END AS etx
 		FROM (` + strings.Join(parts, "\nUNION ALL\n") + `) WHERE share > 0 OR flows > 0`
+}
+
+// windowShare returns SQL for whether a raw Flow ended in [p0, p1) and for its share of
+// bytes inside it, spread over its duration like Rollups are. p0 and p1 are placeholders.
+func windowShare(p0, p1 string) (inWindow, share string) {
+	spread := fmt.Sprintf(`INTERVAL %d SECOND`, int(rollup.MaxSpread.Seconds()))
+	inWindow = fmt.Sprintf(`(end_ts >= %s AND end_ts < %s)`, p0, p1)
+	share = fmt.Sprintf(`CASE WHEN end_ts <= start_ts OR end_ts - start_ts > %s
+		THEN CASE WHEN %s THEN 1.0 ELSE 0.0 END
+		ELSE date_diff('microsecond', greatest(start_ts, %s), least(end_ts, %s))::DOUBLE / date_diff('microsecond', start_ts, end_ts) END`,
+		spread, inWindow, p0, p1)
+	return inWindow, share
 }
 
 // buildTopRemote (re)builds one period from raw Flows.

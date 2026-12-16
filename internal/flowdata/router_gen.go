@@ -88,6 +88,10 @@ func (r *Router) HostDetail(ctx context.Context, q HostQuery) (HostSummary, erro
 	return r.read().HostDetail(ctx, q)
 }
 
+func (r *Router) HostPeers(ctx context.Context, q PeersQuery) (PeersResult, error) {
+	return r.read().HostPeers(ctx, q)
+}
+
 func (r *Router) HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error) {
 	return r.read().HostTraffic(ctx, q)
 }
