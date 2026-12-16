@@ -144,7 +144,9 @@ function InterfacesEditor({
 
       {!data.hasInterfaceNumbers ? (
         <p className="text-sm text-muted-foreground">
-          This Exporter's Flows carry no interface numbers, so it can only be classified by address.
+          {setup
+            ? "Waiting for the first Flows: the Interfaces are listed as they show up in them."
+            : "This Exporter's Flows carry no interface numbers, so it can only be classified by address."}
         </p>
       ) : (
         <div className="overflow-x-auto">

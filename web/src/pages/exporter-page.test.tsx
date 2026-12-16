@@ -153,6 +153,16 @@ describe("an Exporter's page", () => {
     expect(screen.getByRole("heading", { name: "More, once it works" })).toBeTruthy()
   })
 
+  it("waits on the Interfaces step for the first Flows after approval, which bring the interface numbers", () => {
+    const waiting = {
+      ...exporter("approved"),
+      templates: [{ options: false, findings: [] }] as unknown as ExporterStatus["templates"],
+    }
+    renderAt("/sources/exporters/198.51.100.1", [waiting], { ...ifaces(""), hasInterfaceNumbers: false, interfaces: [] })
+    expect(screen.getByRole("listitem", { current: "step" }).textContent).toMatch(/Interfaces/)
+    expect(screen.getByText(/Waiting for the first Flows/)).toBeTruthy()
+  })
+
   it("goes straight to the details when a WAN is marked", () => {
     renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces("wan"))
     expect(screen.queryByRole("list", { name: "Setup" })).toBeNull()

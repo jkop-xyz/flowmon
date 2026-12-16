@@ -158,7 +158,9 @@ export function ApproveStep({ exporter }: { exporter: ExporterStatus }) {
   const invalidate = useInvalidate()
   const [name, setName] = useState(exporter.name)
   const interfaceAvailable = sendsInterfaces(exporter)
-  const [mode, setMode] = useState<ClassificationMode>(interfaceAvailable ? "interface" : "address")
+  // Until picked by hand, the mode follows the Templates: "By interface" once they carry interfaces.
+  const [picked, setMode] = useState<ClassificationMode | null>(null)
+  const mode = picked ?? (interfaceAvailable ? "interface" : "address")
   const [counting, setCountingState] = useState<Counting>({ role: "edge", subnets: [], multiplePoints: false })
   const [subnetsText, setSubnetsText] = useState("")
   const approve = useSaveMutation({

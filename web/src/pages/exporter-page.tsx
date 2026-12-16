@@ -97,6 +97,11 @@ export function ExporterPage() {
   const [finished, setFinished] = useState(false)
   if (step !== undefined && step < 2 && !began) setBegan(true)
   const settingUp = began && !finished
+  // The Done button leaves with the step: focus goes to the heading, where the page now starts.
+  const finishSetup = () => {
+    setFinished(true)
+    setTimeout(() => document.querySelector("h1")?.focus())
+  }
 
   if (query.isPending) {
     return (
@@ -172,7 +177,7 @@ export function ExporterPage() {
           {step === undefined ? (
             <SectionSkeleton rows={3} />
           ) : step === 2 ? (
-            <CheckStep exporter={exporter} interfaces={interfaces} onDone={() => setFinished(true)} />
+            <CheckStep exporter={exporter} interfaces={interfaces} onDone={finishSetup} />
           ) : (
             <WriteGate permission="exporters:write">
               {step === 0 ? <ApproveStep exporter={exporter} /> : <InterfacesSection address={address} setup />}

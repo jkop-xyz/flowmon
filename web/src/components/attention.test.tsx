@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -153,6 +153,26 @@ describe("Ignore and Forget", () => {
     await menu("Receive again", "ignored")
     expect(screen.queryByRole("alertdialog")).toBeNull()
     await waitFor(() => expect(posted()).toContain("POST /api/exporters/198.51.100.1/receive"))
+  })
+})
+
+describe("the Approve step", () => {
+  it("picks By interface once the Templates carry interfaces", async () => {
+    const bare: ExporterStatus = { ...exporter("198.51.100.1", "pending", "edge-router"), templates: [] }
+    const withInterfaces = { ...bare, templates: [{ options: false, findings: [] }] } as unknown as ExporterStatus
+    function TemplatesArrive() {
+      const [current, setCurrent] = useState(bare)
+      return (
+        <>
+          <button onClick={() => setCurrent(withInterfaces)}>arrive</button>
+          <ApproveStep exporter={current} />
+        </>
+      )
+    }
+    renderWith(<TemplatesArrive />)
+    expect(screen.getByRole("radio", { name: /By address/ }).getAttribute("aria-checked")).toBe("true")
+    await userEvent.click(screen.getByRole("button", { name: "arrive" }))
+    expect(screen.getByRole("radio", { name: /By interface/ }).getAttribute("aria-checked")).toBe("true")
   })
 })
 

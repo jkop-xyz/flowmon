@@ -28,12 +28,14 @@ export function useSetupInterfaces(exporter: ExporterStatus | undefined) {
 
 /**
  * Where setup stands, from live state alone: Approve until the Exporter is approved, Interfaces while
- * it sorts by Interface and none is WAN, otherwise the numbers. Undefined while its Interfaces load.
+ * it sorts by Interface and none is WAN (or no Flows have said which Interfaces it has), otherwise the numbers. Undefined while its Interfaces load.
  */
 export function setupStepOf(exporter: ExporterStatus, interfaces: InterfacesResponse | null): SetupStep | undefined {
   if (exporter.approval !== "approved") return 0
   if (!sortsByInterface(exporter)) return 2
   if (!interfaces) return undefined
-  return interfaces.hasInterfaceNumbers && !interfaces.interfaces.some((i) => i.role === "wan") ? 1 : 2
+  // A waiting Exporter's Flows were dropped, so its interface numbers show up only once Flows arrive after approval.
+  if (!interfaces.hasInterfaceNumbers) return sendsInterfaces(exporter) ? 1 : 2
+  return interfaces.interfaces.some((i) => i.role === "wan") ? 2 : 1
 }
 

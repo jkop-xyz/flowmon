@@ -51,7 +51,7 @@ export function CheckStep({
 }) {
   const wan = interfaces?.interfaces.filter((i) => i.role === "wan") ?? []
   const sum = (pick: (i: (typeof wan)[number]) => number) => wan.reduce((total, i) => total + pick(i), 0)
-  const dropped = exporter.deviations.reduce((total, d) => total + d.count, 0) + exporter.pendingDroppedRecords
+  const dropped = exporter.deviations.reduce((total, d) => total + d.count, 0)
   const arriving = exporter.records > 0
   return (
     <Section title="Check the numbers" description="Flows should arrive and split into inbound and outbound.">
