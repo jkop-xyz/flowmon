@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Link, useParams } from "react-router"
+import { Link, useParams, useSearchParams } from "react-router"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
@@ -94,11 +94,13 @@ function ExporterView({ address }: { address: string }) {
   const noWan = ofKind(useAttention(), "exporter-no-wan").some((i) => i.address === address)
   const interfaces = useSetupInterfaces(exporter)
   const step = exporter ? setupStepOf(exporter, interfaces) : undefined
-  // Setup is decided once, from the first step this Exporter shows: it runs only when that is Approve,
-  // and until Done. An approved Exporter opened later, or a WAN removed in the details, never re-enters it.
+  // Setup is decided once, from the first step this Exporter shows: it runs when that is Approve, or when
+  // the page was opened to continue a setup (?setup, after Approve elsewhere), and until Done. An approved
+  // Exporter opened later, or a WAN removed in the details, never re-enters it.
+  const [search] = useSearchParams()
   const [began, setBegan] = useState<boolean | undefined>(undefined)
   const [finished, setFinished] = useState(false)
-  if (step !== undefined && began === undefined) setBegan(step === 0)
+  if (step !== undefined && began === undefined) setBegan(step === 0 || search.has("setup"))
   const settingUp = !!began && !finished
   const stepBox = useRef<HTMLDivElement>(null)
   const shownStep = useRef(step)

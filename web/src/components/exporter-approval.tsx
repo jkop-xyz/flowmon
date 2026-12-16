@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { MoreHorizontal, ShieldQuestion } from "lucide-react"
 import { useState } from "react"
+import { useNavigate } from "react-router"
 
 import { ClassificationModeField } from "@/components/classification-mode-field"
 import { CountingFields } from "@/components/counting-fields"
@@ -23,6 +24,7 @@ import { formatNumber } from "@/lib/format"
 import { parseSubnets } from "@/lib/subnets"
 import { useSaveMutation } from "@/lib/query-client"
 import { approveWarning, sendsInterfaces } from "@/lib/setup"
+import { exporterPath } from "@/lib/anchors"
 
 /**
  * Refetches the Exporters. Mutations return its promise from onSuccess, so they stay
@@ -116,6 +118,7 @@ const approveChoice = (exporter: ExporterStatus) =>
 export function ApproveButton({ exporter }: { exporter: ExporterStatus }) {
   const invalidate = useInvalidate()
   const confirm = useConfirm()
+  const navigate = useNavigate()
   const allowed = useCan("exporters:write")
   const name = exporter.name || exporter.address
   const choice = approveChoice(exporter)
@@ -128,7 +131,11 @@ export function ApproveButton({ exporter }: { exporter: ExporterStatus }) {
         subnets: [],
         multiplePoints: false,
       }),
-    onSuccess: invalidate,
+    // The rest of the setup (the WAN Interface, then the numbers) continues on the Exporter's page.
+    onSuccess: () => {
+      invalidate()
+      void navigate(`${exporterPath(exporter.address)}?setup`)
+    },
   }, { success: `${name} approved ${choice}. Change it on its page.`, failed: "Couldn't approve the Exporter" })
   if (!allowed) return null
   const ask = async () => {

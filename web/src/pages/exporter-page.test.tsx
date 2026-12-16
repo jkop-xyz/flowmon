@@ -289,6 +289,12 @@ describe("an Exporter's page", () => {
     expect(screen.getAllByText("No WAN marked").length).toBeGreaterThan(0)
   })
 
+  it("continues the setup of an Exporter approved elsewhere when opened with ?setup", () => {
+    renderAt("/sources/exporters/198.51.100.1?setup", [exporter("approved")], ifaces(""))
+    expect(screen.getByRole("list", { name: "Setup" })).toBeTruthy()
+    expect(screen.queryByRole("heading", { name: "More, once it works" })).toBeNull()
+  })
+
   it("lets a viewer open every row, with the forms in them read-only", async () => {
     renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces("wan"), ["read"])
     for (const row of ["Classification", "Classification history", "Counting", "Sampling"]) {
