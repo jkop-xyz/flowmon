@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ChoiceHint, ChoiceTitle } from "@/components/page"
 import { choiceNaming } from "@/lib/choice"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { CountingFields } from "@/components/counting-fields"
 import { ClassificationModeField } from "@/components/classification-mode-field"
 import { TrafficChart } from "@/components/traffic-chart"
 import { UsageChart } from "@/components/usage-chart"
@@ -65,6 +67,31 @@ describe("a switch or radio with a title and a hint", () => {
       expect(document.getElementById(radio.getAttribute("aria-describedby")!)?.textContent).toMatch(/Goes wrong/)
     }
     expect(screen.getByRole("radio", { name: "By interface" })).toBeTruthy()
+  })
+})
+
+describe("the same choice in two open rows", () => {
+  const counting = { role: "edge" as const, subnets: [], multiplePoints: false }
+  function Rows() {
+    return (
+      <MemoryRouter>
+        {["edge-router", "garage-router"].map((name) => (
+          <CollapsibleRow key={name} title={name} attention>
+            <CountingFields idPrefix={name} value={counting} subnetsText="" onChange={() => {}} onSubnetsText={() => {}} />
+            <ClassificationModeField value="interface" onChange={() => {}} interfaceAvailable idPrefix={name} />
+          </CollapsibleRow>
+        ))}
+      </MemoryRouter>
+    )
+  }
+
+  it("is told apart by the row's title, first in the name", () => {
+    render(<Rows />)
+    for (const name of ["edge-router", "garage-router"]) {
+      expect(screen.getByRole("switch", { name: `${name} Observes multiple points` })).toBeTruthy()
+      expect(screen.getByRole("radio", { name: `${name} By interface` })).toBeTruthy()
+    }
+    expect(screen.getAllByRole("radiogroup", { name: "Classification" })).toHaveLength(2)
   })
 })
 

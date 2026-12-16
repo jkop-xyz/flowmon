@@ -6,6 +6,7 @@ import { choiceNaming } from "@/lib/choice"
 import { Badge } from "@/components/ui/badge"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { useRowTitle } from "@/hooks/use-row-title"
 import type { ClassificationMode } from "@/lib/api"
 import { classificationGuidePath, classificationIntro, modeAdvice, modeHelp } from "@/lib/classification-help"
 
@@ -23,10 +24,12 @@ export function ClassificationModeField({
   idPrefix: string
 }) {
   const modes: ClassificationMode[] = ["interface", "address"]
+  const row = useRowTitle()
   return (
     <div className="flex flex-col gap-3">
       <ClassificationExplainer />
       <RadioGroup
+        aria-label="Classification"
         value={value}
         onValueChange={(v) => onChange(v as ClassificationMode)}
         className="grid gap-3 sm:grid-cols-2"
@@ -40,7 +43,7 @@ export function ClassificationModeField({
               htmlFor={`${idPrefix}-${mode}`}
               className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm has-[[data-state=checked]]:border-primary has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
             >
-              <RadioGroupItem id={`${idPrefix}-${mode}`} value={mode} disabled={disabled} className="mt-0.5" {...choiceNaming(`${idPrefix}-${mode}`)} />
+              <RadioGroupItem id={`${idPrefix}-${mode}`} value={mode} disabled={disabled} className="mt-0.5" {...choiceNaming(`${idPrefix}-${mode}`, true, row)} />
               <span className="flex flex-col gap-1">
                 <span className="flex items-center gap-2 font-medium">
                   <ChoiceTitle id={`${idPrefix}-${mode}`}>{help.label}</ChoiceTitle>

@@ -3,6 +3,7 @@ import { choiceNaming } from "@/lib/choice"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { useRowTitle } from "@/hooks/use-row-title"
 import type { Counting, ExporterRole } from "@/lib/api"
 
 /**
@@ -22,6 +23,7 @@ export function CountingFields({
   onChange: (c: Counting) => void
   onSubnetsText: (text: string) => void
 }) {
+  const row = useRowTitle()
   return (
     <div className="flex flex-col gap-4">
       <Field
@@ -63,7 +65,7 @@ export function CountingFields({
           checked={value.multiplePoints}
           onCheckedChange={(multiplePoints) => onChange({ ...value, multiplePoints })}
           className="mt-0.5"
-          {...choiceNaming(`${idPrefix}-multiple`)}
+          {...choiceNaming(`${idPrefix}-multiple`, true, row)}
         />
         <span className="flex flex-col gap-0.5">
           <ChoiceTitle id={`${idPrefix}-multiple`}>Observes multiple points</ChoiceTitle>
