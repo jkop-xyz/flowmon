@@ -231,8 +231,12 @@ func parseLogQuery(v url.Values, p auth.Principal) (logQuery, error) {
 	if err := f.Validate(); err != nil {
 		return q, badQuery("%s", strings.TrimPrefix(err.Error(), logstore.ErrBadFilter.Error()+": "))
 	}
+	f.ExcludeSources = v["excludeSource"]
+	if len(f.ExcludeSources) > maxLogParamValues {
+		return q, badQuery("at most %d excludeSource values", maxLogParamValues)
+	}
 	if !p.Can(auth.SystemLogs) {
-		f.ExcludeSources = []string{logstore.FlowmonSource}
+		f.ExcludeSources = append(f.ExcludeSources, logstore.FlowmonSource)
 	}
 	return q, nil
 }

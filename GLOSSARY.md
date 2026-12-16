@@ -47,10 +47,10 @@ A configured destination for messages: one ntfy topic or one webhook URL. Each h
 _Avoid_: Integration, notifier, target
 
 **Event** _(v2)_:
-Something that happened, recorded once in the log on the Notifications page's Activity tab: a new Device, Flows stopped, a Data Source that failed. An Event has a kind, a subject (usually a Device) and the delivery of its message to each Recipient, with why it was held back or failed.
+Something that happened, recorded once in the log on the Activity page: a new Device, Flows stopped, a Data Source that failed. An Event has a kind, a subject (usually a Device) and the delivery of its message to each Recipient, with why it was held back or failed.
 
 **Event link**:
-The Flowmon page of what caused an Event: the Exporter or Data Source on the Sources page, the Device, the Local Host, or the Overview's WAN load on the window a threshold Rule measured. One table keyed by Event kind decides it, and the Activity tab and the message's link both read it. A message's link is built on the Public URL.
+The Flowmon page of what caused an Event: the Exporter or Data Source on the Sources page, the Device, the Local Host, or the Overview's WAN load on the window a threshold Rule measured. One table keyed by Event kind decides it, and the Activity page and the message's link both read it. A message's link is built on the Public URL.
 _Avoid_: Alert, notification (those are the message, not the record)
 
 **Rule Template** _(v2)_:
@@ -261,21 +261,21 @@ _Avoid_: Silence alert, heartbeat
 **Sender time** _(logs)_:
 The field `sender_time` on a Log Line whose own time was older than the log retention or more than a day ahead. The line is filed at the time Flowmon received it, and this field keeps what the sender said.
 
-**System logs** _(logs)_:
-The page, for Admins only (`system:logs`), that shows what Flowmon itself logs. It has the Logs page's table, filters and Live tail, with a Component filter, and the switch for the Log level. Flowmon's own Log Lines never show on the Logs page for anyone without `system:logs`.
-_Avoid_: Application logs, server log
+**Diagnostics** _(logs)_:
+The Settings page, for Admins only (`system:logs`), that shows what Flowmon itself logs; it was called System logs. It has the Logs page's table, filters and Live tail, with a Component filter, and rows for the Log level and how long Flowmon's logs are kept. The Logs page hides Flowmon's own Log Lines by default; an Admin can show them there with a switch, and nobody without `system:logs` ever sees them.
+_Avoid_: System logs, application logs, server log
 
 **Flowmon source** _(logs)_:
-The built-in source, with the ID `flowmon`, of Flowmon's own Log Lines in the Log Store. It is not a configurable Data Source and no Data Source list shows it. It is kept 7 days by default, set on System logs and not with the other Log retention.
+The built-in source, with the ID `flowmon`, of Flowmon's own Log Lines in the Log Store. It is not a configurable Data Source and no Data Source list shows it. It is kept 7 days by default, set in Settings, Diagnostics and not with the other Log retention.
 
 **Component** _(logs)_:
 Which part of Flowmon wrote a record, such as `collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `datasource.syslog`, `notify`, `auth`, `http` or `logs`. It is the `component` attribute of the logger each subsystem is given, and it is the App of the Log Line.
 
 **Ring buffer** _(logs)_:
-The last 20,000 records Flowmon logged, held in memory. System logs reads it first, so the page works when the Log Store is broken, and continues from the Log Store for anything older. A restart empties it; the Flowmon source keeps the history.
+The last 20,000 records Flowmon logged, held in memory. Settings, Diagnostics reads it first, so the page works when the Log Store is broken, and continues from the Log Store for anything older. A restart empties it; the Flowmon source keeps the history.
 
 **Log level** _(logs)_:
-The level Flowmon logs at: Debug, Info, Warn or Error. It starts at `FLOWMON_LOG_LEVEL` and an Admin can change it on System logs for 15 minutes, 1 hour or until restart; it then goes back to the level it started with. The change applies to stdout too and is written to the audit log, the return as well.
+The level Flowmon logs at: Debug, Info, Warn or Error. It starts at `FLOWMON_LOG_LEVEL` and an Admin can change it in Settings, Diagnostics for 15 minutes, 1 hour or until restart; it then goes back to the level it started with. The change applies to stdout too and is written to the audit log, the return as well.
 
 **Journal** _(logs)_:
 A Data Source kind that receives a systemd journal from `systemd-journal-upload` at `/journal/<key>/upload`, for Podman servers with quadlets and containers and for any systemd host. The key is the last part of the address, because the uploader can't send a header. Flowmon drops entries it has stored already by their `__CURSOR`, so a resent batch stores nothing twice. Its health is the same as OTLP logs: the time of the last line received and the lines in the last minute.

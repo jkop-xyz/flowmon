@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { Permission } from "@/lib/auth"
+import { LogsPage } from "@/pages/logs-page"
+
+const line = {
+  time: "2026-12-08T10:00:00Z",
+  received: "2026-12-08T10:00:00Z",
+  source: "ds-syslog",
+  sender: "192.0.2.5",
+  host: "edge",
+  app: "sshd",
+  severity: 6,
+  severityName: "info",
+  message: "session opened",
+}
+
+const kinds = ["otlp", "journal", "syslog"].map((name) => ({ name, title: name, category: "logs", description: "", fields: [] }))
+
+const fetchMock = vi.fn()
+const logRequests = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith("/api/logs?"))
+
+function renderLogs({ permissions, lines, sources }: { permissions: Permission[]; lines: unknown[]; sources: unknown[] }) {
+  fetchMock.mockImplementation((url: string) => {
+    const body = url.startsWith("/api/logs/facets")
+      ? { sources: [], hosts: [], apps: [], units: [], containers: [], cutShort: [] }
+      : { lines, next: "", scanned: 0, cutShort: [] }
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }))
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+  client.setQueryData(["session"], { username: "test", permissions })
+  client.setQueryData(["sources"], { kinds, sources })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/logs"]}>
+        <TooltipProvider>
+          <LogsPage />
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const admin: Permission[] = ["read", "logs:read", "system:logs", "sources:write"]
+const syslog = { id: "ds-syslog", kind: "syslog", name: "Network devices", enabled: true, settings: {}, secretsSet: [], locked: false, health: { state: "healthy" } }
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock.mockReset())
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe("Logs and Flowmon's own lines", () => {
+  it("asks for the lines without Flowmon's own by default, and with them once the switch is on", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(logRequests().length).toBeGreaterThan(0)
+    expect(logRequests().every((u) => new URL(u, "http://x").searchParams.getAll("excludeSource").join() === "flowmon")).toBe(true)
+
+    fetchMock.mockClear()
+    await userEvent.click(screen.getByRole("switch", { name: "Flowmon's own lines" }))
+    await screen.findByText("session opened")
+    expect(logRequests().length).toBeGreaterThan(0)
+    expect(logRequests().some((u) => new URL(u, "http://x").searchParams.has("excludeSource"))).toBe(false)
+  })
+
+  it("offers the switch only to someone who may read Flowmon's own logs", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(screen.queryByRole("switch", { name: "Flowmon's own lines" })).toBeNull()
+    expect(logRequests().some((u) => u.includes("excludeSource"))).toBe(false)
+  })
+
+  it("no longer points at System logs: it moved into Settings", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(screen.queryByRole("link", { name: "System logs" })).toBeNull()
+  })
+
+  it("shows an empty state that links to the three log senders on Sources, when only Flowmon's own lines exist", async () => {
+    renderLogs({ permissions: admin, lines: [], sources: [] })
+    await screen.findByText("No logs yet")
+    const href = (name: string) => screen.getByRole("link", { name }).getAttribute("href")
+    expect(href("OTLP")).toBe("/sources#kind-otlp")
+    expect(href("Journal")).toBe("/sources#kind-journal")
+    expect(href("Syslog")).toBe("/sources#kind-syslog")
+  })
+})

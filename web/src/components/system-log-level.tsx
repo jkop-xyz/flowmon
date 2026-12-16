@@ -1,52 +1,70 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
+import { Archive, Gauge } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
-import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
-import { Badge } from "@/components/ui/badge"
+import { CollapsibleRow, RowList } from "@/components/collapsible-row"
+import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { formatDateTime, formatNumber } from "@/lib/format"
+import { formatNumber } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
 import {
-  fetchSystemLogLevel,
-  formatRevert,
+  levelSummary,
   levelDurations,
   logLevels,
   setSystemLogLevel,
   setSystemLogRetention,
   systemLogLevelKey,
   type LevelDuration,
+  type SystemLogLevelQuery,
   type LogLevel,
   type SystemLogLevel,
 } from "@/lib/system-logs"
 
-/** The level Flowmon logs at now, when it goes back, and the switch for changing it for a while. */
-export function SystemLogLevelCard() {
-  const query = useQuery({ queryKey: systemLogLevelKey, queryFn: ({ signal }) => fetchSystemLogLevel(signal), refetchInterval: 15_000 })
+/**
+ * The two settings of Flowmon's own logs, as rows above the log lines: the level it logs at, which
+ * opens by itself while a temporary level is on, and how long the Log Store keeps them.
+ */
+export function SystemLogSettings({ query }: { query: SystemLogLevelQuery }) {
+  if (query.isPending) return <SectionSkeleton rows={2} />
+  if (query.isError) return <QueryError title="Couldn't load the log settings" error={query.error} />
+  const state = query.data
+  const level = levelSummary(state)
+  const days = state.effectiveRetentionDays
   return (
-    <Section
-      title="Log level"
-      description="Turn on Debug to troubleshoot without restarting Flowmon."
-      hint={
-        <>
-          It goes back to the level Flowmon started with by itself, so debug logging isn't left on by mistake. The change
-          applies to the container's own log (<code className="font-mono">docker logs</code>) too, and goes in the audit log.
-        </>
-      }
-    >
-      {query.isPending ? (
-        <SectionSkeleton rows={2} />
-      ) : query.isError ? (
-        <QueryError title="Couldn't load the log level" error={query.error} />
-      ) : (
-        <LevelDetails state={query.data} />
-      )}
-    </Section>
+    <RowList>
+      <CollapsibleRow
+        id="log-level"
+        icon={<Gauge />}
+        title="Log level"
+        subtitle="Turn on Debug to troubleshoot without restarting Flowmon."
+        summary={<Status tone={level.temporary ? "warning" : "idle"} label={level.label} detail={level.detail} />}
+        attention={level.temporary}
+        hint={
+          <>
+            It goes back to the level Flowmon started with by itself, so debug logging isn't left on by mistake. The change
+            applies to the container's own log (<code className="font-mono">docker logs</code>) too, and goes in the audit log.
+          </>
+        }
+      >
+        <LevelForm state={state} />
+      </CollapsibleRow>
+      <CollapsibleRow
+        id="log-retention"
+        icon={<Archive />}
+        title="Keep Flowmon's logs"
+        subtitle="How long the Log Store keeps them."
+        summary={<Status tone="idle" label={`${formatNumber(days)} ${days === 1 ? "day" : "days"}`} />}
+      >
+        <RetentionForm state={state} />
+      </CollapsibleRow>
+    </RowList>
   )
 }
 
-function LevelDetails({ state }: { state: SystemLogLevel }) {
+function LevelForm({ state }: { state: SystemLogLevel }) {
   const client = useQueryClient()
   const [level, setLevel] = useState<LogLevel>(state.level === "debug" ? "info" : "debug")
   const [duration, setDuration] = useState<LevelDuration>("15m")
@@ -59,22 +77,7 @@ function LevelDetails({ state }: { state: SystemLogLevel }) {
     mutation.mutate()
   }
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="level-status">
-        <span>Logging at</span>
-        <Badge variant={state.level === "debug" ? "default" : "secondary"} className="capitalize">
-          {state.level}
-        </Badge>
-        {state.revertAt ? (
-          <span className="text-muted-foreground">
-            Back to <span className="capitalize">{state.base}</span> at {formatDateTime(state.revertAt)}, in {formatRevert(state.revertAt, state.now)}.
-          </span>
-        ) : state.level === state.base ? (
-          <span className="text-muted-foreground">The level Flowmon started with.</span>
-        ) : (
-          <span className="text-muted-foreground">Until Flowmon restarts, then <span className="capitalize">{state.base}</span>.</span>
-        )}
-      </div>
+    <>
       <form noValidate onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <Field id="sl-level" label="Set the level to">
           <Select value={level} onValueChange={(v) => setLevel(v as LogLevel)}>
@@ -109,12 +112,7 @@ function LevelDetails({ state }: { state: SystemLogLevel }) {
         </Button>
       </form>
       <FormError error={mutation.error} />
-      <RetentionForm state={state} />
-      <p className="text-xs text-muted-foreground">
-        The page reads the last {formatNumber(state.ring.size)} records from memory ({formatNumber(state.ring.len)} now), so it works even when the Log Store doesn't; older ones come from the Log Store.
-        {state.dropped > 0 && <> The Log Store's queue turned away {formatNumber(state.dropped)} records since start; they are in the memory buffer and on stdout.</>}
-      </p>
-    </div>
+    </>
   )
 }
 

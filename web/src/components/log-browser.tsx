@@ -47,6 +47,8 @@ export type LogBrowserProps = {
   hide?: Dimension[]
   /** Another name for a dimension's menu. */
   labels?: Partial<Record<Dimension, string>>
+  /** Flowmon's own lines are hidden until a switch asks for them (for those who may read them). */
+  ownLines?: boolean
   /** Shown instead of the card when no line exists at all and nothing is filtered. */
   emptyWhenNoLines?: ReactNode
   /** Adds a Download button that saves the shown lines as JSON Lines under this file name prefix. */
@@ -56,18 +58,18 @@ export type LogBrowserProps = {
 }
 
 /** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
-export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWhenNoLines, downloadAs, notes }: LogBrowserProps) {
+export function LogBrowser({ api, sourceNames = new Map(), hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes }: LogBrowserProps) {
   const { range } = useTimeRange()
   const { view, setView } = useLogView()
 
   // Live tail has no time range: it shows what arrives now.
-  const tailQuery = logQuery(view).toString()
+  const tailQuery = logQuery(view, undefined, ownLines).toString()
   const { tail, connected, dispatch } = useLogTail(api, tailQuery)
   const tailing = tail.mode !== "off"
 
   // The time range is resolved when fetching; a preset's key stays put so polling doesn't refetch.
   const window = resolveRange(range)
-  const filterQuery = logQuery(view, window)
+  const filterQuery = logQuery(view, window, ownLines)
   const searchKey = [range.value, tailQuery]
   const lines = useInfiniteQuery({
     queryKey: [api.base, "lines", ...searchKey],
@@ -135,6 +137,7 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWh
           onChange={apply}
           hide={hide}
           labels={labels}
+          ownLines={ownLines}
         />
         <ActiveFilters view={view} onChange={apply} />
         {tailing ? (

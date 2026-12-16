@@ -120,7 +120,7 @@ Forgot the admin password? Run `docker exec -it flowmon flowmon admin reset-pass
 - Rules watch for a new Device, Flows that stop, a failing Data Source, DNS that goes around AdGuard Home, a busy line, and Log Lines that match a filter. The Rules that report a Device's first contact with a new ASN Owner, country, Registrable Domain or inbound Service Port start off.
 - Channels deliver to ntfy, email, Discord, Telegram, Gotify or a signed webhook. A Rule tells Channels, users, or both.
 - Reports send a summary on a schedule, such as last week's WAN usage and the busiest Devices every Monday.
-- Activity lists every Event, sent or not. Each Event links to its cause, such as the Device, and to the System logs around it.
+- Activity lists every Event, sent or not. Each Event links to its cause, such as the Device, and to the Diagnostics log around it.
 
 See [docs/notifications.md](docs/notifications.md) for each Channel's settings, the Rules, the Message Templates and the webhook body.
 
@@ -129,7 +129,7 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/notifications-activity-dark.png">
-        <img src="docs/images/notifications-activity-light.png" alt="Notifications, Activity tab: a Data Source that failed and recovered and a burst of error log lines, each sent to an ntfy Channel and linked to its cause">
+        <img src="docs/images/notifications-activity-light.png" alt="Activity: a Data Source that failed and recovered and a burst of error log lines, each sent to an ntfy Channel and linked to its cause">
       </picture>
       <p align="center"><b>Activity</b>: every Event, with links to its cause</p>
     </td>
@@ -147,7 +147,7 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
 
 - The Logs page searches Log Lines by time, severity, host, app, unit, container and text, with a Live tail. An address in a line links to its Local Host or Remote IP page and to the Flows around that time.
 - Log senders are Data Sources: [syslog](docs/logs.md#syslog-routers-nas-boxes-and-other-devices) over UDP, TCP or TLS, a [systemd journal](docs/logs.md#journal-podman-servers-and-systemd-hosts) from `systemd-journal-upload`, and [OTLP logs](docs/logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps) from Stalwart and other OpenTelemetry apps.
-- [System logs](docs/logs.md#system-logs) shows Flowmon's own logs to Admins, with secrets masked. An Admin can change the Log level for 15 minutes, an hour or until restart.
+- [Diagnostics](docs/logs.md#diagnostics-system-logs) shows Flowmon's own logs to Admins, with secrets masked. An Admin can change the Log level for 15 minutes, an hour or until restart.
 - A "Log lines match" Rule notifies when lines that match a filter arrive faster than a limit. The [log search API](docs/log-search.md) gives scripts the same searches.
 
 <table>
@@ -162,9 +162,9 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/system-logs-wide-dark.png">
-        <img src="docs/images/system-logs-wide-light.png" alt="System logs: the Log level setting above Flowmon's own log lines, with severity, component and message">
+        <img src="docs/images/system-logs-wide-light.png" alt="Settings, Diagnostics (formerly System logs): the Log level setting above Flowmon's own log lines, with severity, component and message">
       </picture>
-      <p align="center"><b>System logs</b>: Flowmon's own logs</p>
+      <p align="center"><b>Diagnostics</b>: Flowmon's own logs, in Settings</p>
     </td>
   </tr>
 </table>
@@ -235,7 +235,7 @@ The Flow Store holds Flows, Rollups, DNS Queries and Interface Counters, and the
 | [Internal Exporters](docs/internal-exporters.md) | Adding a hypervisor's traffic without counting anything twice |
 | [Search](docs/search.md) | What the search box understands, and its API |
 | [Notifications](docs/notifications.md) | Channels, Rules, Message Templates, Reports, users as Recipients, the webhook body and its signature |
-| [Logs](docs/logs.md) | The Logs page, System logs, and sending syslog, a journal or OTLP logs |
+| [Logs](docs/logs.md) | The Logs page, Settings > Diagnostics, and sending syslog, a journal or OTLP logs |
 | [Log search API](docs/log-search.md) | The routes behind the Logs page, for scripts |
 | [ClickHouse](docs/clickhouse.md) | When ClickHouse is worth it, running it next to Flowmon, and moving data there and back |
 | [Single sign-on](docs/sso.md) | Sign in with Authentik, Pocket ID, Keycloak or another OpenID Connect provider, with roles from groups |

@@ -10,11 +10,12 @@ import { useCan } from "@/hooks/use-can"
 import { logsApi } from "@/lib/logs"
 import { sourcesLink, useSources } from "@/lib/sources"
 
+/** The kinds of log sender, each linking to its row on the Sources page. */
 const senders = [
-  ["OTLP", "Stalwart and anything with an OpenTelemetry log exporter."],
-  ["Journal", "A Podman server's systemd journal, through systemd-journal-upload."],
-  ["Syslog", "Routers and other devices, over UDP, TCP or TLS."],
-]
+  ["otlp", "OTLP", "Stalwart and anything with an OpenTelemetry log exporter."],
+  ["journal", "Journal", "A Podman server's systemd journal, through systemd-journal-upload."],
+  ["syslog", "Syslog", "Routers and other devices, over UDP, TCP or TLS."],
+] as const
 
 /** Browse, search and follow Log Lines. */
 export function LogsPage() {
@@ -34,17 +35,9 @@ export function LogsPage() {
         canAdd && <AddButton noun="log sender" to={addLink} />
       }
     >
-      {canSeeSystem && (
-        <p className="text-sm text-muted-foreground">
-          Flowmon's own logs are on{" "}
-          <Link to="/system-logs" className="underline underline-offset-4">
-            System logs
-          </Link>
-          .
-        </p>
-      )}
       <LogBrowser
         api={logsApi}
+        ownLines={canSeeSystem}
         sourceNames={sourceNames}
         emptyWhenNoLines={
           showEmpty ? (
@@ -59,12 +52,27 @@ export function LogsPage() {
             >
               <p>Flowmon collects logs from these senders, each added as a Data Source on the Sources page under Logs.</p>
               <ul className="list-disc pl-5">
-                {senders.map(([name, what]) => (
-                  <li key={name}>
-                    <strong className="font-medium text-foreground">{name}.</strong> {what}
+                {senders.map(([kind, name, what]) => (
+                  <li key={kind}>
+                    <Link to={sourcesLink(kind)} className="font-medium text-foreground underline underline-offset-4">
+                      {name}
+                    </Link>
+                    . {what}
                   </li>
                 ))}
               </ul>
+              {canSeeSystem && (
+                <p>
+                  <Link to="?own=1" className="underline underline-offset-4">
+                    Show Flowmon's own lines
+                  </Link>
+                  , or its log level on{" "}
+                  <Link to="/settings/diagnostics" className="underline underline-offset-4">
+                    Settings, Diagnostics
+                  </Link>
+                  .
+                </p>
+              )}
             </EmptyState>
           ) : undefined
         }

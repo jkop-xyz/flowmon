@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { facetsOf, severityNames, type Dimension, type Grouping, type LogFacets, type LogView, groupings } from "@/lib/logs"
+import { facetsOf, flowmonSource, severityNames, type Dimension, type Grouping, type LogFacets, type LogView, groupings } from "@/lib/logs"
 import { formatNumber } from "@/lib/format"
 
 const ANY = "any"
@@ -66,7 +66,10 @@ export function LogFilters({
   onChange,
   hide = [],
   labels = {},
+  ownLines,
 }: {
+  /** Offers a switch for Flowmon's own lines, which are hidden by default. */
+  ownLines?: boolean
   /** Dimensions with no menu, and no grouping. */
   hide?: Dimension[]
   /** Another name for a dimension's menu. */
@@ -88,6 +91,12 @@ export function LogFilters({
           <Switch checked={tailOn} onCheckedChange={onTail} aria-label="Live tail" />
           Live tail
         </label>
+        {ownLines && (
+          <label className="flex items-center gap-2 text-sm">
+            <Switch checked={view.own || view.source === flowmonSource} disabled={view.source === flowmonSource} onCheckedChange={(on) => onChange({ ...view, own: on })} aria-label="Flowmon's own lines" />
+            Flowmon's own lines
+          </label>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-[repeat(7,minmax(0,1fr))]">
         <Field id="f-severity" label="Minimum severity">

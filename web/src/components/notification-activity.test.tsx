@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { ActivityTab } from "@/components/notification-activity"
+import { ActivityFeed } from "@/components/notification-activity"
 import type { NotificationEvent } from "@/lib/api"
 
 const event = (n: number, over: Partial<NotificationEvent> = {}): NotificationEvent => ({
@@ -66,7 +66,7 @@ function renderActivity() {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ActivityTab />
+        <ActivityFeed />
       </MemoryRouter>
     </QueryClientProvider>,
   )

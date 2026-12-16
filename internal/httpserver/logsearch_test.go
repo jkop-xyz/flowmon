@@ -228,6 +228,25 @@ func TestLogSearchHidesFlowmonLinesWithoutSystemLogs(t *testing.T) {
 	}
 }
 
+func TestLogSearchExcludeSourceLeavesLinesOutForAnyone(t *testing.T) {
+	s := newLogServer(t, LogSearchLimits{})
+	s.seed()
+	for who, c := range map[string]*client{"operator": s.operator, "admin": s.admin} {
+		_, got := s.search(c, "excludeSource="+logstore.FlowmonSource)
+		if slices.Contains(messages(got.Lines), "collector started") {
+			t.Errorf("%s: excludeSource=flowmon still shows Flowmon's line", who)
+		}
+		if len(got.Lines) == 0 {
+			t.Errorf("%s: excludeSource=flowmon left out every line", who)
+		}
+	}
+	// What is excluded stays out whatever source asks for.
+	_, got := s.search(s.admin, "source="+logstore.FlowmonSource+"&excludeSource="+logstore.FlowmonSource)
+	if len(got.Lines) != 0 {
+		t.Errorf("source and excludeSource of the same Data Source show %v", messages(got.Lines))
+	}
+}
+
 func TestLogFacets(t *testing.T) {
 	s := newLogServer(t, LogSearchLimits{})
 	s.seed()

@@ -76,7 +76,7 @@ func TestSystemLogsLinkIsForAdminsAndAfterTheEventsOwn(t *testing.T) {
 		t.Errorf("without access: %+v", l)
 	}
 	l := linksOf(ev, LinkAccess{SystemLogs: true})
-	want := "/system-logs?from=2026-12-07T09:20:00Z&to=2026-12-07T09:35:00Z"
+	want := "/settings/diagnostics?from=2026-12-07T09:20:00Z&to=2026-12-07T09:35:00Z"
 	if len(l) != 2 || l[0].Label != "Exporter" || l[1].Label != SystemLogsLabel || l[1].Path != want {
 		t.Errorf("with access: %+v, want the Exporter link then %s", l, want)
 	}

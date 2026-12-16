@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { SearchBox } from "@/components/search-box"
 import { StatusBanners } from "@/components/status-banners"
+import { useSidebarOpen } from "@/hooks/use-sidebar-open"
 import { appStoreNames, fetchHealth, fetchStatus } from "@/lib/api"
 import { engineStores } from "@/lib/stores"
 import { routeMeta } from "@/lib/navigation"
@@ -72,13 +73,14 @@ export function AppLayout() {
   const { pathname } = useLocation()
   const meta = routeMeta(pathname)
   const hasFilters = meta.filters.exporter || meta.filters.timeRange
+  const sidebar = useSidebarOpen()
   // On <html>, so menus and dialogs, which render outside this tree, take the page's colour too.
   useEffect(() => {
     document.documentElement.dataset.area = meta.area
   }, [meta.area])
 
   return (
-    <SidebarProvider>
+    <SidebarProvider {...sidebar}>
       <AppSidebar />
       {/* min-w-0: a wide table scrolls in its own box rather than widening the page. */}
       <SidebarInset className="min-w-0">
