@@ -44,7 +44,7 @@ function ConnectionBanner({ lastOkAt }: { lastOkAt: number }) {
   const tryNow = async () => {
     setTrying(true)
     try {
-      await client.refetchQueries({ queryKey: ["health"] })
+      await client.refetchQueries({ type: "active" })
     } finally {
       setTrying(false)
     }
