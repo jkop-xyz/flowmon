@@ -60,14 +60,14 @@ function useSlide(list: React.RefObject<HTMLOListElement | null>) {
 export function BarList({ children, updatedAt }: { children: ReactNode; updatedAt?: number }) {
   const list = useRef<HTMLOListElement>(null)
   const held = useInside(list)
-  const shownOrder = useRef<(string | number | null)[]>([])
+  const [shownOrder, setShownOrder] = useState<(string | number | null)[]>([])
   const rows = Children.toArray(children).filter((c): c is ReactElement => isValidElement(c))
-  const place = new Map(shownOrder.current.map((key, i) => [key, i]))
+  const place = new Map(shownOrder.map((key, i) => [key, i]))
   // Stable: rows the list hasn't shown yet keep their new order, after the ones it has.
   const shown = held ? [...rows].sort((a, b) => (place.get(a.key) ?? 1e9) - (place.get(b.key) ?? 1e9)) : rows
-  useEffect(() => {
-    shownOrder.current = shown.map((r) => r.key)
-  })
+  // While nobody holds it, what shows is the new order, remembered for when someone does.
+  const keys = rows.map((r) => r.key)
+  if (!held && (shownOrder.length !== keys.length || shownOrder.some((k, i) => k !== keys[i]))) setShownOrder(keys)
   useSlide(list)
   return (
     <>
