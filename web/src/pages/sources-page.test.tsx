@@ -344,14 +344,24 @@ describe("Exporters row", () => {
     expect(screen.getByRole("link", { name: /open its page/ }).getAttribute("href")).toBe("/sources/exporters/2001:db8::1")
   })
 
-  it("offers Set up a router with the address to copy, and the guide", async () => {
-    const writeText = vi.fn(() => Promise.resolve())
-    vi.stubGlobal("navigator", { clipboard: { writeText } })
+  it("offers Set up a router with the port, and the guide", async () => {
     renderPage("/sources#exporters", healthy, [])
     await userEvent.click(screen.getByRole("button", { name: "Set up a router" }))
-    expect(screen.getByText(`${window.location.hostname}:2055`)).toBeTruthy()
-    await userEvent.click(screen.getByRole("button", { name: "Copy" }))
-    expect(writeText).toHaveBeenCalledWith(`${window.location.hostname}:2055`)
+    // The listener is on every address, so only the port is certain; the page's own host is no fact.
+    expect(screen.getByText(/this machine's address on your network/)).toBeTruthy()
+    expect(screen.getByText("2055")).toBeTruthy()
+    expect(screen.getByText(/Behind a reverse proxy, the router needs the collector machine's own address/)).toBeTruthy()
     expect(screen.getByRole("link", { name: "Open the MikroTik setup guide" }).getAttribute("href")).toBe("/guide/mikrotik")
+  })
+
+  it("gives the address to copy when the listener names one", async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    const [listener] = collector([]).listeners
+    renderPage("/sources#exporters", healthy, [], undefined, { listeners: [{ ...listener, address: "192.0.2.5:2055" }] })
+    await userEvent.click(screen.getByRole("button", { name: "Set up a router" }))
+    expect(screen.getByText("192.0.2.5:2055")).toBeTruthy()
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }))
+    expect(writeText).toHaveBeenCalledWith("192.0.2.5:2055")
   })
 })

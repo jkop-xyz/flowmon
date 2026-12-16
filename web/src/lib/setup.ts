@@ -15,6 +15,28 @@ export const approveWarning = "Only approve addresses you recognise: anyone who 
 export const setupSteps = ["Approve", "Interfaces", "Check the numbers"] as const
 export type SetupStep = 0 | 1 | 2
 
+/**
+ * The deviations after which Flows are lost: a message, set or record that couldn't be read. The others
+ * (a restart, padding, an ignored Template withdrawal, a sequence gap) leave the Flows that did arrive intact.
+ */
+const droppingDeviations = new Set([
+  "short_message",
+  "wrong_version",
+  "bad_message_length",
+  "truncated_message",
+  "truncated_set",
+  "bad_set_length",
+  "unknown_template",
+  "truncated_record",
+  "too_many_records",
+  "unknown_version",
+  "decoder_panic",
+])
+
+/** How many messages, sets and records the Exporter sent that Flowmon couldn't use. Kernel drops belong to the listener, not to one Exporter. */
+export const droppedCount = (exporter: Pick<ExporterStatus, "deviations">) =>
+  exporter.deviations.reduce((total, d) => total + (droppingDeviations.has(d.kind) ? d.count : 0), 0)
+
 /** The Interfaces of an Exporter that sorts by them; null until loaded, and for one that doesn't. */
 export function useSetupInterfaces(exporter: ExporterStatus | undefined) {
   const wanted = !!exporter && sortsByInterface(exporter)

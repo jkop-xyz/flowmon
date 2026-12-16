@@ -22,7 +22,7 @@ export function SourcesPage() {
   const exporters = useExporters()
   const attention = useAttention()
   // Rows move as the Exporters and the list load, so a link to a row scrolls once both have.
-  const { hash, key } = useLocation()
+  const { hash, key, search } = useLocation()
   const loaded = query.isSuccess && !exporters.isPending
   useEffect(() => {
     const anchored = [kindAnchor(""), exportersAnchor].some((prefix) =>
@@ -33,7 +33,7 @@ export function SourcesPage() {
 
   // An Exporter's link from before it had a page ("/sources#exporter-192.0.2.1") goes to the page.
   const legacy = legacyExporterPath(hash)
-  if (legacy) return <Navigate to={{ pathname: legacy.split("#")[0], search: location.search, hash: legacy.includes("#") ? `#${legacy.split("#")[1]}` : "" }} replace />
+  if (legacy) return <Navigate to={{ ...legacy, search }} replace />
 
   if (query.isPending)
     return (

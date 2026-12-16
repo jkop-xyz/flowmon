@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { useParams } from "react-router"
+import { useEffect, useRef, useState } from "react"
+import { Link, useParams } from "react-router"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
@@ -17,23 +17,18 @@ import { NamedStatus, Status } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { usePageSubject } from "@/hooks/use-page-subject"
-import { type ExporterStatus } from "@/lib/api"
 import { classificationHistoryId, exportersAnchor } from "@/lib/anchors"
 import { ofKind, sortsByInterface, useAttention } from "@/lib/attention"
 import { modeHelp } from "@/lib/classification-help"
 import { useExporters } from "@/lib/exporters"
-import { formatBytes, formatNumber } from "@/lib/format"
+import { formatBytes, formatNumber, formatSeconds } from "@/lib/format"
 import { isReceiving } from "@/lib/sources"
 import { statusWords } from "@/lib/status"
-import { Link } from "react-router"
-import { Cable } from "lucide-react"
-
-import { AlertTriangle, ChevronRight, Info } from "lucide-react"
+import { AlertTriangle, Cable, ChevronRight, Info } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { type DeviationStatus, type Finding, type TemplateStatus, type TimingStatus } from "@/lib/api"
-import { formatSeconds } from "@/lib/format"
+import { type DeviationStatus, type ExporterStatus, type Finding, type TemplateStatus, type TimingStatus } from "@/lib/api"
 
 const deviationLabels: Record<string, string> = {
   short_message: "Message shorter than a header",
@@ -77,27 +72,48 @@ export function ApprovalBadge({ exporter, receiving }: { exporter: ExporterStatu
       return <Status tone="idle" label="Ignored" />
   }
   if (!exporter.seen) return <NamedStatus status="waiting" detail="not seen yet" />
-  return <NamedStatus status={receiving ? "healthy" : "silent"} />
+  if (!receiving) return <NamedStatus status="silent" />
+  // Packets with no Flows in them (Templates only) are not a working export.
+  return exporter.records === 0 ? <NamedStatus status="waiting" detail="no Flows yet" /> : <NamedStatus status="healthy" />
+}
+
+/** One Exporter's page. Keyed by address, so what setup decided for one Exporter never carries over to the next. */
+export function ExporterPage() {
+  const { address = "" } = useParams()
+  return <ExporterView key={address} address={address} />
 }
 
 /**
  * One Exporter: its setup while it has any left, then its details. The subject is the heading, with
  * what it is, its address and when it was last heard from under it.
  */
-export function ExporterPage() {
-  const { address = "" } = useParams()
+function ExporterView({ address }: { address: string }) {
   const query = useExporters()
   const exporter = query.data?.exporters.find((e) => e.address === address)
   usePageSubject(exporter ? exporter.name || exporter.address : address)
   const noWan = ofKind(useAttention(), "exporter-no-wan").some((i) => i.address === address)
   const interfaces = useSetupInterfaces(exporter)
   const step = exporter ? setupStepOf(exporter, interfaces) : undefined
-  // Setup starts when the page opens on an Exporter with a step left, and runs until Done.
-  const [began, setBegan] = useState(false)
+  // Setup is decided once, from the first step this Exporter shows: it runs only when that is Approve,
+  // and until Done. An approved Exporter opened later, or a WAN removed in the details, never re-enters it.
+  const [began, setBegan] = useState<boolean | undefined>(undefined)
   const [finished, setFinished] = useState(false)
-  if (step !== undefined && step < 2 && !began) setBegan(true)
-  const settingUp = began && !finished
-  // The Done button leaves with the step: focus goes to the heading, where the page now starts.
+  if (step !== undefined && began === undefined) setBegan(step === 0)
+  const settingUp = !!began && !finished
+  const stepBox = useRef<HTMLDivElement>(null)
+  const shownStep = useRef(step)
+  // A step that follows another hands focus to its heading, so a keyboard user lands where the page went.
+  useEffect(() => {
+    if (step === undefined) return
+    if (shownStep.current !== undefined && shownStep.current !== step) {
+      const heading = stepBox.current?.querySelector<HTMLElement>("h2, h3")
+      heading?.setAttribute("tabindex", "-1")
+      heading?.classList.add("outline-none")
+      heading?.focus()
+    }
+    shownStep.current = step
+  }, [step])
+  // Done and Skip leave setup: focus goes to the page heading, where the page now starts.
   const finishSetup = () => {
     setFinished(true)
     setTimeout(() => document.querySelector("h1")?.focus())
@@ -146,15 +162,17 @@ export function ExporterPage() {
     <Page subject={name} actions={<ExporterActions exporter={exporter} />}>
       <p className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
         <span className="font-mono text-ident">{exporter.address}</span>
-        {exporter.firstSeen && (
-          <span>
-            First seen <TimeAgo iso={exporter.firstSeen} now={now} />
-          </span>
-        )}
-        {exporter.seen && (
-          <span>
-            Last seen <TimeAgo iso={exporter.lastSeen} now={now} />
-          </span>
+        {exporter.seen ? (
+          <>
+            <span>
+              First seen <TimeAgo iso={exporter.firstSeen} now={now} />
+            </span>
+            <span>
+              Last seen <TimeAgo iso={exporter.lastSeen} now={now} />
+            </span>
+          </>
+        ) : (
+          <span>Not seen since Flowmon started</span>
         )}
         <ApprovalBadge exporter={exporter} receiving={receiving} />
         {approved && (
@@ -174,15 +192,26 @@ export function ExporterPage() {
             step={step ?? 1}
             skipsInterfaces={!(sortsByInterface(exporter) && interfaces?.hasInterfaceNumbers)}
           />
-          {step === undefined ? (
-            <SectionSkeleton rows={3} />
-          ) : step === 2 ? (
-            <CheckStep exporter={exporter} interfaces={interfaces} onDone={finishSetup} />
-          ) : (
-            <WriteGate permission="exporters:write">
-              {step === 0 ? <ApproveStep exporter={exporter} /> : <InterfacesSection address={address} setup />}
-            </WriteGate>
-          )}
+          <div ref={stepBox} className="flex flex-col gap-6">
+            {step === undefined ? (
+              <SectionSkeleton rows={3} />
+            ) : step === 2 ? (
+              <CheckStep exporter={exporter} interfaces={interfaces} onDone={finishSetup} />
+            ) : (
+              <WriteGate permission="exporters:write">
+                {step === 0 ? (
+                  <ApproveStep exporter={exporter} />
+                ) : (
+                  <InterfacesSection
+                    address={address}
+                    setup
+                    lastPacket={exporter.seen ? exporter.lastSeen : undefined}
+                    onSkip={finishSetup}
+                  />
+                )}
+              </WriteGate>
+            )}
+          </div>
         </>
       ) : (
         <ExporterDetails exporter={exporter} now={now} noWan={noWan} />
@@ -206,34 +235,40 @@ function ExporterDetails({ exporter, now, noWan }: { exporter: ExporterStatus; n
       </Section>
       <ExporterFindings exporter={exporter} now={now} />
       <Section title="More, once it works">
-        <WriteGate permission="exporters:write">
-          <RowList>
-            <CollapsibleRow
-              title="Classification"
-              subtitle="Interface Roles and how Flows are sorted"
-              attention={noWan}
-              summary={noWan ? <Status tone="warning" label="No WAN marked" /> : undefined}
-            >
+        <RowList>
+          <CollapsibleRow
+            title="Classification"
+            subtitle="Interface Roles and how Flows are sorted"
+            attention={noWan}
+            summary={noWan ? <Status tone="warning" label="No WAN marked" /> : undefined}
+          >
+            <WriteGate permission="exporters:write">
               <InterfacesSection address={address} />
-            </CollapsibleRow>
-            <CollapsibleRow
-              title="Classification history"
-              subtitle="Each change is a dashed line on traffic charts"
-              holds={(hash) => hash === `#${classificationHistoryId(address)}`}
-            >
+            </WriteGate>
+          </CollapsibleRow>
+          <CollapsibleRow
+            title="Classification history"
+            subtitle="Each change is a dashed line on traffic charts"
+            holds={(hash) => hash === `#${classificationHistoryId(address)}`}
+          >
+            <WriteGate permission="exporters:write">
               <ClassificationHistory address={address} />
-            </CollapsibleRow>
-            <CollapsibleRow title="Counting" subtitle="How its Flows are counted next to other Exporters">
+            </WriteGate>
+          </CollapsibleRow>
+          <CollapsibleRow title="Counting" subtitle="How its Flows are counted next to other Exporters">
+            <WriteGate permission="exporters:write">
               <CountingSection
                 key={`${exporter.role}|${(exporter.subnets ?? []).join(",")}|${exporter.multiplePoints}`}
                 exporter={exporter}
               />
-            </CollapsibleRow>
-            <CollapsibleRow title="Sampling" subtitle="Whether its Flows are scaled up">
+            </WriteGate>
+          </CollapsibleRow>
+          <CollapsibleRow title="Sampling" subtitle="Whether its Flows are scaled up">
+            <WriteGate permission="exporters:write">
               <SamplingSection key={exporter.samplingRate} exporter={exporter} />
-            </CollapsibleRow>
-          </RowList>
-        </WriteGate>
+            </WriteGate>
+          </CollapsibleRow>
+        </RowList>
         <RowList>
           <CollapsibleRow title="SNMP" subtitle="The Data Source that names its interfaces">
             <SNMPSection address={address} />

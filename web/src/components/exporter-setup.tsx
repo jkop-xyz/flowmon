@@ -7,7 +7,7 @@ import { NamedStatus } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { type ExporterStatus, type InterfacesResponse } from "@/lib/api"
 import { formatBytes, formatNumber } from "@/lib/format"
-import { setupSteps, type SetupStep } from "@/lib/setup"
+import { droppedCount, setupSteps, type SetupStep } from "@/lib/setup"
 import { cn } from "@/lib/utils"
 
 /** The three steps as a list, the current one marked. A step the Exporter doesn't need says so. */
@@ -51,7 +51,7 @@ export function CheckStep({
 }) {
   const wan = interfaces?.interfaces.filter((i) => i.role === "wan") ?? []
   const sum = (pick: (i: (typeof wan)[number]) => number) => wan.reduce((total, i) => total + pick(i), 0)
-  const dropped = exporter.deviations.reduce((total, d) => total + d.count, 0)
+  const dropped = droppedCount(exporter)
   const arriving = exporter.records > 0
   return (
     <Section title="Check the numbers" description="Flows should arrive and split into inbound and outbound.">

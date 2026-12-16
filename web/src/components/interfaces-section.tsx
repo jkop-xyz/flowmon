@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, History, RefreshCw } from "lucide-react"
-import { Fragment, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -41,7 +41,19 @@ const NO_ROLE = "__none__"
  * suggested WAN Interface is already picked, a box shows what the picked roles would sort, and
  * saving is the step's way on.
  */
-export function InterfacesSection({ address, setup = false }: { address: string; setup?: boolean }) {
+export function InterfacesSection({
+  address,
+  setup = false,
+  lastPacket,
+  onSkip,
+}: {
+  address: string
+  setup?: boolean
+  /** When the Exporter last sent anything, if it has. */
+  lastPacket?: string
+  /** Leaves setup without Interfaces, when no Flows arrive. */
+  onSkip?: () => void
+}) {
   const query = useQuery({
     queryKey: ["interfaces", address],
     queryFn: ({ signal }) => fetchInterfaces(address, signal),
@@ -65,7 +77,54 @@ export function InterfacesSection({ address, setup = false }: { address: string;
   }
   // Remount the editor when the saved state changes, so drafts start from it.
   const key = `${query.data.classificationMode}|${query.data.interfaces.map((i) => `${i.index}:${i.role}`).join(",")}`
-  return <InterfacesEditor key={key} address={address} data={query.data} now={query.dataUpdatedAt} setup={setup} />
+  return <InterfacesEditor
+      key={key}
+      address={address}
+      data={query.data}
+      now={query.dataUpdatedAt}
+      setup={setup}
+      lastPacket={lastPacket}
+      onSkip={onSkip}
+    />
+}
+
+/** How long setup waits for the first Flows before it says the router may not be exporting. */
+export const flowsTimeoutMs = 60_000
+
+/** After a minute with no Flows: when the last packet came, where to look, and the way on without Interfaces. */
+function NoFlowsYet({ lastPacket, now, onSkip }: { lastPacket?: string; now: number; onSkip?: () => void }) {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), flowsTimeoutMs)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!late) return null
+  return (
+    <Alert variant="warning">
+      <AlertTriangle />
+      <AlertTitle>No Flows yet</AlertTitle>
+      <AlertDescription className="flex flex-col gap-2">
+        <span>
+          {lastPacket ? (
+            <>
+              Last packet <TimeAgo iso={lastPacket} now={now} />.
+            </>
+          ) : (
+            "No packets yet."
+          )}{" "}
+          Check that the router's flow export is on and points at this collector. Templates and SNMP are on the page
+          once you skip.
+        </span>
+        {onSkip && (
+          <div>
+            <Button size="sm" variant="outline" onClick={onSkip}>
+              Skip for now
+            </Button>
+          </div>
+        )}
+      </AlertDescription>
+    </Alert>
+  )
 }
 
 /** The Interface Role each number holds, starting from the saved ones. In setup an unmarked WAN starts as the suggested Interface. */
@@ -81,11 +140,15 @@ function InterfacesEditor({
   data,
   now,
   setup,
+  lastPacket,
+  onSkip,
 }: {
   address: string
   data: InterfacesResponse
   now: number
   setup: boolean
+  lastPacket?: string
+  onSkip?: () => void
 }) {
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<ClassificationMode>(data.classificationMode)
@@ -143,11 +206,14 @@ function InterfacesEditor({
       )}
 
       {!data.hasInterfaceNumbers ? (
-        <p className="text-sm text-muted-foreground">
-          {setup
-            ? "Waiting for the first Flows: the Interfaces are listed as they show up in them."
-            : "This Exporter's Flows carry no interface numbers, so it can only be classified by address."}
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            {setup
+              ? "Waiting for the first Flows: the Interfaces are listed as they show up in them."
+              : "This Exporter's Flows carry no interface numbers, so it can only be classified by address."}
+          </p>
+          {setup && <NoFlowsYet lastPacket={lastPacket} now={now} onSkip={onSkip} />}
+        </>
       ) : (
         <div className="overflow-x-auto">
           <Table>
@@ -286,6 +352,9 @@ function InterfaceRow({
             onKeyDown={(e) => e.key === "Enter" && commit()}
           />
           {iface.suggestedWan && <Badge variant="outline">Suggested WAN</Badge>}
+          {iface.role === "wan" && !iface.name && (
+            <span className="text-xs text-muted-foreground">Name it, or add SNMP, so it survives a reconnect</span>
+          )}
           {iface.source && iface.source !== "user" && (
             <span className="text-xs text-muted-foreground">from {iface.source}</span>
           )}

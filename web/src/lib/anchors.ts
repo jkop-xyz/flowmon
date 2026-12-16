@@ -14,7 +14,7 @@ export const classificationHistoryPath = (address: string) => `${exporterPath(ad
  * An Exporter's page for an old Sources anchor ("#exporter-192.0.2.1", "#classification-history-192.0.2.1",
  * from before each Exporter had a page), or undefined for any other hash.
  */
-export function legacyExporterPath(hash: string): string | undefined {
+export function legacyExporterPath(hash: string): { pathname: string; hash: string } | undefined {
   let decoded = hash
   try {
     decoded = decodeURIComponent(hash)
@@ -22,8 +22,11 @@ export function legacyExporterPath(hash: string): string | undefined {
     // A malformed escape is not one of ours.
   }
   const history = classificationHistoryId("")
-  if (decoded.startsWith(`#${history}`)) return classificationHistoryPath(decoded.slice(history.length + 1))
-  if (decoded.startsWith("#exporter-")) return exporterPath(decoded.slice("#exporter-".length))
+  if (decoded.startsWith(`#${history}`)) {
+    const address = decoded.slice(history.length + 1)
+    return { pathname: exporterPath(address), hash: `#${classificationHistoryId(address)}` }
+  }
+  if (decoded.startsWith("#exporter-")) return { pathname: exporterPath(decoded.slice("#exporter-".length)), hash: "" }
   return undefined
 }
 
