@@ -8,6 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { facetsOf, flowmonSource, severityNames, type Dimension, type Grouping, type LogFacets, type LogView, groupings } from "@/lib/logs"
 import { formatNumber } from "@/lib/format"
+import { sourceName } from "@/lib/names"
+import { useSources } from "@/lib/sources"
 
 const ANY = "any"
 
@@ -60,7 +62,6 @@ function SearchBox({ view, onChange }: { view: LogView; onChange: (v: LogView) =
 export function LogFilters({
   view,
   facets,
-  sourceNames,
   tailOn,
   onTail,
   onChange,
@@ -76,12 +77,11 @@ export function LogFilters({
   labels?: Partial<Record<Dimension, string>>
   view: LogView
   facets: LogFacets | undefined
-  /** Data Source IDs to their names. */
-  sourceNames: Map<string, string>
   tailOn: boolean
   onTail: (on: boolean) => void
   onChange: (v: LogView) => void
 }) {
+  const sources = useSources()
   return (
     <div className="flex flex-col gap-3">
       {/* Remounts when the URL's search changes (a "filter on this" or a shared link), so the box follows. */}
@@ -117,7 +117,6 @@ export function LogFilters({
         {defaultMenus.filter(({ dim }) => !hide.includes(dim)).map(({ dim, label: defaultLabel }) => {
           const label = labels[dim] ?? defaultLabel
           const list = facetsOf(facets, dim)
-          const names = dim === "source" ? sourceNames : new Map<string, string>()
           const current = view[dim]
           const shown = current && !list.some((f) => f.value === current) ? [...list, { value: current, count: 0 }] : list
           return (
@@ -132,7 +131,7 @@ export function LogFilters({
                     .filter((f) => f.value !== "")
                     .map((f) => (
                       <SelectItem key={f.value} value={f.value}>
-                        {names.get(f.value) ?? f.value}
+                        {dim === "source" ? sourceName(f.value, sources.data).text : f.value}
                         {f.count > 0 && <span className="text-muted-foreground tabular-nums"> · {formatNumber(f.count)}</span>}
                       </SelectItem>
                     ))}

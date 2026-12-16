@@ -4,12 +4,13 @@ import { Link, useLocation } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { exporterPath } from "@/lib/anchors"
 import { hostPath } from "@/lib/hosts"
-import { flowmonSource, useExporterName, useLocalName, useRemoteName, useSourceName, type AddressName } from "@/lib/names"
+import { flowmonSource } from "@/lib/logs"
+import { useExporterName, useLocalName, useRemoteName, useSourceName, type AddressName } from "@/lib/names"
 import { sourcesLink } from "@/lib/sources"
 import { cn } from "@/lib/utils"
 
 /**
- * Things by their names (#312): an address with its best name, an Exporter or a Data Source
+ * Things by their names: an address with its best name, an Exporter or a Data Source
  * by name. An internal ID never shows. Each looks its own name up (lib/names), so a table
  * just puts one in a cell.
  */

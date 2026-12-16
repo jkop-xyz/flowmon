@@ -6,8 +6,9 @@ import { Link, useLocation, useParams } from "react-router"
 import { EstimateNote } from "@/components/estimate"
 import { SortableHead } from "@/components/sortable-head"
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
-import { HostLink } from "@/components/host"
 import { RemoteIPLogsCard } from "@/components/log-link-cards"
+import { NamedHost } from "@/components/named"
+import { useLocalNames } from "@/lib/names"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { CoverageNote, DBIPNote } from "@/components/remote"
@@ -20,7 +21,6 @@ import { fetchRDAP, fetchRemoteNames, fetchFlows, fetchRemoteIP, type Registrati
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
-import { useHostNames } from "@/lib/hosts"
 import { useReverseDNS } from "@/lib/reverse-dns"
 import { sortRows, useSort } from "@/lib/sort"
 import { usePageSubject } from "@/hooks/use-page-subject"
@@ -105,7 +105,7 @@ function IdentityCard({ d }: { d: RemoteDetail }) {
 type LocalHostColumn = "host" | "received" | "sent" | "total" | "flows"
 
 function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: Date; label: string }) {
-  const names = useHostNames(d.localHosts.map((h) => h.host))
+  const names = useLocalNames(d.localHosts.map((h) => h.host))
   const [sort, onSort] = useSort<LocalHostColumn>({ key: "total", asc: false }, ["host"])
   const value = (h: RemoteDetail["localHosts"][number]) =>
     ({ host: names[h.host]?.name ?? h.host, received: h.receivedBytes, sent: h.sentBytes, total: h.totalBytes, flows: h.flows })[
@@ -142,7 +142,7 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
                 {rows.map((h) => (
                   <TableRow key={h.host}>
                     <TableCell className="max-w-72">
-                      <HostLink host={h.host} name={names[h.host]} exporterHost={h.localIsExporterHost} />
+                      <NamedHost address={h.host} exporterHost={h.localIsExporterHost} />
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatBytes(h.receivedBytes)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatBytes(h.sentBytes)}</TableCell>

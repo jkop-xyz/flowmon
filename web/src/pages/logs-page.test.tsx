@@ -8,11 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Permission } from "@/lib/auth"
 import { LogsPage } from "@/pages/logs-page"
+import { expectNoInternalIds } from "@/test/no-internal-ids"
 
 const line = {
   time: "2026-12-08T10:00:00Z",
   received: "2026-12-08T10:00:00Z",
-  source: "ds-syslog",
+  source: "68ad50c30b7d1e7e",
   sender: "192.0.2.5",
   host: "edge",
   app: "sshd",
@@ -48,7 +49,7 @@ function renderLogs({ permissions, lines, sources }: { permissions: Permission[]
 }
 
 const admin: Permission[] = ["read", "logs:read", "system:logs", "sources:write"]
-const syslog = { id: "ds-syslog", kind: "syslog", name: "Network devices", enabled: true, settings: {}, secretsSet: [], locked: false, health: { state: "healthy" } }
+const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices", enabled: true, settings: {}, secretsSet: [], locked: false, health: { state: "healthy" } }
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock.mockReset())
@@ -85,6 +86,16 @@ describe("Logs and Flowmon's own lines", () => {
     renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
     await screen.findByText("session opened")
     expect(screen.queryByRole("link", { name: "System logs" })).toBeNull()
+  })
+
+  it("names a line's Data Source and never shows its ID", async () => {
+    const { container } = renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    await userEvent.click(screen.getByRole("button", { name: "Expand line" }))
+    const source = screen.getByRole("link", { name: "Network devices (syslog)" })
+    expect(source.getAttribute("href")).toBe(`/sources?syslog=${syslog.id}#kind-syslog`)
+    expect(screen.getByRole("button", { name: "Filter on source Network devices (syslog)" })).toBeTruthy()
+    expectNoInternalIds(container)
   })
 
   it("shows an empty state that links to the three log senders on Sources, when only Flowmon's own lines exist", async () => {

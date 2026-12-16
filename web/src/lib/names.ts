@@ -3,11 +3,12 @@ import { useQueries, useQuery } from "@tanstack/react-query"
 import { fetchHostNames, fetchReverseDNS, type DataSource, type DeviceRef, type HostName, type SourceKind } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
 import { useExporters } from "@/lib/exporters"
+import { flowmonSource } from "@/lib/logs"
 import { useSources } from "@/lib/sources"
 
 /**
- * The one place the UI looks up what to call an address, an Exporter or a Data Source
- * (#312). Each address is its own query, so a component can ask for its own name; the
+ * The one place the UI looks up what to call an address, an Exporter or a Data Source.
+ * Each address is its own query, so a component can ask for its own name; the
  * asks of one render go out as one request.
  */
 
@@ -114,9 +115,6 @@ export function useExporterName(address: string): { name?: string; address: stri
   const name = exporters.data?.exporters.find((e) => e.address === address)?.name
   return { name: name || undefined, address }
 }
-
-/** Flowmon's own Log Lines carry this as their Data Source (internal/logstore). */
-export const flowmonSource = "flowmon"
 
 export type SourceName = {
   /** "Network devices (Syslog)", "Flowmon", or "unknown source": never the ID. */

@@ -11,11 +11,12 @@ import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/component
 import { DomainsCard } from "@/components/domains-card"
 import { HostDNSCard } from "@/pages/dns-pages"
 import { HostLink } from "@/components/host"
+import { NamedHost, NamedRemote } from "@/components/named"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
-import { CoverageNote, RemoteIPLink } from "@/components/remote"
+import { CoverageNote } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
 import { ServicePort } from "@/components/service-port"
 import { EstimateNote } from "@/components/estimate"
@@ -35,7 +36,7 @@ import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
 import { hostPath, useHostLabels, useHostNames, useLabelInvalidation } from "@/lib/hosts"
 import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
-import { useReverseDNS } from "@/lib/reverse-dns"
+import { useLocalNames } from "@/lib/names"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
 import { usePageSubject } from "@/hooks/use-page-subject"
@@ -365,7 +366,7 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
 type SummaryQuery = { isPending: boolean; isError: boolean; error: Error | null }
 
 function LocalPeersCard({ query, peers = [], label }: { query: SummaryQuery; peers?: HostItem[]; label: string }) {
-  const names = useHostNames(peers.map((p) => p.host ?? ""))
+  const names = useLocalNames(peers.map((p) => p.host ?? ""))
   const [sort, onSort] = useSort<"host" | BytesColumn>({ key: "total", asc: false }, ["host"])
   const rows = sortRows(peers, (p) => (sort.key === "host" ? (names[p.host ?? ""]?.name ?? p.host) : bytesOf(p, sort.key)), sort.asc)
   return (
@@ -395,7 +396,7 @@ function LocalPeersCard({ query, peers = [], label }: { query: SummaryQuery; pee
             {rows.map((it) => (
               <TableRow key={it.host}>
                 <TableCell className="max-w-64">
-                  <HostLink host={it.host ?? ""} name={names[it.host ?? ""]} addresses={it.addresses} />
+                  <NamedHost address={it.host ?? ""} addresses={it.addresses} />
                 </TableCell>
                 <BytesCells item={it} />
               </TableRow>
@@ -470,7 +471,6 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
-  const names = useReverseDNS(query.data?.result.items.map((i) => i.remoteIp) ?? [])
   const fetched = query.data?.result.items ?? []
   const rows = sort.key === "ip" ? sortRows(fetched, (i) => i.remoteIp, sort.asc) : fetched
   return (
@@ -500,10 +500,7 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
             {rows.map((it) => (
               <TableRow key={it.remoteIp}>
                 <TableCell className="max-w-64">
-                  <div className="flex flex-col gap-0.5">
-                    <RemoteIPLink ip={it.remoteIp} />
-                    <ReverseDNS name={names[it.remoteIp]} />
-                  </div>
+                  <NamedRemote address={it.remoteIp} />
                 </TableCell>
                 <BytesCells item={it} />
               </TableRow>

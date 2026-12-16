@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { formatNumber } from "@/lib/format"
 import { fetchLogs, type Dimension, type LogApi, type LogFacet } from "@/lib/logs"
+import { useSourceName } from "@/lib/names"
 import { cn } from "@/lib/utils"
 
 /** The groups of a grouping, each with its count; opening one lists its lines. */
@@ -52,11 +53,16 @@ function Group({ api, dimension, group, query, rangeKey, actions, hideHost }: { 
     enabled: open,
   })
   const all = lines.data?.pages.flatMap((p) => p.lines) ?? []
+  const source = useSourceName(dimension === "source" ? group.value : "")
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50">
         <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
-        <span className="min-w-0 flex-1 truncate font-mono">{group.value}</span>
+        {dimension === "source" ? (
+          <span className="min-w-0 flex-1 truncate">{source.text}</span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate font-mono">{group.value}</span>
+        )}
         <span className="tabular-nums text-muted-foreground">{formatNumber(group.count)} lines</span>
       </CollapsibleTrigger>
       <CollapsibleContent className="border-t px-1 py-2">

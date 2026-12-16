@@ -42,8 +42,6 @@ function useLogView() {
 export type LogBrowserProps = {
   /** Where the lines come from: the Logs page and System logs share everything else. */
   api: LogApi
-  /** Data Source IDs to their names, for the Data Source menu. */
-  sourceNames?: Map<string, string>
   /** Dimensions with no menu and no grouping. */
   hide?: Dimension[]
   /** Another name for a dimension's menu. */
@@ -59,7 +57,7 @@ export type LogBrowserProps = {
 }
 
 /** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
-export function LogBrowser({ api, sourceNames = new Map(), hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes }: LogBrowserProps) {
+export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes }: LogBrowserProps) {
   const { range } = useTimeRange()
   const { view, setView } = useLogView()
 
@@ -132,7 +130,6 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, ownLine
         <LogFilters
           view={view}
           facets={facets.data}
-          sourceNames={sourceNames}
           tailOn={tailing}
           onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
           onChange={apply}

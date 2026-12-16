@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle } from "lucide-react"
 import { Link } from "react-router"
 
+import { NamedSource } from "@/components/named"
 import { Meter, Stat, StatGrid } from "@/components/stat"
 import { QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -160,7 +161,9 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
             <tbody>
               {info.sources.map((s) => (
                 <tr key={s.source} className="border-t">
-                  <td className="py-1 font-mono text-ident">{s.source}</td>
+                  <td className="py-1">
+                    <NamedSource id={s.source} />
+                  </td>
                   <td className="py-1 text-right">{s.accepted.toLocaleString()}</td>
                   <td className="py-1 text-right">{s.refused.toLocaleString()}</td>
                   <td className="py-1 text-right">{s.failed.toLocaleString()}</td>
