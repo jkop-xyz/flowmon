@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/chart"
 import { cn } from "@/lib/utils"
 import { dragSelection, keySelection, tapSelection, type Extent, type Selection } from "@/lib/chart-selection"
-import { classificationHistoryId } from "@/lib/anchors"
+import { classificationHistoryPath } from "@/lib/anchors"
 import type { ClassificationChange } from "@/lib/api"
 import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
 
@@ -364,7 +364,7 @@ export function TrafficChart<K extends string>({
 /** One line about the dashed lines, linking to where each change is listed and can be removed. */
 function ChangesNote({ changes }: { changes: ClassificationChange[] }) {
   const exporters = [...new Set(changes.map((c) => c.exporter))]
-  const to = exporters.length === 1 ? `/sources#${classificationHistoryId(exporters[0])}` : "/sources"
+  const to = exporters.length === 1 ? classificationHistoryPath(exporters[0]) : "/sources"
   const n = changes.length
   return (
     <p className="mt-1 text-xs text-muted-foreground">

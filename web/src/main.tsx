@@ -30,6 +30,7 @@ import { RemoteIPPage } from "@/pages/remote-pages"
 import { RemoteIPsPage } from "@/pages/remote-ips-page"
 import { DNSDomainPage, DNSPage } from "@/pages/dns-pages"
 import { SourcesPage } from "@/pages/sources-page"
+import { ExporterPage } from "@/pages/exporter-page"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
 import { AuditSettings, DiagnosticsSettings, StoresSettings, GeoIPCard, SettingsLayout, SSOSettings, UsersSettings } from "@/pages/settings-page"
 import { ProfilePage } from "@/pages/profile-page"
@@ -95,6 +96,7 @@ createRoot(document.getElementById("root")!).render(
                       <Route path="/devices/:mac" element={<DevicePage />} />
                       <Route path="/remote/:ip" element={<RemoteIPPage />} />
                       <Route path="/dns/:domain" element={<DNSDomainPage />} />
+                      <Route path="/sources/exporters/:address" element={<ExporterPage />} />
                       <Route path="/snmp/:id" element={<SNMPDevicePage />} />
                       <Route path="/guide/classification" element={<ClassificationGuidePage />} />
                     </Route>

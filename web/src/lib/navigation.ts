@@ -191,6 +191,7 @@ export function routeMeta(pathname: string): RouteMeta {
   if (pathname.startsWith("/hosts/")) return { ...within("/hosts", "Local Host"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/devices/")) return { ...within("/hosts", "Device"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/remote/")) return { ...within("/remote", "Remote IP"), filters: { exporter: true, timeRange: true } }
+  if (pathname.startsWith("/sources/exporters/")) return { ...within("/sources", "Exporter"), filters: none }
   if (pathname.startsWith("/snmp/")) return { ...within("/sources", "SNMP device"), filters: { exporter: false, timeRange: true } }
   if (pathname.startsWith("/dns/")) return { ...within("/dns", "Domain"), filters: { exporter: false, timeRange: true } }
   if (pathname === "/profile") return { title: "Profile", area: "settings", icon: UserRound, activePath: "", filters: none }
@@ -228,6 +229,7 @@ export function documentTitle(pathname: string, subject?: string): string {
   const parts =
     area === "settings" ? within(settingsPages, "Settings")
     : area === "notifications" ? within(notificationTabs, "Notifications")
+    : area === "sources" && page === "exporters" ? [subject || meta.title, "Exporters"]
     : meta.parent ? [subject || meta.title, meta.parent.title]
     : [meta.title]
   return [...parts, "Flowmon"].join(" · ")

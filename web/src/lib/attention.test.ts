@@ -48,7 +48,7 @@ describe("attentionItems", () => {
       {
         kind: "exporter-waiting",
         subject: "198.51.100.1",
-        href: "/sources#exporter-198.51.100.1",
+        href: "/sources/exporters/198.51.100.1",
         address: "198.51.100.1",
         droppedRecords: 42,
       },
@@ -109,7 +109,7 @@ describe("attentionItems", () => {
   it("names a lookup that failed, with the reason, as a row", () => {
     const checks = readChecks([
       { what: "the Exporters", href: "/sources", query: { isPending: false, isError: false, error: null } },
-      { what: "the Interfaces of edge-router", href: "/sources#exporter-1", query: { isPending: false, isError: true, error: new Error("502 bad gateway") } },
+      { what: "the Interfaces of edge-router", href: "/sources/exporters/1", query: { isPending: false, isError: true, error: new Error("502 bad gateway") } },
     ])
     expect(checks.ready).toBe(true)
     const [item] = attentionItems({ exporters: [], sources: [], interfaces: {}, unchecked: checks.unchecked })

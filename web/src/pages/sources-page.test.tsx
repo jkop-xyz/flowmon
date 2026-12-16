@@ -167,12 +167,6 @@ describe("Sources page rows", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
   })
 
-  it("opens Exporters for a link to one Exporter, and that Exporter's row", () => {
-    renderPage("/sources#exporter-198.51.100.1", healthy)
-    expect(isOpen(/^Exporters/)).toBe(true)
-    expect(isOpen(/^198\.51\.100\.1/)).toBe(true)
-  })
-
   it("opens the source a ?kind=id link picks, with its form", () => {
     renderPage("/sources?syslog=s1#kind-syslog", healthy)
     expect(isOpen(/^Syslog/)).toBe(true)
@@ -287,30 +281,11 @@ describe("Exporters row", () => {
     expect(isOpen(/^Syslog/)).toBe(true)
     await userEvent.click(screen.getByRole("button", { name: /^Syslog/ }))
     expect(isOpen(/^Syslog/)).toBe(false)
-    expect(screen.getByRole("link", { name: "1 waiting for approval" }).getAttribute("href")).toBe("/sources#exporter-198.51.100.9")
+    expect(screen.getByRole("link", { name: "1 waiting for approval" }).getAttribute("href")).toBe("/sources/exporters/198.51.100.9")
     expect(screen.getByRole("link", { name: "1 failing" }).getAttribute("href")).toBe("/sources?syslog=s1#kind-syslog")
     await userEvent.click(screen.getByRole("link", { name: "1 failing" }))
     expect(isOpen(/^Syslog/)).toBe(true)
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
-  })
-
-  it("opens the row of an Exporter with no WAN marked by itself", () => {
-    renderPage("/sources#exporters", healthy, [exporter("approved")], ifaces(""))
-    expect(isOpen(/198\.51\.100\.1/)).toBe(true)
-  })
-
-  it("puts the waiting Exporter's approval above the Collector", () => {
-    renderPage("/sources", healthy, [exporter("pending")])
-    const approve = screen.getByRole("button", { name: "Approve" })
-    const collector = screen.getByRole("heading", { name: "Collector" })
-    expect(approve.compareDocumentPosition(collector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
-  it("puts the setup instructions above the Collector while no Exporter exists", () => {
-    renderPage("/sources#exporters", healthy, [])
-    const guide = screen.getByRole("link", { name: "Open the MikroTik setup guide" })
-    const collector = screen.getByRole("heading", { name: "Collector" })
-    expect(guide.compareDocumentPosition(collector) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it("shows the Collector as a plain sub-section: its health beside the heading, its details behind a button", async () => {
@@ -355,11 +330,28 @@ describe("Exporters row", () => {
     expect(screen.queryByText("No WAN marked")).toBeNull()
   })
 
-  it("says why an unnamed Interface can't take a role", async () => {
-    renderPage("/sources#exporter-198.51.100.1", healthy, [exporter("approved")], ifaces(""))
-    const role = screen.getByRole("combobox", { name: "Role of interface 2" })
-    expect(role.hasAttribute("disabled")).toBe(true)
-    expect(within(role).getByText("Name it first")).toBeTruthy()
-    expect(within(screen.getByRole("combobox", { name: "Role of interface 1" })).getByText("No role")).toBeTruthy()
+  it("lists a router as one line that links to its page, a waiting one first", () => {
+    const other = { ...exporter("approved"), address: "198.51.100.2", name: "core", records: 1234 } as ExporterStatus
+    renderPage("/sources#exporters", healthy, [other, { ...exporter("pending"), address: "198.51.100.9" } as ExporterStatus])
+    const links = screen.getAllByRole("link", { name: /open its page/ })
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/sources/exporters/198.51.100.9", "/sources/exporters/198.51.100.2"])
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+    expect(within(links[1].closest("div")!).getByText(/^1\D234\s+Flows$/)).toBeTruthy()
+  })
+
+  it("keeps IPv6 colons in a router's link", () => {
+    renderPage("/sources#exporters", healthy, [{ ...exporter("approved"), address: "2001:db8::1" } as ExporterStatus])
+    expect(screen.getByRole("link", { name: /open its page/ }).getAttribute("href")).toBe("/sources/exporters/2001:db8::1")
+  })
+
+  it("offers Set up a router with the address to copy, and the guide", async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    renderPage("/sources#exporters", healthy, [])
+    await userEvent.click(screen.getByRole("button", { name: "Set up a router" }))
+    expect(screen.getByText(`${window.location.hostname}:2055`)).toBeTruthy()
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }))
+    expect(writeText).toHaveBeenCalledWith(`${window.location.hostname}:2055`)
+    expect(screen.getByRole("link", { name: "Open the MikroTik setup guide" }).getAttribute("href")).toBe("/guide/mikrotik")
   })
 })

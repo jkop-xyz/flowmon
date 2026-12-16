@@ -52,7 +52,7 @@ describe("waiting router banner", () => {
     renderWith(<StatusBanners />, { exporters: [exporter("198.51.100.1", "pending", "edge-router")] })
     expect(screen.getByText("edge-router is waiting for approval")).toBeTruthy()
     expect(screen.getByText(/Flows are dropped until you approve it/)).toBeTruthy()
-    expect(screen.getByRole("link", { name: "Review" }).getAttribute("href")).toBe("/sources#exporter-198.51.100.1")
+    expect(screen.getByRole("link", { name: "Review" }).getAttribute("href")).toBe("/sources/exporters/198.51.100.1")
   })
 
   it("counts several routers and links to the first", () => {
