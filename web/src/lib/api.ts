@@ -1141,6 +1141,9 @@ export type Channel = {
   /** Why it can't be used, such as secrets that can't be decrypted. */
   problem?: string
   lastTest?: ChannelTestResult
+  /** What a viewer gets instead of `problem` and `lastTest`: that it fails, without why, and when it was last tested. */
+  failing?: boolean
+  testedAt?: string
   created: string
   updated: string
 }
@@ -1275,11 +1278,20 @@ export type NotificationEvent = {
   deliveries: NotificationDelivery[]
 }
 
-export type NotificationEventQuery = { kind?: string; subject?: string; from?: string; to?: string; limit?: number; offset?: number }
+export type NotificationEventQuery = {
+  kind?: string
+  subject?: string
+  from?: string
+  to?: string
+  /** Only Events that are a problem: Flows stopped, a Data Source unhealthy, or a message that failed to deliver. */
+  problems?: boolean
+  limit?: number
+  offset?: number
+}
 
 export function fetchNotificationEvents(q: NotificationEventQuery, signal?: AbortSignal) {
   const params = new URLSearchParams()
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v))
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) params.set(k, v === true ? "1" : String(v))
   return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
 }
 
@@ -1715,6 +1727,15 @@ export async function resetOverviewLayout() {
   const path = "/api/me/overview-layout"
   const response = await fetch(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
+}
+
+/** Whether the signed-in user dismissed the Getting started card on the Overview. */
+export function fetchGettingStarted(signal?: AbortSignal) {
+  return getJSON<{ dismissed: boolean }>("/api/me/getting-started", signal)
+}
+
+export function saveGettingStarted(dismissed: boolean) {
+  return putJSON<{ dismissed: boolean }>("/api/me/getting-started", { dismissed })
 }
 
 export type ReportFrequency = "daily" | "weekly" | "monthly"

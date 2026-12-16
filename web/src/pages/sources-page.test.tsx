@@ -275,6 +275,23 @@ describe("Exporters row", () => {
     expect(within(header).getByText("1 waiting for approval")).toBeTruthy()
   })
 
+  it("links the failing and waiting counts to their rows, and the link opens and scrolls to the row", async () => {
+    renderPage("/sources", [source("s1", "syslog", "Old AP", "failing")], [{ ...exporter("pending"), address: "198.51.100.9" } as ExporterStatus])
+    expect(isOpen(/^Syslog/)).toBe(true)
+    await userEvent.click(screen.getByRole("button", { name: /^Syslog/ }))
+    expect(isOpen(/^Syslog/)).toBe(false)
+    expect(screen.getByRole("link", { name: "1 waiting for approval" }).getAttribute("href")).toBe("/sources#exporter-198.51.100.9")
+    expect(screen.getByRole("link", { name: "1 failing" }).getAttribute("href")).toBe("/sources?syslog=s1#kind-syslog")
+    await userEvent.click(screen.getByRole("link", { name: "1 failing" }))
+    expect(isOpen(/^Syslog/)).toBe(true)
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+  })
+
+  it("opens the row of an Exporter with no WAN marked by itself", () => {
+    renderPage("/sources#exporters", healthy, [exporter("approved")], ifaces(""))
+    expect(isOpen(/198\.51\.100\.1/)).toBe(true)
+  })
+
   it("puts the waiting Exporter's approval above the Collector", () => {
     renderPage("/sources", healthy, [exporter("pending")])
     const approve = screen.getByRole("button", { name: "Approve" })
@@ -315,13 +332,20 @@ describe("Exporters row", () => {
 
   it("marks an approved Exporter that sorts by Interface with none marked WAN", () => {
     renderPage("/sources#exporters", healthy, [exporter("approved")], ifaces(""))
-    expect(screen.getByText("No WAN Interface marked")).toBeTruthy()
+    expect(screen.getByText("No WAN marked")).toBeTruthy()
     expect(screen.getByText("1 without a WAN Interface")).toBeTruthy()
+  })
+
+  it("keeps Silent beside No WAN marked, not hidden by it", () => {
+    const silent = { ...exporter("approved"), lastSeen: new Date(Date.now() - 20 * 60_000).toISOString() }
+    renderPage("/sources#exporters", healthy, [silent], ifaces(""))
+    expect(screen.getByText("No WAN marked")).toBeTruthy()
+    expect(screen.getByText("Silent")).toBeTruthy()
   })
 
   it("has no such mark once an Interface is WAN", () => {
     renderPage("/sources#exporters", healthy, [exporter("approved")], ifaces("wan"))
-    expect(screen.queryByText("No WAN Interface marked")).toBeNull()
+    expect(screen.queryByText("No WAN marked")).toBeNull()
   })
 
   it("says why an unnamed Interface can't take a role", async () => {

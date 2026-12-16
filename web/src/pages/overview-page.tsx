@@ -4,6 +4,8 @@ import { Fragment, lazy, Suspense, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
+import { NeedsAttention } from "@/components/needs-attention"
+import { useSetupMode } from "@/lib/attention"
 import { OverviewEditor, type EditorSection } from "@/components/overview-editor"
 import { Button } from "@/components/ui/button"
 import { DomainsCard } from "@/components/domains-card"
@@ -235,6 +237,7 @@ export function OverviewPage() {
   const routeros = useRouterOS()
   const dns = useQuery(dnsQuery(range))
   const layout = useQuery(overviewLayoutQuery)
+  const mode = useSetupMode()
   const [editing, setEditing] = useState(false)
   const showDomains = useDomainsShown()
   const incomplete = query.data && new Date(query.data.result.to) > new Date(query.data.incompleteFrom)
@@ -277,9 +280,13 @@ export function OverviewPage() {
         </Button>
       }
     >
-      {shown.map(({ id }) => (
-        <Fragment key={id}>{overviewSections[id].render(ctx)}</Fragment>
-      ))}
+      <NeedsAttention mode={mode} />
+      {/* While Getting started leads, the cards under it have nothing to show yet, so they step back: flat, with their text at full contrast. */}
+      <div className={cn("flex flex-col gap-6", mode.starting && "[&_[data-slot=card]]:bg-transparent [&_[data-slot=card]]:shadow-none")}>
+        {shown.map(({ id }) => (
+          <Fragment key={id}>{overviewSections[id].render(ctx)}</Fragment>
+        ))}
+      </div>
       {incomplete && shown.some(({ id }) => id === "top" || id === "internet") && (
         <p className="text-xs text-muted-foreground">
           The lists include the last few minutes, which are incomplete: Flows for them may still arrive.

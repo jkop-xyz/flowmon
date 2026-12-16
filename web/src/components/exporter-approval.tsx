@@ -103,15 +103,69 @@ function useDecisions(exporter: ExporterStatus) {
   }
 }
 
+/** Classification by interface needs interface numbers in the Exporter's Templates. */
+const sendsInterfaces = (exporter: ExporterStatus) =>
+  exporter.templates.some((t) => !t.options) &&
+  exporter.templates.every((t) => t.options || !t.findings.some((f) => f.code === "no_interfaces"))
+
+/** Why approval is a decision: the panel and the confirm say it in the same words. */
+const approveWarning = "Only approve addresses you recognise: anyone who can reach the collector port can send data."
+
+/** What a quick approve chooses, in the form's own words: "as an Edge router, sorted by Interface". */
+const approveChoice = (exporter: ExporterStatus) =>
+  `as an Edge router, sorted by ${sendsInterfaces(exporter) ? "Interface" : "address"}`
+
+/**
+ * Approves a waiting Exporter with the form's own defaults: an Edge router, classified by
+ * Interface when its Templates carry them. It asks first, naming the address and the choice,
+ * because approving lets that address send data. Everything is changeable on its row afterwards.
+ */
+export function ApproveButton({ exporter }: { exporter: ExporterStatus }) {
+  const invalidate = useInvalidate()
+  const confirm = useConfirm()
+  const allowed = useCan("exporters:write")
+  const name = exporter.name || exporter.address
+  const choice = approveChoice(exporter)
+  const approve = useSaveMutation({
+    mutationFn: () =>
+      approveExporter(exporter.address, {
+        name: exporter.name,
+        classificationMode: sendsInterfaces(exporter) ? "interface" : "address",
+        role: "edge",
+        subnets: [],
+        multiplePoints: false,
+      }),
+    onSuccess: invalidate,
+  }, { success: `${name} approved ${choice}. Change it on its row.`, failed: "Couldn't approve the Exporter" })
+  if (!allowed) return null
+  const ask = async () => {
+    const ok = await confirm({
+      title: `Approve ${exporter.address}?`,
+      body: (
+        <>
+          <p>{approveWarning}</p>
+          <p>
+            Flowmon will take {name} {choice}; change it on its row.
+          </p>
+        </>
+      ),
+      confirmLabel: "Approve",
+    })
+    if (ok) approve.mutate()
+  }
+  return (
+    <Button size="sm" onClick={() => void ask()} disabled={approve.isPending}>
+      {approve.isPending ? "Approving…" : "Approve"}
+    </Button>
+  )
+}
+
 /** Approval form for a Pending (or ignored) Exporter. */
 export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
   const invalidate = useInvalidate()
   const [name, setName] = useState(exporter.name)
-  // Classification by interface needs interface numbers in the Exporter's Templates.
-  const sendsInterfaces =
-    exporter.templates.some((t) => !t.options) &&
-    exporter.templates.every((t) => t.options || !t.findings.some((f) => f.code === "no_interfaces"))
-  const [mode, setMode] = useState<ClassificationMode>(sendsInterfaces ? "interface" : "address")
+  const interfaceAvailable = sendsInterfaces(exporter)
+  const [mode, setMode] = useState<ClassificationMode>(interfaceAvailable ? "interface" : "address")
   const [counting, setCountingState] = useState<Counting>({ role: "edge", subnets: [], multiplePoints: false })
   const [subnetsText, setSubnetsText] = useState("")
   const approve = useSaveMutation({
@@ -141,7 +195,7 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
       />
       <p className="text-sm text-muted-foreground">
         {pending
-          ? `Flowmon keeps its Templates but drops its Flows until you approve it (${formatNumber(exporter.pendingDroppedRecords)} dropped so far). Only approve addresses you recognise: anyone who can reach the collector port can send data.`
+          ? `Flowmon keeps its Templates but drops its Flows until you approve it (${formatNumber(exporter.pendingDroppedRecords)} dropped so far). ${approveWarning}`
           : `Its datagrams are dropped without decoding (${formatNumber(exporter.ignoredDatagrams)} so far). Receive again takes it back with the settings it had (an Edge router classified by address, if it was never approved). Approve sets them anew.`}
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -168,7 +222,7 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
             idPrefix={`approve-${exporter.address}`}
             value={mode}
             onChange={setMode}
-            interfaceAvailable={sendsInterfaces}
+            interfaceAvailable={interfaceAvailable}
           />
         </Field>
       )}

@@ -88,7 +88,7 @@ func registerNotificationLog(rt *router, opts Options) {
 			return
 		}
 		v := r.URL.Query()
-		q := notify.EventQuery{Kind: v.Get("kind"), Rule: v.Get("rule"), Subject: v.Get("subject"), Limit: 50}
+		q := notify.EventQuery{Kind: v.Get("kind"), Rule: v.Get("rule"), Subject: v.Get("subject"), Problems: v.Get("problems") == "1", Limit: 50}
 		var err error
 		for _, p := range []struct {
 			name string

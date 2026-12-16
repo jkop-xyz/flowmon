@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { FormError } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { useGettingStarted, useGettingStartedHidden } from "@/lib/attention"
 import { resetOverviewLayout, saveOverviewLayout } from "@/lib/api"
 import {
   defaultLayout,
@@ -99,6 +100,7 @@ export function OverviewEditor({
           </Button>
         </div>
       </div>
+      <GettingStartedChoice />
       <ul className="flex flex-col gap-2">
         {draft.map((entry, i) => {
           const section = sections[entry.id]
@@ -180,5 +182,20 @@ export function OverviewEditor({
         })}
       </ul>
     </>
+  )
+}
+
+/** Brings back the Getting started list the user hid. It shows until a router is approved. */
+function GettingStartedChoice() {
+  const hidden = useGettingStarted().data?.dismissed
+  const show = useGettingStartedHidden()
+  if (!hidden) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+      <p className="text-sm text-muted-foreground">Getting started is hidden. It shows on the Overview until a router is approved.</p>
+      <Button variant="outline" size="sm" disabled={show.isPending} onClick={() => show.mutate(false)}>
+        Show Getting started
+      </Button>
+    </div>
   )
 }

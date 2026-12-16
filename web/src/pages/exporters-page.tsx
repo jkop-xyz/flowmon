@@ -221,7 +221,7 @@ function ExporterRow({ exporter, now, noWan }: { exporter: ExporterStatus; now: 
       summary={
         <span className="flex items-center gap-2">
           <ApprovalBadge exporter={exporter} receiving={receiving} />
-          {noWan && <Badge variant="warning">No WAN Interface marked</Badge>}
+          {noWan && <Status tone="warning" label="No WAN marked" />}
           {approved && (
             <Badge variant="outline" className="max-sm:hidden">
               {roleLabels[exporter.role] ?? exporter.role}
@@ -231,7 +231,7 @@ function ExporterRow({ exporter, now, noWan }: { exporter: ExporterStatus; now: 
         </span>
       }
       action={<ExporterActions exporter={exporter} />}
-      attention={exporter.approval === "pending"}
+      attention={exporter.approval === "pending" || noWan}
     >
       <div className="self-start">
         <AuditHistoryLink filter={{ target: exporter.address }} />

@@ -17,17 +17,18 @@ import type { DataSource, ExporterStatus } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
 
 const exporter = (address: string, approval: ExporterStatus["approval"], name = "") =>
-  ({ address, approval, name, role: "edge", classificationMode: "address", pendingDroppedRecords: 0 }) as ExporterStatus
+  ({ address, approval, name, role: "edge", classificationMode: "address", pendingDroppedRecords: 0, seen: true, lastSeen: new Date().toISOString() }) as ExporterStatus
 
-function renderWith(ui: ReactNode, { exporters = [] as ExporterStatus[], sources = [] as DataSource[], permissions = ["read", "exporters:write"] as Permission[] } = {}) {
+function renderWith(ui: ReactNode, { exporters = [] as ExporterStatus[], sources = [] as DataSource[], permissions = ["read", "exporters:write"] as Permission[], at = "/sources", channels = [] as unknown[] } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(["exporters"], { exporters })
   client.setQueryData(["sources"], { kinds: [], sources })
   client.setQueryData(["status"], {})
+  client.setQueryData(["notification-channels"], channels)
   client.setQueryData(["session"], { username: "test", permissions })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <ConfirmProvider>{ui}</ConfirmProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -93,6 +94,20 @@ describe("Sources badge in the sidebar", () => {
   it("is absent when all is well", () => {
     sidebar({ exporters: [exporter("198.51.100.1", "approved")] })
     expect(screen.queryByLabelText(/attention/)).toBeNull()
+  })
+
+  it("puts failing Channels on Notifications, and leaves them off Sources", () => {
+    const failing = { id: "g", name: "Gotify", enabled: true, lastTest: { ok: false, message: "down", at: new Date().toISOString() } }
+    sidebar({ exporters: [exporter("198.51.100.1", "approved")], channels: [failing, { ...failing, id: "h", enabled: false }] })
+    expect(screen.getByLabelText("1 failing Channel").textContent).toBe("1")
+    expect(screen.queryByLabelText(/thing needs attention/)).toBeNull()
+  })
+})
+
+describe("waiting router banner on the Overview", () => {
+  it("is left to the Needs attention block", () => {
+    renderWith(<StatusBanners />, { exporters: [exporter("198.51.100.1", "pending")], at: "/" })
+    expect(screen.queryByText(/is waiting for approval/)).toBeNull()
   })
 })
 
