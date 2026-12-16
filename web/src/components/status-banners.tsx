@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { DatabaseZap, HardDrive, ShieldQuestion, Unplug } from "lucide-react"
-import { Link } from "react-router"
+import { Link, useLocation } from "react-router"
 
 import { pageWidth, TimeAgo } from "@/components/page"
 import { useCan } from "@/hooks/use-can"
@@ -20,9 +20,11 @@ export function StatusBanners() {
   const { appStore, collection, flowStore } = query.data ?? {}
   const now = query.dataUpdatedAt
   const waiting = ofKind(useAttention(), "exporter-waiting")
+  // The Overview says the same in its Needs attention block, with the Approve button.
+  const onOverview = useLocation().pathname === "/"
   return (
     <>
-      {waiting.length > 0 && <WaitingBanner waiting={waiting} />}
+      {waiting.length > 0 && !onOverview && <WaitingBanner waiting={waiting} />}
       {collection?.quiet && <QuietBanner c={collection} now={now} />}
       {appStore?.configured && !appStore.available && <AppStoreBanner store={appStore} now={now} />}
       {flowStore?.overCap && <OverCapBanner s={flowStore} />}

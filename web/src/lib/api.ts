@@ -1717,6 +1717,15 @@ export async function resetOverviewLayout() {
   if (!response.ok) await parse(path, response)
 }
 
+/** Whether the signed-in user dismissed the Getting started card on the Overview. */
+export function fetchGettingStarted(signal?: AbortSignal) {
+  return getJSON<{ dismissed: boolean }>("/api/me/getting-started", signal)
+}
+
+export function saveGettingStarted(dismissed: boolean) {
+  return putJSON<{ dismissed: boolean }>("/api/me/getting-started", { dismissed })
+}
+
 export type ReportFrequency = "daily" | "weekly" | "monthly"
 
 /** A part of a Report; `image` says it has a chart that only email shows. */

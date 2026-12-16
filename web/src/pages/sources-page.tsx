@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { useLocation } from "react-router"
+import { Link, useLocation } from "react-router"
 
 import { RowList } from "@/components/collapsible-row"
 import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
@@ -47,8 +47,10 @@ export function SourcesPage() {
   const now = query.dataUpdatedAt
   const totals = sourceTotals(sources, exporters.data?.exporters ?? [])
   // The same list the banners and the sidebar count, so the three always agree.
-  const failing = ofKind(attention, "source-failing").length
-  const waiting = ofKind(attention, "exporter-waiting").length
+  const failingItems = ofKind(attention, "source-failing")
+  const failing = failingItems.length
+  const waitingItems = ofKind(attention, "exporter-waiting")
+  const waiting = waitingItems.length
   const noWan = ofKind(attention, "exporter-no-wan").length
   return (
     <Page>
@@ -60,8 +62,22 @@ export function SourcesPage() {
           <b className="font-semibold text-foreground">{totals.dataSources}</b>{" "}
           {totals.dataSources === 1 ? "Data Source" : "Data Sources"}
         </span>
-        <span className={cn(failing > 0 && "font-medium text-destructive")}>{failing} failing</span>
-        {waiting > 0 && <span className="font-medium text-warning-foreground">{waiting} waiting for approval</span>}
+        <span className={cn(failing > 0 && "font-medium text-destructive")}>
+          {failing > 0 ? (
+            <Link to={failingItems[0].href} className="underline underline-offset-4">
+              {failing} failing
+            </Link>
+          ) : (
+            "0 failing"
+          )}
+        </span>
+        {waiting > 0 && (
+          <span className="font-medium text-warning-foreground">
+            <Link to={waitingItems[0].href} className="underline underline-offset-4">
+              {waiting} waiting for approval
+            </Link>
+          </span>
+        )}
         {noWan > 0 && <span className="font-medium text-warning-foreground">{noWan} without a WAN Interface</span>}
       </p>
       {sections(kinds).map((section) => (

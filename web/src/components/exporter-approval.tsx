@@ -103,15 +103,44 @@ function useDecisions(exporter: ExporterStatus) {
   }
 }
 
+/** Classification by interface needs interface numbers in the Exporter's Templates. */
+const sendsInterfaces = (exporter: ExporterStatus) =>
+  exporter.templates.some((t) => !t.options) &&
+  exporter.templates.every((t) => t.options || !t.findings.some((f) => f.code === "no_interfaces"))
+
+/**
+ * Approves a waiting Exporter with the form's own defaults: an Edge router, classified by
+ * Interface when its Templates carry them. Everything is changeable on its row afterwards.
+ */
+export function ApproveButton({ exporter }: { exporter: ExporterStatus }) {
+  const invalidate = useInvalidate()
+  const allowed = useCan("exporters:write")
+  const name = exporter.name || exporter.address
+  const approve = useSaveMutation({
+    mutationFn: () =>
+      approveExporter(exporter.address, {
+        name: exporter.name,
+        classificationMode: sendsInterfaces(exporter) ? "interface" : "address",
+        role: "edge",
+        subnets: [],
+        multiplePoints: false,
+      }),
+    onSuccess: invalidate,
+  }, { success: `${name} approved.`, failed: "Couldn't approve the Exporter" })
+  if (!allowed) return null
+  return (
+    <Button size="sm" onClick={() => approve.mutate()} disabled={approve.isPending}>
+      {approve.isPending ? "Approving…" : "Approve"}
+    </Button>
+  )
+}
+
 /** Approval form for a Pending (or ignored) Exporter. */
 export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
   const invalidate = useInvalidate()
   const [name, setName] = useState(exporter.name)
-  // Classification by interface needs interface numbers in the Exporter's Templates.
-  const sendsInterfaces =
-    exporter.templates.some((t) => !t.options) &&
-    exporter.templates.every((t) => t.options || !t.findings.some((f) => f.code === "no_interfaces"))
-  const [mode, setMode] = useState<ClassificationMode>(sendsInterfaces ? "interface" : "address")
+  const interfaceAvailable = sendsInterfaces(exporter)
+  const [mode, setMode] = useState<ClassificationMode>(interfaceAvailable ? "interface" : "address")
   const [counting, setCountingState] = useState<Counting>({ role: "edge", subnets: [], multiplePoints: false })
   const [subnetsText, setSubnetsText] = useState("")
   const approve = useSaveMutation({
@@ -168,7 +197,7 @@ export function ApprovalPanel({ exporter }: { exporter: ExporterStatus }) {
             idPrefix={`approve-${exporter.address}`}
             value={mode}
             onChange={setMode}
-            interfaceAvailable={sendsInterfaces}
+            interfaceAvailable={interfaceAvailable}
           />
         </Field>
       )}

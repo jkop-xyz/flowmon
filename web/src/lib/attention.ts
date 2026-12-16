@@ -1,8 +1,20 @@
-import { useQueries } from "@tanstack/react-query"
+import { useQueries, useQuery } from "@tanstack/react-query"
 
-import { fetchInterfaces, type DataSource, type ExporterStatus, type InterfacesResponse } from "@/lib/api"
+import {
+  fetchGettingStarted,
+  fetchInterfaces,
+  fetchNotificationEvents,
+  sharedChannels,
+  type Channel,
+  type DataSource,
+  type ExporterStatus,
+  type InterfacesResponse,
+  type ListenerStatus,
+  type NotificationEvent,
+} from "@/lib/api"
 import { exporterId } from "@/lib/anchors"
 import { useExporters } from "@/lib/exporters"
+import { groupEvents, groupSummary } from "@/lib/event-groups"
 import { sourcesLink, useSources } from "@/lib/sources"
 
 /** Something that needs a person: what it is, what to call it, and where to deal with it. */
@@ -30,6 +42,20 @@ export type AttentionItem =
       sourceKind: string
       error?: string
     }
+  | {
+      /** A Notification Channel that can't deliver: its last test or its latest message failed. */
+      kind: "channel-failing"
+      subject: string
+      href: string
+      error?: string
+    }
+  | {
+      /** The same Event over and over, grouped: "Phone bypassed AdGuard Home 42× to 15 addresses". */
+      kind: "events-repeated"
+      subject: string
+      href: string
+      count: number
+    }
 
 export type AttentionKind = AttentionItem["kind"]
 
@@ -38,7 +64,20 @@ export type AttentionInputs = {
   sources: DataSource[]
   /** Each approved Exporter's Interfaces by address, for those loaded so far. */
   interfaces: Record<string, InterfacesResponse | undefined>
+  /** The Notification Channels, once they are read. */
+  channels?: Channel[]
+  /** The last day's Events, newest first. */
+  events?: NotificationEvent[]
 }
+
+/** How many times the same Event repeats before the strip calls it out. */
+export const repeatedFrom = 3
+
+/** The Sources page and its sidebar badge count these; the Notifications badge counts the Channels. */
+export const sourceKinds: AttentionKind[] = ["exporter-waiting", "exporter-no-wan", "source-failing"]
+
+export const channelsLink = "/notifications/channels"
+export const activityLink = "/notifications/activity"
 
 const exporterLink = (address: string) => `/sources#${exporterId(address)}`
 
@@ -55,8 +94,29 @@ function lacksWan(e: ExporterStatus, interfaces?: InterfacesResponse) {
   )
 }
 
-/** Every problem that needs a person, most urgent first: Flows dropped, Flows misclassified, a source failing. */
-export function attentionItems({ exporters, sources, interfaces }: AttentionInputs): AttentionItem[] {
+/**
+ * The enabled Channels that can't deliver: one that is unusable, whose last test failed, or whose
+ * latest message in `events` (newest first) failed. One that works again since is not failing.
+ */
+function failingChannels(channels: Channel[], events: NotificationEvent[]) {
+  const latest = new Map<string, { failed: boolean; error?: string }>()
+  for (const e of events) {
+    for (const d of e.deliveries) {
+      if ((d.state === "failed" || d.state === "sent") && !latest.has(d.channel)) {
+        latest.set(d.channel, { failed: d.state === "failed", error: d.error })
+      }
+    }
+  }
+  return channels.flatMap((c) => {
+    const delivery = latest.get(c.id)
+    const failed = !!c.problem || c.lastTest?.ok === false || !!delivery?.failed
+    if (!c.enabled || !failed) return []
+    return [{ name: c.name, error: c.problem ?? (c.lastTest?.ok === false ? c.lastTest.message : delivery?.error) }]
+  })
+}
+
+/** Every problem that needs a person, most urgent first: Flows dropped, Flows misclassified, a source or Channel failing, repeats. */
+export function attentionItems({ exporters, sources, interfaces, channels = [], events = [] }: AttentionInputs): AttentionItem[] {
   const named = (e: ExporterStatus) => e.name || e.address
   return [
     ...exporters
@@ -91,6 +151,20 @@ export function attentionItems({ exporters, sources, interfaces }: AttentionInpu
           error: s.health.error,
         }),
       ),
+    ...failingChannels(channels, events).map(
+      (c): AttentionItem => ({ kind: "channel-failing", subject: c.name, href: channelsLink, error: c.error }),
+    ),
+    // A problem is listed above as what it is; what repeats here is the notices.
+    ...groupEvents(events)
+      .filter((g) => !g.problem && g.events.length >= repeatedFrom)
+      .map(
+        (g): AttentionItem => ({
+          kind: "events-repeated",
+          subject: groupSummary(g),
+          href: activityLink,
+          count: g.events.length,
+        }),
+      ),
   ]
 }
 
@@ -99,13 +173,18 @@ export function ofKind<K extends AttentionKind>(items: AttentionItem[], kind: K)
   return items.filter((i): i is Extract<AttentionItem, { kind: K }> => i.kind === kind)
 }
 
+/** The items of any of these kinds. */
+export const ofKinds = (items: AttentionItem[], kinds: AttentionKind[]) => items.filter((i) => kinds.includes(i.kind))
+
 /**
- * What needs attention now, from the queries the Sources page uses. The Interfaces of approved
- * Exporters share their cache with the Interfaces section, so opening a row costs no extra request.
+ * What the Needs attention list and Getting started both read: the Sources page's queries, the
+ * Channels and the last day's Events. The Interfaces of approved Exporters share their cache with
+ * the Interfaces section, so opening a row costs no extra request.
  */
-export function useAttention() {
-  const exporters = useExporters().data?.exporters
-  const sources = useSources().data?.sources
+export function useAttentionInputs(): AttentionInputs & { listeners: ListenerStatus[]; ready: boolean } {
+  const exportersQuery = useExporters()
+  const sourcesQuery = useSources()
+  const exporters = exportersQuery.data?.exporters
   const sortedByInterface = (exporters ?? []).filter(sortsByInterface)
   const loaded = useQueries({
     queries: sortedByInterface.map((e) => ({
@@ -114,6 +193,153 @@ export function useAttention() {
       refetchInterval: 30_000,
     })),
   })
-  const interfaces = Object.fromEntries(sortedByInterface.map((e, i) => [e.address, loaded[i].data]))
-  return attentionItems({ exporters: exporters ?? [], sources: sources ?? [], interfaces })
+  const channels = useQuery({
+    queryKey: ["notification-channels"],
+    queryFn: ({ signal }) => sharedChannels.list(signal),
+    refetchInterval: 60_000,
+  })
+  const events = useQuery({
+    queryKey: ["notification-events", "attention"],
+    queryFn: ({ signal }) =>
+      fetchNotificationEvents({ from: new Date(Date.now() - 24 * 3600_000).toISOString(), limit: 500 }, signal),
+    refetchInterval: 30_000,
+  })
+  return {
+    exporters: exporters ?? [],
+    sources: sourcesQuery.data?.sources ?? [],
+    interfaces: Object.fromEntries(sortedByInterface.map((e, i) => [e.address, loaded[i].data])),
+    channels: channels.data,
+    events: events.data?.events,
+    listeners: exportersQuery.data?.listeners ?? [],
+    ready: exportersQuery.isSuccess && sourcesQuery.isSuccess,
+  }
 }
+
+/** What needs attention now. */
+export function useAttention() {
+  return attentionItems(useAttentionInputs())
+}
+
+/** One step of Getting started. `later` is a step that has to wait for the one before it. */
+export type SetupStep = {
+  id: "admin" | "sending" | "approve" | "wan" | "adguard" | "channel"
+  title: string
+  state: "done" | "todo" | "later"
+  optional: boolean
+  /** What to do, or what was found, in a line. */
+  detail: string
+  href?: string
+  /** The waiting Exporter the Approve button acts on. */
+  exporter?: ExporterStatus
+}
+
+const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`
+
+/**
+ * The first-run checklist, read from live state. Nothing is remembered about a step, so the list
+ * is right the next time someone looks. The required steps are a router sending, approved and
+ * classified; AdGuard Home and a Channel are optional.
+ */
+export function setupSteps({
+  exporters,
+  sources,
+  interfaces,
+  channels,
+  listeners,
+}: AttentionInputs & { listeners: ListenerStatus[] }): SetupStep[] {
+  const sending = exporters.filter((e) => e.approval !== "ignored")
+  const pending = exporters.filter((e) => e.approval === "pending")
+  const approved = exporters.filter((e) => e.approval === "approved")
+  const noWan = exporters.filter((e) => lacksWan(e, interfaces[e.address]))
+  const listen = listeners.map((l) => l.address).join(", ")
+  const hasAdguard = sources.some((s) => s.kind === "adguard")
+  const hasChannel = (channels ?? []).length > 0
+  const name = (e: ExporterStatus) => e.name || e.address
+  return [
+    { id: "admin", title: "Admin account created", state: "done", optional: false, detail: "You are signed in." },
+    {
+      id: "sending",
+      title: "Router sending Flows",
+      state: sending.length > 0 ? "done" : "todo",
+      optional: false,
+      detail:
+        sending.length > 0
+          ? `${plural(sending.length, "router")} sending.`
+          : `Point the router's IPFIX or NetFlow export at ${listen || "Flowmon's collector port"}.`,
+      href: sending.length > 0 ? undefined : "/guide/mikrotik",
+    },
+    {
+      id: "approve",
+      title: "Router approved",
+      state: approved.length > 0 ? "done" : pending.length > 0 ? "todo" : "later",
+      optional: false,
+      detail:
+        approved.length > 0
+          ? `${plural(approved.length, "router")} approved.`
+          : pending.length > 0
+            ? `${name(pending[0])} is waiting, and Flowmon drops its Flows (${pending[0].pendingDroppedRecords.toLocaleString("en")} so far).`
+            : "A router that sends shows up here to approve.",
+      href: pending.length > 0 ? exporterLink(pending[0].address) : undefined,
+      exporter: pending[0],
+    },
+    {
+      id: "wan",
+      title: "WAN Interface marked",
+      state: noWan.length > 0 ? "todo" : approved.length > 0 ? "done" : "later",
+      optional: false,
+      detail:
+        noWan.length > 0
+          ? `Mark which Interface of ${name(noWan[0])} faces the internet, so Flows sort into inbound and outbound.`
+          : approved.length > 0
+            ? "Nothing to mark."
+            : "Once a router is approved.",
+      href: noWan.length > 0 ? exporterLink(noWan[0].address) : undefined,
+    },
+    {
+      id: "adguard",
+      title: "AdGuard Home added",
+      state: hasAdguard ? "done" : "todo",
+      optional: true,
+      detail: hasAdguard ? "DNS lookups are collected." : "Adds who asked for what, and what was blocked.",
+      href: hasAdguard ? undefined : sourcesLink("adguard"),
+    },
+    {
+      id: "channel",
+      title: "Channel added",
+      state: hasChannel ? "done" : "todo",
+      optional: true,
+      detail: hasChannel ? "Messages have somewhere to go." : "Where Flowmon sends messages about what needs you.",
+      href: hasChannel ? undefined : channelsLink,
+    },
+  ]
+}
+
+/** Setup is done once every required step is. */
+export const setupDone = (steps: SetupStep[]) => steps.every((s) => s.optional || s.state === "done")
+
+export function useSetupSteps() {
+  const inputs = useAttentionInputs()
+  return { steps: setupSteps(inputs), ready: inputs.ready }
+}
+
+export const gettingStartedKey = ["getting-started"]
+
+/**
+ * What the top of the Overview shows: Getting started until setup is done or dismissed, then the
+ * problems. `loading` holds it back until the queries it reads have answered, so it never flashes
+ * the wrong mode.
+ */
+export function useSetupMode() {
+  const inputs = useAttentionInputs()
+  const dismissal = useQuery({
+    queryKey: gettingStartedKey,
+    queryFn: ({ signal }) => fetchGettingStarted(signal),
+    retry: false,
+    staleTime: Infinity,
+  })
+  const steps = setupSteps(inputs)
+  const loading = !inputs.ready || dismissal.isPending
+  return { inputs, steps, loading, starting: !loading && !dismissal.data?.dismissed && !setupDone(steps) }
+}
+
+export type SetupMode = ReturnType<typeof useSetupMode>
