@@ -327,10 +327,13 @@ type NotificationEventQuery struct {
 	Subject string
 	// ExcludeKinds leaves out Events of these kinds.
 	ExcludeKinds []string
-	From         time.Time
-	To           time.Time
-	Limit        int
-	Offset       int
+	// Problems keeps only Events that are a problem by themselves: Flows stopped, a Data Source
+	// unhealthy, or a message a Channel failed to deliver.
+	Problems bool
+	From     time.Time
+	To       time.Time
+	Limit    int
+	Offset   int
 }
 
 // LoggedEvent is an Event with what became of it for each Channel.
@@ -358,6 +361,9 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	}
 	if q.Subject != "" {
 		add("subject = ?", q.Subject)
+	}
+	if q.Problems {
+		where = append(where, `(kind IN ('stopped', 'unhealthy') OR id IN (SELECT event FROM notification_deliveries WHERE state = 'failed'))`)
 	}
 	if !q.From.IsZero() {
 		add("occurred >= ?", q.From.UTC())

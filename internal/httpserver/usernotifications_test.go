@@ -297,14 +297,31 @@ func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
 		return out
 	}
 	viewer, _ := s.signedIn("vera", "viewer")
-	if got := strings.Join(keys(viewer), " "); got != "enabled id kind kindName name" {
+	if got := strings.Join(keys(viewer), " "); got != "enabled failing id kind kindName name" {
 		t.Errorf("a viewer sees %s", got)
 	}
 	readOnly, _ := issue(t, s.admin, "read only", "30d", "read")
-	if got := strings.Join(keys(&client{t: t, h: s.h}, "Authorization", "Bearer "+readOnly), " "); got != "enabled id kind kindName name" {
+	if got := strings.Join(keys(&client{t: t, h: s.h}, "Authorization", "Bearer "+readOnly), " "); got != "enabled failing id kind kindName name" {
 		t.Errorf("a read-only token sees %s", got)
 	}
 	op, _ := s.signedIn("olga", "operator")
+
+	// A Channel whose test failed shows as failing to a viewer, without the reason.
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "secret-reason", http.StatusInternalServerError)
+	}))
+	defer down.Close()
+	w = s.admin.do("POST", "/api/notifications/channels", channelBody("Down", down.URL+"/hooks/x"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("add down: %d %s", w.Code, w.Body)
+	}
+	downID := idOf(t, w.Body.String())
+	s.admin.do("POST", "/api/notifications/channels/"+downID+"/test", "")
+	w = viewer.do("GET", "/api/notifications/channels", "")
+	if !strings.Contains(w.Body.String(), `"failing":true`) || strings.Contains(w.Body.String(), "secret-reason") || strings.Contains(w.Body.String(), "lastTest") {
+		t.Errorf("a viewer sees a failing Channel as: %s", w.Body)
+	}
+	s.admin.do("DELETE", "/api/notifications/channels/"+downID, "")
 	for name, c := range map[string]*client{"operator": op, "admin": s.admin} {
 		if got := keys(c); !slices.Contains(got, "settings") || !slices.Contains(got, "lastTest") {
 			t.Errorf("%s sees %v", name, got)

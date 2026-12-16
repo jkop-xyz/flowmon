@@ -50,6 +50,7 @@ var writePermissions = map[string]auth.Permission{
 	"DELETE /api/host-labels/{id}":                               auth.LabelsWrite,
 	"PUT /api/me/overview-layout":                                auth.PreferencesWrite,
 	"DELETE /api/me/overview-layout":                             auth.PreferencesWrite,
+	"PUT /api/me/getting-started":                                auth.PreferencesWrite,
 	"POST /api/notifications/channels":                           auth.ChannelsWrite,
 	"PUT /api/notifications/channels/{id}":                       auth.ChannelsWrite,
 	"DELETE /api/notifications/channels/{id}":                    auth.ChannelsWrite,

@@ -45,6 +45,8 @@ type channelSummary struct {
 	KindName string      `json:"kindName"`
 	Name     string      `json:"name"`
 	Enabled  bool        `json:"enabled"`
+	// Failing says the Channel can't be used or its last test failed, without the reason.
+	Failing bool `json:"failing"`
 }
 
 func (c channelJSON) input() notify.Input {
@@ -105,7 +107,8 @@ func registerNotifications(rt *router, opts Options) {
 		if !seesChannelDetails(r) {
 			out := make([]channelSummary, len(list))
 			for i, c := range list {
-				out[i] = channelSummary{ID: c.ID, Kind: c.Kind, KindName: c.KindName, Name: c.Name, Enabled: c.Enabled}
+				out[i] = channelSummary{ID: c.ID, Kind: c.Kind, KindName: c.KindName, Name: c.Name, Enabled: c.Enabled,
+					Failing: c.Problem != "" || (c.LastTest != nil && !c.LastTest.OK)}
 			}
 			writeJSON(w, http.StatusOK, out)
 			return
