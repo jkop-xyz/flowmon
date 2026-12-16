@@ -187,7 +187,7 @@ describe.each(pages)("$name page", ({ path, subject, tabs }) => {
     await user.keyboard("{ArrowRight}")
     const second = await tab(tabs[1]!)
     await waitFor(() => expect(document.activeElement).toBe(second))
-    expect(second.getAttribute("aria-selected")).toBe("true")
+    await waitFor(() => expect(second.getAttribute("aria-selected")).toBe("true"))
   })
 })
 
