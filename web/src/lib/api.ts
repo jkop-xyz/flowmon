@@ -3,26 +3,38 @@ export type Health = {
   version: string
 }
 
-/** An API error carries the HTTP status and the server's message. */
+/**
+ * An API error carries the HTTP status and the server's message. `reported` is true when the
+ * message is Flowmon's own (a JSON `error`); a proxy's error page or a bare status text is not.
+ */
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  reported: boolean
+  constructor(status: number, message: string, reported = false) {
     super(message)
     this.status = status
+    this.reported = reported
   }
 }
 
-async function parse<T>(path: string, response: Response): Promise<T> {
-  if (!response.ok) {
-    let message = `${response.status} ${response.statusText}`
-    try {
-      const body = (await response.json()) as { error?: string }
-      if (body.error) message = body.error
-    } catch {
-      // not JSON: keep the status text
+/** The error a failed response stands for. */
+export async function apiError(path: string, response: Response): Promise<ApiError> {
+  let message = `${response.status} ${response.statusText}`
+  let reported = false
+  try {
+    const body = (await response.json()) as { error?: string }
+    if (body.error) {
+      message = body.error
+      reported = true
     }
-    throw new ApiError(response.status, message || path)
+  } catch {
+    // not JSON: keep the status text
   }
+  return new ApiError(response.status, message || path, reported)
+}
+
+async function parse<T>(path: string, response: Response): Promise<T> {
+  if (!response.ok) throw await apiError(path, response)
   return (await response.json()) as T
 }
 

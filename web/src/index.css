@@ -288,3 +288,18 @@
     @apply bg-background font-sans;
     }
 }
+
+/*
+ * Data that is old: the page while Flowmon can't be reached, a card while its new figures load.
+ * The colour drains and the words stay, so text keeps its contrast (opacity would not).
+ */
+:root {
+  --stale-saturation: 0.25;
+}
+@utility stale {
+  filter: saturate(var(--stale-saturation));
+  transition: filter 150ms;
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}

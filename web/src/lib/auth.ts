@@ -1,4 +1,4 @@
-import { ApiError, postJSON } from "@/lib/api"
+import { apiError, postJSON } from "@/lib/api"
 
 export type Role = "admin" | "operator" | "viewer"
 
@@ -53,7 +53,7 @@ export type DatabaseChoice =
 
 export async function fetchSetupStatus(signal?: AbortSignal): Promise<SetupStatus> {
   const response = await fetch("/api/setup/status", { signal })
-  if (!response.ok) throw new ApiError(response.status, "the App Store isn't available")
+  if (!response.ok) throw await apiError("/api/setup/status", response)
   return (await response.json()) as SetupStatus
 }
 
@@ -61,7 +61,7 @@ export async function fetchSetupStatus(signal?: AbortSignal): Promise<SetupStatu
 export async function fetchSession(signal?: AbortSignal): Promise<User | null> {
   const response = await fetch("/api/auth/session", { signal })
   if (response.status === 401) return null
-  if (!response.ok) throw new ApiError(response.status, "the App Store isn't available")
+  if (!response.ok) throw await apiError("/api/auth/session", response)
   return ((await response.json()) as { user: User }).user
 }
 
