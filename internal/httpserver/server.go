@@ -129,6 +129,8 @@ type Options struct {
 
 	// audit writes the audit log; build sets it.
 	audit *auditLog
+	// links knows which Device held an address, for log lines and Host Names; build sets it.
+	links *logLinks
 }
 
 // New returns the root handler: the API under /api/ and the single-page UI everywhere
@@ -150,6 +152,7 @@ func build(opts Options) (http.Handler, *router) {
 		opts.Now = time.Now
 	}
 	opts.audit = &auditLog{opts: opts}
+	opts.links = newLogLinks(opts)
 
 	public := http.NewServeMux()
 	public.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {

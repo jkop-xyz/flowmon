@@ -40,6 +40,13 @@ func toLabelJSON(l appstore.HostLabel) labelJSON {
 	return labelJSON{ID: l.ID, Prefix: hosts.KeyString(l.Prefix), Name: l.Name, CreatedAt: l.CreatedAt, UpdatedAt: l.UpdatedAt}
 }
 
+// hostNameJSON is a Host Name with, for an address, the Device that used it last: the UI
+// names an address by its Device first (#312).
+type hostNameJSON struct {
+	hosts.Name
+	Device *deviceRefJSON `json:"device,omitempty"`
+}
+
 // hostGroups returns the prefixes whose addresses count as one Local Host.
 func hostGroups(ctx context.Context, opts Options) []netip.Prefix {
 	if opts.Hosts == nil || opts.Hosts.Directory == nil {
@@ -141,10 +148,17 @@ func registerHosts(rt *router, opts Options) {
 			keys[i] = k
 		}
 		names := ho.Directory.Names(r.Context(), keys)
+		snap := opts.links.snapshot(r.Context())
 		// Keyed by the Local Host as the client sent it, so it can match its own strings.
-		out := make(map[string]hosts.Name, len(raw))
+		out := make(map[string]hostNameJSON, len(raw))
 		for i, s := range raw {
-			out[s] = names[keys[i]]
+			n := hostNameJSON{Name: names[keys[i]]}
+			if snap != nil && keys[i].IsSingleIP() {
+				if m, ok := snap.lastDeviceAt(keys[i].Addr()); ok {
+					n.Device = snap.deviceRef(m)
+				}
+			}
+			out[s] = n
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})

@@ -39,8 +39,8 @@ var errLogForbidden = errors.New("forbidden")
 // errLogLookup is a Device lookup that failed; the cause is logged, not sent.
 var errLogLookup = errors.New("looking up Devices failed")
 
-// logDeviceJSON is the Device a Log Line came from.
-type logDeviceJSON struct {
+// deviceRefJSON is a Device as a Log Line or a Host Name refers to it.
+type deviceRefJSON struct {
 	MAC    string `json:"mac"`
 	Label  string `json:"label,omitempty"`
 	Vendor string `json:"vendor,omitempty"`
@@ -100,15 +100,37 @@ func (s *linkSnapshot) deviceAt(addr netip.Addr, at time.Time) (flow.MAC, bool) 
 	return s.canonical(best.MAC), found
 }
 
+// lastDeviceAt is the Device that held addr most recently, whenever that was: the name
+// an address has in a list that spans a time range.
+func (s *linkSnapshot) lastDeviceAt(addr netip.Addr) (flow.MAC, bool) {
+	var best flowstore.DeviceAddress
+	found := false
+	for _, a := range s.byAddr[addr.Unmap()] {
+		if s.routers[a.MAC] {
+			continue
+		}
+		if !found || a.LastSeen.After(best.LastSeen) || (a.LastSeen.Equal(best.LastSeen) && a.FirstSeen.After(best.FirstSeen)) {
+			best, found = a, true
+		}
+	}
+	return s.canonical(best.MAC), found
+}
+
+// deviceRef is m as a Log Line or a Host Name refers to it.
+func (s *linkSnapshot) deviceRef(m flow.MAC) *deviceRefJSON {
+	return &deviceRefJSON{MAC: m.String(), Label: s.labels[m], Vendor: oui.Vendor(net.HardwareAddr(m[:]))}
+}
+
 // logLinks joins Log Lines to the network (#220): the Device a line came from and the
 // addresses it names. A Device is matched the way Flows are: the Flow Store keeps the
 // addresses each Device used and when, and a line belongs to the Device that held its
 // sender address at its time, else to the Device named like its host (never for a
 // sender that is a trusted proxy, which stands for many senders). It also turns a
-// Device or an address into the Origin a Filter takes.
+// Device or an address into the Origin a Filter takes, and names the Device behind an
+// address for Host Names (#312).
 //
-// Everything here needs logs:read to reach, and a Device or its addresses reach the
-// caller only when it also holds read, the permission the Devices pages need.
+// A Device or its addresses reach the caller only when it holds read, the permission the
+// Devices pages need; the log routes also need logs:read.
 type logLinks struct {
 	opts Options
 
@@ -282,7 +304,7 @@ func (l *logLinks) lines(ctx context.Context, ls []logstore.LogLine) []logLineJS
 			continue
 		}
 		if m, ok := l.deviceOf(snap, ln); ok {
-			out[i].Device = &logDeviceJSON{MAC: m.String(), Label: snap.labels[m], Vendor: oui.Vendor(net.HardwareAddr(m[:]))}
+			out[i].Device = snap.deviceRef(m)
 		}
 	}
 	return out

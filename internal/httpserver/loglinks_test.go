@@ -336,7 +336,7 @@ func TestHostNamesDoNotClaimOtherDevicesLines(t *testing.T) {
 		s.lineAt("192.0.2.61", "Mail Server", "unknown sender", -4*time.Minute),
 	)
 	_, all := s.search(s.operator, "")
-	dev := map[string]*logDeviceJSON{}
+	dev := map[string]*deviceRefJSON{}
 	for _, l := range all.Lines {
 		dev[l.Message] = l.Device
 	}
