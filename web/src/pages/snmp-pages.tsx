@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
+import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { InfoHint } from "@/components/info-hint"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
@@ -9,6 +10,7 @@ import { NamedStatus, Status } from "@/components/status"
 import { interfaceTone, sourceStatus } from "@/lib/status"
 import { Stat, StatGrid } from "@/components/stat"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -68,121 +70,135 @@ export function SNMPDevicePage() {
     (a, b) => (b.now ? b.now.inBps + b.now.outBps : -1) - (a.now ? a.now.inBps + a.now.outBps : -1),
   )[0]
   const shown = d.interfaces.find((i) => i.ifIndex === picked) ?? busiest
+  const tabs: DetailTab[] = [{ id: "health", label: "Health", content: <HealthCard device={d} /> }]
+  if (d.wifi.length > 0) {
+    tabs.push({
+      id: "wifi",
+      label: "Wi-Fi clients",
+      count: formatNumber(d.wifi.length),
+      content: <WifiCard device={d} now={query.dataUpdatedAt} />,
+    })
+  }
+  tabs.push({
+    id: "interfaces",
+    label: "Interfaces",
+    count: formatNumber(d.interfaces.length),
+    content: (
+      <>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-1.5">
+              Interfaces
+              <InfoHint title="Interfaces">
+                Each interface's latest minute, how full it is against its speed, and the last hour's errors and
+                discards.
+              </InfoHint>
+            </CardTitle>
+            <CardDescription>Pick one to chart it.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {d.interfaces.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No interfaces yet: they appear after the first poll.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Interface</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Speed</TableHead>
+                      <TableHead className="text-right">In</TableHead>
+                      <TableHead className="text-right">Out</TableHead>
+                      <TableHead className="text-right">Used</TableHead>
+                      <TableHead className="text-right">Errors · discards</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {d.interfaces.map((i) => {
+                      const u = utilisation(i)
+                      const problems = i.now ? i.now.hourErrors + i.now.hourDiscards : 0
+                      return (
+                        <TableRow
+                          key={i.ifIndex}
+                          onClick={() => setPicked(i.ifIndex)}
+                          className="cursor-pointer"
+                          data-state={shown?.ifIndex === i.ifIndex ? "selected" : undefined}
+                        >
+                          <TableCell className="max-w-64">
+                            <span className="block truncate font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
+                            {i.alias && <span className="block truncate text-xs text-muted-foreground">{i.alias}</span>}
+                          </TableCell>
+                          <TableCell>
+                            <Status tone={interfaceTone(i)} label={i.up ? "Up" : "Down"} />
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {i.speed ? formatBitsPerSecond(i.speed) : "–"}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {i.now ? formatBitsPerSecond(i.now.inBps) : "–"}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {i.now ? formatBitsPerSecond(i.now.outBps) : "–"}
+                          </TableCell>
+                          <TableCell
+                            className={
+                              u !== undefined && u > 0.8
+                                ? "text-right text-warning-foreground tabular-nums"
+                                : "text-right tabular-nums"
+                            }
+                          >
+                            {u === undefined ? "–" : `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} %`}
+                          </TableCell>
+                          <TableCell
+                            className={
+                              problems > 0
+                                ? "text-right text-warning-foreground tabular-nums"
+                                : "text-right tabular-nums"
+                            }
+                          >
+                            {i.now ? `${formatNumber(i.now.hourErrors)} · ${formatNumber(i.now.hourDiscards)}` : "–"}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        {shown && <InterfaceChart id={d.source.id} iface={shown} />}
+      </>
+    ),
+  })
   return (
-    <Page>
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex flex-wrap items-center gap-2">
-            {d.source.name}
-            <NamedStatus status={d.source.enabled ? sourceStatus[h.state] : "off"} />
-          </CardTitle>
-          <CardDescription className="flex flex-wrap gap-x-3">
-            <span className="font-mono text-ident">{d.address}</span>
-            {d.exporter && (
-              <span>
-                The Exporter{" "}
-                <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
-                  {d.exporter}
-                </Link>
-              </span>
-            )}
-            {h.lastSuccess && (
-              <span>
-                Polled <TimeAgo iso={h.lastSuccess} now={query.dataUpdatedAt} />
-              </span>
-            )}
-            {h.state === "failing" && h.error && <span className="text-destructive">{h.error}</span>}
-            <Link
-              to={sourcesLink("snmp", d.source.id)}
-              className="underline underline-offset-4"
-            >
-              Its settings
+    <Page
+      subject={d.source.name}
+      actions={
+        <Button asChild size="sm" variant="outline">
+          <Link to={sourcesLink("snmp", d.source.id)}>Its settings</Link>
+        </Button>
+      }
+    >
+      <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+        <NamedStatus status={d.source.enabled ? sourceStatus[h.state] : "off"} />
+        <span className="font-mono text-ident">{d.address}</span>
+        {d.exporter && (
+          <span>
+            The Exporter{" "}
+            <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
+              {d.exporter}
             </Link>
-          </CardDescription>
-        </CardHeader>
-      </Card>
-      <HealthCard device={d} />
-      {d.wifi.length > 0 && <WifiCard device={d} now={query.dataUpdatedAt} />}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-1.5">
-            Interfaces
-            <InfoHint title="Interfaces">
-              Each interface's latest minute, how full it is against its speed, and the last hour's errors and discards.
-            </InfoHint>
-          </CardTitle>
-          <CardDescription>Pick one to chart it.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {d.interfaces.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No interfaces yet: they appear after the first poll.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Interface</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Speed</TableHead>
-                    <TableHead className="text-right">In</TableHead>
-                    <TableHead className="text-right">Out</TableHead>
-                    <TableHead className="text-right">Used</TableHead>
-                    <TableHead className="text-right">Errors · discards</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {d.interfaces.map((i) => {
-                    const u = utilisation(i)
-                    const problems = i.now ? i.now.hourErrors + i.now.hourDiscards : 0
-                    return (
-                      <TableRow
-                        key={i.ifIndex}
-                        onClick={() => setPicked(i.ifIndex)}
-                        className="cursor-pointer"
-                        data-state={shown?.ifIndex === i.ifIndex ? "selected" : undefined}
-                      >
-                        <TableCell className="max-w-64">
-                          <span className="block truncate font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
-                          {i.alias && <span className="block truncate text-xs text-muted-foreground">{i.alias}</span>}
-                        </TableCell>
-                        <TableCell>
-                          <Status tone={interfaceTone(i)} label={i.up ? "Up" : "Down"} />
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {i.speed ? formatBitsPerSecond(i.speed) : "–"}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {i.now ? formatBitsPerSecond(i.now.inBps) : "–"}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {i.now ? formatBitsPerSecond(i.now.outBps) : "–"}
-                        </TableCell>
-                        <TableCell
-                          className={
-                            u !== undefined && u > 0.8
-                              ? "text-right text-warning-foreground tabular-nums"
-                              : "text-right tabular-nums"
-                          }
-                        >
-                          {u === undefined ? "–" : `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} %`}
-                        </TableCell>
-                        <TableCell
-                          className={
-                            problems > 0 ? "text-right text-warning-foreground tabular-nums" : "text-right tabular-nums"
-                          }
-                        >
-                          {i.now ? `${formatNumber(i.now.hourErrors)} · ${formatNumber(i.now.hourDiscards)}` : "–"}
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      {shown && <InterfaceChart id={d.source.id} iface={shown} />}
+          </span>
+        )}
+        {h.lastSuccess && (
+          <span>
+            Polled <TimeAgo iso={h.lastSuccess} now={query.dataUpdatedAt} />
+          </span>
+        )}
+        {h.state === "failing" && h.error && <span className="text-destructive">{h.error}</span>}
+      </div>
+      <DetailTabs label={`${d.source.name}: sections`} tabs={tabs} />
     </Page>
   )
 }
@@ -211,7 +227,11 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
           <QueryError title="Couldn't load its counters" error={query.error} />
         ) : (
           <TrafficChart
-            points={query.data.points.map((p) => ({ t: p.t, inBps: p.inBps, outBps: p.outBps }))}
+            points={query.data.points.map((p) => ({
+              t: p.t,
+              inBps: p.inBps,
+              outBps: p.outBps,
+            }))}
             series={series}
             stepSeconds={query.data.stepSeconds}
             rangeMs={range.ms}
@@ -289,7 +309,10 @@ function HealthCard({ device }: { device: SNMPDevice }) {
   }))
   const tempPoints = (query.data?.points ?? [])
     .filter((p) => temps.every((s) => p.metrics[s.key] !== undefined))
-    .map((p) => ({ t: p.t, ...Object.fromEntries(temps.map((s, i) => [`t${i}`, p.metrics[s.key]])) }))
+    .map((p) => ({
+      t: p.t,
+      ...Object.fromEntries(temps.map((s, i) => [`t${i}`, p.metrics[s.key]])),
+    }))
   const rangeMs = range.ms
   return (
     <Card refreshing={query.isPlaceholderData}>
@@ -301,7 +324,9 @@ function HealthCard({ device }: { device: SNMPDevice }) {
           </InfoHint>
           {restarts.length > 0 && (
             <Badge variant="warning">
-              Restarted {restarts.length === 1 ? "" : `${restarts.length} times `}{range.window ? "in " : "in the "}{range.phrase}
+              Restarted {restarts.length === 1 ? "" : `${restarts.length} times `}
+              {range.window ? "in " : "in the "}
+              {range.phrase}
             </Badge>
           )}
         </CardTitle>
@@ -316,7 +341,11 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               <Stat
                 label="Up for"
                 value={formatUptime(m.uptime)}
-                footer={device.health?.boot && <span className="text-muted-foreground">since {formatDateTime(device.health.boot)}</span>}
+                footer={
+                  device.health?.boot && (
+                    <span className="text-muted-foreground">since {formatDateTime(device.health.boot)}</span>
+                  )
+                }
               />
             )}
             {m.cpu !== undefined && <Stat label="CPU" value={percentFormat(m.cpu)} />}
@@ -324,7 +353,11 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               <Stat
                 label="Memory"
                 value={percentFormat((100 * (m.memory_used ?? 0)) / m.memory_total)}
-                footer={<span className="text-muted-foreground">{formatBytes(m.memory_used ?? 0)} of {formatBytes(m.memory_total)}</span>}
+                footer={
+                  <span className="text-muted-foreground">
+                    {formatBytes(m.memory_used ?? 0)} of {formatBytes(m.memory_total)}
+                  </span>
+                }
               />
             ) : null}
             {sensors(m).map((s) => (
@@ -422,7 +455,10 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
                   <TableRow key={`${c.mac}/${c.ifIndex}`}>
                     <TableCell>
                       <Link
-                        to={{ pathname: `/devices/${encodeURIComponent(c.mac)}`, search }}
+                        to={{
+                          pathname: `/devices/${encodeURIComponent(c.mac)}`,
+                          search,
+                        }}
                         className="font-mono text-ident underline-offset-4 hover:underline"
                       >
                         {c.mac}
