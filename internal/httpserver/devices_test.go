@@ -40,6 +40,8 @@ func (fakeDeviceStore) DeviceAddresses(context.Context) ([]flowstore.DeviceAddre
 
 func (fakeDeviceStore) IsRouterMAC(context.Context, flow.MAC) (bool, error) { return false, nil }
 
+func (fakeDeviceStore) RouterMACs(context.Context) ([]flowstore.RouterMAC, error) { return nil, nil }
+
 func (f fakeDeviceStore) DeviceMerges(context.Context) ([]flowstore.DeviceMerge, error) {
 	var out []flowstore.DeviceMerge
 	for m, into := range f.merged {

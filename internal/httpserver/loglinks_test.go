@@ -52,6 +52,10 @@ func (logDevices) IsRouterMAC(_ context.Context, m flow.MAC) (bool, error) {
 	return m == macRouter, nil
 }
 
+func (logDevices) RouterMACs(context.Context) ([]flowstore.RouterMAC, error) {
+	return []flowstore.RouterMAC{{MAC: macRouter}}, nil
+}
+
 func (logDevices) DeviceMerges(context.Context) ([]flowstore.DeviceMerge, error) {
 	return []flowstore.DeviceMerge{{MAC: macPodOld, Into: macPod, Reason: "manual"}}, nil
 }

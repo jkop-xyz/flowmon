@@ -135,20 +135,21 @@ func registerRemote(rt *router, opts Options) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "at most 200 addresses at a time"})
 			return
 		}
+		// A value that is no address is left out of the answer, so one bad value never
+		// blanks the names of the rest of a batch.
+		addrs := make(map[string]netip.Addr, len(raw))
 		ips := make([]netip.Addr, 0, len(raw))
 		for _, s := range raw {
-			ip, err := netip.ParseAddr(s)
-			if err != nil || ip.Zone() != "" {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": s + " is not an IP address"})
-				return
+			if ip, err := netip.ParseAddr(s); err == nil && ip.Zone() == "" {
+				addrs[s] = ip
+				ips = append(ips, ip)
 			}
-			ips = append(ips, ip)
 		}
 		names := ro.Names.Names(ips)
 		// Keyed by the address as the client sent it, so it can match its own strings.
-		out := make(map[string]enrichment.Name, len(raw))
-		for i, s := range raw {
-			out[s] = names[ips[i].Unmap()]
+		out := make(map[string]enrichment.Name, len(addrs))
+		for s, ip := range addrs {
+			out[s] = names[ip.Unmap()]
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})

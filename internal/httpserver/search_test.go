@@ -313,6 +313,10 @@ func (h hopsStore) DevicesAt(_ context.Context, a netip.Addr) ([]flowstore.Devic
 
 func (hopsStore) IsRouterMAC(_ context.Context, m flow.MAC) (bool, error) { return m == hopRouter, nil }
 
+func (hopsStore) RouterMACs(context.Context) ([]flowstore.RouterMAC, error) {
+	return []flowstore.RouterMAC{{MAC: hopRouter}}, nil
+}
+
 func (hopsStore) DeviceMerges(context.Context) ([]flowstore.DeviceMerge, error) {
 	return []flowstore.DeviceMerge{{MAC: hopOld, Into: testPhone, Reason: "auto"}}, nil
 }

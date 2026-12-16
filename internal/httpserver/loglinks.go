@@ -29,6 +29,10 @@ const (
 	// log line still counts as from it: Flows are exported after the fact, so a line can
 	// be newer than the last Flow seen.
 	logMatchSlack = 10 * time.Minute
+	// deviceNameMaxAge is how long after a Device last held an address that address still
+	// shows the Device's name: past it the address has most likely passed on, and a name
+	// would claim a holder nobody has seen in a week.
+	deviceNameMaxAge = 7 * 24 * time.Hour
 	// cutShortDeviceAddresses says a Device filter used only the newest addresses.
 	cutShortDeviceAddresses = "deviceAddresses"
 )
@@ -100,13 +104,13 @@ func (s *linkSnapshot) deviceAt(addr netip.Addr, at time.Time) (flow.MAC, bool) 
 	return s.canonical(best.MAC), found
 }
 
-// lastDeviceAt is the Device that held addr most recently, whenever that was: the name
-// an address has in a list that spans a time range.
-func (s *linkSnapshot) lastDeviceAt(addr netip.Addr) (flow.MAC, bool) {
+// lastDeviceAt is the Device that held addr most recently, if that was within
+// deviceNameMaxAge of now: the name an address has in a list that spans a time range.
+func (s *linkSnapshot) lastDeviceAt(addr netip.Addr, now time.Time) (flow.MAC, bool) {
 	var best flowstore.DeviceAddress
 	found := false
 	for _, a := range s.byAddr[addr.Unmap()] {
-		if s.routers[a.MAC] {
+		if s.routers[a.MAC] || a.LastSeen.Before(now.Add(-deviceNameMaxAge)) {
 			continue
 		}
 		if !found || a.LastSeen.After(best.LastSeen) || (a.LastSeen.Equal(best.LastSeen) && a.FirstSeen.After(best.FirstSeen)) {
@@ -138,53 +142,65 @@ type logLinks struct {
 	snap     *linkSnapshot
 	loadedAt time.Time
 	failedAt time.Time
-	// loading holds one slot while a reload runs.
-	loading chan struct{}
+	// reloading is non-nil while a reload runs, and closed when it ends.
+	reloading chan struct{}
 }
 
 func newLogLinks(opts Options) *logLinks {
-	return &logLinks{opts: opts, loading: make(chan struct{}, 1)}
+	return &logLinks{opts: opts}
 }
 
-// snapshot is the current Device snapshot, or nil when there is none. A stale one is
-// reloaded, apart from ctx, so a cancelled request never leaves a half-loaded one; ctx
-// only ends the wait.
+// snapshot is the current Device snapshot, or nil when there is none. Once there is one,
+// a stale one is served as it is while a single reload runs in the background, so no
+// request waits on a reload; only the first load is waited for, and ctx ends that wait.
+// The reload runs apart from ctx, so a cancelled request never leaves a half-loaded one.
 func (l *logLinks) snapshot(ctx context.Context) *linkSnapshot {
 	if l.opts.Devices == nil {
 		return nil
 	}
-	now := l.opts.Now()
 	l.mu.Lock()
-	snap, fresh := l.snap, l.snap != nil && now.Sub(l.loadedAt) < logLinkTTL
+	now := l.opts.Now()
+	snap := l.snap
+	stale := snap == nil || now.Sub(l.loadedAt) >= logLinkTTL
 	retry := !l.failedAt.IsZero() && now.Sub(l.failedAt) < logLinkRetry
+	if !stale || retry {
+		l.mu.Unlock()
+		return snap
+	}
+	done := l.reloading
+	if done == nil {
+		done = make(chan struct{})
+		l.reloading = done
+		go l.reload(done)
+	}
 	l.mu.Unlock()
-	if fresh || retry {
+	if snap != nil {
 		return snap
 	}
 	select {
-	case l.loading <- struct{}{}:
+	case <-done:
 	case <-ctx.Done():
-		return snap
 	}
-	defer func() { <-l.loading }()
-	l.mu.Lock()
-	snap, fresh = l.snap, l.snap != nil && l.opts.Now().Sub(l.loadedAt) < logLinkTTL
-	l.mu.Unlock()
-	if fresh {
-		return snap
-	}
-	lctx, cancel := context.WithTimeout(context.Background(), logLinkLoadTimeout)
-	defer cancel()
-	next, err := l.load(lctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.snap
+}
+
+// reload loads the snapshot and closes done when it is stored.
+func (l *logLinks) reload(done chan struct{}) {
+	ctx, cancel := context.WithTimeout(context.Background(), logLinkLoadTimeout)
+	defer cancel()
+	next, err := l.load(ctx)
+	l.mu.Lock()
+	defer close(done)
+	defer l.mu.Unlock()
+	l.reloading = nil
 	if err != nil {
 		l.opts.Logger.Warn("loading Devices for log lines", "err", err)
-		l.failedAt = l.opts.Now()
-		return l.snap // the old one, if any, is better than none
+		l.failedAt = l.opts.Now() // the old snapshot, if any, is better than none
+		return
 	}
 	l.snap, l.loadedAt, l.failedAt = next, l.opts.Now(), time.Time{}
-	return next
 }
 
 func (l *logLinks) load(ctx context.Context) (*linkSnapshot, error) {
@@ -202,13 +218,15 @@ func (l *logLinks) load(ctx context.Context) (*linkSnapshot, error) {
 	for _, m := range merges {
 		s.merged[m.MAC] = m.Into
 	}
+	routers, err := ds.RouterMACs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range routers {
+		s.routers[r.MAC] = true
+	}
 	for _, a := range s.all {
 		s.byAddr[a.Address.Unmap()] = append(s.byAddr[a.Address.Unmap()], a)
-		if _, done := s.routers[a.MAC]; !done {
-			if s.routers[a.MAC], err = ds.IsRouterMAC(ctx, a.MAC); err != nil {
-				return nil, err
-			}
-		}
 	}
 	if st := l.opts.AppStore; st != nil && st.Health().Available {
 		if app := st.Get(); app != nil {
