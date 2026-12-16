@@ -2,19 +2,8 @@ import { useEffect, useRef, useState } from "react"
 
 import { Status } from "@/components/status"
 import { useConnection, useNow } from "@/hooks/use-connection"
+import { clockTime, shortAgo } from "@/lib/format"
 import { cn } from "@/lib/utils"
-
-/** "6 s ago", "3 min ago": short enough for the header, ticking with `now`. */
-export function shortAgo(ms: number, now: number): string {
-  const seconds = Math.max(0, Math.round((now - ms) / 1000))
-  if (seconds < 60) return `${seconds} s ago`
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`
-  return `${Math.floor(seconds / 86400)} d ago`
-}
-
-/** A time of day, as the browser writes it: "17:42". */
-export const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 
 /**
  * Whether the data on screen is current: "Live · updated 6 s ago", or an amber "Reconnecting ·

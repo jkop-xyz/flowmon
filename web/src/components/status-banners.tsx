@@ -3,7 +3,6 @@ import { DatabaseZap, HardDrive, ShieldQuestion, Unplug, WifiOff } from "lucide-
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
 
-import { clockTime } from "@/components/connection-pill"
 import { pageWidth, TimeAgo } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
@@ -12,7 +11,7 @@ import { cn } from "@/lib/utils"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchStatus, type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
 import { ofKind, useAttention, type AttentionItem } from "@/lib/attention"
-import { formatBytes, formatSeconds } from "@/lib/format"
+import { clockTime, formatBytes, formatSeconds } from "@/lib/format"
 
 /** Warnings above every page: the App Store is down, Flows stopped arriving, or the Flow Store outgrew its cap. */
 export function StatusBanners() {

@@ -90,7 +90,7 @@ export function RemoteIPsPage() {
   )
 
   return (
-    <Page>
+    <Page refreshing={query.isPlaceholderData}>
       <Section
         description={<>The busiest addresses on the internet side, {range.phrase}.</>}
         action={<OpenIPForm />}

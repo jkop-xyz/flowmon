@@ -33,6 +33,7 @@ import { RouterOSCard, SecurityNoticesCard } from "@/components/routeros-cards"
 import { DBIPAttribution } from "@/components/geoip"
 import { useGeoIP, usesDBIP } from "@/lib/geoip"
 import { Page, QueryError, SectionSkeleton } from "@/components/page"
+import { Refreshing } from "@/components/refreshing"
 import { EstimateNote } from "@/components/estimate"
 import { TopList } from "@/components/top-list"
 import { explorerFor } from "@/lib/explorer-link"
@@ -110,7 +111,9 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
     render: ({ network }) => (
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
         {network.data?.wan ? (
-          <WANLoadCard wan={network.data.wan} fetched={network.dataUpdatedAt} />
+          <Refreshing loading={network.isPlaceholderData}>
+            <WANLoadCard wan={network.data.wan} fetched={network.dataUpdatedAt} />
+          </Refreshing>
         ) : (
           <BandwidthCard />
         )}
@@ -199,8 +202,12 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
     unavailable: "Needs an SNMP source that reports devices. Shown once there is one.",
     render: ({ network }) => (
       <div className="grid gap-6 lg:grid-cols-2">
-        <DeviceHealthCard devices={network.data?.devices ?? []} fetched={network.dataUpdatedAt} />
-        <InterfaceProblemsCard problems={network.data?.problems ?? []} />
+        <Refreshing loading={network.isPlaceholderData}>
+          <DeviceHealthCard devices={network.data?.devices ?? []} fetched={network.dataUpdatedAt} />
+        </Refreshing>
+        <Refreshing loading={network.isPlaceholderData}>
+          <InterfaceProblemsCard problems={network.data?.problems ?? []} />
+        </Refreshing>
       </div>
     ),
   },
@@ -302,7 +309,7 @@ function BandwidthCard() {
   const { exporter } = useExporterFilter()
   const query = useQuery(bandwidthQuery({ range, exporter }))
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0" refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle className="flex items-center gap-1.5">
           Bandwidth
@@ -378,7 +385,7 @@ function CountriesCard({ className }: { className?: string }) {
   })
 
   return (
-    <Card className={className}>
+    <Card className={className} refreshing={countries.isPlaceholderData}>
       <CardHeader>
         <CardTitle className="flex items-center gap-1.5">
           Countries
@@ -449,7 +456,7 @@ function TopCard({
   const query = useQuery(topQuery(dimension, { range, exporter }))
 
   return (
-    <Card className={className}>
+    <Card className={className} refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle className="flex items-center gap-1.5">
           {title}
@@ -543,15 +550,18 @@ function Figures({ wan }: { wan?: WANLoad }) {
       />,
     )
   }
+  const refreshing = [bandwidth, hosts, remotes, dns].some((q) => q.isPlaceholderData)
   return (
-    <dl
-      className={cn(
-        "grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border",
-        figures.length === 3 ? "lg:grid-cols-3" : figures.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-5",
-      )}
-    >
-      {figures}
-    </dl>
+    <Refreshing loading={refreshing}>
+      <dl
+        className={cn(
+          "grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border",
+          figures.length === 3 ? "lg:grid-cols-3" : figures.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-5",
+        )}
+      >
+        {figures}
+      </dl>
+    </Refreshing>
   )
 }
 

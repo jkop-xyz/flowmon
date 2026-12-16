@@ -146,3 +146,15 @@ export function estimateShare(estimated: number, total: number): string {
 export function bytesOf(item: { receivedBytes: number; sentBytes: number; totalBytes: number }, column: string) {
   return column === "received" ? item.receivedBytes : column === "sent" ? item.sentBytes : item.totalBytes
 }
+
+/** "6 s ago", "3 min ago": short enough for the header, ticking with `now`. */
+export function shortAgo(ms: number, now: number): string {
+  const seconds = Math.max(0, Math.round((now - ms) / 1000))
+  if (seconds < 60) return `${seconds} s ago`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`
+  return `${Math.floor(seconds / 86400)} d ago`
+}
+
+/** A time of day, as the browser writes it: "17:42". */
+export const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })

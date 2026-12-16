@@ -14,6 +14,7 @@ export function useHostNames(hosts: string[]): Record<string, HostName> {
     queryFn: ({ signal }) => fetchHostNames(unique, signal),
     enabled: unique.length > 0,
     staleTime: 60_000,
+    // not dimmed: names for rows that draw themselves
     placeholderData: (previous) => previous,
     refetchInterval: (q) =>
       Object.values(q.state.data?.names ?? {}).some((n) => n.status === "pending") ? 1500 : false,

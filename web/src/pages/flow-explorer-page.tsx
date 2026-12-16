@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router"
 
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
 import { Field, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -125,17 +126,19 @@ export function FlowExplorerPage() {
             {query.data.rawFrom ? "No raw Flows match in this time range." : "No raw Flows are kept yet."}
           </p>
         ) : (
-          <FlowTable
-            items={query.data.items}
-            sorting={sorting}
-            onSortingChange={(updater) => {
-              const next = typeof updater === "function" ? updater(sorting) : updater
-              const s = next[0]
-              if (s) update({ sort: s.id, order: s.desc ? undefined : "asc", page: 0 })
-            }}
-            onSelect={(f) => update({ flow: f.id })}
-            hidden={exporterColumnHidden ? ["exporter"] : []}
-          />
+          <Refreshing loading={query.isPlaceholderData}>
+            <FlowTable
+              items={query.data.items}
+              sorting={sorting}
+              onSortingChange={(updater) => {
+                const next = typeof updater === "function" ? updater(sorting) : updater
+                const s = next[0]
+                if (s) update({ sort: s.id, order: s.desc ? undefined : "asc", page: 0 })
+              }}
+              onSelect={(f) => update({ flow: f.id })}
+              hidden={exporterColumnHidden ? ["exporter"] : []}
+            />
+          </Refreshing>
         )}
         {query.data && query.data.total > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">

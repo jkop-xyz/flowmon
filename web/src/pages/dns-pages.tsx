@@ -240,7 +240,7 @@ export function DNSPage() {
     )
   }
   return (
-    <Page>
+    <Page refreshing={query.isPlaceholderData}>
       <Card>
         <CardHeader>
           <CardTitle>Lookups</CardTitle>
@@ -311,7 +311,7 @@ export function DNSDomainPage() {
   const explorer = new URLSearchParams(search)
   explorer.set("domain", domain)
   return (
-    <Page>
+    <Page refreshing={query.isPlaceholderData}>
       {query.isPending ? (
         <SectionSkeleton rows={4} />
       ) : query.isError ? (
@@ -448,7 +448,7 @@ export function HostDNSCard({ host }: { host: string }) {
   if (!query.data || (query.data.dnsSources === 0 && query.data.result.queries === 0)) return null
   const s = query.data.result
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>DNS</CardTitle>
         <CardDescription>What it looked up, and what was blocked.</CardDescription>

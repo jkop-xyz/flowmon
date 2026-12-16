@@ -94,7 +94,7 @@ export function LocalHostsPage() {
   )
 
   return (
-    <Page>
+    <Page refreshing={query.isPlaceholderData || quiet.isPlaceholderData}>
       <Section
         description={<>The busiest Local Hosts by bytes sent and received, {range.phrase}.</>}
         hintLabel="Devices"

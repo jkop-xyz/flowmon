@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { useLocation, useNavigate } from "react-router"
 
 import { InfoHint, type DocsTarget } from "@/components/info-hint"
+import { RefreshNote } from "@/components/refreshing"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -46,17 +47,29 @@ export function Page({
   className,
   narrow,
   actions,
+  refreshing,
 }: {
   children: ReactNode
   className?: string
   narrow?: boolean
   /** Buttons at the right end of the title row. */
   actions?: ReactNode
+  /** The page's queries show the previous range's data (`isPlaceholderData`): drain the colour under the title and say what is loading. */
+  refreshing?: boolean
 }) {
   return (
-    <div className={cn("mx-auto flex w-full flex-col gap-6", narrow ? "max-w-6xl" : pageWidth, className)}>
+    <div
+      className={cn(
+        "relative mx-auto flex w-full flex-col gap-6",
+        narrow ? "max-w-6xl" : pageWidth,
+        refreshing && "[&>:not(:first-child):not([data-slot=refresh-note])]:stale",
+        className,
+      )}
+      aria-busy={refreshing || undefined}
+    >
       <PageTitle actions={actions} />
       {children}
+      {refreshing && <RefreshNote />}
     </div>
   )
 }

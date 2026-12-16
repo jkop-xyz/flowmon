@@ -18,7 +18,7 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
   const { exporter } = useExporterFilter()
   const query = useQuery(domainsQuery(range, exporter, host))
   return (
-    <Card className={className}>
+    <Card className={className} refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle className="flex items-center gap-1.5">
           Domains

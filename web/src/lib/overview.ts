@@ -10,6 +10,7 @@ export function useNetworkOverview() {
     queryKey: ["overview-network", range.value],
     queryFn: ({ signal }) => fetchNetworkOverview(resolveRange(range), signal),
     refetchInterval: 30_000,
+    // dimmed by the cards that draw it
     placeholderData: (previous) => previous,
   })
 }
@@ -34,5 +35,6 @@ export const dnsQuery = (range: TimeRange) => ({
   queryKey: ["dns", range.value, undefined, undefined],
   queryFn: ({ signal }: { signal: AbortSignal }) => fetchDNS(resolveRange(range), {}, signal),
   refetchInterval: 30_000,
+  // dimmed by the cards that draw it
   placeholderData: (previous: Awaited<ReturnType<typeof fetchDNS>> | undefined) => previous,
 })

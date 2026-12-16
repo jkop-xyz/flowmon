@@ -97,7 +97,7 @@ function HostBody({ host }: { host: string }) {
 
   return (
     <>
-      <Card>
+      <Card refreshing={summary.isPlaceholderData || traffic.isPlaceholderData}>
         <CardHeader>
           <CardTitle>Traffic</CardTitle>
           <CardDescription>What it received and sent, {label}, with Remote IPs and other Local Hosts.</CardDescription>
@@ -472,7 +472,7 @@ function RemotePeersCard({ host, label }: { host: string; label: string }) {
   const fetched = query.data?.result.items ?? []
   const rows = sort.key === "ip" ? sortRows(fetched, (i) => i.remoteIp, sort.asc) : fetched
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>Remote IPs</CardTitle>
         <CardDescription>The busiest Remote IPs it talked to, {label}.</CardDescription>

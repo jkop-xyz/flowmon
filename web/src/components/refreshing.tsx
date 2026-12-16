@@ -4,32 +4,31 @@ import type { ReactNode } from "react"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
 
-/**
- * Wraps what a query draws and says so while that query shows the previous range's data
- * (`isPlaceholderData`): the colour drains and a note says what is loading. Every query that
- * keeps its previous data (`keepPreviousData`) draws through this, so no card passes off old
- * data under a new label (a guard test checks it).
- */
-export function Refreshing({
-  loading,
-  children,
-  className,
-}: {
-  /** The query's `isPlaceholderData`. */
-  loading: boolean
-  children: ReactNode
-  className?: string
-}) {
+/** What is loading, over the old data: "Loading the last 6 hours…". */
+export function RefreshNote() {
   const { range } = useTimeRange()
   return (
-    <div className={cn("relative flex min-w-0 flex-col [&>:first-child]:flex-1", className)} aria-busy={loading || undefined}>
-      <div className={cn("contents", loading && "[&>*]:stale")}>{children}</div>
-      {loading && (
-        <span className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1.5 rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground shadow-xs">
-          <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
-          {range.window ? `Loading ${range.phrase}…` : `Loading the ${range.phrase}…`}
-        </span>
-      )}
+    <span
+      data-slot="refresh-note"
+      className="pointer-events-none absolute top-20 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-xs text-foreground shadow-xs"
+    >
+      <Loader2 aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
+      {range.window ? `Loading ${range.phrase}…` : `Loading the ${range.phrase}…`}
+    </span>
+  )
+}
+
+/**
+ * A query that keeps its previous data (`placeholderData`) shows the last range's figures under the
+ * new label until the new ones arrive. Whatever draws such a query says so: a Card takes
+ * `refreshing={query.isPlaceholderData}`, anything else is wrapped in this. The colour drains and
+ * a note says what is loading. A guard test fails when a file keeps previous data and does neither.
+ */
+export function Refreshing({ loading, children, className }: { loading: boolean; children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("relative flex min-w-0 flex-col *:flex-1", loading && "stale", className)} aria-busy={loading || undefined}>
+      {children}
+      {loading && <RefreshNote />}
     </div>
   )
 }

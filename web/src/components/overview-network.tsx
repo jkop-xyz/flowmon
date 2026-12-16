@@ -289,7 +289,7 @@ export function DNSOverviewCard() {
     setTopState(next)
   }
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0" refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>DNS</CardTitle>
         <CardDescription>Lookups and blocks, {range.phrase}.</CardDescription>

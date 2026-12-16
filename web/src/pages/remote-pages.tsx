@@ -38,7 +38,7 @@ export function RemoteIPPage() {
   const rangeFrom = resolveRange(range).from
 
   return (
-    <Page>
+    <Page refreshing={detail.isPlaceholderData}>
       {detail.isPending ? (
         <SectionSkeleton rows={4} />
       ) : detail.isError ? (
@@ -175,7 +175,7 @@ function FlowsCard({ ip }: { ip: string }) {
   explorer.set("remote", ip)
   const truncated = query.data?.rawFrom && new Date(query.data.rawFrom) > rangeFrom
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>Flows</CardTitle>
         <CardDescription>Its raw Flows, newest first. Click one for every field.</CardDescription>
