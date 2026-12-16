@@ -1,10 +1,12 @@
 package httpserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +25,7 @@ type HostOptions struct {
 		HostDetail(ctx context.Context, q flowdata.HostQuery) (flowdata.HostSummary, error)
 		HostTraffic(ctx context.Context, q flowdata.HostQuery) (flowdata.HostTrafficResult, error)
 		HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
+		HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.PeersResult, error)
 		TopRemoteIPs(ctx context.Context, q flowdata.RemoteQuery) (flowdata.RemoteResult, error)
 	}
 	Directory *hosts.Directory
@@ -209,6 +212,36 @@ func registerHosts(rt *router, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
+	// The Talked to table (#311): a Local Host's or Device's Peers per service. Up to a day
+	// of raw Flows it is exact, with services. Longer, or older than the raw Flows kept, it
+	// is the Remote IP lists and Local Peers, which have no service per Peer, and says it
+	// is not exact and why.
+	rt.handle(auth.Read, "GET /api/local-hosts/peers", func(w http.ResponseWriter, r *http.Request) {
+		q, ok := hostQuery(w, r)
+		if !ok {
+			return
+		}
+		pq := flowdata.PeersQuery{From: q.From, To: q.To, Exporter: q.Exporter, Device: q.MAC, DeviceMACs: q.MACs}
+		if q.MAC == "" {
+			addrs, err := ho.Store.HostAddresses(r.Context(), q)
+			if queryError(w, opts.Logger, "local host addresses", err) {
+				return
+			}
+			pq.LocalHosts = addrs
+		}
+		res, err := ho.Store.HostPeers(r.Context(), pq)
+		if queryError(w, opts.Logger, "local host peers", err) {
+			return
+		}
+		if !res.Exact {
+			reason := res.Reason
+			if res, ok = peersFromLists(w, r, opts, q, pq); !ok {
+				return
+			}
+			res.Reason = reason
+		}
+		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
+	})
 	rt.handle(auth.Read, "GET /api/local-hosts/remote-ips", func(w http.ResponseWriter, r *http.Request) {
 		q, ok := hostQuery(w, r)
 		if !ok {
@@ -238,6 +271,44 @@ func registerHosts(rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
 }
+
+// peersFromLists answers a Talked to table from Top Remote IPs and the Local Peers of the
+// Rollups, for a range raw Flows can't answer. Their rows have no service.
+func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flowdata.HostQuery, pq flowdata.PeersQuery) (flowdata.PeersResult, bool) {
+	ho := opts.Hosts
+	res := flowdata.PeersResult{From: q.From.UTC(), To: q.To.UTC(), Items: []flowdata.PeerRow{}}
+	addrs := pq.LocalHosts
+	if q.MAC != "" {
+		var err error
+		if addrs, err = ho.Store.HostAddresses(r.Context(), q); queryError(w, opts.Logger, "local host addresses", err) {
+			return res, false
+		}
+	}
+	remote, err := ho.Store.TopRemoteIPs(r.Context(), flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs,
+		Limit: peerListRows, Now: opts.Now()})
+	if queryError(w, opts.Logger, "local host remote IPs", err) {
+		return res, false
+	}
+	q.Limit = peerListRows
+	detail, err := ho.Store.HostDetail(r.Context(), q)
+	if queryError(w, opts.Logger, "local host", err) {
+		return res, false
+	}
+	for _, it := range remote.Items {
+		res.Items = append(res.Items, flowdata.PeerRow{Peer: it.RemoteIP, Kind: flowdata.PeerKindRemote, Country: it.Country,
+			ReceivedBytes: it.ReceivedBytes, SentBytes: it.SentBytes, TotalBytes: it.TotalBytes, Flows: it.Flows, EstimatedBytes: it.EstimatedBytes})
+	}
+	for _, it := range detail.LocalPeers {
+		res.Items = append(res.Items, flowdata.PeerRow{Peer: it.Host, Kind: flowdata.PeerKindLocal, Addresses: it.Addresses,
+			ReceivedBytes: it.ReceivedBytes, SentBytes: it.SentBytes, TotalBytes: it.TotalBytes, Flows: it.Flows, EstimatedBytes: it.EstimatedBytes})
+	}
+	slices.SortStableFunc(res.Items, func(a, b flowdata.PeerRow) int { return cmp.Compare(b.TotalBytes, a.TotalBytes) })
+	res.Truncated = remote.Count > len(remote.Items) || len(detail.LocalPeers) == peerListRows
+	return res, true
+}
+
+// peerListRows is how many Remote IPs and how many Local Peers the fallback lists.
+const peerListRows = 200
 
 // devicePrefix marks a host parameter that names a Device: "device:aa:bb:cc:dd:ee:ff".
 const devicePrefix = "device:"

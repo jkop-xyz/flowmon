@@ -73,11 +73,24 @@ func flowWhere(q flowdata.FlowQuery, a *sqlArgs) string {
 	if q.LocalHosts != nil {
 		w += fmt.Sprintf(` AND (%s OR (direction = 3 AND %s))`, inList(a, "local_host", q.LocalHosts), inList(a, "peer", q.LocalHosts))
 	}
+	// With a Local Host or Device in the query, a Remote filter also keeps Internal Flows
+	// between it and that address: the pair a Local Peer is.
+	pair := q.LocalHosts != nil || q.Device != ""
 	if q.Remote.IsValid() {
-		w += ` AND direction IN (1, 2) AND peer = ` + a.add(q.Remote.Unmap().String())
+		ip := a.add(q.Remote.Unmap().String())
+		if pair {
+			w += fmt.Sprintf(` AND ((direction IN (1, 2) AND peer = %[1]s) OR (direction = 3 AND (peer = %[1]s OR local_host = %[1]s)))`, ip)
+		} else {
+			w += ` AND direction IN (1, 2) AND peer = ` + ip
+		}
 	}
 	if q.RemoteNet.IsValid() {
-		w += ` AND direction IN (1, 2) AND ` + inIPv4Net(a, "peer", q.RemoteNet)
+		if pair {
+			w += fmt.Sprintf(` AND ((direction IN (1, 2) AND %s) OR (direction = 3 AND (%s OR %s)))`,
+				inIPv4Net(a, "peer", q.RemoteNet), inIPv4Net(a, "peer", q.RemoteNet), inIPv4Net(a, "local_host", q.RemoteNet))
+		} else {
+			w += ` AND direction IN (1, 2) AND ` + inIPv4Net(a, "peer", q.RemoteNet)
+		}
 	}
 	if q.HasASN {
 		w += ` AND direction IN (1, 2) AND peer_asn = ` + a.add(q.ASN)

@@ -6,7 +6,9 @@ import { Link, useLocation, useParams } from "react-router"
 import { EstimateNote } from "@/components/estimate"
 import { SortableHead } from "@/components/sortable-head"
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
+import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { RemoteIPLogsCard } from "@/components/log-link-cards"
+import { logCountLabel, useMentionLogCount } from "@/lib/log-counts"
 import { NamedHost } from "@/components/named"
 import { useLocalNames } from "@/lib/names"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -37,29 +39,56 @@ export function RemoteIPPage() {
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
+  const flows = useRemoteFlows(ip)
+  const logs = useMentionLogCount(ip)
   const rangeFrom = resolveRange(range).from
+  const d = detail.data?.result
+
+  const tabs: DetailTab[] = []
+  if (d) {
+    tabs.push(
+      {
+        id: "activity",
+        label: "Activity",
+        content: (
+          <>
+            <RemoteStatsCard d={d} />
+            <LookedUpAsCard ip={ip} />
+            <RegistrationCard ip={ip} />
+          </>
+        ),
+      },
+      {
+        id: "talked-to",
+        label: "Talked to",
+        count: formatNumber(d.localHosts.length),
+        content: <LocalHostsCard d={d} rangeFrom={rangeFrom} label={range.phrase} />,
+      },
+    )
+    if (logs) tabs.push({ id: "log-lines", label: "Log lines", count: logCountLabel(logs), content: <RemoteIPLogsCard ip={ip} /> })
+    tabs.push({
+      id: "flows",
+      label: "Flows",
+      count: flows.data ? formatNumber(flows.data.total) : undefined,
+      content: <FlowsCard ip={ip} query={flows} />,
+    })
+  }
 
   return (
-    <Page refreshing={detail.isPlaceholderData}>
+    <Page subject={ip} facts={detail.isSuccess && <RemoteFacts d={detail.data.result} />} refreshing={detail.isPlaceholderData}>
       {detail.isPending ? (
         <SectionSkeleton rows={4} />
       ) : detail.isError ? (
         <QueryError title={`Couldn't load ${ip}`} error={detail.error} />
       ) : (
-        <>
-          <IdentityCard d={detail.data.result} />
-          <RemoteIPLogsCard ip={ip} />
-          <LookedUpAsCard ip={ip} />
-          <RegistrationCard ip={ip} />
-          <LocalHostsCard d={detail.data.result} rangeFrom={rangeFrom} label={range.phrase} />
-        </>
+        <DetailTabs label={`${ip}: sections`} tabs={tabs} />
       )}
-      <FlowsCard ip={ip} />
     </Page>
   )
 }
 
-function IdentityCard({ d }: { d: RemoteDetail }) {
+/** Under the address: its reverse DNS name, where it is, and a note when its stored Flows say otherwise. */
+function RemoteFacts({ d }: { d: RemoteDetail }) {
   const names = useReverseDNS([d.remoteIp])
   const name = names[d.remoteIp]
   // Today's lookup comes first; stored Flows keep what was known when they arrived.
@@ -67,27 +96,29 @@ function IdentityCard({ d }: { d: RemoteDetail }) {
   const storedDiffers =
     d.current && (d.country || d.asn) && (d.country !== d.current.country || d.asn !== d.current.asn)
   return (
+    <>
+      {name?.status === "resolved" ? (
+        <span className="font-mono text-ident text-foreground">{name.name}</span>
+      ) : name?.status === "pending" || !name ? (
+        <ReverseDNS name={name} className="h-4 w-40" />
+      ) : (
+        <span>{name.status === "failed" ? "Reverse DNS didn't answer; trying again later." : "No reverse DNS name."}</span>
+      )}
+      <span>
+        {countryLabel(now.country)} · {asnLabel(now)}
+      </span>
+      {storedDiffers && (
+        <span className="text-xs">
+          Its Flows were stored as {countryLabel(d.country)} · {asnLabel(d)}; the GeoIP database has changed since.
+        </span>
+      )}
+    </>
+  )
+}
+
+function RemoteStatsCard({ d }: { d: RemoteDetail }) {
+  return (
     <Card>
-      <CardHeader>
-        <CardTitle className="font-mono text-lg">{d.remoteIp}</CardTitle>
-        <CardDescription className="flex flex-col gap-0.5">
-          {name?.status === "resolved" ? (
-            <span className="font-mono text-sm text-foreground">{name.name}</span>
-          ) : name?.status === "pending" || !name ? (
-            <ReverseDNS name={name} className="h-4 w-40" />
-          ) : (
-            <span className="text-xs">{name.status === "failed" ? "Reverse DNS didn't answer; trying again later." : "No reverse DNS name."}</span>
-          )}
-          <span>
-            {countryLabel(now.country)} · {asnLabel(now)}
-          </span>
-          {storedDiffers && (
-            <span className="text-xs">
-              Its Flows were stored as {countryLabel(d.country)} · {asnLabel(d)}; the GeoIP database has changed since.
-            </span>
-          )}
-        </CardDescription>
-      </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <StatGrid>
           <Stat label="Received from it" value={formatBytes(d.receivedBytes)} />
@@ -160,18 +191,22 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
   )
 }
 
-function FlowsCard({ ip }: { ip: string }) {
+function useRemoteFlows(ip: string) {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const { search } = useLocation()
-  const [selected, setSelected] = useState<string | null>(null)
-  const query = useQuery({
+  return useQuery({
     queryKey: ["flows", "remote", ip, range.value, exporter],
     queryFn: ({ signal }) =>
       fetchFlows({ ...resolveRange(range), exporter }, { remote: ip }, { sort: "end", asc: false, limit: 100, offset: 0 }, signal),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
+}
+
+function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemoteFlows> }) {
+  const { range } = useTimeRange()
+  const { search } = useLocation()
+  const [selected, setSelected] = useState<string | null>(null)
   const rangeFrom = resolveRange(range).from
   const explorer = new URLSearchParams(search)
   explorer.set("remote", ip)

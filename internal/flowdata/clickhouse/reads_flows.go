@@ -64,12 +64,27 @@ func flowWhere(q flowdata.FlowQuery, a *args) string {
 	if q.LocalHosts != nil {
 		w = append(w, "("+a.in("local_host", q.LocalHosts)+" OR (direction = 3 AND "+a.in("peer", q.LocalHosts)+"))")
 	}
+	// With a Local Host or Device in the query, a Remote filter also keeps Internal Flows
+	// between it and that address: the pair a Local Peer is.
+	pair := q.LocalHosts != nil || q.Device != ""
 	if q.Remote.IsValid() {
-		w = append(w, "direction IN (1, 2) AND peer = "+a.add(q.Remote.Unmap().String()))
+		ip := q.Remote.Unmap().String()
+		if pair {
+			w = append(w, "((direction IN (1, 2) AND peer = "+a.add(ip)+") OR (direction = 3 AND (peer = "+a.add(ip)+" OR local_host = "+a.add(ip)+")))")
+		} else {
+			w = append(w, "direction IN (1, 2) AND peer = "+a.add(ip))
+		}
 	}
 	if q.RemoteNet.IsValid() {
-		// isIPAddressInRange throws on an empty or zoned address, and is false for an address of the other family. A peer is NULL or written by addrValue, which is never empty or zoned, so only the other family is left.
-		w = append(w, "direction IN (1, 2) AND isIPAddressInRange(peer, "+a.add(q.RemoteNet.Masked().String())+")")
+		// isIPAddressInRange throws on an empty or zoned address, and is false for an address of the other family. A peer is NULL or written by addrValue, which is never empty or zoned, so only the other family is left; a local host may be empty, which the cast to plain text and the NULL guard turn into an address nobody has: a LowCardinality column's default value is evaluated too.
+		in := func(col string) string {
+			return "isIPAddressInRange(" + col + ", " + a.add(q.RemoteNet.Masked().String()) + ")"
+		}
+		if pair {
+			w = append(w, "((direction IN (1, 2) AND "+in("peer")+") OR (direction = 3 AND ("+in("peer")+" OR "+in("CAST(ifNull(local_host, '0.0.0.0') AS String)")+")))")
+		} else {
+			w = append(w, "direction IN (1, 2) AND "+in("peer"))
+		}
 	}
 	if q.HasASN {
 		w = append(w, "direction IN (1, 2) AND peer_asn = "+a.add(q.ASN))

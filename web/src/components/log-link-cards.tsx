@@ -12,6 +12,7 @@ import { useCan } from "@/hooks/use-can"
 import { ApiError } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { flowLogQuery, logsWith } from "@/lib/log-links"
+import { useMentionLogCount } from "@/lib/log-counts"
 import { fetchLogCount, fetchLogs, formatLogTime, lineOrigin, logsApi } from "@/lib/logs"
 import { resolveRange, useTimeRange, windowSearch } from "@/lib/time-range"
 
@@ -75,22 +76,12 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
   )
 }
 
-/** How many Log Lines mention a Remote IP in the page's time range, with a link to them. Shown only to people who can read logs. */
+/** How many Log Lines mention a Remote IP in the page's time range, with a link to them. */
 export function RemoteIPLogsCard({ ip }: { ip: string }) {
-  const allowed = useCan("logs:read")
   const { range } = useTimeRange()
   const { search } = useLocation()
-  const count = useQuery({
-    queryKey: ["log-count", "mention", ip, range.value],
-    queryFn: ({ signal }) => {
-      const w = resolveRange(range)
-      return fetchLogCount(new URLSearchParams({ mention: ip, from: w.from.toISOString(), to: w.to.toISOString() }), signal)
-    },
-    enabled: allowed,
-    refetchInterval: 60_000,
-    placeholderData: (previous) => previous,
-  })
-  if (!allowed || count.isError) return null
+  const count = useMentionLogCount(ip)
+  if (!count) return null
   const n = count.data?.count
   const atLeast = count.data?.cutShort.includes("timeout") ? "at least " : ""
   const mentions =
