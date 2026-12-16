@@ -52,8 +52,28 @@ function Links() {
       <Link to="/hosts#traffic">same page, an anchor</Link>
       <Link to="/old">an old address</Link>
       <Link to="/devices/aa:bb">a Device</Link>
+      <Link to="/hosts#row-3">a row on another page</Link>
+      <Link to="/settings/retention">Retention</Link>
       <button onClick={() => navigate("/hosts", { replace: true })}>replace</button>
     </>
+  )
+}
+
+function Home() {
+  return (
+    <Page>
+      <Links />
+    </Page>
+  )
+}
+
+/** A page whose sub-pages share one element, as Settings and the Notifications tabs do. */
+function SubPages() {
+  return (
+    <Page>
+      <Link to="/settings/stores">Stores</Link>
+      <Link to="/settings/retention">Retention</Link>
+    </Page>
   )
 }
 
@@ -65,8 +85,9 @@ function renderApp(at = "/") {
         <MemoryRouter initialEntries={[at]}>
           <Routes>
             <Route element={<AppLayout />}>
-              <Route path="/" element={<Page><Links /></Page>} />
+              <Route path="/" element={<Home />} />
               <Route path="/hosts" element={<Page><Links /></Page>} />
+              <Route path="/settings/:tab" element={<SubPages />} />
               <Route path="/old" element={<Navigate to="/hosts" replace />} />
               <Route path="/devices/:mac" element={<Device />} />
             </Route>
@@ -174,6 +195,34 @@ describe("focus after a route change", () => {
     const replace = await screen.findByRole("button", { name: "replace" })
     await user.click(replace)
     await waitFor(() => expect(h1().textContent).toBe("Devices"))
-    expect(document.activeElement).toBe(replace)
+    expect(document.activeElement).not.toBe(h1())
+  })
+
+  it("stays on a tab or sub-page link that is still there after the change", async () => {
+    const user = userEvent.setup()
+    renderApp("/settings/stores")
+    const retention = await screen.findByRole("link", { name: "Retention" })
+    await user.click(retention)
+    await waitFor(() => expect(location.pathname).toBeDefined())
+    expect(await screen.findByRole("link", { name: "Retention" })).toBe(retention)
+    expect(document.activeElement).toBe(retention)
+  })
+
+  it("moves to the heading from a sidebar link, without scrolling to it", async () => {
+    const user = userEvent.setup()
+    const focus = vi.spyOn(HTMLElement.prototype, "focus")
+    renderApp("/settings/stores")
+    await user.click(await screen.findByRole("link", { name: "Devices" }))
+    await waitFor(() => expect(document.activeElement).toBe(h1()))
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    focus.mockRestore()
+  })
+
+  it("leaves focus and scroll to the page when the link names an anchor", async () => {
+    const user = userEvent.setup()
+    renderApp("/")
+    await user.click(await screen.findByRole("link", { name: "a row on another page" }))
+    await waitFor(() => expect(h1().textContent).toBe("Devices"))
+    expect(document.activeElement).not.toBe(h1())
   })
 })

@@ -89,10 +89,12 @@ function AppFooter() {
  * After a route change focus moves to the page's heading, so a screen reader announces where it
  * is and the next Tab starts at the page, not at the link just followed. Not on the first load,
  * not when only the query string or anchor changes, and not when a redirect replaces the address
- * (the heading of the page it lands on gets the focus, once it renders).
+ * (the heading of the page it lands on gets the focus, once it renders). Focus that is still on
+ * something in the page after the change, a tab or a sub-page link that stays mounted, is where
+ * the user is, so it stays. A link to an anchor leaves the scroll and the focus to the page.
  */
 function useFocusPageHeading(main: React.RefObject<HTMLElement | null>) {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   const type = useNavigationType()
   const was = useRef(pathname)
   const pending = useRef(false)
@@ -102,11 +104,13 @@ function useFocusPageHeading(main: React.RefObject<HTMLElement | null>) {
       if (type !== "REPLACE") pending.current = true
     }
     if (!pending.current) return
-    const heading = main.current?.querySelector("h1")
-    if (!heading) return
+    const page = main.current
+    const heading = page?.querySelector("h1")
+    if (!page || !heading) return
     pending.current = false
-    heading.focus()
-  }, [main, pathname, type])
+    if (hash || page.contains(document.activeElement)) return
+    heading.focus({ preventScroll: true })
+  }, [main, pathname, hash, type])
 }
 
 export function AppLayout() {

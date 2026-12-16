@@ -4,8 +4,11 @@ import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { ConfirmProvider } from "@/components/confirm-dialog"
+import { GuardedSheet } from "@/components/guarded-sheet"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { useDraft } from "@/hooks/use-draft"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 
 afterEach(cleanup)
@@ -75,5 +78,55 @@ describe.each<Kind>(["dialog", "sheet"])("a %s opened by state", (kind) => {
     await user.click(screen.getByRole("button", { name: "Edit row" }))
     await user.click(await screen.findByRole("button", { name: "Delete it" }))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("main")))
+  })
+})
+
+function GuardedRow() {
+  const [open, setOpen] = useState(false)
+  return (
+    <ConfirmProvider>
+      <main id="main" tabIndex={-1}>
+        <Button onClick={() => setOpen(true)}>Add Rule</Button>
+      </main>
+      {open && (
+        <GuardedSheet thing="Rule" onClose={() => setOpen(false)}>
+          <SheetContent>
+            <SheetTitle>Rule</SheetTitle>
+            <SheetDescription>Change it.</SheetDescription>
+            <DraftField />
+          </SheetContent>
+        </GuardedSheet>
+      )}
+    </ConfirmProvider>
+  )
+}
+function DraftField() {
+  const [name, setName] = useState("")
+  useDraft({ name })
+  return <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+}
+
+describe("a sheet with a draft", () => {
+  async function dirty() {
+    const user = userEvent.setup()
+    render(<GuardedRow />)
+    const opener = screen.getByRole("button", { name: "Add Rule" })
+    await user.click(opener)
+    await user.type(await screen.findByLabelText("Name"), "x")
+    await user.keyboard("{Escape}")
+    return { user, opener }
+  }
+
+  it("gives focus back to its opener after Discard", async () => {
+    const { user, opener } = await dirty()
+    await user.click(await screen.findByRole("button", { name: "Discard" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+  })
+
+  it("keeps focus in the sheet after Keep editing", async () => {
+    const { user } = await dirty()
+    await user.click(await screen.findByRole("button", { name: "Keep editing" }))
+    await waitFor(() => expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true))
   })
 })
