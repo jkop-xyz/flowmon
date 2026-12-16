@@ -1,7 +1,10 @@
+import { useState } from "react"
 import { useParams } from "react-router"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
-import { ApprovalPanel, ExporterActions } from "@/components/exporter-approval"
+import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
+import { CheckStep, SetupSteps } from "@/components/exporter-setup"
+import { setupStepOf, useSetupInterfaces } from "@/lib/setup"
 import { ClassificationHistory } from "@/components/classification-history"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { CountingSection } from "@/components/counting-section"
@@ -16,7 +19,7 @@ import { Button } from "@/components/ui/button"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { type ExporterStatus } from "@/lib/api"
 import { classificationHistoryId, exportersAnchor } from "@/lib/anchors"
-import { ofKind, useAttention } from "@/lib/attention"
+import { ofKind, sortsByInterface, useAttention } from "@/lib/attention"
 import { modeHelp } from "@/lib/classification-help"
 import { useExporters } from "@/lib/exporters"
 import { formatBytes, formatNumber } from "@/lib/format"
@@ -87,6 +90,13 @@ export function ExporterPage() {
   const exporter = query.data?.exporters.find((e) => e.address === address)
   usePageSubject(exporter ? exporter.name || exporter.address : address)
   const noWan = ofKind(useAttention(), "exporter-no-wan").some((i) => i.address === address)
+  const interfaces = useSetupInterfaces(exporter)
+  const step = exporter ? setupStepOf(exporter, interfaces) : undefined
+  // Setup starts when the page opens on an Exporter with a step left, and runs until Done.
+  const [began, setBegan] = useState(false)
+  const [finished, setFinished] = useState(false)
+  if (step !== undefined && step < 2 && !began) setBegan(true)
+  const settingUp = began && !finished
 
   if (query.isPending) {
     return (
@@ -153,12 +163,24 @@ export function ExporterPage() {
       <div className="self-start">
         <AuditHistoryLink filter={{ target: exporter.address }} />
       </div>
-      {approved ? (
-        <ExporterDetails exporter={exporter} now={now} noWan={noWan} />
+      {settingUp ? (
+        <>
+          <SetupSteps
+            step={step ?? 1}
+            skipsInterfaces={!(sortsByInterface(exporter) && interfaces?.hasInterfaceNumbers)}
+          />
+          {step === undefined ? (
+            <SectionSkeleton rows={3} />
+          ) : step === 2 ? (
+            <CheckStep exporter={exporter} interfaces={interfaces} onDone={() => setFinished(true)} />
+          ) : (
+            <WriteGate permission="exporters:write">
+              {step === 0 ? <ApproveStep exporter={exporter} /> : <InterfacesSection address={address} setup />}
+            </WriteGate>
+          )}
+        </>
       ) : (
-        <WriteGate permission="exporters:write">
-          <ApprovalPanel exporter={exporter} />
-        </WriteGate>
+        <ExporterDetails exporter={exporter} now={now} noWan={noWan} />
       )}
     </Page>
   )

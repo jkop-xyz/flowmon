@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -53,7 +54,7 @@ const collector = (exporters: ExporterStatus[]): CollectorStatus => ({
   droppedNewExporterRate: 0,
   exporters,
 })
-const ifaces = (role: string): InterfacesResponse =>
+const ifaces = (role: string, suggested = false, role2 = ""): InterfacesResponse =>
   ({
     classificationMode: "interface",
     hasInterfaceNumbers: true,
@@ -61,8 +62,8 @@ const ifaces = (role: string): InterfacesResponse =>
     reprocess: { running: false },
     reprocessFrom: ago(1000),
     interfaces: [
-      { index: 1, name: "ether1", role, flowsIn: 0, flowsOut: 0 },
-      { index: 2, name: "", role: "", flowsIn: 0, flowsOut: 0 },
+      { index: 1, name: "ether1", role, flowsIn: 0, flowsOut: 0, bytesIn: 0, bytesOut: 0 },
+      { index: 2, name: "", role: role2, suggestedWan: suggested, flowsIn: 0, flowsOut: 0, bytesIn: 0, bytesOut: 0 },
     ],
   }) as unknown as InterfacesResponse
 
@@ -123,16 +124,46 @@ describe("an Exporter's page", () => {
     }
   })
 
-  it("opens Classification by itself while no Interface is WAN", () => {
-    renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces(""))
-    expect(screen.getByRole("button", { name: "Classification" }).getAttribute("aria-expanded")).toBe("true")
-    expect(within(screen.getByRole("combobox", { name: "Role of interface 2" })).getByText("Name it first")).toBeTruthy()
+  it("opens on the Interfaces step while no Interface is WAN, with the suggested one picked", () => {
+    renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces("", true))
+    expect(screen.getByRole("listitem", { current: "step" }).textContent).toMatch(/Interfaces/)
+    expect(screen.queryByRole("heading", { name: "More, once it works" })).toBeNull()
+    const unnamed = screen.getByRole("combobox", { name: "Role of interface 2" })
+    expect(within(unnamed).getByText("WAN")).toBeTruthy()
+    expect((unnamed as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it("asks a waiting Exporter for its approval instead of showing details", () => {
+  it("sets a WAN on an Interface with no name, by its number, then checks the numbers and switches to the details", async () => {
+    const puts: unknown[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== "PUT") throw new Error("offline")
+        puts.push(JSON.parse(String(init.body)))
+        return new Response(JSON.stringify(ifaces("", true, "wan")), { headers: { "Content-Type": "application/json" } })
+      }),
+    )
+    renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces("", true))
+    expect(screen.getByText("With these roles")).toBeTruthy()
+    await userEvent.click(screen.getByRole("button", { name: "Save and continue" }))
+    await screen.findByRole("heading", { name: "Check the numbers" })
+    expect(puts).toEqual([{ classificationMode: "interface", indexRoles: { "1": "", "2": "wan" } }])
+    expect(screen.getByRole("listitem", { current: "step" }).textContent).toMatch(/Check the numbers/)
+    await userEvent.click(screen.getByRole("button", { name: "Done" }))
+    expect(screen.getByRole("heading", { name: "More, once it works" })).toBeTruthy()
+  })
+
+  it("goes straight to the details when a WAN is marked", () => {
+    renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces("wan"))
+    expect(screen.queryByRole("list", { name: "Setup" })).toBeNull()
+  })
+
+  it("starts a waiting Exporter on the Approve step and asks before approving", async () => {
     renderAt("/sources/exporters/198.51.100.1", [exporter("pending")])
-    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy()
+    expect(screen.getByRole("listitem", { current: "step" }).textContent).toMatch(/Approve/)
     expect(screen.queryByRole("heading", { name: "More, once it works" })).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }))
+    expect(screen.getByRole("alertdialog").textContent).toMatch(/Only approve addresses you recognise/)
   })
 
   it("says so when no Exporter has the address", () => {

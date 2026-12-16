@@ -480,8 +480,9 @@ export const setInterfaceName = (address: string, index: number, name: string) =
 export const setClassification = (
   address: string,
   classificationMode: ClassificationMode,
-  roles: Record<string, InterfaceRole>,
-) => putJSON<InterfacesResponse>(`${exporterPath(address)}/classification`, { classificationMode, roles })
+  /** Roles by Interface number: the server puts one on the Interface's name once it has one. */
+  indexRoles: Record<number, InterfaceRole>,
+) => putJSON<InterfacesResponse>(`${exporterPath(address)}/classification`, { classificationMode, indexRoles })
 
 export const startReprocess = (address: string) => postJSON<ReprocessStatus>(`${exporterPath(address)}/reprocess`, {})
 

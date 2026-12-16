@@ -159,7 +159,7 @@ export const activityLink = "/activity"
 const exporterLink = exporterPath
 
 /** Whether Flows from this Exporter are sorted by Interface Role, so its Interfaces decide what counts as WAN. */
-const sortsByInterface = (e: ExporterStatus) =>
+export const sortsByInterface = (e: ExporterStatus) =>
   e.approval === "approved" && e.role === "edge" && e.classificationMode === "interface"
 
 /**

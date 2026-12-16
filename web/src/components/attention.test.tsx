@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AppSidebar } from "@/components/app-sidebar"
 import { ConfirmProvider } from "@/components/confirm-dialog"
-import { ApprovalPanel, ExporterActions } from "@/components/exporter-approval"
+import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
 import { StatusBanners } from "@/components/status-banners"
 import { useConfirm } from "@/hooks/use-confirm"
 import { SidebarProvider } from "@/components/ui/sidebar"
@@ -158,7 +158,7 @@ describe("Ignore and Forget", () => {
 
 describe("Ignore text", () => {
   it("tells the truth about a waiting Exporter: nothing saved, approve or forget to take it back", async () => {
-    renderWith(<ApprovalPanel exporter={{ ...exporter("198.51.100.1", "pending", "edge-router"), templates: [] }} />)
+    renderWith(<ApproveStep exporter={{ ...exporter("198.51.100.1", "pending", "edge-router"), templates: [] }} />)
     await userEvent.click(screen.getByRole("button", { name: "Ignore" }))
     const dialog = screen.getByRole("alertdialog", { name: "Ignore edge-router?" })
     expect(dialog.textContent).toMatch(/drops everything edge-router sends without decoding/)

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ChangePasswordForm } from "@/components/change-password-form"
 import { CollapsibleRow } from "@/components/collapsible-row"
-import { ExporterActions, ApprovalPanel } from "@/components/exporter-approval"
+import { ExporterActions, ApproveStep } from "@/components/exporter-approval"
 import { RulesTab } from "@/components/notification-rules"
 import { ClassificationHistory } from "@/components/classification-history"
 import { LearningPeriodCard } from "@/components/collection-settings"
@@ -205,7 +205,7 @@ describe("Undo", () => {
 
   it("puts a pending Exporter back to pending by forgetting it, not by receiving it, which approves", async () => {
     fetchMock.mockImplementation(async () => json({}))
-    renderApp(<ApprovalPanel exporter={pending} />)
+    renderApp(<ApproveStep exporter={pending} />)
     await userEvent.click(screen.getByRole("button", { name: "Ignore" }))
     await userEvent.click(await screen.findByRole("button", { name: "Ignore 198.51.100.9" }))
     await userEvent.click(await screen.findByRole("button", { name: "Undo" }))
