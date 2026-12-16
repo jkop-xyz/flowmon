@@ -189,7 +189,7 @@ describe("Needs attention", () => {
     expect(rows[3].textContent).toContain("Channel gotify can't deliver: connection refused")
     expect(within(rows[3]).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/notifications/channels")
     expect(rows[4].textContent).toContain("Phone bypassed AdGuard Home 3× to 3 addresses")
-    expect(within(rows[4]).getByRole("link", { name: "See Activity" }).getAttribute("href")).toBe("/notifications/activity")
+    expect(within(rows[4]).getByRole("link", { name: "See Activity" }).getAttribute("href")).toBe("/activity")
   })
 
   it("counts a Channel whose latest message failed, but not one that works again", () => {

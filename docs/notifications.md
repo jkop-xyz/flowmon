@@ -154,7 +154,7 @@ The three first-time Rules start off. Flowmon keeps recording while they are off
 - **Batching**: for DNS bypass, Events about one Device within 10 minutes go out as one message.
 - **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. Muted Events are recorded and marked as suppressed.
 
-The Activity tab lists every Event with what happened for each Channel: sent, pending (with when it tries again), failed with the Channel's answer, or suppressed with the reason. A failed send is tried again after 1, 5 and 30 minutes, then marked failed. If Flowmon stops while messages are pending, it sends them after it starts. A crash in the moment between a Channel accepting a message and Flowmon recording it can send that message twice.
+The Activity page lists every Event with what happened for each Channel: sent, pending (with when it tries again), failed with the Channel's answer, or suppressed with the reason. A failed send is tried again after 1, 5 and 30 minutes, then marked failed. If Flowmon stops while messages are pending, it sends them after it starts. A crash in the moment between a Channel accepting a message and Flowmon recording it can send that message twice.
 
 ### Events
 

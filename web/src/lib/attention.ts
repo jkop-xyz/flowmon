@@ -141,7 +141,7 @@ export const repeatedFrom = 3
 export const sourceKinds: AttentionKind[] = ["exporter-waiting", "exporter-no-wan", "exporter-silent", "flows-stopped", "source-failing"]
 
 export const channelsLink = "/notifications/channels"
-export const activityLink = "/notifications/activity"
+export const activityLink = "/activity"
 
 const exporterLink = (address: string) => `/sources#${exporterId(address)}`
 

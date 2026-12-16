@@ -120,7 +120,7 @@ Forgot the admin password? Run `docker exec -it flowmon flowmon admin reset-pass
 - Rules watch for a new Device, Flows that stop, a failing Data Source, DNS that goes around AdGuard Home, a busy line, and Log Lines that match a filter. The Rules that report a Device's first contact with a new ASN Owner, country, Registrable Domain or inbound Service Port start off.
 - Channels deliver to ntfy, email, Discord, Telegram, Gotify or a signed webhook. A Rule tells Channels, users, or both.
 - Reports send a summary on a schedule, such as last week's WAN usage and the busiest Devices every Monday.
-- Activity lists every Event, sent or not. Each Event links to its cause, such as the Device, and to the System logs around it.
+- Activity lists every Event, sent or not. Each Event links to its cause, such as the Device, and to the Diagnostics log around it.
 
 See [docs/notifications.md](docs/notifications.md) for each Channel's settings, the Rules, the Message Templates and the webhook body.
 
@@ -147,7 +147,7 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
 
 - The Logs page searches Log Lines by time, severity, host, app, unit, container and text, with a Live tail. An address in a line links to its Local Host or Remote IP page and to the Flows around that time.
 - Log senders are Data Sources: [syslog](docs/logs.md#syslog-routers-nas-boxes-and-other-devices) over UDP, TCP or TLS, a [systemd journal](docs/logs.md#journal-podman-servers-and-systemd-hosts) from `systemd-journal-upload`, and [OTLP logs](docs/logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps) from Stalwart and other OpenTelemetry apps.
-- [System logs](docs/logs.md#system-logs) shows Flowmon's own logs to Admins, with secrets masked. An Admin can change the Log level for 15 minutes, an hour or until restart.
+- [Diagnostics](docs/logs.md#diagnostics-system-logs) shows Flowmon's own logs to Admins, with secrets masked. An Admin can change the Log level for 15 minutes, an hour or until restart.
 - A "Log lines match" Rule notifies when lines that match a filter arrive faster than a limit. The [log search API](docs/log-search.md) gives scripts the same searches.
 
 <table>

@@ -176,7 +176,7 @@ func TestTestResultAndPublicLink(t *testing.T) {
 	e.pub = "https://flowmon.example.net"
 	_ = e.m.Test(ctx, st.ID)
 	_ = json.Unmarshal(got.Body, &body)
-	if body["link"] != "https://flowmon.example.net/notifications" {
+	if body["link"] != "https://flowmon.example.net/notifications/channels" {
 		t.Errorf("link = %v", body["link"])
 	}
 	if l := e.m.List()[0].LastTest; l == nil || !l.OK {

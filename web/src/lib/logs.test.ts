@@ -19,6 +19,7 @@ describe("log view in the URL", () => {
     mention: "198.51.100.7",
     group: "unit",
     session: "ab12",
+    own: true,
   }
 
   it("round-trips through the URL", () => {
@@ -76,6 +77,22 @@ describe("log search query", () => {
     expect(p.getAll("field")).toEqual(["k=v", "k2=v2"])
     expect(p.has("group")).toBe(false)
     expect(p.has("session")).toBe(false)
+  })
+
+  it("hides Flowmon's own lines when asked to, unless the view shows them or picks that Data Source", () => {
+    expect(logQuery(emptyView, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
+    expect(logQuery(emptyView).has("excludeSource")).toBe(false)
+    expect(logQuery({ ...emptyView, own: true }, undefined, true).has("excludeSource")).toBe(false)
+    expect(logQuery({ ...emptyView, source: "flowmon" }, undefined, true).has("excludeSource")).toBe(false)
+    expect(logQuery({ ...emptyView, source: "ds-otlp" }, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
+  })
+
+  it("keeps the own-lines switch in the URL and out of what counts as a filter", () => {
+    expect(parseLogView(new URLSearchParams("own=1")).own).toBe(true)
+    expect(parseLogView(new URLSearchParams("own=0")).own).toBe(false)
+    expect(isFiltered({ ...emptyView, own: true })).toBe(false)
+    expect(withLogView(new URLSearchParams(), { ...emptyView, own: true }).get("own")).toBe("1")
+    expect(withLogView(new URLSearchParams("own=1"), emptyView).has("own")).toBe(false)
   })
 
   it("has no time bounds without a window", () => {

@@ -2,6 +2,7 @@ import { AlertTriangle } from "lucide-react"
 import { Navigate, NavLink, Outlet, useLocation } from "react-router"
 
 import { AuditLogCard } from "@/components/audit-log-card"
+import { Diagnostics } from "@/components/diagnostics"
 import { AppStoreCard } from "@/components/app-store-card"
 import { FlowStoreCard } from "@/components/flow-store-card"
 import { LogStoreCard } from "@/components/log-store-card"
@@ -27,6 +28,7 @@ type SettingsLink = { to: string; title: string; detail?: string }
 /** The pages of Settings, in groups. */
 function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
   const canAdminUsers = useCan("users:admin")
+  const canSeeSystemLogs = useCan("system:logs")
   return [
     {
       title: "Network",
@@ -46,6 +48,7 @@ function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
       ],
     },
     ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }, { to: "audit", title: "Audit log" }] }] : []),
+    ...(canSeeSystemLogs ? [{ title: "System", links: [{ to: "diagnostics", title: "Diagnostics" }] }] : []),
   ]
 }
 
@@ -117,6 +120,12 @@ export function UsersSettings() {
 export function SSOSettings() {
   const allowed = useCan("users:admin")
   return allowed ? <SSOSettingsCard /> : <Navigate to="/settings" replace />
+}
+
+/** Flowmon's own logs are for Admins (`system:logs`); anyone else who opens the address lands on Settings. */
+export function DiagnosticsSettings() {
+  const allowed = useCan("system:logs")
+  return allowed ? <Diagnostics /> : <Navigate to="/settings" replace />
 }
 
 export function AuditSettings() {

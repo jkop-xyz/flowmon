@@ -82,8 +82,8 @@ function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
             <>
               {" "}
               Flowmon's own{" "}
-              <Link to="/system-logs" className="underline underline-offset-4">
-                System logs
+              <Link to="/settings/diagnostics" className="underline underline-offset-4">
+                Diagnostics
               </Link>{" "}
               show what the collector saw.
             </>

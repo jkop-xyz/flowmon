@@ -387,7 +387,7 @@ func (m *Manager) send(ctx context.Context, owner string, kind Kind, settings, s
 	}
 	msg := Message{Title: "Test from Flowmon", Body: "If you can read this, this channel works.", Priority: Normal}
 	if pub != "" {
-		msg.Link = pub + "/notifications"
+		msg.Link = pub + "/notifications/channels"
 	}
 	return ch.Send(ctx, msg)
 }

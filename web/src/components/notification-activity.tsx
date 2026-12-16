@@ -191,8 +191,8 @@ function GroupRow({ g, now, labels }: { g: EventGroup; now: number; labels: Reco
   )
 }
 
-/** The Activity tab: every Event, newest first, with what became of its message for each Channel. */
-export function ActivityTab() {
+/** The Activity page: every Event, newest first, with what became of its message for each Channel. */
+export function ActivityFeed() {
   const { range } = useTimeRange()
   const [params, setParams] = useSearchParams()
   const kind = params.get("kind") ?? ""

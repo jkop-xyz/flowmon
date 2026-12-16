@@ -1,7 +1,6 @@
 import { NavLink, Navigate, useLocation, useParams } from "react-router"
 
 import { LearningPeriodCard } from "@/components/collection-settings"
-import { ActivityTab } from "@/components/notification-activity"
 import { ChannelsTab } from "@/components/notification-channels"
 import { ReportsTab } from "@/components/notification-reports"
 import { RulesTab } from "@/components/notification-rules"
@@ -10,9 +9,8 @@ import { cn } from "@/lib/utils"
 
 type Tab = { id: string; title: string; content: React.ReactNode }
 
-/** The four tabs. The URL carries the tab (/notifications/channels), so links to one work. */
+/** The three tabs. The URL carries the tab (/notifications/channels), so links to one work. */
 const tabs: Tab[] = [
-  { id: "activity", title: "Activity", content: <ActivityTab /> },
   {
     id: "rules",
     title: "Rules",
@@ -35,7 +33,7 @@ export function NotificationsPage() {
   const { tab: id = "" } = useParams()
   const { search } = useLocation()
   const tab = tabs.find((t) => t.id === id)
-  if (!tab) return <Navigate to={{ pathname: "/notifications/channels", search }} replace />
+  if (!tab) return <Navigate to={{ pathname: "/notifications/rules", search }} replace />
   return (
     <Page narrow>
       <nav aria-label="Notifications" className="-mt-2 flex gap-1 overflow-x-auto overflow-y-hidden border-b">

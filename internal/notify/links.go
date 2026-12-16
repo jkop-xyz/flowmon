@@ -63,7 +63,7 @@ func moreLinks(at time.Time, who LinkAccess) []EventLink {
 	if !who.SystemLogs || at.IsZero() {
 		return nil
 	}
-	return []EventLink{{SystemLogsLabel, "/system-logs" + windowQuery(at.Add(-systemLogsBefore), at.Add(systemLogsAfter))}}
+	return []EventLink{{SystemLogsLabel, "/settings/diagnostics" + windowQuery(at.Add(-systemLogsBefore), at.Add(systemLogsAfter))}}
 }
 
 // linksOf is every link of an Event, the first the one the message carries and the rest
