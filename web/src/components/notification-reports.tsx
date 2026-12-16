@@ -421,7 +421,9 @@ export function ReportsTab() {
   }, {
     success: (c) => `${c.report.name} is ${c.input.enabled ? "on" : "off"}.`,
     undo: async (c) => {
-      await updateReport(c.report.id, inputOf(c.report))
+      // Only "on" or "off" goes back; a rename or a new time since stays.
+      const now = queryClient.getQueryData<Report[]>(reportsKey)?.find((r) => r.id === c.report.id) ?? c.report
+      await updateReport(c.report.id, { ...inputOf(now), enabled: c.report.enabled })
       refresh()
     },
     failed: "Couldn't save the Report",

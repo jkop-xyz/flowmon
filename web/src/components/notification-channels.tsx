@@ -59,7 +59,9 @@ export function ChannelsTab() {
   }, {
     success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
     undo: async (c) => {
-      await sharedChannels.update(c.id, inputOf(c, c.enabled))
+      // Only "on" or "off" goes back; a rename or a new address since stays.
+      const now = queryClient.getQueryData<Channel[]>(channelsKey)?.find((x) => x.id === c.id) ?? c
+      await sharedChannels.update(c.id, inputOf(now, c.enabled))
       refresh()
     },
     failed: "Couldn't change the Channel",

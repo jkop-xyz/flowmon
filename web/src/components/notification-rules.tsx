@@ -36,17 +36,48 @@ const rulesKey = ["notification-rules"]
 /** The element an error toast's Show goes to. */
 const ruleCardId = (id: string) => `rule-card-${id}`
 
-/** What a change to a Rule says when it saved: the setting that changed, in the Rule's name. */
-function ruleSaved(name: string, update: NotificationRuleUpdate) {
-  if (update.enabled !== undefined) return `${name} is ${update.enabled ? "on" : "off"}.`
-  if (update.recipients) return `Who ${name} tells is saved.`
-  if (update.cooldownSeconds !== undefined) return `Cooldown for ${name} is saved.`
-  return `${name} is saved.`
+/**
+ * One change to a Rule, as the one thing that changed: Undo and the save itself apply it to the
+ * Rule as it is then, so they never carry back what someone changed since.
+ */
+type RuleEdit =
+  | { field: "enabled"; to: boolean; was: boolean }
+  | { field: "cooldownSeconds"; to: number; was: number }
+  | { field: "recipients"; add: string[]; remove: string[] }
+
+/** The edit that `update` makes to `rule`, as shown now. */
+function editOf(rule: NotificationRule, update: NotificationRuleUpdate): RuleEdit | undefined {
+  if (update.enabled !== undefined) return { field: "enabled", to: update.enabled, was: rule.enabled }
+  if (update.cooldownSeconds !== undefined) return { field: "cooldownSeconds", to: update.cooldownSeconds, was: rule.cooldownSeconds }
+  if (update.recipients) {
+    const next = new Set(update.recipients)
+    const had = new Set(rule.recipients)
+    return {
+      field: "recipients",
+      add: update.recipients.filter((r) => !had.has(r)),
+      remove: rule.recipients.filter((r) => !next.has(r)),
+    }
+  }
 }
 
-/** What `update` changes, as it is now: the update that puts it back. */
-function before(rule: NotificationRule, update: NotificationRuleUpdate): NotificationRuleUpdate {
-  return Object.fromEntries(Object.keys(update).map((k) => [k, rule[k as keyof NotificationRule]]))
+function reverse(e: RuleEdit): RuleEdit {
+  if (e.field === "recipients") return { field: "recipients", add: e.remove, remove: e.add }
+  return { ...e, to: e.was, was: e.to } as RuleEdit
+}
+
+/** The update that makes `e` to `rule` as it is now. Recipients keep their order. */
+function updateOf(rule: NotificationRule, e: RuleEdit): NotificationRuleUpdate {
+  if (e.field === "enabled") return { enabled: e.to }
+  if (e.field === "cooldownSeconds") return { cooldownSeconds: e.to }
+  const gone = new Set(e.remove)
+  return { recipients: [...rule.recipients.filter((r) => !gone.has(r)), ...e.add.filter((r) => !rule.recipients.includes(r))] }
+}
+
+/** What a change to a Rule says when it saved: the setting that changed, in the Rule's name. */
+function ruleSaved(name: string, e: RuleEdit) {
+  if (e.field === "enabled") return `${name} is ${e.to ? "on" : "off"}.`
+  if (e.field === "recipients") return `Who ${name} tells is saved.`
+  return `Cooldown for ${name} is saved.`
 }
 
 export function RuleCard({
@@ -186,15 +217,19 @@ export function RulesTab() {
     queryClient.setQueryData(["my-notifications"], m)
     return m
   }
-  type Told = { rule: string; told: boolean; name: string; before: string[] }
+  // Both saves wait for the one before, and read the cache when they run: two quick clicks both land.
+  const mineNow = () => queryClient.getQueryData<UserNotifications>(["my-notifications"])?.mutedRules ?? []
+  const withTold = (rule: string, told: boolean) => {
+    const muted = mineNow().filter((r) => r !== rule)
+    return setMine(told ? muted : [...muted, rule])
+  }
+  type Told = { rule: string; told: boolean; name: string }
   const setTold = useSaveMutation({
-    mutationFn: ({ rule, told, before }: Told) => {
-      const muted = before.filter((r) => r !== rule)
-      return setMine(told ? muted : [...muted, rule])
-    },
+    mutationFn: ({ rule, told }: Told) => withTold(rule, told),
+    scope: { id: "my-notifications" },
   }, {
     success: (v) => (v.told ? `You'll be told about ${v.name}.` : `You won't be told about ${v.name}. The others still are.`),
-    undo: (v) => setMine(v.before),
+    undo: (v) => withTold(v.rule, !v.told),
     failed: "Couldn't change that",
   })
   const templates = useQuery({ queryKey: ["notification-templates"], queryFn: ({ signal }) => fetchRuleTemplates(signal), staleTime: Infinity })
@@ -213,12 +248,19 @@ export function RulesTab() {
     queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => old?.map((r) => (r.id === rule.id ? rule : r)))
     return rule
   }
-  type Change = { id: string; name: string; update: NotificationRuleUpdate; before: NotificationRuleUpdate }
+  const apply = async (id: string, e: RuleEdit) => {
+    const now = queryClient.getQueryData<NotificationRule[]>(rulesKey)?.find((r) => r.id === id)
+    if (!now) throw new Error("the Rule is gone")
+    return put(id, updateOf(now, e))
+  }
+  type Change = { id: string; name: string; edit: RuleEdit }
+  // Saves wait for the one before and read the Rule as it is then, so two quick clicks both land.
   const save = useSaveMutation({
-    mutationFn: (c: Change) => put(c.id, c.update),
+    mutationFn: (c: Change) => apply(c.id, c.edit),
+    scope: { id: "notification-rules" },
   }, {
-    success: (c) => ruleSaved(c.name, c.update),
-    undo: (c) => put(c.id, c.before),
+    success: (c) => ruleSaved(c.name, c.edit),
+    undo: (c) => apply(c.id, reverse(c.edit)),
     failed: "Couldn't save the Rule",
     show: (c) => ruleCardId(c.id),
   })
@@ -264,10 +306,13 @@ export function RulesTab() {
               channels={channels.data}
               users={users.data}
               me={mine.data}
-              setTold={(told) => setTold.mutate({ rule: r.id, told, name: r.name, before: mine.data?.mutedRules ?? [] })}
+              setTold={(told) => setTold.mutate({ rule: r.id, told, name: r.name })}
               saving={save.isPending && save.variables?.id === r.id}
               error={save.isError && save.variables?.id === r.id ? save.error.message : undefined}
-              save={(update) => save.mutate({ id: r.id, name: r.name, update, before: before(r, update) })}
+              save={(update) => {
+                const edit = editOf(r, update)
+                if (edit) save.mutate({ id: r.id, name: r.name, edit })
+              }}
               now={rules.dataUpdatedAt}
               onEdit={() => setEditing(r.id)}
               onEditMessage={() => setEditingMessage(r.id)}
