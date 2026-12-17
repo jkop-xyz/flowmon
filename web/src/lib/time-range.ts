@@ -18,8 +18,8 @@ const minute = 60_000
 const hour = 60 * minute
 const day = 24 * hour
 
-// The longest preset, and slack for a selection of all of it, snapped to whole hours.
-const maxWindowMs = 92 * day
+/** The longest window: the longest preset. The Custom form, Zoom out and a window in the URL all stop here. */
+export const maxWindowMs = 90 * day
 
 const preset = (value: string, label: string, ms: number): TimeRange => ({
   value,
@@ -50,11 +50,19 @@ function parseInstant(value: string | null): Date | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d
 }
 
-/** The identity a window has as a range (`TimeRange.value`), rounded to whole seconds as the URL is, so a query keyed with it is the one the zoomed page asks. */
+/**
+ * A window as the URL holds it: out to whole seconds, and no longer than the longest window (a selection of all
+ * of the longest chart reaches a step past it, so its start gives way). The one rule for a link and a key.
+ */
+function windowBounds(from: Date, to: Date): { from: number; to: number } {
+  const end = Math.ceil(to.getTime() / 1000) * 1000
+  return { from: Math.max(Math.floor(from.getTime() / 1000) * 1000, end - maxWindowMs), to: end }
+}
+
+/** The identity a window has as a range (`TimeRange.value`), as the URL holds it, so a query keyed with it is the one the zoomed page asks. */
 export function windowKey(from: Date, to: Date): string {
-  const f = new Date(Math.floor(from.getTime() / 1000) * 1000)
-  const t = new Date(Math.ceil(to.getTime() / 1000) * 1000)
-  return `${isoSeconds(f.getTime())}/${isoSeconds(t.getTime())}`
+  const w = windowBounds(from, to)
+  return `${isoSeconds(w.from)}/${isoSeconds(w.to)}`
 }
 
 function windowRange(from: Date, to: Date): TimeRange {
@@ -79,9 +87,10 @@ export function parseTimeRange(params: URLSearchParams): TimeRange {
 /** `search` with the window set and any preset dropped, for a link that opens another page on that window. */
 export function windowSearch(search: string, from: Date, to: Date): string {
   const params = new URLSearchParams(search)
+  const w = windowBounds(from, to)
   params.delete("range")
-  params.set("from", isoSeconds(Math.floor(from.getTime() / 1000) * 1000))
-  params.set("to", isoSeconds(Math.ceil(to.getTime() / 1000) * 1000))
+  params.set("from", isoSeconds(w.from))
+  params.set("to", isoSeconds(w.to))
   return `?${params}`
 }
 
@@ -102,8 +111,9 @@ export type ZoomOut = { preset: string } | { from: Date; to: Date }
 
 /**
  * What "Zoom out" goes to: a preset steps to the next larger preset; a window doubles around its
- * middle, ending no later than `now` and no longer than the longest window. Undefined at the
- * longest preset, or for a window that can't grow.
+ * middle. At the live edge, where it can't end after `now`, it starts earlier instead, so it keeps twice
+ * its length; it is never longer than the longest window. Undefined at the longest preset, or for a
+ * window that can't grow.
  */
 export function zoomOutOf(range: TimeRange, now: number = Date.now()): ZoomOut | undefined {
   if (!range.window) {
@@ -112,8 +122,14 @@ export function zoomOutOf(range: TimeRange, now: number = Date.now()): ZoomOut |
   }
   const length = range.ms
   const middle = (range.window.from.getTime() + range.window.to.getTime()) / 2
-  const to = Math.min(Math.ceil((middle + length) / 1000) * 1000, Math.floor(now / 1000) * 1000)
-  const from = Math.max(Math.floor((middle - length) / 1000) * 1000, to - maxWindowMs)
+  let to = Math.ceil((middle + length) / 1000) * 1000
+  let from = Math.floor((middle - length) / 1000) * 1000
+  const latest = Math.floor(now / 1000) * 1000
+  if (to > latest) {
+    from -= to - latest
+    to = latest
+  }
+  from = Math.max(from, to - maxWindowMs)
   if (from >= range.window.from.getTime() && to <= range.window.to.getTime()) return undefined
   return { from: new Date(from), to: new Date(to) }
 }
@@ -125,6 +141,11 @@ export function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+const noSuchTime = "That time doesn't exist here: the clocks skip it when they go forward"
+
+/** Whether a local time exists: at the spring change the clocks skip an hour, and a time in it reads as the hour after. */
+const exists = (text: string, d: Date) => toLocalInput(d) === text.slice(0, 16)
+
 export type CustomWindow = { window?: { from: Date; to: Date }; errors: { from?: string; to?: string } }
 
 /** A window typed into the Custom form's two `datetime-local` inputs, or what is wrong with each field. */
@@ -135,9 +156,12 @@ export function parseCustomWindow(fromText: string, toText: string, now: number 
   if (!from || Number.isNaN(from.getTime())) errors.from = "Enter a start time"
   if (!to || Number.isNaN(to.getTime())) errors.to = "Enter an end time"
   if (errors.from || errors.to || !from || !to) return { errors }
+  if (!exists(fromText, from)) errors.from = noSuchTime
+  if (!exists(toText, to)) errors.to = noSuchTime
+  if (errors.from || errors.to) return { errors }
   if (to.getTime() > now) errors.to = "The end can't be in the future"
   else if (to <= from) errors.to = "The end must be after the start"
-  else if (to.getTime() - from.getTime() > maxWindowMs) errors.to = "A window can be at most 90 days long"
+  else if (to.getTime() - from.getTime() > maxWindowMs) errors.to = `A window can be at most ${maxWindowMs / day} days long`
   return errors.to ? { errors } : { window: { from, to }, errors }
 }
 
@@ -156,7 +180,8 @@ export function useTimeRange() {
   const [params, setParams] = useSearchParams()
   const range = parseTimeRange(params)
 
-  const setRange = (next: string) => {
+  // Choosing a preset replaces the entry, but leaving a window for live adds one, so Back returns to the window.
+  const setRange = (next: string, opts: { replace?: boolean } = {}) => {
     setParams(
       (prev) => {
         const updated = new URLSearchParams(prev)
@@ -166,7 +191,7 @@ export function useTimeRange() {
         else updated.set("range", next)
         return updated
       },
-      { replace: true },
+      { replace: opts.replace ?? true },
     )
   }
 

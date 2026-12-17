@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { formatWindow } from "./format"
-import { isPastWindow, liveLike, parseCustomWindow, parseTimeRange, pollEvery, resolveRange, timeRangePresets, toLocalInput, windowSearch, zoomOutOf } from "./time-range"
+import { isPastWindow, liveLike, parseCustomWindow, parseTimeRange, pollEvery, resolveRange, timeRangePresets, toLocalInput, windowKey, windowSearch, zoomOutOf } from "./time-range"
 
 const parse = (search: string) => parseTimeRange(new URLSearchParams(search))
 
@@ -49,8 +49,13 @@ describe("parseTimeRange", () => {
     expect(parse("from=2026-09-06T00:00:00Z&to=2026-12-05T00:00:00Z").window).toBeDefined()
   })
 
-  it("accepts all of the 90-day chart selected, snapped out to whole hours", () => {
-    expect(parse("from=2026-09-05T22:00:00Z&to=2026-12-05T01:00:00Z").window).toBeDefined()
+  it("opens a selection of all of the 90-day chart, which reaches a step past 90 days, on 90 days", () => {
+    const from = new Date("2026-09-05T22:00:00Z")
+    const to = new Date("2026-12-05T01:00:00Z")
+    const r = parse(windowSearch("", from, to).slice(1))
+    expect(r.window?.to).toEqual(to)
+    expect(r.ms).toBe(90 * 24 * 3_600_000)
+    expect(r.value).toBe(windowKey(from, to))
   })
 })
 
@@ -147,13 +152,31 @@ describe("zoomOutOf", () => {
     expect(zoomOutOf(r, now)).toEqual({ from: new Date("2026-12-17T07:30:00Z"), to: new Date("2026-12-17T09:30:00Z") })
   })
 
-  it("ends no later than now", () => {
+  it("ends no later than now, and keeps twice its length", () => {
     const r = parse("from=2026-12-17T11:40:00Z&to=2026-12-17T11:58:00Z")
-    expect(zoomOutOf(r, now)).toEqual({ from: new Date("2026-12-17T11:31:00Z"), to: new Date("2026-12-17T12:00:00Z") })
+    expect(zoomOutOf(r, now)).toEqual({ from: new Date("2026-12-17T11:24:00Z"), to: new Date("2026-12-17T12:00:00Z") })
+  })
+
+  it("keeps twice its length at the live edge by starting earlier", () => {
+    const edge = Date.UTC(2026, 11, 17, 8, 12, 0)
+    const r = parse("from=2026-12-17T08:00:00Z&to=2026-12-17T08:10:00Z")
+    const z = zoomOutOf(r, edge)
+    expect(z).toEqual({ from: new Date("2026-12-17T07:52:00Z"), to: new Date("2026-12-17T08:12:00Z") })
+  })
+
+  it("keeps twice its length for a window that ends at now", () => {
+    const r = parse("from=2026-12-17T11:50:00Z&to=2026-12-17T12:00:00Z")
+    expect(zoomOutOf(r, now)).toEqual({ from: new Date("2026-12-17T11:40:00Z"), to: new Date("2026-12-17T12:00:00Z") })
+  })
+
+  it("is not longer than 90 days", () => {
+    const r = parse("from=2026-10-01T00:00:00Z&to=2026-12-01T00:00:00Z")
+    const z = zoomOutOf(r, now) as { from: Date; to: Date }
+    expect(z.to.getTime() - z.from.getTime()).toBe(90 * 24 * 3_600_000)
   })
 
   it("is not offered for a window that cannot grow", () => {
-    const r = parse("from=2026-09-16T12:00:00Z&to=2026-12-17T12:00:00Z")
+    const r = parse("from=2026-09-18T12:00:00Z&to=2026-12-17T12:00:00Z")
     expect(zoomOutOf(r, now)).toBeUndefined()
   })
 })

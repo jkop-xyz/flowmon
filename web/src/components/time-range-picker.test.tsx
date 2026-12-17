@@ -178,6 +178,16 @@ describe("the time range picker", () => {
       await user.click(screen.getByRole("button", { name: /Back to live/ }))
       expect(where()).toBe("/?tab=activity&range=6h")
     })
+
+    it("adds a history entry, so Back returns to the window", async () => {
+      const user = userEvent.setup()
+      renderPicker("?from=2026-12-16T08:00:00Z&to=2026-12-16T13:00:00Z")
+      await open(user)
+      await user.click(screen.getByRole("button", { name: /Back to live/ }))
+      expect(params().get("range")).toBe("6h")
+      await user.click(screen.getByRole("button", { name: "Go back" }))
+      expect(params().get("from")).toBe("2026-12-16T08:00:00Z")
+    })
   })
 })
 

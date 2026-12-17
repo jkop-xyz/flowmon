@@ -91,7 +91,7 @@ export function TimeRangePicker() {
             Zoom out
           </Button>
           {range.window && (
-            <Button variant="ghost" size="sm" className={item} onClick={done(() => setRange(liveLike(range).value))}>
+            <Button variant="ghost" size="sm" className={item} onClick={done(() => setRange(liveLike(range).value, { replace: false }))}>
               Back to live
               <span className="ml-auto text-xs font-normal text-muted-foreground">{liveLike(range).label}</span>
             </Button>
