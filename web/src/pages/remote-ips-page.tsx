@@ -16,7 +16,7 @@ import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
 import { sortRows, useSort } from "@/lib/sort"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 /** Accepts an address and opens its page. */
 function OpenIPForm() {
@@ -69,7 +69,7 @@ export function RemoteIPsPage() {
   const query = useQuery({
     queryKey: ["remote-ips", range.value, exporter, server.by, server.asc],
     queryFn: ({ signal }) => fetchRemoteIPs({ ...resolveRange(range), exporter }, server.by, server.asc, signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const rangeFrom = resolveRange(range).from

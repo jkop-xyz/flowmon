@@ -3,6 +3,7 @@ import { Link } from "react-router"
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, XAxis, YAxis } from "recharts"
 
 import { NamedExporter } from "@/components/named"
+import { WindowPopover } from "@/components/window-popover"
 import {
   ChartContainer,
   ChartLegend,
@@ -15,7 +16,9 @@ import { cn } from "@/lib/utils"
 import { dragSelection, keySelection, tapSelection, type Extent, type Selection } from "@/lib/chart-selection"
 import { classificationHistoryPath } from "@/lib/anchors"
 import type { ClassificationChange } from "@/lib/api"
-import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
+import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks, formatWindow } from "@/lib/format"
+import { peakSentence, plotPlacement, windowPeaks, useWindowSelection } from "@/lib/window-selection"
+import type { WindowSubject } from "@/lib/window-pivots"
 
 /**
  * One line on the chart: a field of each point, in bits per second. An "under" series is only a
@@ -67,6 +70,7 @@ export function TrafficChart<K extends string>({
   noteExtra,
   compact = false,
   fill = false,
+  selectable,
   selection,
   onSelect,
 }: {
@@ -94,11 +98,19 @@ export function TrafficChart<K extends string>({
   /** Grow from the usual height to fill its parent, a flex column: for a card that a
    * taller one beside it stretches. */
   fill?: boolean
-  /** A window to mark, in ms. */
+  /**
+   * Makes the chart selectable (drag or click, tap, or the arrow keys), with a popover on the window to zoom
+   * every card to it or open Flows, Logs and DNS on it. `subject` is what the page is about.
+   */
+  selectable?: { subject: WindowSubject }
+  /** The selection, when the page keeps it (with `onSelect`) to show more than the popover does. */
   selection?: Selection
-  /** Makes the chart selectable: drag or click, tap, or the arrow keys. Called with null to clear. */
+  /** Called with the window picked, or null to clear it. Without `selection`, the chart keeps it itself. */
   onSelect?: (s: Selection | null) => void
 }) {
+  const own = useWindowSelection()
+  const kept = onSelect ? selection : own.selection
+  const pick = onSelect ?? (selectable ? own.select : undefined)
   const config: ChartConfig = Object.fromEntries(
     series.map((s) => [s.key, { label: s.label, color: s.color, icon: s.variant && legendIcons[s.variant](s.color) }]),
   )
@@ -121,17 +133,17 @@ export function TrafficChart<K extends string>({
   const [preview, setPreview] = useState<Selection>()
   // A touch is followed by emulated mouse events that would replace the tap's wider window.
   const touchedAt = useRef(0)
-  const shown = preview ?? selection
+  const shown = preview ?? kept
   const hover = (state: { activeTooltipIndex?: unknown }) => {
     const i = pointIndex(state)
     return i === undefined ? undefined : data[i]?.time
   }
   const finish = () => {
-    if (preview) onSelect?.(preview)
+    if (preview) pick?.(preview)
     anchor.current = undefined
     setPreview(undefined)
   }
-  const selecting = onSelect && extent
+  const selecting = pick && extent
   const handlers = selecting
     ? {
         onMouseDown: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
@@ -167,19 +179,22 @@ export function TrafficChart<K extends string>({
     if (e.clientX < left || e.clientX > right) return
     const t = extent.first + ((e.clientX - left) / (right - left)) * (extent.end - extent.first)
     const point = [...data].reverse().find((d) => d.time <= t)
-    if (point) onSelect(tapSelection(point.time, extent, tapAround))
+    if (point) pick(tapSelection(point.time, extent, tapAround))
   }
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!selecting) return
     if (e.key === "Escape") {
-      if (selection) onSelect(null)
+      if (kept) pick(null)
       return
     }
-    const next = keySelection(selection ?? null, e.key, e.shiftKey, extent)
+    const next = keySelection(kept ?? null, e.key, e.shiftKey, extent)
     if (!next) return
     e.preventDefault()
-    onSelect(next)
+    pick(next)
   }
+  const selectedPeaks = kept
+    ? windowPeaks(data, series.filter((s) => s.variant === undefined), kept)
+    : []
   const yTicks = niceTicks(Math.max(0, ...points.flatMap((p) => series.map((s) => p[s.key])), ...limits.map((l) => l.value)))
 
   return (
@@ -187,9 +202,9 @@ export function TrafficChart<K extends string>({
       className={cn(
         "relative w-full min-w-0 rounded-md",
         fill && "flex flex-1 flex-col",
-        onSelect && "select-none",
+        pick && "select-none",
       )}
-      {...(onSelect && {
+      {...(pick && {
         tabIndex: 0,
         role: "group",
         "aria-label": "Chart. Use the left and right arrow keys to select a time window, Shift to extend it, Escape to clear.",
@@ -338,6 +353,23 @@ export function TrafficChart<K extends string>({
           <ChartLegend content={<ChartLegendContent />} />
         </AreaChart>
       </ChartContainer>
+      {selectable && pick && (
+        <p role="status" className="sr-only">
+          {kept && !preview
+            ? `Selected ${formatWindow(new Date(kept.from), new Date(kept.to))}. ${peakSentence(selectedPeaks, format)}. Press Tab for what to do with it.`
+            : ""}
+        </p>
+      )}
+      {selectable && pick && kept && !preview && extent && (
+        <WindowPopover
+          window={kept}
+          subject={selectable.subject}
+          peaks={selectedPeaks}
+          format={format}
+          style={plotPlacement(((kept.from + kept.to) / 2 - extent.first) / (extent.end - extent.first), margin.left + yAxisWidth, margin.right)}
+          onClose={() => pick(null)}
+        />
+      )}
       {empty && (
         <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
           No {noun} in this time range yet.

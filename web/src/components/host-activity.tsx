@@ -21,7 +21,7 @@ import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
   { key: "receivedBps", label: "Received", color: "var(--chart-1)" },
@@ -38,7 +38,7 @@ export function HostActivity({ host, summary, identity }: { host: string; summar
   const traffic = useQuery({
     queryKey: ["host-traffic", host, range.value, exporter],
     queryFn: ({ signal }) => fetchHostTraffic(host, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const serviceNames = useServiceNames(
@@ -80,6 +80,7 @@ export function HostActivity({ host, summary, identity }: { host: string; summar
               stepSeconds={traffic.data.result.stepSeconds}
               rangeMs={range.ms}
               incompleteFrom={new Date(traffic.data.incompleteFrom).getTime()}
+              selectable={{ subject: { kind: "host", host } }}
             />
           )}
           {summary.data && (

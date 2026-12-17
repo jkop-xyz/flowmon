@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useCan } from "@/hooks/use-can"
 import { formatNumber } from "@/lib/format"
 import { fetchLogCount } from "@/lib/logs"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 /**
  * How many Log Lines an address is mentioned in, or a Device sent, in the range. Undefined where there
@@ -19,7 +19,7 @@ function useLogCount(param: "mention" | "device", value: string) {
       return fetchLogCount(new URLSearchParams({ [param]: value, from: w.from.toISOString(), to: w.to.toISOString() }), signal)
     },
     enabled: allowed,
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     // dimmed by the Log lines card (its `refreshing`)
     placeholderData: (previous) => previous,
   })

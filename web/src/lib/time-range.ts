@@ -5,9 +5,9 @@ import { formatWindow } from "@/lib/format"
 export type TimeRange = {
   /** Identity for query keys: a preset's value ("1h"), or "<fromISO>/<toISO>" for a window. */
   value: string
-  /** For the picker: "Last hour", or the window, e.g. "5 Dec, 08:55–09:04". */
+  /** For the picker: "Last hour", or the window, e.g. "Today 08:55–09:04" or "5 Dec, 08:55–09:04". */
   label: string
-  /** For sentences: "last hour", or the window as in label. */
+  /** For sentences: "last hour", or the window with its date, e.g. "5 Dec, 08:55–09:04". */
   phrase: string
   ms: number
   /** Set for an exact window; a preset ends now. */
@@ -50,12 +50,18 @@ function parseInstant(value: string | null): Date | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d
 }
 
+/** The identity a window has as a range (`TimeRange.value`), rounded to whole seconds as the URL is, so a query keyed with it is the one the zoomed page asks. */
+export function windowKey(from: Date, to: Date): string {
+  const f = new Date(Math.floor(from.getTime() / 1000) * 1000)
+  const t = new Date(Math.ceil(to.getTime() / 1000) * 1000)
+  return `${isoSeconds(f.getTime())}/${isoSeconds(t.getTime())}`
+}
+
 function windowRange(from: Date, to: Date): TimeRange {
-  const label = formatWindow(from, to)
   return {
-    value: `${isoSeconds(from.getTime())}/${isoSeconds(to.getTime())}`,
-    label,
-    phrase: label,
+    value: windowKey(from, to),
+    label: formatWindow(from, to, undefined, new Date()),
+    phrase: formatWindow(from, to),
     ms: to.getTime() - from.getTime(),
     window: { from, to },
   }
@@ -79,10 +85,72 @@ export function windowSearch(search: string, from: Date, to: Date): string {
   return `?${params}`
 }
 
+/** A window that ended this long ago is settled: the data in it no longer changes, so nothing polls for it. */
+const settledAfterMs = 2 * minute
+
+/** Whether the range is an exact window that ended a while ago, so it is not live. */
+export function isPastWindow(range: TimeRange, now: number = Date.now()): boolean {
+  return range.window !== undefined && range.window.to.getTime() < now - settledAfterMs
+}
+
+/** A query's `refetchInterval` for data of a range: `ms`, or none for a window in the past. */
+export function pollEvery(range: TimeRange, ms: number): number | false {
+  return isPastWindow(range) ? false : ms
+}
+
+export type ZoomOut = { preset: string } | { from: Date; to: Date }
+
+/**
+ * What "Zoom out" goes to: a preset steps to the next larger preset; a window doubles around its
+ * middle, ending no later than `now` and no longer than the longest window. Undefined at the
+ * longest preset, or for a window that can't grow.
+ */
+export function zoomOutOf(range: TimeRange, now: number = Date.now()): ZoomOut | undefined {
+  if (!range.window) {
+    const next = timeRangePresets[timeRangePresets.findIndex((p) => p.value === range.value) + 1]
+    return next && { preset: next.value }
+  }
+  const length = range.ms
+  const middle = (range.window.from.getTime() + range.window.to.getTime()) / 2
+  const to = Math.min(Math.ceil((middle + length) / 1000) * 1000, Math.floor(now / 1000) * 1000)
+  const from = Math.max(Math.floor((middle - length) / 1000) * 1000, to - maxWindowMs)
+  if (from >= range.window.from.getTime() && to <= range.window.to.getTime()) return undefined
+  return { from: new Date(from), to: new Date(to) }
+}
+
+const pad = (n: number) => String(n).padStart(2, "0")
+
+/** A time as a `datetime-local` input holds it: local time to the minute, "2026-12-17T17:05". */
+export function toLocalInput(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+export type CustomWindow = { window?: { from: Date; to: Date }; errors: { from?: string; to?: string } }
+
+/** A window typed into the Custom form's two `datetime-local` inputs, or what is wrong with each field. */
+export function parseCustomWindow(fromText: string, toText: string, now: number = Date.now()): CustomWindow {
+  const errors: CustomWindow["errors"] = {}
+  const from = fromText ? new Date(fromText) : undefined
+  const to = toText ? new Date(toText) : undefined
+  if (!from || Number.isNaN(from.getTime())) errors.from = "Enter a start time"
+  if (!to || Number.isNaN(to.getTime())) errors.to = "Enter an end time"
+  if (errors.from || errors.to || !from || !to) return { errors }
+  if (to.getTime() > now) errors.to = "The end can't be in the future"
+  else if (to <= from) errors.to = "The end must be after the start"
+  else if (to.getTime() - from.getTime() > maxWindowMs) errors.to = "A window can be at most 90 days long"
+  return errors.to ? { errors } : { window: { from, to }, errors }
+}
+
+/** The preset a window goes back to when it is made live again: the shortest one that covers its length. */
+export function liveLike(range: TimeRange): TimeRange {
+  return timeRangePresets.find((p) => p.ms >= range.ms) ?? timeRangePresets[timeRangePresets.length - 1]
+}
+
 /**
  * The global time range, kept in the URL (?range=1h, or ?from=&to= for an exact window)
  * so it survives reloads, is shared by every page and can be linked to. A preset ends
- * now and pages resolve it when they fetch, so polling moves it forward; a window stays put.
+ * now and pages resolve it when they fetch, so polling moves it forward; a window stays put,
+ * and a window in the past is not polled.
  */
 export function useTimeRange() {
   const [params, setParams] = useSearchParams()
@@ -102,11 +170,19 @@ export function useTimeRange() {
     )
   }
 
+  // A window is a step the person can go Back from, unlike a preset.
   const setWindow = (from: Date, to: Date) => {
-    setParams((prev) => new URLSearchParams(windowSearch(prev.toString(), from, to)), { replace: true })
+    setParams((prev) => new URLSearchParams(windowSearch(prev.toString(), from, to)))
   }
 
-  return { range, setRange, setWindow }
+  const zoomOut = () => {
+    const next = zoomOutOf(range)
+    if (!next) return
+    if ("preset" in next) setRange(next.preset)
+    else setWindow(next.from, next.to)
+  }
+
+  return { range, setRange, setWindow, zoomOut, canZoomOut: zoomOutOf(range) !== undefined }
 }
 
 export function resolveRange(range: TimeRange, now: number = Date.now()) {

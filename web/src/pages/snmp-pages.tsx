@@ -25,7 +25,7 @@ import {
 import { formatBitsPerSecond, formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { sourcesLink } from "@/lib/sources"
 import { usePageSubject } from "@/hooks/use-page-subject"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 const series: TrafficSeries<"inBps" | "outBps">[] = [
   { key: "inBps", label: "In", color: "var(--chart-1)" },
@@ -210,7 +210,7 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
   const query = useQuery({
     queryKey: ["interface-series", id, iface.ifIndex, range.value],
     queryFn: ({ signal }) => fetchInterfaceSeries(id, iface.ifIndex, resolveRange(range), signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   return (
@@ -240,6 +240,7 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
             incompleteFrom={query.dataUpdatedAt - 60_000}
             noun="counters"
             restarts={query.data.restarts}
+            selectable={{ subject: { kind: "all" } }}
           />
         )}
       </CardContent>
@@ -291,7 +292,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
   const query = useQuery({
     queryKey: ["device-health", device.source.id, range.value],
     queryFn: ({ signal }) => fetchDeviceHealth(device.source.id, resolveRange(range), signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const m = device.health?.metrics
@@ -395,6 +396,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               noun="readings"
               note={false}
               restarts={restarts}
+              selectable={{ subject: { kind: "all" } }}
             />
           </div>
         )}
@@ -411,6 +413,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               noun="readings"
               note={false}
               restarts={restarts}
+              selectable={{ subject: { kind: "all" } }}
             />
           </div>
         )}
