@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest"
-
-// Berlin set its clocks forward at 02:00 on 29 March 2026, so 02:00 to 02:59 never happened.
-process.env.TZ = "Europe/Berlin"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import { parseCustomWindow } from "./time-range"
+
+// Berlin set its clocks forward at 02:00 on 29 March 2026, so 02:00 to 02:59 never happened.
+beforeAll(() => {
+  vi.stubEnv("TZ", "Europe/Berlin")
+})
 
 describe("a Custom window over the spring clock change", () => {
   const now = new Date(2026, 3, 1, 12, 0).getTime()
