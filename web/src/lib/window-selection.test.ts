@@ -24,7 +24,15 @@ describe("windowPeaks", () => {
 
 describe("peakSentence", () => {
   it("lists the series that had anything", () => {
-    expect(peakSentence([{ label: "Download", value: 40 }, { label: "Upload", value: 0 }], (v) => `${v} Mbit/s`)).toBe("Peak Download 40 Mbit/s")
+    expect(
+      peakSentence(
+        [
+          { label: "Download", value: 40 },
+          { label: "Upload", value: 0 },
+        ],
+        (v) => `${v} Mbit/s`,
+      ),
+    ).toBe("Peak Download 40 Mbit/s")
   })
 
   it("says so when nothing happened", () => {

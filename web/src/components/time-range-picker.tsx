@@ -6,7 +6,14 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
-import { liveLike, parseCustomWindow, resolveRange, timeRangePresets, toLocalInput, useTimeRange } from "@/lib/time-range"
+import {
+  liveLike,
+  parseCustomWindow,
+  resolveRange,
+  timeRangePresets,
+  toLocalInput,
+  useTimeRange,
+} from "@/lib/time-range"
 
 const item = "w-full justify-start"
 
@@ -32,7 +39,12 @@ export function TimeRangePicker() {
       }}
     >
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="min-w-0 flex-1 justify-start font-normal sm:max-w-72 sm:min-w-44 sm:flex-none" aria-label={`Time range: ${range.label}`}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="min-w-0 flex-1 justify-start font-normal sm:max-w-72 sm:min-w-44 sm:flex-none"
+          aria-label={`Time range: ${range.label}`}
+        >
           <Clock className="text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-left">{range.label}</span>
           <ChevronDown className="text-muted-foreground" />
@@ -91,7 +103,13 @@ export function TimeRangePicker() {
 }
 
 /** From and to in local time, checked before they are applied: the start before the end, the end not in the future. */
-function CustomForm({ initial, onApply }: { initial: { from: Date; to: Date }; onApply: (from: Date, to: Date) => void }) {
+function CustomForm({
+  initial,
+  onApply,
+}: {
+  initial: { from: Date; to: Date }
+  onApply: (from: Date, to: Date) => void
+}) {
   const [from, setFrom] = useState(() => toLocalInput(initial.from))
   const [to, setTo] = useState(() => toLocalInput(initial.to))
   const [latest] = useState(() => toLocalInput(new Date()))

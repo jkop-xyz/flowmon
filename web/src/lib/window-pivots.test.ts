@@ -23,7 +23,13 @@ describe("windowPivots", () => {
   })
 
   it("filters by a Local Host, and opens its own DNS tab", () => {
-    const p = windowPivots({ kind: "host", host: "192.168.88.44" }, from, to, "?tab=activity&by=service", "/hosts/192.168.88.44")
+    const p = windowPivots(
+      { kind: "host", host: "192.168.88.44" },
+      from,
+      to,
+      "?tab=activity&by=service",
+      "/hosts/192.168.88.44",
+    )
     expect(params(p.flows)).toEqual({ ...window, host: "192.168.88.44" })
     expect(params(p.logs)).toEqual({ ...window, address: "192.168.88.44" })
     expect(p.dns?.pathname).toBe("/hosts/192.168.88.44")
@@ -31,7 +37,13 @@ describe("windowPivots", () => {
   })
 
   it("filters by a Device", () => {
-    const p = windowPivots({ kind: "host", host: "device:aa:bb:cc:dd:ee:ff" }, from, to, "?tab=talked-to", "/devices/aa:bb:cc:dd:ee:ff")
+    const p = windowPivots(
+      { kind: "host", host: "device:aa:bb:cc:dd:ee:ff" },
+      from,
+      to,
+      "?tab=talked-to",
+      "/devices/aa:bb:cc:dd:ee:ff",
+    )
     expect(params(p.flows)).toEqual({ ...window, device: "aa:bb:cc:dd:ee:ff" })
     expect(params(p.logs)).toEqual({ ...window, device: "aa:bb:cc:dd:ee:ff" })
     expect(p.dns?.pathname).toBe("/devices/aa%3Abb%3Acc%3Add%3Aee%3Aff")

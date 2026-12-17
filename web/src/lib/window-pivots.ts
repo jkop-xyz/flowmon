@@ -26,7 +26,13 @@ const subjectPage = (host: string) =>
  * page's own `tab` and `by` are dropped, but the time range's other settings (the Exporter) go on. DNS for a host
  * is its own DNS tab; for the whole network it is the DNS page, which is left out on a DNS page.
  */
-export function windowPivots(subject: WindowSubject, from: Date, to: Date, search: string, pathname: string): WindowPivots {
+export function windowPivots(
+  subject: WindowSubject,
+  from: Date,
+  to: Date,
+  search: string,
+  pathname: string,
+): WindowPivots {
   const base = windowSearch(pivotSearch(search), from, to)
   const flows = new URLSearchParams(base)
   let logs = {}

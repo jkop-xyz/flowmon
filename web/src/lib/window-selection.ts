@@ -11,7 +11,10 @@ export function useWindowSelection() {
   const { range } = useTimeRange()
   const [picked, setPicked] = useState<{ range: string; window: Selection }>()
   const selection = picked?.range === range.value ? picked.window : undefined
-  const select = useCallback((s: Selection | null) => setPicked(s ? { range: range.value, window: s } : undefined), [range.value])
+  const select = useCallback(
+    (s: Selection | null) => setPicked(s ? { range: range.value, window: s } : undefined),
+    [range.value],
+  )
   return { selection, select }
 }
 
@@ -33,7 +36,9 @@ export function windowPeaks<K extends string>(
 /** The window's busiest series, as one line: "Peak Download 96 Mbit/s, Upload 4 Mbit/s". */
 export function peakSentence(peaks: SeriesPeak[], format: (v: number) => string): string {
   const shown = peaks.filter((p) => p.value > 0)
-  return shown.length === 0 ? "Nothing in this window" : `Peak ${shown.map((p) => `${p.label} ${format(p.value)}`).join(", ")}`
+  return shown.length === 0
+    ? "Nothing in this window"
+    : `Peak ${shown.map((p) => `${p.label} ${format(p.value)}`).join(", ")}`
 }
 
 /** Where a popover sits over a plot: `center` is the middle of the window as a fraction across the plot, `left` and `right` the px the plot is inset by. */

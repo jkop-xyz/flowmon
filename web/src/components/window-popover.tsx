@@ -27,7 +27,7 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
   const { exporter } = useExporterFilter()
   const range = { from: new Date(window.from), to: new Date(window.to), exporter }
   const key = windowKey(range.from, range.to)
-  const network = subject.kind === "all" && subject.talkers
+  const network = subject.kind === "all" && subject.talkers === true
   const hosts = useQuery({
     queryKey: ["window-top", "hosts", key, exporter],
     queryFn: ({ signal }) => fetchTop("hosts", range, signal, 1, { internet: true }),
@@ -107,8 +107,16 @@ export function WindowPopover({
   const { search, pathname } = useLocation()
   const ref = useRef<HTMLDivElement>(null)
   const canLogs = useCan("logs:read")
-  const logStore = useQuery({ queryKey: ["log-store"], queryFn: ({ signal }) => fetchLogStore(signal), enabled: canLogs, staleTime: 60_000, retry: false })
-  const dns = useDNS(subject.kind === "host" ? { host: subject.host } : subject.kind === "domain" ? { domain: subject.domain } : {})
+  const logStore = useQuery({
+    queryKey: ["log-store"],
+    queryFn: ({ signal }) => fetchLogStore(signal),
+    enabled: canLogs,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const dns = useDNS(
+    subject.kind === "host" ? { host: subject.host } : subject.kind === "domain" ? { domain: subject.domain } : {},
+  )
   const from = new Date(w.from)
   const to = new Date(w.to)
   const pivots = windowPivots(subject, from, to, search, pathname)
@@ -152,7 +160,16 @@ export function WindowPopover({
           <p className="text-sm font-medium tabular-nums">{words}</p>
           <p className="text-xs text-muted-foreground tabular-nums">{peakSentence(peaks, format)}</p>
         </div>
-        <Button size="icon-xs" variant="ghost" aria-label="Clear the selection" title="Clear (Esc)" onClick={() => { onClose(); chart()?.focus() }}>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Clear the selection"
+          title="Clear (Esc)"
+          onClick={() => {
+            onClose()
+            chart()?.focus()
+          }}
+        >
           <X />
         </Button>
       </div>
