@@ -11,6 +11,7 @@ import type { Selection } from "@/lib/chart-selection"
 import { useDNS } from "@/lib/dns"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatWindow } from "@/lib/format"
+import { cn } from "@/lib/utils"
 import { groupPeers } from "@/lib/talked-to"
 import { useTimeRange, windowKey } from "@/lib/time-range"
 import { windowPivots, type WindowSubject } from "@/lib/window-pivots"
@@ -125,6 +126,13 @@ export function WindowPopover({
   const [now] = useState(() => new Date())
   const words = formatWindow(from, to, undefined, now)
   const chart = () => ref.current?.parentElement
+  // The click that ends a tap or a click on the chart lands wherever the popover has just appeared, so
+  // it takes no press until that click has passed.
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setArmed(true), 400)
+    return () => clearTimeout(id)
+  }, [])
 
   useEffect(() => {
     const press = (e: Event) => {
@@ -153,7 +161,10 @@ export function WindowPopover({
       // A touch on the popover must not be taken for a tap that selects.
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
-      className="absolute top-2 z-20 flex flex-col gap-2 rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+      className={cn(
+        "mt-2 flex flex-col gap-2 sm:absolute sm:top-2 sm:left-(--popover-left) sm:z-20 sm:mt-0 sm:w-(--popover-width) rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10",
+        !armed && "pointer-events-none",
+      )}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">

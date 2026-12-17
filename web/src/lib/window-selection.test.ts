@@ -42,6 +42,6 @@ describe("peakSentence", () => {
 
 describe("plotPlacement", () => {
   it("keeps the popover inside the chart", () => {
-    expect(plotPlacement(0.5, 96, 8).left).toContain("clamp(0px")
+    expect(plotPlacement(0.5, 96, 8)).toMatchObject({ "--popover-left": expect.stringContaining("clamp(0px") })
   })
 })

@@ -379,6 +379,7 @@ export function TrafficChart<K extends string>({
         <p className="mt-2 text-xs text-muted-foreground">
           Each point averages {formatSeconds(stepSeconds)}.{noteExtra && ` ${noteExtra}`} The shaded end is incomplete:{" "}
           {noun} for it may still arrive.
+          {selectable && !onSelect && " Drag across the chart, or click it, to pick a window."}
         </p>
       )}
       {restarts.length > 0 && (

@@ -41,9 +41,16 @@ export function peakSentence(peaks: SeriesPeak[], format: (v: number) => string)
     : `Peak ${shown.map((p) => `${p.label} ${format(p.value)}`).join(", ")}`
 }
 
-/** Where a popover sits over a plot: `center` is the middle of the window as a fraction across the plot, `left` and `right` the px the plot is inset by. */
+/**
+ * Where a popover sits over a plot, as the custom properties `--popover-left` and `--popover-width` that the
+ * popover's wide-screen classes read (on a phone it sits under the chart instead, so the selection stays in view):
+ * `center` is the middle of the window as a fraction across the plot, `left` and `right` the px the plot is inset by.
+ */
 export function plotPlacement(center: number, left: number, right: number): CSSProperties {
-  const width = "min(24rem, 100%)"
+  const width = "min(22rem, 100%)"
   const middle = `calc(${left}px + (100% - ${left + right}px) * ${center})`
-  return { width, left: `clamp(0px, calc(${middle} - ${width} / 2), calc(100% - ${width}))` }
+  return {
+    "--popover-width": width,
+    "--popover-left": `clamp(0px, calc(${middle} - ${width} / 2), calc(100% - ${width}))`,
+  } as CSSProperties
 }
