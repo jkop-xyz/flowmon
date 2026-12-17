@@ -315,6 +315,7 @@ export function DNSOverviewCard() {
               format={(v) => `${formatNumber(Math.round(v))}/min`}
               noun="lookups"
               note={false}
+              selectable={{ subject: { kind: "all" } }}
             />
             <div className="flex min-w-0 flex-col gap-3">
               <div className="flex self-start rounded-md border p-0.5" role="group" aria-label="Top domains">

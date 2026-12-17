@@ -19,7 +19,7 @@ import {
 import { useDeviceLabels } from "@/lib/devices"
 import { groupEvents, groupSummary, type EventGroup } from "@/lib/event-groups"
 import { muteEnds, useMutes } from "@/lib/mutes"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { pollEvery, resolveRange, useTimeRange } from "@/lib/time-range"
 
 const pageSize = 200
 const macPattern = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/
@@ -217,7 +217,7 @@ export function ActivityFeed() {
       const loaded = pages.reduce((n, p) => n + p.events.length, 0)
       return last.events.length > 0 && loaded < last.total ? loaded : undefined
     },
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
   const setParam = (key: string, value: string) =>

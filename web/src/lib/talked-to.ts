@@ -5,7 +5,7 @@ import { formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { logsWith } from "@/lib/log-links"
 import { pivotSearch } from "@/lib/tabs"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 /**
  * What a Local Host or Device talked to, for its Talked to table (issue 311). The window comes from
@@ -18,7 +18,7 @@ export function useHostPeers(host: string) {
   return useQuery({
     queryKey: ["host-peers", host, range.value, exporter],
     queryFn: ({ signal }) => fetchHostPeers(host, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     // dimmed by the Talked to card (its `refreshing`)
     placeholderData: (previous) => previous,
   })
@@ -99,7 +99,7 @@ export function talkedToCount(result: HostPeers | undefined): string | undefined
 }
 
 /** A host parameter as the Flow Explorer filters it: "device:<mac>" is `device`, the rest `host`. */
-function subjectParams(host: string): [string, string] {
+export function subjectParams(host: string): [string, string] {
   return host.startsWith("device:") ? ["device", host.slice("device:".length)] : ["host", host]
 }
 

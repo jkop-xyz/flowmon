@@ -21,7 +21,7 @@ import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
 import { useLocalNames } from "@/lib/names"
 import { macMatches, useDeviceLabels } from "@/lib/devices"
 import { sortRows, useSort } from "@/lib/sort"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 import { useSaveMutation } from "@/lib/query-client"
 
 export function LocalHostsPage() {
@@ -51,14 +51,14 @@ export function LocalHostsPage() {
   const query = useQuery({
     queryKey: ["top", dimension, range.value, exporter, "all"],
     queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal, 300),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const quiet = useQuery({
     queryKey: ["quiet-devices", range.value],
     queryFn: ({ signal }) => fetchQuietDevices(resolveRange(range), signal),
     enabled: dimension === "devices" && !exporter,
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const items = query.data?.result.items ?? []

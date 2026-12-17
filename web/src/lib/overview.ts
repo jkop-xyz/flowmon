@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { fetchDNS, fetchNetworkOverview, fetchRouterOS, fetchUsageNow } from "@/lib/api"
-import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, type TimeRange, pollEvery } from "@/lib/time-range"
 
 /** The Overview's SNMP side: WAN load, each device's health and interface problems. */
 export function useNetworkOverview() {
@@ -9,7 +9,7 @@ export function useNetworkOverview() {
   return useQuery({
     queryKey: ["overview-network", range.value],
     queryFn: ({ signal }) => fetchNetworkOverview(resolveRange(range), signal),
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     // dimmed by the cards that draw it
     placeholderData: (previous) => previous,
   })
@@ -34,7 +34,7 @@ export function lineShare(bps: number, line: number) {
 export const dnsQuery = (range: TimeRange) => ({
   queryKey: ["dns", range.value, undefined, undefined],
   queryFn: ({ signal }: { signal: AbortSignal }) => fetchDNS(resolveRange(range), {}, signal),
-  refetchInterval: 30_000,
+  refetchInterval: pollEvery(range, 30_000),
   // dimmed by the cards that draw it
   placeholderData: (previous: Awaited<ReturnType<typeof fetchDNS>> | undefined) => previous,
 })
