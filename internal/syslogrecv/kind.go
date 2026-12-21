@@ -192,6 +192,25 @@ func (c config) listeners() []string {
 	return out
 }
 
+// Listens says which ports a Source with settings s binds: TLS is a TCP port.
+func (k *Kind) Listens(s datasource.Settings) []datasource.Port {
+	c, err := parseConfig(s)
+	if err != nil {
+		return nil
+	}
+	var out []datasource.Port
+	if c.udp {
+		out = append(out, datasource.Port{Proto: "udp", Port: c.udpPort})
+	}
+	if c.tcp {
+		out = append(out, datasource.Port{Proto: "tcp", Port: c.tcpPort})
+	}
+	if c.tls {
+		out = append(out, datasource.Port{Proto: "tcp", Port: c.tlsPort})
+	}
+	return out
+}
+
 // Validate checks the settings as a whole.
 func (k *Kind) Validate(s datasource.Settings) error {
 	_, err := parseConfig(s)

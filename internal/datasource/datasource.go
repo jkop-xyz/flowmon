@@ -10,6 +10,8 @@ package datasource
 import (
 	"context"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 // Kind is one integration type. Registering a Kind with the Manager is all it takes to
@@ -24,6 +26,19 @@ type Kind interface {
 	// Run collects for src until ctx ends, reporting each attempt through r. If it
 	// returns before ctx ends, the Manager starts it again after RestartDelay.
 	Run(ctx context.Context, src Source, r Reporter)
+}
+
+// Listener is a Kind whose Sources listen on ports of their own, such as Syslog. The
+// Manager uses it to name the Source that holds a port another one can't bind.
+type Listener interface {
+	Listens(s Settings) []Port
+}
+
+// Port is one port a Source listens on.
+type Port struct {
+	// Proto is "udp" or "tcp".
+	Proto string
+	Port  int
 }
 
 // Category groups Kinds on the Sources page.
@@ -153,5 +168,7 @@ type Health struct {
 	Detail      string     `json:"detail,omitempty"`
 	LastError   *time.Time `json:"lastError,omitempty"`
 	Error       string     `json:"error,omitempty"`
-	Warnings    []string   `json:"warnings,omitempty"`
+	// Diagnosis is Error classified, for the UI to word; set whenever Error is.
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
+	Warnings  []string             `json:"warnings,omitempty"`
 }
