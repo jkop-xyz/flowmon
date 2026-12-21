@@ -248,6 +248,8 @@ function RuleForm({
     for (const f of template.params) if (fieldShown(f, template.params, values)) out[f.key] = values[f.key] ?? ""
     return out
   }
+  // A new Rule's row opens, comes into view with focus and is marked, which says it was added; a toast
+  // would cover that row on a phone.
   const save = useSaveMutation({
     mutationFn: () =>
       rule
@@ -257,7 +259,7 @@ function RuleForm({
       onSaved(saved)
       onClose()
     },
-  }, { success: rule ? `${rule.name} saved.` : "Rule added.", failed: "Couldn't save the Rule" })
+  }, { success: rule ? `${rule.name} saved.` : null, failed: "Couldn't save the Rule" })
   const cancel = useDraft({ values, recipients, cooldown })
   const { errors, check, clear } = useFieldErrors<string>(Object.fromEntries(template.params.map((f) => [f.key, id(f.key)])))
   const preview = useMutation({

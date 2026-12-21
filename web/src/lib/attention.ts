@@ -177,13 +177,12 @@ function lacksWan(e: ExporterStatus, interfaces?: InterfacesResponse) {
   )
 }
 
-/**
- * The enabled Channels that can't deliver: one that is unusable, or whichever is newer of its last
- * test and its latest message in `events` (newest first). A test that failed and a message sent
- * since is not failing, and a message that failed after a good test is.
- */
-function failingChannels(channels: Channel[], events: NotificationEvent[]) {
-  const latest = new Map<string, { failed: boolean; at: number; error?: string }>()
+/** A Channel's latest message that was sent or failed, as `events` (newest first) show it. */
+export type ChannelDelivery = { failed: boolean; at: number; error?: string }
+
+/** Each Channel's latest sent or failed delivery in `events` (newest first). */
+export function latestDeliveries(events: NotificationEvent[]) {
+  const latest = new Map<string, ChannelDelivery>()
   for (const e of events) {
     for (const d of e.deliveries) {
       if ((d.state === "failed" || d.state === "sent") && !latest.has(d.channel)) {
@@ -191,23 +190,48 @@ function failingChannels(channels: Channel[], events: NotificationEvent[]) {
       }
     }
   }
-  return channels.flatMap((c) => {
-    if (!c.enabled) return []
-    const delivery = latest.get(c.id)
-    const testedAt = c.lastTest?.at ?? c.testedAt
-    // Someone who can't see why a Channel fails gets `failing`; with no test behind it, it is unusable.
-    const testFailed = c.lastTest ? !c.lastTest.ok : !!c.failing
-    const unusable = !!c.problem || (!!c.failing && !testedAt)
-    const deliveryDecides = !!delivery && (!testedAt || delivery.at > new Date(testedAt).getTime())
-    const failed = unusable || (deliveryDecides ? delivery.failed : testFailed)
-    if (!failed) return []
-    const diagnosis = c.problem
+  return latest
+}
+
+/**
+ * Whether a Channel can deliver, and what says so: `problem` (it is unusable), its last `test`, or
+ * its latest message (`send`), whichever of those two is newer. A test that failed and a message
+ * sent since is not failing, and a message that failed after a good test is.
+ */
+export function channelHealth(c: Channel, delivery?: ChannelDelivery) {
+  const testedAt = c.lastTest?.at ?? c.testedAt
+  // Someone who can't see why a Channel fails gets `failing`; with no test behind it, it is unusable.
+  const testFailed = c.lastTest ? !c.lastTest.ok : !!c.failing
+  const unusable = !!c.problem || (!!c.failing && !testedAt)
+  const deliveryDecides = !!delivery && (!testedAt || delivery.at > new Date(testedAt).getTime())
+  const failed = unusable || (deliveryDecides ? delivery.failed : testFailed)
+  const by: "problem" | "send" | "test" | undefined = unusable ? "problem" : deliveryDecides ? "send" : testedAt ? "test" : undefined
+  const diagnosis = !failed
+    ? undefined
+    : c.problem
       ? diagnosisOf({ error: c.problem })
       : deliveryDecides
         ? diagnosisOf({ error: delivery.error || undefined })
         : c.lastTest && diagnosisOf(c.lastTest)
-    return [{ name: c.name, diagnosis }]
+  return { failed, by, delivery: deliveryDecides ? delivery : undefined, diagnosis }
+}
+
+/** The enabled Channels that can't deliver, by `channelHealth`. */
+function failingChannels(channels: Channel[], events: NotificationEvent[]) {
+  const latest = latestDeliveries(events)
+  return channels.flatMap((c) => {
+    if (!c.enabled) return []
+    const h = channelHealth(c, latest.get(c.id))
+    return h.failed ? [{ name: c.name, diagnosis: h.diagnosis }] : []
   })
+}
+
+/** The Events of the last day, newest first: what decides whether a Channel's latest message failed. */
+export const recentEventsQuery = {
+  queryKey: ["notification-events", "attention"],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    fetchNotificationEvents({ from: new Date(Date.now() - 24 * 3600_000).toISOString(), limit: eventsWindow }, signal),
+  refetchInterval: 30_000,
 }
 
 /** Every problem that needs a person, most urgent first: Flows dropped, Flows misclassified, a source or Channel failing, repeats. */
@@ -335,12 +359,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     queryFn: ({ signal }) => sharedChannels.list(signal),
     refetchInterval: 60_000,
   })
-  const events = useQuery({
-    queryKey: ["notification-events", "attention"],
-    queryFn: ({ signal }) =>
-      fetchNotificationEvents({ from: new Date(Date.now() - 24 * 3600_000).toISOString(), limit: eventsWindow }, signal),
-    refetchInterval: 30_000,
-  })
+  const events = useQuery(recentEventsQuery)
   const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
   const { lastOkAt, unreachable } = useConnection()
   const { ready, unchecked } = readChecks([

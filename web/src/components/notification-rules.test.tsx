@@ -214,5 +214,7 @@ describe("the Rules tab", () => {
     await waitFor(() => expect(scrolled).toHaveBeenCalledWith(added.closest('[data-slot="collapsible"]')))
     await waitFor(() => expect(document.activeElement).toBe(added))
     expect(await isOpen("Line busy")).toBe(false)
+    // The marked row says it was added; a toast would cover it on a phone.
+    expect(screen.queryByText("Rule added.")).toBeNull()
   })
 })

@@ -3,10 +3,13 @@ import { ArrowDown, ArrowUp, CalendarClock, Eye, Pencil, Plus, Send, Trash2, X }
 import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
+import { CollapsibleRow, RowList } from "@/components/collapsible-row"
+import { Status } from "@/components/status"
+import { useCan } from "@/hooks/use-can"
+import { statusWords, type Tone } from "@/lib/status"
 import { ChannelPicker } from "@/components/notification-pickers"
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -37,7 +40,6 @@ import {
   type ReportSection,
 } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
-import { cn } from "@/lib/utils"
 
 const reportsKey = ["notification-reports"]
 
@@ -280,7 +282,11 @@ function ReportForm({
   )
 }
 
-function ReportCard({
+/**
+ * A Report as a row: its schedule and recipients on the summary, with its on switch. It opens by
+ * itself when its last send failed, it can't send, or it sends to nobody.
+ */
+function ReportRow({
   report,
   channels,
   users,
@@ -307,37 +313,45 @@ function ReportCard({
   const send = useSaveMutation({
     mutationFn: () => sendReportNow(report.id),
     onSuccess: onChanged,
-  }, { success: `${report.name} sent.`, failed: "Couldn't send the Report", show: reportCardId(report.id) })
+  }, { success: `${report.name} sent.`, failed: "Couldn't send the Report", show: reportRowId(report.id) })
+  const canWrite = useCan("rules:write")
   const names = report.recipients.map((id) =>
     id.startsWith("user:") ? (users.find((u) => userRecipient(u.id) === id)?.username ?? "a deleted user") : (channels.find((c) => c.id === id)?.name ?? "Deleted channel"),
   )
+  const to = names.length === 0 ? "Nobody" : names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ")
+  const failed = report.lastRun?.items.some((i) => i.state === "failed")
+  const state: { tone: Tone; word: string; detail: string } = !report.enabled
+    ? { tone: "idle", word: statusWords.off.word, detail: report.schedule }
+    : failed
+      ? { tone: "failing", word: "Last send failed", detail: report.schedule }
+      : report.problem
+        ? { tone: "warning", word: "Can't send", detail: report.schedule }
+        : names.length === 0
+          ? { tone: "warning", word: "Sends to nobody", detail: report.schedule }
+          : { tone: "ok", word: report.schedule, detail: to }
   return (
-    <li id={reportCardId(report.id)} className={cn("flex flex-col gap-3 rounded-lg border p-4", !report.enabled && "opacity-80", error && "border-destructive/50")}>
-      <div className="flex items-start gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{report.name}</span>
-            {!report.enabled && <Badge variant="outline">Off</Badge>}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {report.schedule}, covering {frequencies.find((f) => f.value === report.frequency)?.covers}. To {names.length ? names.join(", ") : "nobody yet"}.
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {report.next ? <>Next: {formatDateTime(report.next)}. </> : null}
-            {report.lastRun ? (
-              <>
-                Last: <TimeAgo iso={report.lastRun.started} now={now} />, for {formatDateTime(report.lastRun.from)} to {formatDateTime(report.lastRun.to)}.
-              </>
-            ) : (
-              "Not sent yet."
-            )}
-          </p>
-        </div>
-        <label className="flex shrink-0 items-center gap-2 text-sm">
+    <CollapsibleRow
+      id={reportRowId(report.id)}
+      title={report.name}
+      summary={<Status tone={state.tone} label={state.word} detail={state.detail} />}
+      action={
+        canWrite && (
           <Switch checked={report.enabled} disabled={saving} onCheckedChange={(enabled) => save({ ...inputOf(report), enabled })} aria-label={`${report.name} is on`} />
-          <span className="sr-only sm:not-sr-only">{report.enabled ? "On" : "Off"}</span>
-        </label>
-      </div>
+        )
+      }
+      attention={(report.enabled && (state.tone === "failing" || state.tone === "warning")) || !!error}
+    >
+      <p className="text-sm text-muted-foreground">
+        {report.schedule}, covering {frequencies.find((f) => f.value === report.frequency)?.covers}. To {names.length ? names.join(", ") : "nobody yet"}.{" "}
+        {report.next ? <>Next: {formatDateTime(report.next)}. </> : null}
+        {report.lastRun ? (
+          <>
+            Last: <TimeAgo iso={report.lastRun.started} now={now} />, for {formatDateTime(report.lastRun.from)} to {formatDateTime(report.lastRun.to)}.
+          </>
+        ) : (
+          "Not sent yet."
+        )}
+      </p>
       {report.problem && (
         <Alert variant="warning">
           <AlertDescription>{report.problem}</AlertDescription>
@@ -374,26 +388,28 @@ function ReportCard({
           <AlertDescription>{send.error.message}</AlertDescription>
         </Alert>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button size="sm" variant="outline" disabled={send.isPending || report.recipients.length === 0} onClick={() => send.mutate()}>
-          <Send />
-          {send.isPending ? "Sending…" : "Send now"}
-        </Button>
-        <Button size="sm" variant="outline" onClick={onEdit}>
-          <Pencil />
-          Edit
-        </Button>
-        <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete ${report.name}`} onClick={onDelete}>
-          <Trash2 />
-          Delete
-        </Button>
-      </div>
-    </li>
+      {canWrite && (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button size="sm" variant="outline" disabled={send.isPending || report.recipients.length === 0} onClick={() => send.mutate()}>
+            <Send />
+            {send.isPending ? "Sending…" : "Send now"}
+          </Button>
+          <Button size="sm" variant="outline" onClick={onEdit}>
+            <Pencil />
+            Edit
+          </Button>
+          <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete ${report.name}`} onClick={onDelete}>
+            <Trash2 />
+            Delete
+          </Button>
+        </div>
+      )}
+    </CollapsibleRow>
   )
 }
 
-/** The element an error toast's Show goes to. */
-const reportCardId = (id: string) => `report-card-${id}`
+/** The anchor of a Report's row; an error toast's Show goes to it. */
+const reportRowId = (id: string) => `report-${id}`
 
 /**
  * The Reports tab: scheduled summaries, each with its schedule, when it was last sent and
@@ -402,6 +418,7 @@ const reportCardId = (id: string) => `report-card-${id}`
  */
 export function ReportsTab() {
   const queryClient = useQueryClient()
+  const canWrite = useCan("rules:write")
   const reports = useQuery({ queryKey: reportsKey, queryFn: ({ signal }) => fetchReports(signal), refetchInterval: 30_000 })
   const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => sharedChannels.list(signal) })
   const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) })
@@ -427,7 +444,7 @@ export function ReportsTab() {
       refresh()
     },
     failed: "Couldn't save the Report",
-    show: (c) => reportCardId(c.report.id),
+    show: (c) => reportRowId(c.report.id),
   })
 
   if (reports.isPending || channels.isPending || users.isPending || sections.isPending) return <SectionSkeleton rows={2} />
@@ -442,7 +459,7 @@ export function ReportsTab() {
         description="A summary that arrives on a schedule, such as last week's WAN usage."
         hintLabel="Reports"
         hint="Another example is the busiest Devices every Monday morning. Email gets the full Report with a chart; other Channels get a short version with a link to the period in Flowmon."
-        action={<AddButton noun="Report" onClick={() => setEditing("new")} />}
+        action={canWrite && <AddButton noun="Report" onClick={() => setEditing("new")} />}
       />
       {remove.isError && (
         <Alert variant="destructive" role="note">
@@ -454,9 +471,9 @@ export function ReportsTab() {
           <p>Add one to get a summary by email or chat without opening Flowmon.</p>
         </EmptyState>
       ) : (
-        <ul className="flex flex-col gap-3">
+        <RowList>
           {reports.data.map((r) => (
-            <ReportCard
+            <ReportRow
               key={r.id}
               report={r}
               channels={channels.data}
@@ -478,7 +495,7 @@ export function ReportsTab() {
               }}
             />
           ))}
-        </ul>
+        </RowList>
       )}
       <GuardedSheet thing="Report" open={editing !== null && (editing === "new" || !!edited)} onClose={() => setEditing(null)}>
         <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
