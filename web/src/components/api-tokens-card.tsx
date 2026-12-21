@@ -3,6 +3,7 @@ import { Check, Copy, KeyRound, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
+import { CollapsibleRow } from "@/components/collapsible-row"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -29,8 +30,8 @@ import {
   type TokenExpiry,
 } from "@/lib/tokens"
 
-/** Profile → API tokens: tokens for scripts and other tools, each limited to what you can do. */
-export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
+/** Profile → API tokens, as a row: how many there are, and Add token from the closed row. */
+export function ApiTokensRow({ permissions }: { permissions: Permission[] }) {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["api-tokens"], queryFn: ({ signal }) => fetchTokens(signal) })
   const [creating, setCreating] = useState(false)
@@ -41,16 +42,22 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
     mutationFn: (t: ApiToken) => revokeToken(t.id),
     onSuccess: refresh,
   }, { success: (t) => `Revoked "${t.name}".`, failed: "Couldn't revoke the token" })
+  const count = query.data?.tokens.length
 
   return (
-    <Section
+    <CollapsibleRow
+      id="api-tokens"
+      heading="h2"
       title="API tokens"
-      description="For scripts, Home Assistant, Grafana and other tools."
+      subtitle="For scripts, Home Assistant, Grafana and other tools."
       hint="A token can do at most what you can, and stops when you are disabled or your role is lowered."
-      action={!creating && (
-        <AddButton noun="token" onClick={() => setCreating(true)} />
-      )}
-      className="gap-4"
+      summary={
+        count !== undefined && (
+          <span className="text-sm text-muted-foreground">{count === 0 ? "None yet" : count === 1 ? "1 token" : `${count} tokens`}</span>
+        )
+      }
+      action={!creating && <AddButton noun="token" onClick={() => setCreating(true)} />}
+      targeted={creating || !!issued}
     >
       {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
       {creating && (
@@ -85,7 +92,7 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
         />
       )}
       <FormError error={revoke.error} />
-    </Section>
+    </CollapsibleRow>
   )
 }
 

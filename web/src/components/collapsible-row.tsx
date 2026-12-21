@@ -65,6 +65,7 @@ export function CollapsibleRow({
   highlight = false,
   holds,
   size = "default",
+  heading,
   children,
 }: {
   id?: string
@@ -84,6 +85,8 @@ export function CollapsibleRow({
   holds?: (hash: string) => boolean
   /** "sm" for a row inside another row. */
   size?: "default" | "sm"
+  /** The level of the row's heading, for rows that are the parts of a page (an accordion): its trigger sits in it. */
+  heading?: "h2" | "h3"
   children?: ReactNode
 } & RowHinted) {
   const { hash, key } = useLocation()
@@ -106,6 +109,33 @@ export function CollapsibleRow({
   const names = useId()
   const describedBy = [subtitle && `${names}-subtitle`, summary && `${names}-summary`].filter(Boolean).join(" ")
   const small = size === "sm"
+  const Heading = heading
+  const trigger = (
+    <CollapsibleTrigger
+      aria-labelledby={`${names}-title`}
+      aria-describedby={describedBy || undefined}
+      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left outline-none after:absolute after:inset-0 after:content-['']">
+      {icon && (
+        <span
+          aria-hidden
+          className={cn(
+            "flex shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4",
+            small ? "size-6" : "size-8",
+          )}
+        >
+          {icon}
+        </span>
+      )}
+      <span className="min-w-32 flex-1">
+        <span id={`${names}-title`} className={cn("block truncate font-medium", small && "text-sm")}>{title}</span>
+        {subtitle && <span id={`${names}-subtitle`} className="block truncate text-sm text-muted-foreground">{subtitle}</span>}
+      </span>
+      {summary && (
+        // On a phone the summary drops under the name, in line with it.
+        <span id={`${names}-summary`} className={cn("shrink-0 max-sm:w-full", icon && !small && "max-sm:pl-11")}>{summary}</span>
+      )}
+    </CollapsibleTrigger>
+  )
   return (
     <Collapsible
       id={id}
@@ -121,30 +151,13 @@ export function CollapsibleRow({
           small ? "px-3 py-2" : "px-4 py-3",
         )}
       >
-        <CollapsibleTrigger
-          aria-labelledby={`${names}-title`}
-          aria-describedby={describedBy || undefined}
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left outline-none after:absolute after:inset-0 after:content-['']">
-          {icon && (
-            <span
-              aria-hidden
-              className={cn(
-                "flex shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4",
-                small ? "size-6" : "size-8",
-              )}
-            >
-              {icon}
-            </span>
-          )}
-          <span className="min-w-32 flex-1">
-            <span id={`${names}-title`} className={cn("block truncate font-medium", small && "text-sm")}>{title}</span>
-            {subtitle && <span id={`${names}-subtitle`} className="block truncate text-sm text-muted-foreground">{subtitle}</span>}
-          </span>
-          {summary && (
-            // On a phone the summary drops under the name, in line with it.
-            <span id={`${names}-summary`} className={cn("shrink-0 max-sm:w-full", icon && !small && "max-sm:pl-11")}>{summary}</span>
-          )}
-        </CollapsibleTrigger>
+        {Heading ? (
+          <Heading aria-labelledby={`${names}-title`} className="contents">
+            {trigger}
+          </Heading>
+        ) : (
+          trigger
+        )}
         {hint && (
           <div className="relative z-10 shrink-0">
             <InfoHint title={hintLabel ?? (title as string)} docs={hintDocs}>
