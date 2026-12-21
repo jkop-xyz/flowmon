@@ -158,11 +158,14 @@ describe("selecting a window on a chart", () => {
 
   it("selects a step by a touch tap, where a drag is not possible, and cancels what the browser does after it", async () => {
     const chart = renderChart(overview)
+    // The touch begins on a part of the drawing that the redraw after the pick takes out of the page.
+    const touched = chart.querySelector(".recharts-surface")!
     // x = 340 of a plot that starts at 96 and ends at 592: just past the middle of the ten steps.
-    fireEvent.pointerDown(chart, { pointerType: "touch", clientX: 340, clientY: 100 })
-    fireEvent.pointerUp(chart, { pointerType: "touch", clientX: 340, clientY: 100 })
+    fireEvent.pointerDown(touched, { pointerType: "touch", clientX: 340, clientY: 100 })
+    fireEvent.pointerUp(touched, { pointerType: "touch", clientX: 340, clientY: 100 })
+    touched.remove()
     // A cancelled touchend: the browser emulates no mouse events and no click for the tap.
-    expect(fireEvent.touchEnd(chart)).toBe(false)
+    expect(fireEvent.touchEnd(touched)).toBe(false)
     const popover = await screen.findByRole("group", { name: /^Selected window/ })
     // A tap in the popover is its own: it keeps its click, so its links work.
     const flows = within(popover).getByRole("link", { name: "Flows" })

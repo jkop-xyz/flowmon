@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type TouchEvent } from "react"
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 
 import { dragSelection, keySelection, tapSelection, type Extent, type Selection } from "@/lib/chart-selection"
 import { formatWindow } from "@/lib/format"
@@ -82,7 +82,20 @@ export function useChartSelection({
   }
 
   const onPointerDown = (e: PointerEvent<HTMLElement>) => {
-    if (e.pointerType === "touch") tapStart.current = { x: e.clientX, y: e.clientY }
+    if (e.pointerType !== "touch") return
+    tapStart.current = { x: e.clientX, y: e.clientY }
+    tapped.current = false
+    // A touch's events all go to where it began, which the redraw after a pick can take out of the page, so
+    // its touchend is caught there: from a detached node it wouldn't reach React's listener. Cancelling it
+    // stops the browser from emulating mouse events and a click.
+    e.target.addEventListener(
+      "touchend",
+      (end) => {
+        if (tapped.current) end.preventDefault()
+        tapped.current = false
+      },
+      { once: true, passive: false },
+    )
   }
   const onPointerUp = (e: PointerEvent<HTMLElement>) => {
     const start = tapStart.current
@@ -99,12 +112,6 @@ export function useChartSelection({
     if (point === undefined) return
     tapped.current = true
     pick(tapSelection(point, extent, tapAround))
-  }
-  // React listens to touchend actively, so this cancels what the browser would do after the tap.
-  const onTouchEnd = (e: TouchEvent<HTMLElement>) => {
-    if (!tapped.current) return
-    tapped.current = false
-    e.preventDefault()
   }
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (!extent) return
@@ -126,7 +133,6 @@ export function useChartSelection({
     onKeyDown,
     onPointerDown,
     onPointerUp,
-    onTouchEnd,
   }
   const liveText =
     kept && !preview
