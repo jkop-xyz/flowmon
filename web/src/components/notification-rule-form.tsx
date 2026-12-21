@@ -190,7 +190,8 @@ export function RuleSheet({
   rule?: NotificationRule
   open: boolean
   onClose: () => void
-  onSaved: () => void
+  /** Gets the Rule as saved. */
+  onSaved: (rule: NotificationRule) => void
 }) {
   const [templateId, setTemplateId] = useState(rule?.template ?? templates[0]?.id ?? "")
   // A built-in Rule with settings is edited from its own fields; the others are made from the list.
@@ -235,7 +236,7 @@ function RuleForm({
   channels: Channel[]
   rule?: NotificationRule
   onClose: () => void
-  onSaved: () => void
+  onSaved: (rule: NotificationRule) => void
 }) {
   const [values, setValues] = useState(() => defaults(template, rule?.values))
   const [recipients, setRecipients] = useState<string[]>(rule?.recipients ?? channels.filter((c) => c.enabled).map((c) => c.id))
@@ -252,8 +253,8 @@ function RuleForm({
       rule
         ? updateNotificationRule(rule.id, { params: params(), recipients, cooldownSeconds: cooldown })
         : createNotificationRule({ template: template.id, params: params(), recipients, cooldownSeconds: cooldown }),
-    onSuccess: () => {
-      onSaved()
+    onSuccess: (saved) => {
+      onSaved(saved)
       onClose()
     },
   }, { success: rule ? `${rule.name} saved.` : "Rule added.", failed: "Couldn't save the Rule" })

@@ -11,7 +11,7 @@ import { CollapsibleRow } from "@/components/collapsible-row"
 import { ExporterActions, ApproveStep } from "@/components/exporter-approval"
 import { RulesTab } from "@/components/notification-rules"
 import { ClassificationHistory } from "@/components/classification-history"
-import { LearningPeriodCard } from "@/components/collection-settings"
+import { LearningPeriodRow } from "@/components/collection-settings"
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { Toaster } from "@/components/toaster"
@@ -168,12 +168,19 @@ describe("a field error", () => {
 })
 
 describe("an auto-saved field", () => {
+  const admin = { user: { username: "me", role: "admin", permissions: ["read", "settings:write"] } }
+
   it("goes back to the saved value on failure and says so", async () => {
     const settings = { learningDays: 7 }
-    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
-      init?.method === "PUT" ? json({ error: "the store is read-only" }, 500) : json(settings),
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === "/api/auth/session"
+        ? json(admin)
+        : init?.method === "PUT"
+          ? json({ error: "the store is read-only" }, 500)
+          : json(settings),
     )
-    renderApp(<LearningPeriodCard />)
+    renderApp(<LearningPeriodRow />)
+    await userEvent.click(await screen.findByRole("button", { name: "Learning period" }))
     const input = await screen.findByLabelText("Days")
     await userEvent.clear(input)
     await userEvent.type(input, "30")
@@ -185,11 +192,13 @@ describe("an auto-saved field", () => {
 
   it("saves on leaving the field and says Saved", async () => {
     let learningDays = 7
-    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/auth/session") return json(admin)
       if (init?.method === "PUT") learningDays = JSON.parse(init.body as string).learningDays
       return json({ learningDays })
     })
-    renderApp(<LearningPeriodCard />)
+    renderApp(<LearningPeriodRow />)
+    await userEvent.click(await screen.findByRole("button", { name: "Learning period" }))
     const input = await screen.findByLabelText("Days")
     await userEvent.clear(input)
     await userEvent.type(input, "30")
@@ -246,6 +255,7 @@ function rulesServer(delay = 0) {
       state.rule = { ...state.rule, ...update }
       return json(state.rule)
     }
+    if (url === "/api/auth/session") return json({ user: { username: "me", role: "operator", permissions: ["read", "rules:write"] } })
     if (url === "/api/notifications/rules") return json([state.rule])
     if (url === "/api/notifications/channels") return json([channel("alpha"), channel("beta")])
     if (url === "/api/me/notifications") return json({ id: "u1", username: "me", email: { address: "", use: false, available: false }, mutedRules: [], channels: [], kinds: [] })

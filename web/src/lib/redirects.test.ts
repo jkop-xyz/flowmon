@@ -8,7 +8,7 @@ const cases: { from: string; url: string; lands: string }[] = [
   { from: "/exporters", url: "/exporters?exporter=192.0.2.1#classification-history-192.0.2.1", lands: "/sources?exporter=192.0.2.1#classification-history-192.0.2.1" },
   { from: "/exporters/*", url: "/exporters/192.0.2.1", lands: "/sources" },
   { from: "/settings/collector", url: "/settings/collector", lands: "/sources" },
-  { from: "/settings/learning-period", url: "/settings/learning-period", lands: "/notifications/rules" },
+  { from: "/settings/learning-period", url: "/settings/learning-period", lands: "/notifications/rules#learning-period" },
   { from: "/settings/databases", url: "/settings/databases", lands: "/settings/stores" },
   { from: "/notifications/activity", url: "/notifications/activity", lands: "/activity" },
   { from: "/notifications/activity", url: "/notifications/activity?kind=bypass&problems=1&range=24h#e-1", lands: "/activity?kind=bypass&problems=1&range=24h#e-1" },

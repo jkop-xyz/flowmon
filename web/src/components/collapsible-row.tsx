@@ -44,8 +44,8 @@ type RowHinted =
 
 /**
  * One thing on a page as a row: icon, title, a line below it, a summary and an action on the
- * right, and a chevron. Closed until it is opened, except that it opens by itself while it
- * `attention`s something or a link or `targeted` pick points at it. Nothing is remembered.
+ * right, and a chevron. Closed until it is opened, except that it opens by itself when it starts
+ * to need `attention` or a link or `targeted` pick points at it. Nothing is remembered.
  *
  * The whole row opens and closes it, except the action. `id` is the row's anchor: a link to
  * `#id` opens the row (and `holds` claims the links to things inside it).
@@ -62,6 +62,7 @@ export function CollapsibleRow({
   hintLabel,
   attention = false,
   targeted = false,
+  highlight = false,
   holds,
   size = "default",
   children,
@@ -77,6 +78,8 @@ export function CollapsibleRow({
   attention?: boolean
   /** Something else points at the row, such as an item picked in the URL. */
   targeted?: boolean
+  /** Marks the row for a moment, such as one just added. */
+  highlight?: boolean
   /** Claims the URL hashes of things inside the row, so a link to one of them opens it. */
   holds?: (hash: string) => boolean
   /** "sm" for a row inside another row. */
@@ -87,12 +90,14 @@ export function CollapsibleRow({
   const hashed = hashTargets(hash, id, holds)
   const [choice, setChoice] = useState<RowChoice>(null)
   // A navigation to the row's hash opens it, also after it was closed by hand and also
-  // when the hash is the same. A pick (`targeted`) opens it only as it starts pointing at the row.
-  const [seen, setSeen] = useState({ hashKey: "", targeted: false })
+  // when the hash is the same. A pick (`targeted`) opens it only as it starts pointing at the row,
+  // and `attention` as it starts: the row then stays open until closed by hand, so fixing what
+  // opened it doesn't close it under the person's hands.
+  const [seen, setSeen] = useState({ hashKey: "", targeted: false, attention: false })
   const hashKey = hashed ? key : ""
-  if (hashKey !== seen.hashKey || targeted !== seen.targeted) {
-    setSeen({ hashKey, targeted })
-    if ((hashKey && hashKey !== seen.hashKey) || (targeted && !seen.targeted)) setChoice(true)
+  if (hashKey !== seen.hashKey || targeted !== seen.targeted || attention !== seen.attention) {
+    setSeen({ hashKey, targeted, attention })
+    if ((hashKey && hashKey !== seen.hashKey) || (targeted && !seen.targeted) || (attention && !seen.attention)) setChoice(true)
   }
   const open = rowOpen(choice, attention, hashed || targeted)
   // Once opened, the content stays mounted while closed, so typed input survives closing.
@@ -106,7 +111,7 @@ export function CollapsibleRow({
       id={id}
       open={open}
       onOpenChange={setChoice}
-      className="scroll-mt-4 border-b last:border-b-0"
+      className={cn("scroll-mt-4 border-b transition-colors duration-700 last:border-b-0", highlight && "bg-primary/10")}
     >
       {/* The trigger stretches over the whole row; the action sits above it. */}
       <div

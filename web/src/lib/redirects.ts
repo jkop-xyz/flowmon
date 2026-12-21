@@ -23,7 +23,7 @@ export const redirects: Redirect[] = [
     to: ({ kind = "" }, search) => sourcesLink(kind, search.get("source") ?? undefined),
   },
   // Learning period moved next to the Rules it holds back; Databases was renamed Stores.
-  { from: "/settings/learning-period", to: () => "/notifications/rules" },
+  { from: "/settings/learning-period", to: () => "/notifications/rules#learning-period" },
   { from: "/settings/databases", to: () => "/settings/stores" },
   // Activity left the Notifications tabs for Monitor; System logs became Settings, Diagnostics.
   { from: "/notifications/activity", to: () => "/activity" },

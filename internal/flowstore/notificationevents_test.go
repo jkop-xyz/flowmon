@@ -52,3 +52,40 @@ func TestNotificationEventsProblemsFilterAndPaging(t *testing.T) {
 		t.Fatalf("second page of problems: %v of %d", got, total)
 	}
 }
+
+// A Rule's last message is its latest counted Event, and it failed when one of that Event's
+// deliveries did; an earlier failure or a later uncounted Event doesn't count.
+func TestLastNotificationMessages(t *testing.T) {
+	s := open(t)
+	base := time.Now().UTC().Truncate(time.Second)
+	add := func(id, rule string, age int, counted bool, deliveries ...string) {
+		t.Helper()
+		e := NotificationEvent{ID: id, At: base.Add(-time.Duration(age) * time.Minute), Rule: rule, Kind: "k", Subject: id, Payload: "{}", Counted: counted}
+		var ds []NotificationDelivery
+		for i, state := range deliveries {
+			ds = append(ds, NotificationDelivery{Event: id, Channel: fmt.Sprintf("c%d", i), State: state, Batch: id})
+		}
+		if err := s.AddNotificationEvent(ctx, e, ds); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("ok-old", "ok", 5, true, DeliveryFailed)
+	add("ok-new", "ok", 1, true, DeliverySent)
+	add("failed-new", "failed", 2, true, DeliverySent, DeliveryFailed)
+	add("failed-uncounted", "failed", 0, false, DeliverySent)
+	add("quiet", "quiet", 3, true)
+	add("never", "never", 0, false, DeliveryFailed)
+
+	last, err := s.LastNotificationMessages(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]LastMessage{
+		"ok":     {At: base.Add(-time.Minute)},
+		"failed": {At: base.Add(-2 * time.Minute), Failed: true},
+		"quiet":  {At: base.Add(-3 * time.Minute)},
+	}
+	if fmt.Sprint(last) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", last, want)
+	}
+}

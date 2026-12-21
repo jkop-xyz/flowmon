@@ -1419,6 +1419,8 @@ export type NotificationRule = {
   problem?: string
   /** When the Rule last started a message; null if it never did. */
   lastFired: string | null
+  /** A delivery of the Rule's latest message failed. */
+  lastSendFailed?: boolean
 }
 
 export type NotificationRuleUpdate = {

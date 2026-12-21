@@ -3,7 +3,8 @@ import { Lock, Plus, RotateCcw, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
-import { Field, FormActions, FormError, QueryError, SavedNote, Section, SectionSkeleton } from "@/components/page"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { Field, FormActions, FormError, QueryError, SavedNote, Section, SectionSkeleton, WriteGate } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -359,22 +360,30 @@ function PublicURLForm({ setting }: { setting: Settings["publicUrl"] }) {
 }
 
 /** How long a new install learns what is normal before it sends first-time messages. */
-export function LearningPeriodCard() {
+/** The Learning period as a row at the top of the Rules, its summary the number of days. Only settings:write changes it. */
+export function LearningPeriodRow() {
   const query = useSettings()
+  const days = query.data?.learningDays
   return (
-    <Section
+    <CollapsibleRow
+      id="learning-period"
       title="Learning period"
-      description="How long a new Flowmon records first-time Events in Activity without sending them."
+      subtitle="How long a new Flowmon records first-time Events in Activity without sending them."
       hint="A new Flowmon sees everything for the first time, so for this long after its first Flows, first-time Events (a Device talking to a new ASN Owner, country or Registrable Domain, or receiving on a new Service Port) are recorded in Activity but not sent. A Flowmon that already holds history is past it. 0 sends them at once."
+      summary={
+        days !== undefined && <span className="text-sm text-muted-foreground">{days === 0 ? "Off" : `${days} ${days === 1 ? "day" : "days"}`}</span>
+      }
     >
       {query.isPending ? (
         <SectionSkeleton rows={1} />
       ) : query.isError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
-        <LearningPeriodForm key={query.data.learningDays} days={query.data.learningDays} />
+        <WriteGate permission="settings:write">
+          <LearningPeriodForm key={query.data.learningDays} days={query.data.learningDays} />
+        </WriteGate>
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 
