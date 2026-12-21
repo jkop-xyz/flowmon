@@ -84,6 +84,10 @@ type Store interface {
 	// SearchDomains returns up to limit Registrable Domains containing needle: an exact
 	// match, then those that start with it, then by bytes.
 	SearchDomains(ctx context.Context, needle string, limit int) ([]DomainHit, error)
+	// SearchDNSNames returns up to limit names looked up since since that contain needle:
+	// full names, and Registrable Domains, which count the lookups of the names under them
+	// too. An exact match first, then those that start with needle, then the most looked up.
+	SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]DNSNameHit, error)
 	// SearchASNs returns up to limit ASN Owners matching needle, ranked as MatchASNs does.
 	SearchASNs(needle string, limit int) []ASNHit
 	// BusyMACs are the MACs Flows had in [from, to), hours at a time.

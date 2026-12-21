@@ -156,6 +156,10 @@ func (r *Router) SearchASNs(needle string, limit int) []ASNHit {
 	return r.read().SearchASNs(needle, limit)
 }
 
+func (r *Router) SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]DNSNameHit, error) {
+	return r.read().SearchDNSNames(ctx, needle, since, limit)
+}
+
 func (r *Router) SearchDomains(ctx context.Context, needle string, limit int) ([]DomainHit, error) {
 	return r.read().SearchDomains(ctx, needle, limit)
 }

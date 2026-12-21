@@ -195,6 +195,10 @@ func (u Unavailable) SearchASNs(_ string, _ int) (r0 []ASNHit) {
 	return
 }
 
+func (u Unavailable) SearchDNSNames(_ context.Context, _ string, _ time.Time, _ int) (r0 []DNSNameHit, err error) {
+	return
+}
+
 func (u Unavailable) SearchDomains(_ context.Context, _ string, _ int) (r0 []DomainHit, err error) {
 	return
 }

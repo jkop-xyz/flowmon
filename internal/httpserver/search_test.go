@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -28,6 +29,7 @@ type fakeSearchStore struct {
 	used    map[string][]string // MACs by an address fragment
 	seen    map[netip.Addr]flowdata.RemoteSighting
 	domains []flowdata.DomainHit
+	names   []flowdata.DNSNameHit
 	asns    []flowdata.ASNHit
 }
 
@@ -46,6 +48,15 @@ func (f fakeSearchStore) SearchDomains(_ context.Context, needle string, limit i
 	for _, d := range f.domains {
 		if strings.Contains(d.Domain, needle) && len(out) < limit {
 			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+func (f fakeSearchStore) SearchDNSNames(_ context.Context, needle string, _ time.Time, limit int) ([]flowdata.DNSNameHit, error) {
+	var out []flowdata.DNSNameHit
+	for _, n := range f.names {
+		if strings.Contains(n.Name, needle) && len(out) < limit {
+			out = append(out, n)
 		}
 	}
 	return out, nil
@@ -279,6 +290,43 @@ func TestSearchCapsEachGroupAndOffersTheList(t *testing.T) {
 	}
 	if g := searchFor(t, h, "02:00:5e:00:01:03").group("device"); g != nil && g.More != nil {
 		t.Errorf("a short group offers the list: %+v", g)
+	}
+}
+
+func TestSearchFindsDomainsInFlowsAndDNS(t *testing.T) {
+	store := fakeSearchStore{
+		domains: []flowdata.DomainHit{{Domain: "tv-smarttv.example"}, {Domain: "smarttv.example"}},
+		names: []flowdata.DNSNameHit{
+			{Name: "smarttv.example", Lookups: 3, Blocked: 2},
+			{Name: "api.smarttv.example", Lookups: 1},
+		},
+	}
+	h := New(Options{UI: builtUI, Search: store, SearchData: store})
+	g := searchFor(t, h, "smarttv").group("domain")
+	if g == nil {
+		t.Fatal("no domain group")
+	}
+	// A name in both is one result; one that starts with the text comes first.
+	var got []string
+	for _, r := range g.Results {
+		got = append(got, r.Path+" "+r.Detail)
+	}
+	want := []string{
+		"/dns/smarttv.example Registrable Domain · 3 lookups this week, 2 blocked",
+		"/dns/tv-smarttv.example Registrable Domain",
+		"/dns/api.smarttv.example Name · 1 lookup this week",
+	}
+	if !equal(got, want) {
+		t.Errorf("domains:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// The group holds up to domainGroupLimit.
+	for i := range 12 {
+		store.names = append(store.names, flowdata.DNSNameHit{Name: fmt.Sprintf("n%d.smarttv.example", i), Lookups: 1})
+	}
+	h = New(Options{UI: builtUI, Search: store, SearchData: store})
+	if g := searchFor(t, h, "smarttv").group("domain"); g == nil || len(g.Results) != domainGroupLimit {
+		t.Errorf("a long group: %+v", g)
 	}
 }
 

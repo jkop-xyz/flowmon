@@ -62,7 +62,7 @@ Forgot the admin password? Run `docker exec -it flowmon flowmon admin reset-pass
 - Gives each Remote IP its country and ASN Owner from GeoIP, its reverse DNS name, and its registration details from RDAP. Domain Attribution matches Flows to the domains that were looked up.
 - Collects AdGuard Home's query log: every lookup, which Device asked, and what was blocked.
 - Polls the router and other devices over SNMP v3 or v2c each minute: interface traffic, errors and status, device health, and ARP and IPv6 neighbor tables. Reconciliation compares the router's counters with the bytes in Flows.
-- The [search box](docs/search.md) (`Ctrl+K` or `/`) goes straight to a Device, Local Host, Remote IP or Exporter from an address, a MAC or a name.
+- The [search box](docs/search.md) (`Ctrl+K` or `/`) goes straight to a Device, Local Host, Remote IP, Exporter or domain from an address, a MAC or a name.
 
 <table>
   <tr>

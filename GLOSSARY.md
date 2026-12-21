@@ -134,7 +134,7 @@ _Avoid_: Port (that word is reserved for transport ports)
 ## Navigation
 
 **Search** _(v2)_:
-The box in the top bar (⌘K, Ctrl+K or `/` opens it) that takes an IP, a MAC address, a network or a name and goes to the right page. What was typed is recognised first: an IP in a Local Network opens its Device or Local Host, any other IP its Remote IP page, a MAC address its Device, a network the Flow Explorer filtered to it, and other text lists matching Devices, Local Hosts, Exporters, Data Sources, Registrable Domains and ASN Owners. Answers come from `GET /api/search`, which needs `read`; a result for something only some roles may open, such as Logs, is added by the browser for the roles that hold its permission.
+The box in the top bar (⌘K, Ctrl+K or `/` opens it) that takes an IP, a MAC address, a network or a name and goes to the right page. What was typed is recognised first: an IP in a Local Network opens its Device or Local Host, any other IP its Remote IP page, a MAC address its Device, a network the Flow Explorer filtered to it, and other text lists matching Devices, Local Hosts, Exporters, Data Sources, Registrable Domains, names looked up in DNS and ASN Owners. Answers come from `GET /api/search`, which needs `read`; a result for something only some roles may open, such as Logs, is added by the browser for the roles that hold its permission.
 _Avoid_: Command palette, omnibox, global search
 
 **Recent searches**:
