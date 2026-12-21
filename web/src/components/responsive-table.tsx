@@ -39,7 +39,7 @@ export type ListRow = {
  */
 export type ListRowOpens =
   | { to: string; onOpen?: never; expanded?: never; panel?: never; controls?: never }
-  | { onOpen: () => void; to?: never; expanded?: never; panel?: never; controls?: never }
+  | { onOpen: () => void; pressed?: boolean; to?: never; expanded?: never; panel?: never; controls?: never }
   | { onOpen: () => void; expanded: boolean; panel: ReactNode; to?: never; controls?: never }
   | { to?: never; onOpen?: never; expanded?: never; panel?: never; controls?: ReactNode }
 
@@ -115,7 +115,7 @@ function ListItem({ row }: { row: ListRow }) {
         {title}
       </Link>
     ) : row.onOpen ? (
-      <button type="button" data-row-trigger aria-expanded={row.expanded} aria-describedby={describedBy} onClick={row.onOpen} className={stretched}>
+      <button type="button" data-row-trigger aria-expanded={row.expanded} aria-pressed={"pressed" in row ? row.pressed : undefined} aria-describedby={describedBy} onClick={row.onOpen} className={stretched}>
         {title}
       </button>
     ) : (

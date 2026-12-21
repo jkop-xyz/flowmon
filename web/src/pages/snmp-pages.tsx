@@ -136,6 +136,7 @@ export function SNMPDevicePage() {
                       .join(" · "),
                     className: shown?.ifIndex === i.ifIndex ? "bg-muted/60" : undefined,
                     onOpen: () => setPicked(i.ifIndex),
+                    pressed: shown?.ifIndex === i.ifIndex,
                   }
                 }}
                 head={

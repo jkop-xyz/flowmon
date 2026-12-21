@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, History, RefreshCw } from "lucide-react"
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -379,6 +379,13 @@ function InterfaceNameField({ address, iface, onSaved }: RowProps) {
     // On failure the field goes back to the saved name.
     if (name.trim() && name !== iface.name) rename.mutate(undefined, { onError: () => setName(iface.name) })
   }
+  // A row can unmount with a name typed but not committed, such as when a turned phone swaps
+  // list rows for the table; React sends no blur then, so the last commit runs on the way out.
+  const commitLater = useRef(commit)
+  useEffect(() => {
+    commitLater.current = commit
+  })
+  useEffect(() => () => commitLater.current(), [])
 
   return (
     <>

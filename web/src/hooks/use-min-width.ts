@@ -11,14 +11,28 @@ export const LG = 1024
  * doesn't stub it), the answer is yes: the wide layout.
  */
 export function useMinWidth(px: number): boolean {
-  const query = `(min-width: ${px}px)`
-  return useSyncExternalStore(
-    (onChange) => {
-      if (typeof window.matchMedia !== "function") return () => {}
-      const m = window.matchMedia(query)
-      m.addEventListener("change", onChange)
-      return () => m.removeEventListener("change", onChange)
-    },
-    () => typeof window.matchMedia !== "function" || window.matchMedia(query).matches,
-  )
+  const { subscribe, snapshot } = store(px)
+  return useSyncExternalStore(subscribe, snapshot)
+}
+
+type Store = { subscribe: (onChange: () => void) => () => void; snapshot: () => boolean }
+const stores = new Map<number, Store>()
+
+/** The same functions every render, so React subscribes once per mount, not once per render. */
+function store(px: number): Store {
+  let s = stores.get(px)
+  if (!s) {
+    const query = `(min-width: ${px}px)`
+    s = {
+      subscribe: (onChange) => {
+        if (typeof window.matchMedia !== "function") return () => {}
+        const m = window.matchMedia(query)
+        m.addEventListener("change", onChange)
+        return () => m.removeEventListener("change", onChange)
+      },
+      snapshot: () => typeof window.matchMedia !== "function" || window.matchMedia(query).matches,
+    }
+    stores.set(px, s)
+  }
+  return s
 }

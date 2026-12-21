@@ -11,7 +11,7 @@ import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { SM, useMinWidth } from "@/hooks/use-min-width"
+import { LG, SM, useMinWidth } from "@/hooks/use-min-width"
 import { fetchExporterOptions, fetchFlows, type Direction, type FlowFilters, type FlowPage, type FlowSort } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { directionInfo } from "@/lib/flows"
@@ -139,6 +139,7 @@ export function FlowExplorerPage() {
         ) : (
           <Refreshing loading={query.isPlaceholderData}>
             <FlowTable
+              listBelow={LG}
               items={query.data.items}
               sorting={sorting}
               onSortingChange={(updater) => {

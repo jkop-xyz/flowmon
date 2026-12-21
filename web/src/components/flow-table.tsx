@@ -24,7 +24,7 @@ import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
 import { formatBytes, formatDateTime, formatNumber, protocolName } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
-import { LG } from "@/hooks/use-min-width"
+import { SM } from "@/hooks/use-min-width"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" })
@@ -169,6 +169,7 @@ export function FlowTable({
   onSortingChange,
   onSelect,
   hidden = [],
+  listBelow = SM,
 }: {
   items: FlowItem[]
   sorting?: SortingState
@@ -176,6 +177,8 @@ export function FlowTable({
   onSelect?: (item: FlowItem) => void
   /** Column ids to leave out, e.g. "peer" on a Remote IP's page. */
   hidden?: string[]
+  /** Below this width the Flows are list rows; Flow Explorer, with every column, passes LG. */
+  listBelow?: number
 }) {
   const services = useServiceNames(items.map((f) => ({ protocol: f.protocol, port: f.servicePort })))
   // TanStack Table's API can't be memoized by the React Compiler, which therefore leaves
@@ -210,7 +213,7 @@ export function FlowTable({
 
   return (
     <ResponsiveTable
-      listBelow={LG}
+      listBelow={listBelow}
       label="Flows"
       rows={items}
       rowKey={(f, i) => `${f.id}/${i}`}

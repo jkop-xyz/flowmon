@@ -176,6 +176,25 @@ describe("an Exporter's page", () => {
     expect(within(list).getByRole("textbox", { name: "Name of interface 2" })).toBeTruthy()
   })
 
+  it("saves a name typed on a phone when its row goes away before the field loses focus", async () => {
+    stubViewport(PHONE)
+    const puts: { url: string; body: unknown }[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method !== "PUT") throw new Error("offline")
+        puts.push({ url, body: JSON.parse(String(init.body)) })
+        return new Response(JSON.stringify(ifaces("", true)), { headers: { "Content-Type": "application/json" } })
+      }),
+    )
+    renderAt("/sources/exporters/198.51.100.1", [exporter("pending")], ifaces("", true))
+    showExporters([approvedWithTemplates()])
+    await userEvent.type(screen.getByRole("textbox", { name: "Name of interface 2" }), "ether1-wan")
+    cleanup() // as when a turned phone swaps the list for the table: no blur
+    await vi.waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts).toEqual([{ url: expect.stringMatching(/\/interfaces\/2$/), body: { name: "ether1-wan" } }])
+  })
+
   it("sets a WAN on an Interface with no name, by its number, then checks the numbers and switches to the details", async () => {
     const puts: unknown[] = []
     vi.stubGlobal(
