@@ -168,7 +168,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
       open
       onOpenChange={(o) => !o && onClose()}
       title="Search"
-      description="Search for an IP address, a MAC address, a name or a domain. Use the arrow keys to move and Enter to open."
+      description="Search for an IP address, a MAC address, a name or a domain. Arrow keys move, Enter opens."
     >
       <DialogPrimitive.Close asChild>
         <Button type="button" variant="ghost" size="icon-sm" className="absolute top-2.5 right-2.5 sm:hidden" aria-label="Close search">
