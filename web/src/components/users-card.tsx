@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { LG } from "@/hooks/use-min-width"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { useConfirm } from "@/hooks/use-confirm"
 import { fetchSession, type Role } from "@/lib/auth"
@@ -249,6 +250,7 @@ export function UsersCard() {
         <QueryError title="Couldn't load the users" error={query.error} />
       ) : (
         <ResponsiveTable
+          listBelow={LG}
           label="Users"
           rows={users}
           rowKey={(u) => String(u.id)}

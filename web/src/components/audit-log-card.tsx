@@ -26,6 +26,7 @@ import {
 } from "@/lib/audit"
 import { cn } from "@/lib/utils"
 import { useSaveMutation } from "@/lib/query-client"
+import { LG } from "@/hooks/use-min-width"
 
 /** A link to the audit log filtered to one user or one target, for admins only. */
 export function AuditHistoryLink({ filter, label = "History", className }: { filter: AuditLinkState; label?: string; className?: string }) {
@@ -133,6 +134,7 @@ export function AuditLogCard() {
         <p className="text-sm text-muted-foreground">Nothing recorded matches.</p>
       ) : (
         <ResponsiveTable
+          listBelow={LG}
           label="Audit log"
           rows={entries}
           rowKey={(e) => String(e.id)}

@@ -64,6 +64,7 @@ export function ResponsiveTable<T, K extends string = string>({
   sort,
   head,
   className,
+  listBelow = SM,
   children,
 }: {
   /** What the rows are, as an accessible name: "Flows", "Log lines". */
@@ -76,9 +77,11 @@ export function ResponsiveTable<T, K extends string = string>({
   head: ReactNode
   /** On the table element. */
   className?: string
+  /** The width below which it is list rows: `LG` for a table too wide for a narrow window (720 px is 200 % zoom). */
+  listBelow?: number
   children: ReactNode
 }) {
-  const wide = useMinWidth(SM)
+  const wide = useMinWidth(listBelow)
   if (wide) {
     return (
       <Table label={label} className={className}>

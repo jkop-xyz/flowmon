@@ -81,6 +81,13 @@ afterEach(() => {
 describe("the Flow Explorer on a phone", () => {
   beforeEach(() => stubViewport(PHONE))
 
+  it("keeps list rows in a window too narrow for the table's ten columns, as 720 px at 200 % zoom", async () => {
+    stubViewport(720)
+    const { container } = renderExplorer()
+    await screen.findByRole("list", { name: "Flows" })
+    expect(container.querySelector("table")).toBeNull()
+  })
+
   it("lists Flows as rows, not a table: the peer and the bytes first, the Local Host and the service under them", async () => {
     const { container } = renderExplorer()
     const list = await screen.findByRole("list", { name: "Flows" })

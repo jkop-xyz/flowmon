@@ -24,6 +24,7 @@ import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
 import { formatBytes, formatDateTime, formatNumber, protocolName } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
+import { LG } from "@/hooks/use-min-width"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" })
@@ -209,6 +210,7 @@ export function FlowTable({
 
   return (
     <ResponsiveTable
+      listBelow={LG}
       label="Flows"
       rows={items}
       rowKey={(f, i) => `${f.id}/${i}`}
