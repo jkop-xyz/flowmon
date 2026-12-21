@@ -378,6 +378,7 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 	lim := opts.LogStore.Search.withDefaults()
 	if lr.links != nil {
 		registerLogCount(rt, lr, lim, opts)
+		registerLogHistogram(rt, lr, lim, opts)
 	}
 
 	rt.handle(lr.perm, "GET "+p, func(w http.ResponseWriter, r *http.Request) {
