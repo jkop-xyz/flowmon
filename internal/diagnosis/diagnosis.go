@@ -1,0 +1,197 @@
+// Package diagnosis turns an error into a Diagnosis: a code for what went wrong, with the
+// facts the UI needs to say it in Flowmon's own words and offer the likely fix. The raw
+// error text is kept beside it, so nothing is hidden.
+//
+// Classify reads the typed errors of the standard library. A library whose errors carry
+// no type the standard library knows is tagged where its error is born, with Mark.
+package diagnosis
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// Code names what went wrong. The web maps each to a headline, a cause and a fix.
+type Code string
+
+// Codes, with the Params each carries.
+const (
+	// PortInUse: "port" and "proto" ("udp" or "tcp"). The Data Source manager adds
+	// "owner_source_id" and "owner_source_name" when another Source holds the port.
+	PortInUse Code = "port_in_use"
+	// ConnectionRefused: "host" and "port".
+	ConnectionRefused Code = "connection_refused"
+	// Timeout: "host", when known.
+	Timeout Code = "timeout"
+	// CredentialsRejected: the far end refused the user name, password, token or key.
+	CredentialsRejected Code = "credentials_rejected"
+	// DNSFailed: "host".
+	DNSFailed Code = "dns_failed"
+	// TLS: "host" and "reason", one of the TLS reasons below.
+	TLS Code = "tls"
+	// Unreachable: no route to the host, or no network.
+	Unreachable Code = "unreachable"
+	// NoLines: a Source that senders push to heard nothing for "minutes".
+	NoLines Code = "no_lines"
+	// Unknown is anything else. The UI shows the raw text.
+	Unknown Code = "unknown"
+)
+
+// TLS reasons.
+const (
+	ReasonUnknownAuthority = "unknown_authority"
+	ReasonExpired          = "expired"
+	ReasonHostnameMismatch = "hostname_mismatch"
+	ReasonOther            = "other"
+)
+
+// Diagnosis is what went wrong, in a form the UI can word and act on.
+type Diagnosis struct {
+	Code   Code              `json:"code"`
+	Params map[string]string `json:"params,omitempty"`
+	// Raw is the error's own text, for "Technical details".
+	Raw string `json:"raw"`
+}
+
+// Of is Classify of err, or nil for no error.
+func Of(err error) *Diagnosis {
+	if err == nil {
+		return nil
+	}
+	d := Classify(err)
+	return &d
+}
+
+// Classify says what err is. It never fails: an error it doesn't know is Unknown.
+func Classify(err error) Diagnosis {
+	d := Diagnosis{Code: Unknown, Raw: err.Error()}
+	set := func(k, v string) {
+		if v == "" {
+			return
+		}
+		if d.Params == nil {
+			d.Params = map[string]string{}
+		}
+		d.Params[k] = v
+	}
+	host, port := addressOf(err)
+	var m *marked
+	var dns *net.DNSError
+	var ne net.Error
+	var status interface{ HTTPStatus() int }
+	switch {
+	case errors.As(err, &m):
+		d.Code = m.code
+		set("host", host)
+	case errors.As(err, &status) && (status.HTTPStatus() == http.StatusUnauthorized || status.HTTPStatus() == http.StatusForbidden):
+		d.Code = CredentialsRejected
+	case errors.Is(err, syscall.EADDRINUSE):
+		d.Code = PortInUse
+		set("port", port)
+		set("proto", protoOf(err))
+	case errors.Is(err, syscall.ECONNREFUSED):
+		d.Code = ConnectionRefused
+		set("host", host)
+		set("port", port)
+	case errors.As(err, &dns):
+		d.Code = DNSFailed
+		set("host", dns.Name)
+	case isTLS(err):
+		d.Code = TLS
+		set("host", host)
+		set("reason", tlsReason(err))
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		d.Code = Unreachable
+		set("host", host)
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		d.Code = Timeout
+		set("host", host)
+	}
+	return d
+}
+
+// Mark tags err as code, for an error whose type Classify can't read: an SNMP agent that
+// rejects a user, or a database's own login error. Its text stays err's.
+func Mark(code Code, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &marked{code: code, err: err}
+}
+
+type marked struct {
+	code Code
+	err  error
+}
+
+func (m *marked) Error() string { return m.err.Error() }
+func (m *marked) Unwrap() error { return m.err }
+
+// addressOf finds the far end's host and port in err's chain.
+func addressOf(err error) (host, port string) {
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Addr != nil {
+		if h, p, e := net.SplitHostPort(oe.Addr.String()); e == nil {
+			return h, p
+		}
+	}
+	var hn x509.HostnameError
+	if errors.As(err, &hn) {
+		return hn.Host, ""
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if u, e := url.Parse(ue.URL); e == nil {
+			return u.Hostname(), u.Port()
+		}
+	}
+	return "", ""
+}
+
+// protoOf is "udp" or "tcp" from the failed listen's network, such as "udp4".
+func protoOf(err error) string {
+	var oe *net.OpError
+	if !errors.As(err, &oe) {
+		return ""
+	}
+	return strings.TrimRight(oe.Net, "46")
+}
+
+func isTLS(err error) bool {
+	var ua x509.UnknownAuthorityError
+	var ci x509.CertificateInvalidError
+	var hn x509.HostnameError
+	var cv *tls.CertificateVerificationError
+	var rh tls.RecordHeaderError
+	var al tls.AlertError
+	return errors.As(err, &ua) || errors.As(err, &ci) || errors.As(err, &hn) || errors.As(err, &cv) ||
+		errors.As(err, &rh) || errors.As(err, &al)
+}
+
+func tlsReason(err error) string {
+	var ua x509.UnknownAuthorityError
+	var ci x509.CertificateInvalidError
+	var hn x509.HostnameError
+	switch {
+	case errors.As(err, &ua):
+		return ReasonUnknownAuthority
+	case errors.As(err, &ci) && ci.Reason == x509.Expired:
+		return ReasonExpired
+	case errors.As(err, &hn):
+		return ReasonHostnameMismatch
+	}
+	return ReasonOther
+}
+
+// NoLinesFor is the Diagnosis of a Source that heard nothing for minutes, with text.
+func NoLinesFor(minutes int, text string) *Diagnosis {
+	return &Diagnosis{Code: NoLines, Params: map[string]string{"minutes": strconv.Itoa(minutes)}, Raw: text}
+}
