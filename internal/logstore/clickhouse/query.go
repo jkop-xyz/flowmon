@@ -562,6 +562,15 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 	return n, top, flush()
 }
 
+// severityName is the SQL of a line's severity by name, as Severity.String has it.
+var severityName = func() string {
+	var names []string
+	for s := logstore.Emergency; s <= logstore.Debug; s++ {
+		names = append(names, "'"+s.String()+"'")
+	}
+	return "[" + strings.Join(names, ", ") + "][severity + 1]"
+}()
+
 // groupSQL is the SQL of what lines are grouped by and the conditions that follow from it,
 // each with its arguments. Lines with no value are left out of a real group. A map answers
 // a missing key with "", which is the same as no value.
@@ -570,6 +579,8 @@ func groupSQL(by logstore.Group) (value string, valueArgs []any, cond string, co
 	switch {
 	case by.Field != "":
 		value, valueArgs = `fields[?]`, []any{by.Field}
+	case by.Column == "severity":
+		value = severityName
 	case by.Column != "":
 		value = by.Column
 	default:
