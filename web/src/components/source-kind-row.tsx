@@ -37,6 +37,7 @@ import { useSaveMutation } from "@/lib/query-client"
 import {
   kindAnchor,
   docsLink,
+  fillsOf,
   kindDocs,
   kindPlural,
   kindSubtitle,
@@ -61,7 +62,8 @@ const kindIcons: Record<string, typeof Database> = {
 /**
  * The sources of one kind, such as every AdGuard Home, as a row: closed until opened, open by itself while one fails.
  * Each source is a row inside it, and opening one shows its status and settings.
- * ?<kind>=<id> in the URL picks a source (a link from another page); "new" opens the add form.
+ * ?<kind>=<id> in the URL picks a source (a link from another page); "new" opens the add form, with
+ * any fill.<key> params filled in.
  * Without sources:write it only shows them.
  */
 export function SourceKindRow({
@@ -128,6 +130,7 @@ export function SourceKindRow({
           <SourceForm
             key={`new/${formKey}`}
             kind={kind}
+            fill={fillsOf(params)}
             onDone={(saved) => pick(saved?.id ?? null)}
             onIssued={showIssued}
             onCancel={() => pick(null)}
@@ -295,12 +298,15 @@ function SourceDetails({
 function SourceForm({
   kind,
   source,
+  fill = {},
   onDone,
   onIssued,
   onCancel,
 }: {
   kind: SourceKind
   source?: DataSource
+  /** Values a link filled in for a new source, by field key. */
+  fill?: Record<string, string>
   /** After saving (with what was saved) or deleting. */
   onDone: (saved?: DataSource) => void
   /** After adding or rotating made a key, which only this answer has. */
@@ -312,7 +318,7 @@ function SourceForm({
   const [enabled, setEnabled] = useState(source?.enabled ?? true)
   const [settings, setSettings] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {}
-    for (const f of kind.fields) out[f.key] = source?.settings[f.key] ?? (f.type === "secret" ? "" : (f.default ?? ""))
+    for (const f of kind.fields) out[f.key] = source?.settings[f.key] ?? (f.type === "secret" ? "" : (fill[f.key] ?? f.default ?? ""))
     return out
   })
   // A stored secret is kept only while the source still connects to the same place.

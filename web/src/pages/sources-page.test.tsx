@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import type { CollectorStatus, DataSource, InterfacesResponse, ExporterStatus, SourceKind } from "@/lib/api"
+import { sourcesLink } from "@/lib/sources"
 import { SourcesPage } from "./sources-page"
 
 const field = (key: string, label: string) => ({ key, label, type: "text" as const })
@@ -181,6 +182,13 @@ describe("Sources page rows", () => {
     await userEvent.click(screen.getByRole("button", { name: "Add SNMP device" }))
     expect(isOpen(/^SNMP devices/)).toBe(true)
     expect(screen.getByRole("heading", { name: "Add SNMP device" })).toBeTruthy()
+  })
+
+  it("fills in the add form from a link, as the Exporter page's SNMP hint does with the router's address", () => {
+    renderPage(sourcesLink("snmp", "new", { address: "198.51.100.1" }), healthy)
+    expect(isOpen(/^SNMP devices/)).toBe(true)
+    const form = screen.getByRole("heading", { name: "Add SNMP device" }).closest("section")!
+    expect((within(form).getByLabelText("Address") as HTMLInputElement).value).toBe("198.51.100.1")
   })
 
   it("adds again to a row that was closed by hand", async () => {

@@ -19,19 +19,31 @@ export function kindPlural(k: SourceKind) {
 export const kindAnchor = (kind: string) => `kind-${kind}`
 
 /** Where a kind's sources are on the Sources page: with one picked, or "new" for its add form. */
-export function sourcesLink(kind: string, source?: string) {
-  const query = source ? `?${new URLSearchParams({ [kind]: source })}` : ""
-  return `/sources${query}#${kindAnchor(kind)}`
+export function sourcesLink(kind: string, source?: string, fill: Record<string, string> = {}) {
+  const params = new URLSearchParams(source ? { [kind]: source } : {})
+  for (const [key, value] of Object.entries(fill)) params.set(fillPrefix + key, value)
+  const query = params.toString()
+  return `/sources${query && `?${query}`}#${kindAnchor(kind)}`
+}
+
+/** A param that fills a field of the add form ("new"): fill.address=192.0.2.1. */
+const fillPrefix = "fill."
+
+/** The fields a link fills in the add form. */
+export function fillsOf(search: URLSearchParams): Record<string, string> {
+  return Object.fromEntries([...search].filter(([k]) => k.startsWith(fillPrefix)).map(([k, v]) => [k.slice(fillPrefix.length), v]))
 }
 
 /**
  * The URL that points at one source of a kind (or "new" for its add form), or at none: one
- * pointer, so the picks of the other kinds go. Other params stay. A pick comes with the
+ * pointer, so the picks of the other kinds go, and so do the fields a link filled. Other params stay. A pick comes with the
  * kind's `#kind-…` hash, so it opens the row; clearing one doesn't.
  */
 export function pickedLocation(search: URLSearchParams, kinds: string[], kind: string, id: string | null) {
   const next = new URLSearchParams(search)
   for (const k of kinds) next.delete(k)
+  // What a link filled in belongs to the form it opened.
+  for (const k of Object.keys(fillsOf(search))) next.delete(fillPrefix + k)
   if (id) next.set(kind, id)
   const query = next.toString()
   return { search: query && `?${query}`, hash: id ? `#${kindAnchor(kind)}` : "" }

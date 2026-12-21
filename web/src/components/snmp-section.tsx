@@ -34,13 +34,11 @@ export function SNMPSection({ address }: { address: string }) {
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Not polled. To name its interfaces and check Flow totals against its own counters, add it as an SNMP device
-          on the{" "}
-          <Link to={sourcesLink("snmp", "new")} className="underline underline-offset-4">
-            Sources
+          Not polled. To name its interfaces and check Flow totals against its own counters,{" "}
+          <Link to={sourcesLink("snmp", "new", { address })} className="underline underline-offset-4">
+            add it as an SNMP device
           </Link>
-          {" "}page
-          , at this address. On RouterOS, allow SNMP only from Flowmon's address.
+          , with this address filled in. On RouterOS, allow SNMP only from Flowmon's address.
         </p>
       )}
       {src?.enabled && <ReconciliationTable address={address} />}
