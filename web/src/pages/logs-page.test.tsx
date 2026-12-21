@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -22,16 +22,31 @@ const line = {
   message: "session opened",
 }
 
+/** Three minutes of lines up to 10:03, an error in the second. */
+const histogram = {
+  from: "2026-12-08T10:00:00Z",
+  to: "2026-12-08T10:03:00Z",
+  step: 60,
+  series: [
+    { severity: "error", counts: [0, 2, 0] },
+    { severity: "info", counts: [5, 7, 4] },
+  ],
+  cutShort: [],
+}
+
 const kinds = ["otlp", "journal", "syslog"].map((name) => ({ name, title: name, category: "logs", description: "", fields: [] }))
 
 const fetchMock = vi.fn()
-const logRequests = () => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith("/api/logs?"))
+const requests = (prefix: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith(prefix))
+const logRequests = () => requests("/api/logs?")
 
-function renderLogs({ permissions, lines, sources, sourceFacets = [] }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[] }) {
+function renderLogs({ permissions, lines, sources, sourceFacets = [], at = "/logs" }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[]; at?: string }) {
   fetchMock.mockImplementation((url: string) => {
     const body = url.startsWith("/api/logs/facets")
       ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [] }
-      : { lines, next: "", scanned: 0, cutShort: [] }
+      : url.startsWith("/api/logs/histogram")
+        ? histogram
+        : { lines, next: "", scanned: 0, cutShort: [] }
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }))
   })
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
@@ -39,7 +54,7 @@ function renderLogs({ permissions, lines, sources, sourceFacets = [] }: { permis
   client.setQueryData(["sources"], { kinds, sources })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/logs"]}>
+      <MemoryRouter initialEntries={[at]}>
         <TooltipProvider>
           <LogsPage />
         </TooltipProvider>
@@ -125,5 +140,75 @@ describe("Logs and Flowmon's own lines", () => {
     expect(href("OTLP")).toBe("/sources#kind-otlp")
     expect(href("Journal")).toBe("/sources#kind-journal")
     expect(href("Syslog")).toBe("/sources#kind-syslog")
+  })
+})
+
+describe("the lines per step by severity", () => {
+  const at = "/logs?from=2026-12-08T10:00:00Z&to=2026-12-08T10:03:00Z&host=edge"
+
+  it("asks with the page's filters, and a severity in its legend sets the minimum severity", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog], at })
+    const error = await screen.findByRole("button", { name: "Show error and more severe lines" })
+    const asked = new URL(requests("/api/logs/histogram")[0], "http://x").searchParams
+    expect(asked.get("host")).toBe("edge")
+    expect(asked.get("from")).toBe("2026-12-08T10:00:00.000Z")
+    expect(screen.getByRole("button", { name: "Show info and more severe lines" }).getAttribute("aria-pressed")).toBe("false")
+
+    fetchMock.mockClear()
+    await userEvent.click(error)
+    const pressed = await screen.findByRole("button", { name: "Show every severity, not only error and more severe" })
+    expect(pressed.getAttribute("aria-pressed")).toBe("true")
+    expect(logRequests().some((u) => new URL(u, "http://x").searchParams.get("severity") === "error")).toBe(true)
+    expect(requests("/api/logs/histogram").some((u) => new URL(u, "http://x").searchParams.get("severity") === "error")).toBe(true)
+
+    // Clicking it again shows every severity.
+    await userEvent.click(pressed)
+    expect((await screen.findByRole("button", { name: "Show error and more severe lines" })).getAttribute("aria-pressed")).toBe("false")
+  })
+
+  it("picks a window with the arrow keys and offers to zoom to it or open its Flows, not Logs again", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog], at })
+    await screen.findByRole("button", { name: "Show error and more severe lines" })
+    const chart = screen.getByRole("group", { name: /^Chart\. Use the left and right arrow keys/ })
+    chart.focus()
+    await userEvent.keyboard("{ArrowRight}")
+    const popover = await screen.findByRole("group", { name: /^Selected window/ })
+    expect(popover.textContent).toContain("Zoom everything to this window")
+    expect(popover.textContent).toContain("Peak info 4 lines")
+    expect(screen.getByRole("link", { name: "Flows" }).getAttribute("href")).toContain("/flows?")
+    expect(screen.queryByRole("link", { name: "Logs" })).toBeNull()
+  })
+})
+
+describe("an expanded line's context", () => {
+  it("links to its host's minutes around it, and to the Flows and pages of what it names", async () => {
+    const named = {
+      ...line,
+      ips: [
+        { field: "sender", address: "192.0.2.5", local: true },
+        { field: "remote", address: "198.51.100.7", local: false },
+        { field: "peer", address: "198.51.100.7", local: false },
+      ],
+      device: { mac: "02:00:5e:00:00:20", label: "Edge router" },
+    }
+    renderLogs({ permissions: ["read", "logs:read"], lines: [named], sources: [syslog], at: "/logs?q=session&severity=info" })
+    await screen.findByText("session opened")
+    await userEvent.click(screen.getByRole("button", { name: "Expand line" }))
+    const nav = screen.getByRole("navigation", { name: "Around this line" })
+    const href = (name: string | RegExp) => new URL(within(nav).getByRole("link", { name }).getAttribute("href")!, "http://x")
+
+    const host = href("± 2 min from this host")
+    expect(host.pathname).toBe("/logs")
+    expect(Object.fromEntries(host.searchParams)).toEqual({ from: "2026-12-08T09:58:00Z", to: "2026-12-08T10:02:00Z", host: "edge" })
+
+    const flows = href("Flows of 198.51.100.7 around this time")
+    expect(flows.pathname).toBe("/flows")
+    expect(flows.searchParams.get("remote")).toBe("198.51.100.7")
+    expect(href("Flows of 192.0.2.5 around this time").searchParams.get("host")).toBe("192.0.2.5")
+    expect(href("Remote IP page of 198.51.100.7").pathname).toBe("/remote/198.51.100.7")
+    expect(href("Local Host page of 192.0.2.5").pathname).toBe("/hosts/192.0.2.5")
+    expect(href("Device page of Edge router").pathname).toBe("/devices/02:00:5e:00:00:20")
+    // An address named twice is offered once.
+    expect(within(nav).getAllByRole("link", { name: /198\.51\.100\.7/ })).toHaveLength(2)
   })
 })

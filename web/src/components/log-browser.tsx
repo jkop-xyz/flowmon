@@ -4,6 +4,7 @@ import { useMemo, useRef, type ReactNode } from "react"
 import { useSearchParams } from "react-router"
 
 import { LogGroups } from "@/components/log-groups"
+import { LogHistogram } from "@/components/log-histogram"
 import { ActiveFilters, LogFilters } from "@/components/log-filters"
 import { LogSessionSheet } from "@/components/log-session-sheet"
 import { LogTable, type LineActions } from "@/components/log-table"
@@ -11,6 +12,7 @@ import { QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { useLogTail } from "@/hooks/use-log-tail"
+import { logsWindowSubject } from "@/lib/log-links"
 import { pendingCount } from "@/lib/log-tail"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import {
@@ -54,10 +56,12 @@ export type LogBrowserProps = {
   downloadAs?: string
   /** Notes below the table: why lines may be missing. */
   notes?: (cutShort: Set<LogCutShort>) => ReactNode
+  /** A chart of the lines per step by severity above the list, which only the Log Store's API has. */
+  histogram?: boolean
 }
 
 /** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
-export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes }: LogBrowserProps) {
+export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes, histogram }: LogBrowserProps) {
   const { range } = useTimeRange()
   const { view, setView } = useLogView()
 
@@ -138,6 +142,14 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
           ownLines={ownLines}
         />
         <ActiveFilters view={view} onChange={apply} />
+        {histogram && !tailing && (
+          <LogHistogram
+            view={view}
+            hideOwn={ownLines}
+            subject={logsWindowSubject(view, all)}
+            onSeverity={(severity) => apply({ ...view, severity })}
+          />
+        )}
         {tailing ? (
           <TailView
             tail={tail}

@@ -1,11 +1,45 @@
 import { ChevronDown } from "lucide-react"
-import { Link } from "react-router"
+import { Fragment } from "react"
+import { Link, useLocation } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { addressPath, aroundSearch, flowsAround } from "@/lib/log-links"
+import { addressPath, aroundSearch, flowsAround, hostAround, lineAddresses } from "@/lib/log-links"
 import type { DeviceRef } from "@/lib/api"
-import { deviceTitle, type LogIP } from "@/lib/logs"
+import { deviceTitle, type LogIP, type LogLine } from "@/lib/logs"
+
+const contextLink = "underline-offset-4 hover:underline"
+
+/**
+ * Where to go from an expanded line: every line of its host in the minutes around it (on the page that shows
+ * it), and for each address it names the Flows around its time and the address's page, then its Device's page.
+ */
+export function LineContext({ line }: { line: LogLine }) {
+  const { pathname } = useLocation()
+  const around = aroundSearch(line.time)
+  return (
+    <nav aria-label="Around this line" className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs">
+      <Link to={hostAround(line, pathname)} className={contextLink}>
+        ± 2 min from this host
+      </Link>
+      {lineAddresses(line).map((ip) => (
+        <Fragment key={ip.address}>
+          <Link to={flowsAround(ip, line.time)} className={contextLink}>
+            Flows of <span className="font-mono">{ip.address}</span> around this time
+          </Link>
+          <Link to={{ pathname: addressPath(ip), search: around }} className={contextLink}>
+            {ip.local ? "Local Host" : "Remote IP"} page of <span className="font-mono">{ip.address}</span>
+          </Link>
+        </Fragment>
+      ))}
+      {line.device && (
+        <Link to={{ pathname: `/devices/${line.device.mac}`, search: around }} className={contextLink}>
+          Device page of {deviceTitle(line.device)}
+        </Link>
+      )}
+    </nav>
+  )
+}
 
 /**
  * An address in a log line as a link with a small menu: its page, the Flows around the
