@@ -62,8 +62,8 @@ type mapping struct {
 	from, to time.Time // to is zero while current
 }
 
-// Change is a mapping change, or a name an Exporter reported that conflicts with one
-// the user set. Shown as a warning on the Sources page.
+// Change is a mapping change the Exporter or SNMP made, or a name one of them reported that
+// conflicts with one the user set. Shown as a warning on the Exporter's page.
 type Change struct {
 	Index    uint32    `json:"index"`
 	OldName  string    `json:"oldName"`
@@ -183,7 +183,8 @@ func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint3
 		hist[len(hist)-1].to = now.UTC()
 	}
 	r.mappings[exporter][index] = append(hist, mapping{name: name, source: source, from: now.UTC()})
-	if ok {
+	// The user's own rename is no news to them: only the Exporter's or SNMP's is recorded.
+	if ok && source != SourceUser {
 		r.recordLocked(exporter, Change{Index: index, OldName: cur.name, NewName: name, Source: source, At: now.UTC()})
 	}
 	r.mu.Unlock()
