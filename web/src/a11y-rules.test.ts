@@ -56,7 +56,6 @@ const unreachableScrollFiles: Record<string, string> = {
   "components/users-card.tsx": "wraps the Users table",
   "components/service-names-card.tsx": "wraps the Service names table",
   "pages/classification-guide-page.tsx": "wraps the guide's table",
-  "pages/dns-pages.tsx": "wraps the DNS tables",
   "pages/profile-page.tsx": "wraps the profile page's table",
   "pages/exporter-page.tsx": "wraps the Exporter page's tables",
   "pages/mikrotik-guide-page.tsx": "wraps the guide's table",

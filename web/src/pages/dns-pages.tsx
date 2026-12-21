@@ -4,7 +4,7 @@ import type { ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
-import { NamedHost, NamedRemote } from "@/components/named"
+import { LocalHostName, NamedHost, NamedRemote, PlainAddress, RemoteName } from "@/components/named"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
@@ -13,12 +13,15 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchDNSServers, type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
 import { dnsColors } from "@/lib/chart-colors"
 import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
+import { localHostPath } from "@/lib/hosts"
 import { useLocalNames } from "@/lib/names"
+import { pivotSearch } from "@/lib/tabs"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { useDNS } from "@/lib/dns"
 import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
@@ -89,11 +92,13 @@ function Chart({ s, fetched, subject }: { s: DNSSummary; fetched: number; subjec
 
 /** Names with their lookups; each opens its domain page. */
 function NameTable({
+  label,
   names,
   empty,
   blockedColumn = true,
   hostsColumn = true,
 }: {
+  label: string
   names: DNSName[]
   empty: string
   blockedColumn?: boolean
@@ -102,71 +107,94 @@ function NameTable({
   const { search } = useLocation()
   if (names.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead className="text-right">Lookups</TableHead>
-            {blockedColumn && <TableHead className="text-right">Blocked</TableHead>}
-            {hostsColumn && <TableHead className="text-right">Local Hosts</TableHead>}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {names.map((n) => (
-            <TableRow key={n.name}>
-              <TableCell className="max-w-72">
-                <Link
-                  to={{
-                    pathname: `/dns/${encodeURIComponent(n.name)}`,
-                    search,
-                  }}
-                  className="block truncate font-mono text-ident underline-offset-4 hover:underline"
-                  title={`${n.name}, last looked up ${formatDateTime(n.last)}`}
-                >
-                  {n.name}
-                </Link>
-              </TableCell>
-              <TableCell className="text-right tabular-nums">{formatNumber(n.queries)}</TableCell>
-              {blockedColumn && <TableCell className="text-right tabular-nums">{formatNumber(n.blocked)}</TableCell>}
-              {hostsColumn && <TableCell className="text-right tabular-nums">{formatNumber(n.clients)}</TableCell>}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <ResponsiveTable
+      label={label}
+      rows={names}
+      rowKey={(n) => n.name}
+      listRow={(n) => ({
+        title: <span className="font-mono text-ident">{n.name}</span>,
+        value: formatNumber(n.queries),
+        detail:
+          [blockedColumn && `${formatNumber(n.blocked)} blocked`, hostsColumn && `${formatNumber(n.clients)} Local Hosts`]
+            .filter(Boolean)
+            .join(" · ") || undefined,
+        to: `/dns/${encodeURIComponent(n.name)}` + search,
+      })}
+      head={
+        <TableRow>
+          <TableHead>Name</TableHead>
+          <TableHead className="text-right">Lookups</TableHead>
+          {blockedColumn && <TableHead className="text-right">Blocked</TableHead>}
+          {hostsColumn && <TableHead className="text-right">Local Hosts</TableHead>}
+        </TableRow>
+      }
+    >
+      {names.map((n) => (
+        <TableRow key={n.name}>
+          <TableCell className="max-w-72">
+            <Link
+              to={{
+                pathname: `/dns/${encodeURIComponent(n.name)}`,
+                search,
+              }}
+              className="block truncate font-mono text-ident underline-offset-4 hover:underline"
+              title={`${n.name}, last looked up ${formatDateTime(n.last)}`}
+            >
+              {n.name}
+            </Link>
+          </TableCell>
+          <TableCell className="text-right tabular-nums">{formatNumber(n.queries)}</TableCell>
+          {blockedColumn && <TableCell className="text-right tabular-nums">{formatNumber(n.blocked)}</TableCell>}
+          {hostsColumn && <TableCell className="text-right tabular-nums">{formatNumber(n.clients)}</TableCell>}
+        </TableRow>
+      ))}
+
+    </ResponsiveTable>
   )
 }
 
 function ClientTable({ clients }: { clients: DNSClient[] }) {
+  const { search } = useLocation()
   const names = useLocalNames(clients.map((c) => c.client))
   if (clients.length === 0) return <p className="text-sm text-muted-foreground">No lookups in this time range.</p>
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Local Host</TableHead>
-            <TableHead className="text-right">Lookups</TableHead>
-            <TableHead className="text-right">Blocked</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {clients.map((c) => (
-            <TableRow key={c.client}>
-              <TableCell className="max-w-64">
-                <NamedHost address={c.client} />
-                {c.clientName && !names[c.client]?.name && (
-                  <span className="block truncate text-xs text-muted-foreground">AdGuard Home: {c.clientName}</span>
-                )}
-              </TableCell>
-              <TableCell className="text-right tabular-nums">{formatNumber(c.queries)}</TableCell>
-              <TableCell className="text-right tabular-nums">{formatNumber(c.blocked)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <ResponsiveTable
+      label="Local Hosts"
+      rows={clients}
+      rowKey={(c) => c.client}
+      listRow={(c) => ({
+        title: <LocalHostName address={c.client} />,
+        value: formatNumber(c.queries),
+        detail: [
+          `${formatNumber(c.blocked)} blocked`,
+          c.clientName && !names[c.client]?.name && `AdGuard Home: ${c.clientName}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        to: localHostPath(c.client, names[c.client]?.device?.mac) + pivotSearch(search),
+      })}
+      head={
+        <TableRow>
+          <TableHead>Local Host</TableHead>
+          <TableHead className="text-right">Lookups</TableHead>
+          <TableHead className="text-right">Blocked</TableHead>
+        </TableRow>
+      }
+    >
+      {clients.map((c) => (
+        <TableRow key={c.client}>
+          <TableCell className="max-w-64">
+            <NamedHost address={c.client} />
+            {c.clientName && !names[c.client]?.name && (
+              <span className="block truncate text-xs text-muted-foreground">AdGuard Home: {c.clientName}</span>
+            )}
+          </TableCell>
+          <TableCell className="text-right tabular-nums">{formatNumber(c.queries)}</TableCell>
+          <TableCell className="text-right tabular-nums">{formatNumber(c.blocked)}</TableCell>
+        </TableRow>
+      ))}
+
+    </ResponsiveTable>
   )
 }
 
@@ -251,10 +279,10 @@ export function DNSPage() {
       </Card>
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <Tile title="Top domains" description="The most looked-up Registrable Domains.">
-          <NameTable names={s.topNames} empty="No lookups in this time range." />
+          <NameTable label="Top domains" names={s.topNames} empty="No lookups in this time range." />
         </Tile>
         <Tile title="Top blocked" description="The Registrable Domains blocked most often.">
-          <NameTable names={s.topBlocked} empty="Nothing was blocked in this time range." blockedColumn={false} />
+          <NameTable label="Top blocked" names={s.topBlocked} empty="Nothing was blocked in this time range." blockedColumn={false} />
         </Tile>
         <Tile title="Who asks" description="The Local Hosts making the most lookups.">
           <ClientTable clients={s.topClients} />
@@ -266,30 +294,36 @@ export function DNSPage() {
           {s.upstreams.length === 0 ? (
             <p className="text-sm text-muted-foreground">No lookups went upstream in this time range.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Upstream</TableHead>
-                    <TableHead className="text-right">Lookups</TableHead>
-                    <TableHead className="text-right">Average</TableHead>
-                    <TableHead className="text-right">95th percentile</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {s.upstreams.map((u) => (
-                    <TableRow key={u.upstream}>
-                      <TableCell className="max-w-56 truncate font-mono text-ident" title={u.upstream}>
-                        {upstreamHost(u.upstream)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(u.queries)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{u.avgMs.toFixed(1)} ms</TableCell>
-                      <TableCell className="text-right tabular-nums">{u.p95Ms.toFixed(1)} ms</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            <ResponsiveTable
+              label="Upstreams"
+              rows={s.upstreams}
+              rowKey={(u) => u.upstream}
+              listRow={(u) => ({
+                title: <span className="font-mono text-ident">{upstreamHost(u.upstream)}</span>,
+                value: `${u.avgMs.toFixed(1)} ms`,
+                detail: `${formatNumber(u.queries)} lookups · 95th percentile ${u.p95Ms.toFixed(1)} ms`,
+              })}
+              head={
+                <TableRow>
+                  <TableHead>Upstream</TableHead>
+                  <TableHead className="text-right">Lookups</TableHead>
+                  <TableHead className="text-right">Average</TableHead>
+                  <TableHead className="text-right">95th percentile</TableHead>
+                </TableRow>
+              }
+            >
+              {s.upstreams.map((u) => (
+                <TableRow key={u.upstream}>
+                  <TableCell className="max-w-56 truncate font-mono text-ident" title={u.upstream}>
+                    {upstreamHost(u.upstream)}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNumber(u.queries)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{u.avgMs.toFixed(1)} ms</TableCell>
+                  <TableCell className="text-right tabular-nums">{u.p95Ms.toFixed(1)} ms</TableCell>
+                </TableRow>
+              ))}
+
+            </ResponsiveTable>
           )}
         </Tile>
       </div>
@@ -329,7 +363,7 @@ export function DNSDomainPage() {
           count: formatNumber(r.topNames.length),
           content: (
             <Tile title="Names" description="The full names looked up.">
-              <NameTable names={r.topNames} empty="Not looked up in this time range." />
+              <NameTable label="Names" names={r.topNames} empty="Not looked up in this time range." />
             </Tile>
           ),
         },
@@ -352,30 +386,41 @@ export function DNSDomainPage() {
               {answers.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No addresses in this time range.</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Address</TableHead>
-                        <TableHead className="text-right">Lookups</TableHead>
-                        <TableHead>Last</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {answers.map((a) => (
-                        <TableRow key={a.address}>
-                          <TableCell>
-                            <NamedRemote address={a.address} />
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">{formatNumber(a.queries)}</TableCell>
-                          <TableCell>
-                            <TimeAgo iso={a.last} now={query.dataUpdatedAt} />
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                <ResponsiveTable
+                  label="Answers"
+                  rows={answers}
+                  rowKey={(a) => a.address}
+                  listRow={(a) => ({
+                    title: <RemoteName address={a.address} />,
+                    value: formatNumber(a.queries),
+                    detail: (
+                      <>
+                        <PlainAddress value={a.address} /> · last <TimeAgo iso={a.last} now={query.dataUpdatedAt} />
+                      </>
+                    ),
+                    to: `/remote/${a.address}` + pivotSearch(search),
+                  })}
+                  head={
+                    <TableRow>
+                      <TableHead>Address</TableHead>
+                      <TableHead className="text-right">Lookups</TableHead>
+                      <TableHead>Last</TableHead>
+                    </TableRow>
+                  }
+                >
+                  {answers.map((a) => (
+                    <TableRow key={a.address}>
+                      <TableCell>
+                        <NamedRemote address={a.address} />
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{formatNumber(a.queries)}</TableCell>
+                      <TableCell>
+                        <TimeAgo iso={a.last} now={query.dataUpdatedAt} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+
+                </ResponsiveTable>
               )}
             </Tile>
           ),
@@ -438,32 +483,38 @@ function DNSServers({ host }: { host: string }) {
           </AlertDescription>
         </Alert>
       )}
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Server</TableHead>
-              <TableHead>Protocol</TableHead>
-              <TableHead className="text-right">Flows</TableHead>
-              <TableHead>Is</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {servers.map((s) => (
-              <TableRow key={`${s.server}/${s.port}`}>
-                <TableCell className="font-mono text-ident" title={`Last ${formatDateTime(s.last)}`}>
-                  {s.server}
-                </TableCell>
-                <TableCell>{s.port === 853 ? "DNS over TLS" : "DNS"}</TableCell>
-                <TableCell className="text-right tabular-nums">{formatNumber(s.flows)}</TableCell>
-                <TableCell>
-                  <Badge variant="secondary">{serverKinds[s.kind]}</Badge>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <ResponsiveTable
+        label="DNS servers"
+        rows={servers}
+        rowKey={(s) => `${s.server}/${s.port}`}
+        listRow={(s) => ({
+          title: <span className="font-mono text-ident">{s.server}</span>,
+          value: serverKinds[s.kind],
+          detail: `${s.port === 853 ? "DNS over TLS" : "DNS"} · ${formatNumber(s.flows)} Flows`,
+        })}
+        head={
+          <TableRow>
+            <TableHead>Server</TableHead>
+            <TableHead>Protocol</TableHead>
+            <TableHead className="text-right">Flows</TableHead>
+            <TableHead>Is</TableHead>
+          </TableRow>
+        }
+      >
+        {servers.map((s) => (
+          <TableRow key={`${s.server}/${s.port}`}>
+            <TableCell className="font-mono text-ident" title={`Last ${formatDateTime(s.last)}`}>
+              {s.server}
+            </TableCell>
+            <TableCell>{s.port === 853 ? "DNS over TLS" : "DNS"}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatNumber(s.flows)}</TableCell>
+            <TableCell>
+              <Badge variant="secondary">{serverKinds[s.kind]}</Badge>
+            </TableCell>
+          </TableRow>
+        ))}
+
+      </ResponsiveTable>
     </div>
   )
 }
@@ -490,11 +541,12 @@ export function HostDNSCard({ host }: { host: string }) {
         <div className="grid items-start gap-6 lg:grid-cols-2">
           <div className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">Top domains</h3>
-            <NameTable names={s.topNames.slice(0, 8)} empty="No lookups in this time range." hostsColumn={false} />
+            <NameTable label="Top domains" names={s.topNames.slice(0, 8)} empty="No lookups in this time range." hostsColumn={false} />
           </div>
           <div className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">Top blocked</h3>
             <NameTable
+              label="Top blocked"
               names={s.topBlocked.slice(0, 8)}
               empty="Nothing was blocked."
               blockedColumn={false}
