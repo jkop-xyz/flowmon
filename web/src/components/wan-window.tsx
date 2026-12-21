@@ -58,12 +58,10 @@ export function WANWindow({
   wan,
   window,
   onClear,
-  onShowEverywhere,
 }: {
   wan: WANLoad
   window: Selection
   onClear: () => void
-  onShowEverywhere: () => void
 }) {
   const location = useLocation()
   const from = new Date(window.from)
@@ -77,12 +75,6 @@ export function WANWindow({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">Who used the line, {formatWindow(from, to)}</h3>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" asChild>
-            <Link to={{ pathname: "/flows", search }}>Open in Flow Explorer</Link>
-          </Button>
-          <Button size="sm" variant="outline" onClick={onShowEverywhere}>
-            Show this window everywhere
-          </Button>
           <Button size="icon-sm" variant="ghost" onClick={onClear} aria-label="Clear the selection" title="Clear (Esc)">
             <X />
           </Button>

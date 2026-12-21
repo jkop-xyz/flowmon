@@ -25,7 +25,8 @@ import {
 import { formatBitsPerSecond, formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { sourcesLink } from "@/lib/sources"
 import { usePageSubject } from "@/hooks/use-page-subject"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import type { WindowSubject } from "@/lib/window-pivots"
 
 const series: TrafficSeries<"inBps" | "outBps">[] = [
   { key: "inBps", label: "In", color: "var(--chart-1)" },
@@ -167,7 +168,7 @@ export function SNMPDevicePage() {
             )}
           </CardContent>
         </Card>
-        {shown && <InterfaceChart id={d.source.id} iface={shown} />}
+        {shown && <InterfaceChart id={d.source.id} iface={shown} subject={deviceSubject(d)} />}
       </>
     ),
   })
@@ -205,12 +206,15 @@ export function SNMPDevicePage() {
   )
 }
 
-function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
+/** A chart window on a device opens Flows from its Exporter and the log lines from its address. */
+const deviceSubject = (d: SNMPDevice): WindowSubject => ({ kind: "exporter", exporter: d.exporter, address: d.address })
+
+function InterfaceChart({ id, iface, subject }: { id: string; iface: SNMPInterface; subject: WindowSubject }) {
   const { range } = useTimeRange()
   const query = useQuery({
     queryKey: ["interface-series", id, iface.ifIndex, range.value],
     queryFn: ({ signal }) => fetchInterfaceSeries(id, iface.ifIndex, resolveRange(range), signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   return (
@@ -240,6 +244,7 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
             incompleteFrom={query.dataUpdatedAt - 60_000}
             noun="counters"
             restarts={query.data.restarts}
+            selectable={{ subject }}
           />
         )}
       </CardContent>
@@ -291,7 +296,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
   const query = useQuery({
     queryKey: ["device-health", device.source.id, range.value],
     queryFn: ({ signal }) => fetchDeviceHealth(device.source.id, resolveRange(range), signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const m = device.health?.metrics
@@ -395,6 +400,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               noun="readings"
               note={false}
               restarts={restarts}
+              selectable={{ subject: deviceSubject(device) }}
             />
           </div>
         )}
@@ -411,6 +417,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               noun="readings"
               note={false}
               restarts={restarts}
+              selectable={{ subject: deviceSubject(device) }}
             />
           </div>
         )}

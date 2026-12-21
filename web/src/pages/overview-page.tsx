@@ -40,7 +40,7 @@ import { explorerFor } from "@/lib/explorer-link"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { formatBitsPerSecond, formatBytes, formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, type TimeRange, pollEvery } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
 import { overviewLayoutKey, resolveLayout, type OverviewSectionId } from "@/lib/overview-layout"
 
@@ -54,7 +54,7 @@ const bandwidthQuery = ({ range, exporter }: Range) =>
   queryOptions({
     queryKey: ["bandwidth", range.value, exporter],
     queryFn: ({ signal }) => fetchBandwidth({ ...resolveRange(range), exporter }, signal),
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
 
@@ -63,7 +63,7 @@ const topQuery = (dimension: TopDimension, { range, exporter }: Range) =>
   queryOptions({
     queryKey: ["top", dimension, range.value, exporter],
     queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
 
@@ -336,6 +336,7 @@ function BandwidthCard() {
             rangeMs={range.ms}
             incompleteFrom={new Date(query.data.incompleteFrom).getTime()}
             changes={query.data.changes ?? []}
+            selectable={{ subject: { kind: "network" } }}
           />
         )}
         {query.data && (
@@ -380,7 +381,7 @@ function CountriesCard({ className }: { className?: string }) {
   const countries = useQuery({
     queryKey: ["top", "countries", range.value, exporter],
     queryFn: ({ signal }) => fetchTop("countries", { ...resolveRange(range), exporter }, signal, 300),
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
 

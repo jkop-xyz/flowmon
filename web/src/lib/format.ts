@@ -60,11 +60,17 @@ export function formatTick(ms: number, rangeMs: number): string {
 }
 
 /** An exact window in the browser's locale and time zone: "5 Dec, 08:55–09:04", or "5 Dec 22:00 – 6 Dec 01:00" across days. */
-export function formatWindow(from: Date, to: Date, locale?: string): string {
+export function formatWindow(from: Date, to: Date, locale?: string, now?: Date): string {
   const date = (d: Date) => d.toLocaleDateString(locale, { day: "numeric", month: "short" })
   const time = (d: Date) => d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
-  if (date(from) === date(to)) return `${date(from)}, ${time(from)}–${time(to)}`
-  return `${date(from)} ${time(from)} – ${date(to)} ${time(to)}`
+  // With `now`, today's date reads "Today": "Today 17:00–17:10".
+  const day = (d: Date) => (now && d.toDateString() === now.toDateString() ? "Today" : date(d))
+  if (date(from) === date(to)) {
+    return now && from.toDateString() === now.toDateString()
+      ? `Today ${time(from)}–${time(to)}`
+      : `${date(from)}, ${time(from)}–${time(to)}`
+  }
+  return `${day(from)} ${time(from)} – ${day(to)} ${time(to)}`
 }
 
 /** Durations in one short style everywhere: "0.5 s", "45 s", "2.3 min", "5 min", "1 h". */

@@ -26,7 +26,7 @@ import { asnLabel, countryLabel } from "@/lib/geoip"
 import { useReverseDNS } from "@/lib/reverse-dns"
 import { sortRows, useSort } from "@/lib/sort"
 import { usePageSubject } from "@/hooks/use-page-subject"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 export function RemoteIPPage() {
   const { ip = "" } = useParams()
@@ -36,7 +36,7 @@ export function RemoteIPPage() {
   const detail = useQuery({
     queryKey: ["remote-ip", ip, range.value, exporter],
     queryFn: ({ signal }) => fetchRemoteIP(ip, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const flows = useRemoteFlows(ip)
@@ -198,7 +198,7 @@ function useRemoteFlows(ip: string) {
     queryKey: ["flows", "remote", ip, range.value, exporter],
     queryFn: ({ signal }) =>
       fetchFlows({ ...resolveRange(range), exporter }, { remote: ip }, { sort: "end", asc: false, limit: 100, offset: 0 }, signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
 }

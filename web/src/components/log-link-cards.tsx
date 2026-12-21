@@ -14,7 +14,7 @@ import { formatNumber } from "@/lib/format"
 import { flowLogQuery, logsWith } from "@/lib/log-links"
 import { useMentionLogCount } from "@/lib/log-counts"
 import { fetchLogCount, fetchLogs, formatLogTime, lineOrigin, logsApi } from "@/lib/logs"
-import { resolveRange, useTimeRange, windowSearch } from "@/lib/time-range"
+import { resolveRange, useTimeRange, windowSearch, pollEvery } from "@/lib/time-range"
 
 /** The newest Log Lines from a Device, with a way into the Logs page filtered to it. Shown only to people who can read logs. */
 export function DeviceLogsCard({ mac }: { mac: string }) {
@@ -29,7 +29,7 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
       return fetchLogs(logsApi, q, "", signal, 5)
     },
     enabled: allowed,
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   if (!allowed) return null

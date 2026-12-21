@@ -21,7 +21,8 @@ import { formatDateTime, formatNumber } from "@/lib/format"
 import { useLocalNames } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { useDNS } from "@/lib/dns"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import type { WindowSubject } from "@/lib/window-pivots"
 
 const series: TrafficSeries<"queries" | "blocked">[] = [
   { key: "queries", label: "Lookups", color: dnsColors.lookups },
@@ -70,7 +71,7 @@ function Totals({ s, oneHost = false }: { s: DNSSummary; oneHost?: boolean }) {
 }
 
 /** The chart; the last 15 s before fetched may still change, as sources are polled every 15 s. */
-function Chart({ s, fetched }: { s: DNSSummary; fetched: number }) {
+function Chart({ s, fetched, subject }: { s: DNSSummary; fetched: number; subject: WindowSubject }) {
   const { range } = useTimeRange()
   return (
     <TrafficChart
@@ -81,6 +82,7 @@ function Chart({ s, fetched }: { s: DNSSummary; fetched: number }) {
       incompleteFrom={fetched - 15_000}
       format={perMinute}
       noun="lookups"
+      selectable={{ subject }}
     />
   )
 }
@@ -243,7 +245,7 @@ export function DNSPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <Totals s={s} />
-          <Chart s={s} fetched={query.dataUpdatedAt} />
+          <Chart s={s} fetched={query.dataUpdatedAt} subject={{ kind: "all" }} />
           <SinceNote s={s} />
         </CardContent>
       </Card>
@@ -315,7 +317,7 @@ export function DNSDomainPage() {
             <Card>
               <CardContent className="flex flex-col gap-4">
                 <Totals s={r} />
-                <Chart s={r} fetched={query.dataUpdatedAt} />
+                <Chart s={r} fetched={query.dataUpdatedAt} subject={{ kind: "domain", domain }} />
                 <SinceNote s={r} />
               </CardContent>
             </Card>
@@ -419,7 +421,7 @@ function DNSServers({ host }: { host: string }) {
   const query = useQuery({
     queryKey: ["dns-servers", host, range.value],
     queryFn: ({ signal }) => fetchDNSServers(host, resolveRange(range), signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
   })
   const servers = query.data?.servers ?? []
   if (servers.length === 0) return null
