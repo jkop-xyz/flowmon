@@ -13,8 +13,20 @@ const fetchMock = vi.fn()
 beforeEach(() => {
   fetchMock.mockReset()
   vi.stubGlobal("fetch", fetchMock)
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }))
   Element.prototype.scrollIntoView = () => {}
 })
 afterEach(() => {
@@ -23,8 +35,31 @@ afterEach(() => {
 })
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
-const channel = { id: "ops", kind: "ntfy", kindName: "ntfy", name: "ops", enabled: true, settings: { url: "https://ntfy.example.net/ops" }, secretsSet: [], created: "", updated: "" }
-const report = { id: "w", name: "Weekly", enabled: true, frequency: "weekly", weekday: 1, at: "08:00", sections: ["wan"], recipients: ["ops"], title: "", intro: "", schedule: "Every Monday at 08:00", created: "" }
+const channel = {
+  id: "ops",
+  kind: "ntfy",
+  kindName: "ntfy",
+  name: "ops",
+  enabled: true,
+  settings: { url: "https://ntfy.example.net/ops" },
+  secretsSet: [],
+  created: "",
+  updated: "",
+}
+const report = {
+  id: "w",
+  name: "Weekly",
+  enabled: true,
+  frequency: "weekly",
+  weekday: 1,
+  at: "08:00",
+  sections: ["wan"],
+  recipients: ["ops"],
+  title: "",
+  intro: "",
+  schedule: "Every Monday at 08:00",
+  created: "",
+}
 
 function serve(permissions: string[]) {
   fetchMock.mockImplementation(async (url: string) => {
