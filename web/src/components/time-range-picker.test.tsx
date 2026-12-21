@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConnectionPill } from "@/components/connection-pill"
 import { TimeRangePicker } from "@/components/time-range-picker"
+import { formatWindow } from "@/lib/format"
 import { parseTimeRange, pollEvery, useTimeRange, windowSearch } from "@/lib/time-range"
 
 function Where() {
@@ -60,11 +61,16 @@ describe("the time range picker", () => {
     cleanup()
     const from = new Date()
     from.setHours(0, 0, 0, 0)
-    renderPicker(windowSearch("", from, new Date(from.getTime() + 600_000)))
-    expect(screen.getByRole("button", { name: /^Time range: Today 00:00–00:10$/ })).toBeTruthy()
+    const to = new Date(from.getTime() + 600_000)
+    renderPicker(windowSearch("", from, to))
+    // The times follow the runtime's locale (24-hour here, "12:00 AM" on CI), so the expected text is built with it.
+    const today = `Today ${formatWindow(from, to).split(", ")[1]}`
+    expect(screen.getByRole("button", { name: `Time range: ${today}` })).toBeTruthy()
     cleanup()
     renderPicker("?from=2026-12-16T17:00:00Z&to=2026-12-16T17:10:00Z")
-    expect(screen.getByRole("button", { name: /^Time range: \d+ Dec, \d\d:\d\d–\d\d:\d\d$/ })).toBeTruthy()
+    const past = formatWindow(new Date("2026-12-16T17:00:00Z"), new Date("2026-12-16T17:10:00Z"))
+    expect(past).not.toMatch(/Today/)
+    expect(screen.getByRole("button", { name: `Time range: ${past}` })).toBeTruthy()
   })
 
   it("picks a preset, which replaces a window", async () => {
