@@ -12,7 +12,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { useOpenRows } from "@/hooks/use-open-rows"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { endOtherSessions, endSession, fetchProfile, fetchSessions, roleLabel, saveEmail, type Profile } from "@/lib/users"
 import { useSaveMutation } from "@/lib/query-client"
 
@@ -124,6 +126,20 @@ function SessionsCard() {
   }, { success: "Other sessions ended.", failed: "Couldn't end the other sessions" })
   const sessions = query.data?.sessions ?? []
   const others = sessions.filter((s) => !s.current).length
+  const opens = useOpenRows()
+  const endButton = (s: (typeof sessions)[number]) => (
+    <Button size="sm" variant="ghost" disabled={end.isPending} onClick={async () => {
+        const ok = await confirm({
+          title: `End the session on ${s.browser}?`,
+          body: <p>That browser is signed out at once. It can sign in again.</p>,
+          confirmLabel: "End session",
+          destructive: true,
+        })
+        if (ok) end.mutate(s.id)
+      }}>
+      End
+    </Button>
+  )
 
   return (
     <Section
@@ -156,55 +172,58 @@ function SessionsCard() {
       ) : query.isError ? (
         <QueryError title="Couldn't load your sessions" error={query.error} />
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Browser</TableHead>
-                <TableHead>Address</TableHead>
-                <TableHead>Started</TableHead>
-                <TableHead>Last seen</TableHead>
-                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sessions.map((s) => (
-                <TableRow key={s.id}>
-                  <TableCell className="whitespace-nowrap font-medium">
-                    {s.browser}
-                    {s.current && (
-                      <Badge variant="secondary" className="ml-2">
-                        This session
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="font-mono text-ident">{s.clientIp || "—"}</TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">
-                    <TimeAgo iso={s.createdAt} now={query.dataUpdatedAt} />
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">
-                    <TimeAgo iso={s.lastSeenAt} now={query.dataUpdatedAt} />
-                  </TableCell>
-                  <TableCell>
-                    {!s.current && (
-                      <Button size="sm" variant="ghost" disabled={end.isPending} onClick={async () => {
-                          const ok = await confirm({
-                            title: `End the session on ${s.browser}?`,
-                            body: <p>That browser is signed out at once. It can sign in again.</p>,
-                            confirmLabel: "End session",
-                            destructive: true,
-                          })
-                          if (ok) end.mutate(s.id)
-                        }}>
-                        End
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <ResponsiveTable
+          label="Sessions"
+          rows={sessions}
+          rowKey={(s) => String(s.id)}
+          listRow={(s) => ({
+            title: (
+              <>
+                {s.browser}
+                {s.current && <span className="font-normal text-muted-foreground"> · this session</span>}
+              </>
+            ),
+            value: <TimeAgo iso={s.lastSeenAt} now={query.dataUpdatedAt} />,
+            detail: (
+              <>
+                <span className="font-mono">{s.clientIp || "—"}</span> · started <TimeAgo iso={s.createdAt} now={query.dataUpdatedAt} />
+              </>
+            ),
+            ...opens(String(s.id), !s.current && endButton(s)),
+          })}
+          head={
+            <TableRow>
+              <TableHead>Browser</TableHead>
+              <TableHead>Address</TableHead>
+              <TableHead>Started</TableHead>
+              <TableHead>Last seen</TableHead>
+              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+            </TableRow>
+          }
+        >
+          {sessions.map((s) => (
+            <TableRow key={s.id}>
+              <TableCell className="whitespace-nowrap font-medium">
+                {s.browser}
+                {s.current && (
+                  <Badge variant="secondary" className="ml-2">
+                    This session
+                  </Badge>
+                )}
+              </TableCell>
+              <TableCell className="font-mono text-ident">{s.clientIp || "—"}</TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">
+                <TimeAgo iso={s.createdAt} now={query.dataUpdatedAt} />
+              </TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">
+                <TimeAgo iso={s.lastSeenAt} now={query.dataUpdatedAt} />
+              </TableCell>
+              <TableCell>
+                {!s.current && endButton(s)}
+              </TableCell>
+            </TableRow>
+          ))}
+        </ResponsiveTable>
       )}
       <FormError error={end.error ?? endOthers.error} />
     </Section>

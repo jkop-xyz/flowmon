@@ -40,26 +40,24 @@ function Where({ menu, cli }: { menu: string; cli: string }) {
 
 function Settings({ rows }: { rows: [string, ReactNode, ReactNode][] }) {
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="w-1/4">Setting</TableHead>
-            <TableHead className="w-1/3">Value</TableHead>
-            <TableHead>Why</TableHead>
+    <Table label="Settings">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="w-1/4">Setting</TableHead>
+          <TableHead className="w-1/3">Value</TableHead>
+          <TableHead>Why</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map(([k, v, why]) => (
+          <TableRow key={k}>
+            <TableCell className="font-medium whitespace-normal">{k}</TableCell>
+            <TableCell className="whitespace-normal">{v}</TableCell>
+            <TableCell className="whitespace-normal text-muted-foreground">{why}</TableCell>
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map(([k, v, why]) => (
-            <TableRow key={k}>
-              <TableCell className="font-medium whitespace-normal">{k}</TableCell>
-              <TableCell className="whitespace-normal">{v}</TableCell>
-              <TableCell className="whitespace-normal text-muted-foreground">{why}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
 

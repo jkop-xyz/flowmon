@@ -46,19 +46,6 @@ const unreachableScrollBoxes = (text: string) =>
     (tag) => !/^<(?:Tabs\.List|TabsList|nav)\b/.test(tag) && !(/\btabIndex=/.test(tag) && /\baria-label(?:ledby)?=/.test(tag)),
   )
 
-/** Files whose sideways-scrolling boxes don't take focus yet: each wraps a table that is to move to ResponsiveTable. */
-const unreachableScrollFiles: Record<string, string> = {
-  "components/api-tokens-card.tsx": "wraps the API tokens table",
-  "components/audit-log-card.tsx": "wraps the Audit log table",
-  "components/collector-card.tsx": "wraps the Collector table",
-  "components/users-card.tsx": "wraps the Users table",
-  "components/service-names-card.tsx": "wraps the Service names table",
-  "pages/classification-guide-page.tsx": "wraps the guide's table",
-  "pages/profile-page.tsx": "wraps the profile page's table",
-  "pages/mikrotik-guide-page.tsx": "wraps the guide's table",
-  "pages/settings-page.tsx": "wraps a table in Settings",
-}
-
 describe("accessibility rules", () => {
   it("tells a scroll box the keyboard can reach from one it can't", () => {
     expect(unreachableScrollBoxes('<div className="overflow-x-auto">')).toHaveLength(1)
@@ -69,18 +56,8 @@ describe("accessibility rules", () => {
   })
 
   it("lets the keyboard scroll every box that scrolls sideways: it takes focus and has a name", () => {
-    const wrong = files
-      .filter((f) => !(f.name in unreachableScrollFiles))
-      .flatMap((f) => unreachableScrollBoxes(f.text).map((tag) => `${f.name}: ${tag}`))
+    const wrong = files.flatMap((f) => unreachableScrollBoxes(f.text).map((tag) => `${f.name}: ${tag}`))
     expect(wrong).toEqual([])
-  })
-
-  it("keeps every scroll box exception alive", () => {
-    const stale = Object.keys(unreachableScrollFiles).filter((name) => {
-      const f = files.find((x) => x.name === name)
-      return !f || unreachableScrollBoxes(f.text).length === 0
-    })
-    expect(stale).toEqual([])
   })
 
   it("tells a nameless header cell from a named one", () => {

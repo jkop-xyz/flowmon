@@ -12,7 +12,9 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { useOpenRows } from "@/hooks/use-open-rows"
 import { useConfirm } from "@/hooks/use-confirm"
 import { fetchSession, type Role } from "@/lib/auth"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
@@ -36,6 +38,7 @@ type Issued = { username: string; password: string }
 
 /** Settings → Users: who can sign in, as what, and the one-time passwords for new people. */
 export function UsersCard() {
+  const opens = useOpenRows()
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["users"], queryFn: ({ signal }) => fetchUsers(signal) })
   const me = useQuery({ queryKey: ["session"], queryFn: ({ signal }) => fetchSession(signal) }).data?.username
@@ -78,6 +81,126 @@ export function UsersCard() {
   const confirm = useConfirm()
   const users = query.data?.users ?? []
 
+  // The cells a table row and a phone's opened row share.
+  const roleSelect = (u: Account) => (
+    <Select
+      value={u.role}
+      onValueChange={(role) => change.mutate({ user: u, role: role as Role })}
+      disabled={change.isPending}
+    >
+      <SelectTrigger size="sm" className="w-32" aria-label={`Role of ${u.username}`}>
+        <SelectValue>{roleLabel(u.role)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {roles.map((r) => (
+          <SelectItem key={r.value} value={r.value}>
+            {r.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+  const tokens = (u: Account) =>
+    u.tokenCount > 0 ? (
+      <Button
+        size="sm"
+        variant="link"
+        className="h-auto p-0"
+        aria-label={`Show the API tokens of ${u.username}`}
+        onClick={() => setTokensOf(u)}
+      >
+        {u.tokenCount}
+      </Button>
+    ) : (
+      <span className="text-muted-foreground">0</span>
+    )
+  const status = (u: Account) => (
+    <div className="flex flex-wrap gap-1">
+      <Badge variant={u.disabled ? "destructive" : "secondary"}>{u.disabled ? "Disabled" : "Active"}</Badge>
+      {u.mustChangePassword && <Badge variant="warning">Must change password</Badge>}
+      {u.twoFactor && <Badge variant="secondary">2FA</Badge>}
+    </div>
+  )
+  const actions = (u: Account, self: boolean) => (
+    <div className="flex items-center justify-end gap-1">
+      <AuditHistoryLink filter={{ user: u.username }} label="History" className="h-7" />
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={`Notifications of ${u.username}`}
+        title="Notifications"
+        onClick={() => setNotificationsOf(u)}
+      >
+        <Bell />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.username}`}
+        title={u.disabled ? "Enable" : "Disable"}
+        disabled={change.isPending}
+        onClick={() => change.mutate({ user: u, disabled: !u.disabled })}
+      >
+        {u.disabled ? <UserCheck /> : <UserX />}
+      </Button>
+      {u.twoFactor && (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Reset two-factor sign-in of ${u.username}`}
+          title="Reset two-factor sign-in"
+          disabled={reset2fa.isPending}
+          onClick={async () => {
+            const ok = await confirm({
+              title: `Turn off two-factor sign-in for ${u.username}?`,
+              body: (
+                <p>
+                  Their recovery codes stop working and they are signed out. Use this when they lost their phone and codes. They can set it up again.
+                </p>
+              ),
+              confirmLabel: "Turn off two-factor",
+              destructive: true,
+            })
+            if (ok) reset2fa.mutate(u)
+          }}
+        >
+          <ShieldOff />
+        </Button>
+      )}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={`Reset the password of ${u.username}`}
+        title="Reset password"
+        onClick={() => setForm(u)}
+      >
+        <KeyRound />
+      </Button>
+      {!self && (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Delete ${u.username}`}
+          title="Delete"
+          disabled={remove.isPending}
+          onClick={async () => {
+            const ok = await confirm({
+              title: `Delete ${u.username}?`,
+              body: <p>
+                  They are signed out and can't sign in again. Their API tokens, notification settings, personal Channels and
+                  Overview layout are deleted with them. Adding them again gives access back, not those.
+                </p>,
+              confirmLabel: `Delete ${u.username}`,
+              destructive: true,
+            })
+            if (ok) remove.mutate(u)
+          }}
+        >
+          <Trash2 />
+        </Button>
+      )}
+    </div>
+  )
   return (
     <Section
       title="Users"
@@ -125,158 +248,77 @@ export function UsersCard() {
       ) : query.isError ? (
         <QueryError title="Couldn't load the users" error={query.error} />
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>User</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Sign-in</TableHead>
-                <TableHead>Last sign-in</TableHead>
-                <TableHead>API tokens</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+        <ResponsiveTable
+          label="Users"
+          rows={users}
+          rowKey={(u) => String(u.id)}
+          listRow={(u) => {
+            const self = u.username === me
+            return {
+              title: (
+                <>
+                  {u.username}
+                  {self && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(you)</span>}
+                </>
+              ),
+              value: roleLabel(u.role),
+              detail: (
+                <>
+                  {u.disabled ? "Disabled" : "Active"}
+                  {u.twoFactor && " · 2FA"} · {signInLabel(u.signIn)} · last{" "}
+                  {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "never"} ·{" "}
+                  {u.tokenCount} API token{u.tokenCount === 1 ? "" : "s"}
+                </>
+              ),
+              ...opens(
+                String(u.id),
+                <div className="flex flex-col gap-3">
+                  {u.mustChangePassword && <Badge variant="warning" className="self-start">Must change password</Badge>}
+                  <div className="flex items-center justify-between gap-2">
+                    {roleSelect(u)}
+                    {u.tokenCount > 0 && (
+                      <Button size="sm" variant="link" className="h-auto p-0" onClick={() => setTokensOf(u)}>
+                        Show its API tokens
+                      </Button>
+                    )}
+                  </div>
+                  <div className="-ml-2">{actions(u, self)}</div>
+                </div>,
+              ),
+            }
+          }}
+          head={
+            <TableRow>
+              <TableHead>User</TableHead>
+              <TableHead>Role</TableHead>
+              <TableHead>Sign-in</TableHead>
+              <TableHead>Last sign-in</TableHead>
+              <TableHead>API tokens</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+            </TableRow>
+          }
+        >
+          {users.map((u) => {
+            const self = u.username === me
+            return (
+              <TableRow key={u.id}>
+                <TableCell className="font-medium">
+                  {u.username}
+                  {self && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(you)</span>}
+                </TableCell>
+                <TableCell>{roleSelect(u)}</TableCell>
+                <TableCell className="text-muted-foreground">{signInLabel(u.signIn)}</TableCell>
+                <TableCell className="whitespace-nowrap text-muted-foreground">
+                  {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "Never"}
+                </TableCell>
+                <TableCell>{tokens(u)}</TableCell>
+                <TableCell>{status(u)}</TableCell>
+                <TableCell>{actions(u, self)}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {users.map((u) => {
-                const self = u.username === me
-                return (
-                  <TableRow key={u.id}>
-                    <TableCell className="font-medium">
-                      {u.username}
-                      {self && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(you)</span>}
-                    </TableCell>
-                    <TableCell>
-                      <Select
-                        value={u.role}
-                        onValueChange={(role) => change.mutate({ user: u, role: role as Role })}
-                        disabled={change.isPending}
-                      >
-                        <SelectTrigger size="sm" className="w-32" aria-label={`Role of ${u.username}`}>
-                          <SelectValue>{roleLabel(u.role)}</SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {roles.map((r) => (
-                            <SelectItem key={r.value} value={r.value}>
-                              {r.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{signInLabel(u.signIn)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">
-                      {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "Never"}
-                    </TableCell>
-                    <TableCell>
-                      {u.tokenCount > 0 ? (
-                        <Button
-                          size="sm"
-                          variant="link"
-                          className="h-auto p-0"
-                          aria-label={`Show the API tokens of ${u.username}`}
-                          onClick={() => setTokensOf(u)}
-                        >
-                          {u.tokenCount}
-                        </Button>
-                      ) : (
-                        <span className="text-muted-foreground">0</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        <Badge variant={u.disabled ? "destructive" : "secondary"}>{u.disabled ? "Disabled" : "Active"}</Badge>
-                        {u.mustChangePassword && <Badge variant="warning">Must change password</Badge>}
-                        {u.twoFactor && <Badge variant="secondary">2FA</Badge>}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-1">
-                        <AuditHistoryLink filter={{ user: u.username }} label="History" className="h-7" />
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={`Notifications of ${u.username}`}
-                          title="Notifications"
-                          onClick={() => setNotificationsOf(u)}
-                        >
-                          <Bell />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={`${u.disabled ? "Enable" : "Disable"} ${u.username}`}
-                          title={u.disabled ? "Enable" : "Disable"}
-                          disabled={change.isPending}
-                          onClick={() => change.mutate({ user: u, disabled: !u.disabled })}
-                        >
-                          {u.disabled ? <UserCheck /> : <UserX />}
-                        </Button>
-                        {u.twoFactor && (
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={`Reset two-factor sign-in of ${u.username}`}
-                            title="Reset two-factor sign-in"
-                            disabled={reset2fa.isPending}
-                            onClick={async () => {
-                              const ok = await confirm({
-                                title: `Turn off two-factor sign-in for ${u.username}?`,
-                                body: (
-                                  <p>
-                                    Their recovery codes stop working and they are signed out. Use this when they lost their phone and codes. They can set it up again.
-                                  </p>
-                                ),
-                                confirmLabel: "Turn off two-factor",
-                                destructive: true,
-                              })
-                              if (ok) reset2fa.mutate(u)
-                            }}
-                          >
-                            <ShieldOff />
-                          </Button>
-                        )}
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={`Reset the password of ${u.username}`}
-                          title="Reset password"
-                          onClick={() => setForm(u)}
-                        >
-                          <KeyRound />
-                        </Button>
-                        {!self && (
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={`Delete ${u.username}`}
-                            title="Delete"
-                            disabled={remove.isPending}
-                            onClick={async () => {
-                              const ok = await confirm({
-                                title: `Delete ${u.username}?`,
-                                body: <p>
-                                    They are signed out and can't sign in again. Their API tokens, notification settings, personal Channels and
-                                    Overview layout are deleted with them. Adding them again gives access back, not those.
-                                  </p>,
-                                confirmLabel: `Delete ${u.username}`,
-                                destructive: true,
-                              })
-                              if (ok) remove.mutate(u)
-                            }}
-                          >
-                            <Trash2 />
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+            )
+          })}
+        </ResponsiveTable>
       )}
       <FormError error={change.error ?? remove.error ?? reset2fa.error} />
       <TwoFactorPolicy />

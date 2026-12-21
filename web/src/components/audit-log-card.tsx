@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { useCan } from "@/hooks/use-can"
 import {
   actionLabel,
@@ -131,24 +132,25 @@ export function AuditLogCard() {
       ) : entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing recorded matches.</p>
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>When</TableHead>
-                <TableHead>Who</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead>Target</TableHead>
-                <TableHead>What changed</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {entries.map((e) => (
-                <AuditRow key={e.id} entry={e} now={query.dataUpdatedAt} />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <ResponsiveTable
+          label="Audit log"
+          rows={entries}
+          rowKey={(e) => String(e.id)}
+          listRow={(e) => auditListRow(e, query.dataUpdatedAt)}
+          head={
+            <TableRow>
+              <TableHead>When</TableHead>
+              <TableHead>Who</TableHead>
+              <TableHead>Action</TableHead>
+              <TableHead>Target</TableHead>
+              <TableHead>What changed</TableHead>
+            </TableRow>
+          }
+        >
+          {entries.map((e) => (
+            <AuditRow key={e.id} entry={e} now={query.dataUpdatedAt} />
+          ))}
+        </ResponsiveTable>
       )}
       {query.hasNextPage && (
         <div>
@@ -160,6 +162,23 @@ export function AuditLogCard() {
       {retentionDays !== undefined && <RetentionLine days={retentionDays} />}
     </Section>
   )
+}
+
+/** An entry on a phone: the action and when, then who and its target, then what changed. */
+function auditListRow(e: AuditEntry, now: number): ListRow {
+  const link = targetLink(e)
+  const row = {
+    title: (
+      <>
+        {actionLabel(e.action)}
+        {e.outcome === "failed" && <span className="text-destructive"> · Failed</span>}
+      </>
+    ),
+    value: <TimeAgo iso={e.at} now={now} />,
+    detail: [e.username || "unknown", e.tokenName && `token "${e.tokenName}"`, e.target ?? e.targetKind].filter(Boolean).join(" · "),
+    body: e.summary ? <span className="text-muted-foreground">{e.summary}</span> : undefined,
+  }
+  return link ? { ...row, to: link } : row
 }
 
 function AuditRow({ entry: e, now }: { entry: AuditEntry; now: number }) {

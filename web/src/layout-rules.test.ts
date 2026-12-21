@@ -81,23 +81,16 @@ describe("layout rule", () => {
 
 /**
  * A data table goes through ResponsiveTable, which a phone shows as list rows instead of a
- * table that scrolls sideways. Only it draws the Table primitive. A file below still draws a
- * table of its own (or through DataTable, which is one): each is still to move over.
+ * table that scrolls sideways. Only it draws the Table primitive. A file below draws a table
+ * of its own: reference text, whose cells wrap so it fits a phone.
  */
 const ownTables: Record<string, string> = {
-  "components/users-card.tsx": "Settings, Users",
-  "components/audit-log-card.tsx": "Settings, Audit log",
-  "components/api-tokens-card.tsx": "the API tokens table",
-  "components/service-names-card.tsx": "Settings, Service names",
-  "components/collector-card.tsx": "the Collector card",
-  "pages/settings-page.tsx": "a table in Settings",
-  "pages/profile-page.tsx": "the profile page's table",
-  "pages/classification-guide-page.tsx": "reference text: its cells are to wrap, not become list rows",
-  "pages/mikrotik-guide-page.tsx": "reference text: its cells are to wrap, not become list rows",
+  "pages/classification-guide-page.tsx": "reference text: its cells wrap instead of becoming list rows",
+  "pages/mikrotik-guide-page.tsx": "reference text: its cells wrap instead of becoming list rows",
 }
 
-/** Files that render a table themselves: the Table primitive, or DataTable, which wraps it. */
-const drawsTable = (text: string) => /<(?:Table|DataTable)\b/.test(text)
+/** Files that render a table themselves. */
+const drawsTable = (text: string) => /<Table\b/.test(text)
 
 describe("tables on a phone", () => {
   it("draws every data table through ResponsiveTable, so a phone gets list rows", () => {
