@@ -60,9 +60,7 @@ const unreachableScrollFiles: Record<string, string> = {
   "pages/profile-page.tsx": "wraps the profile page's table",
   "pages/exporter-page.tsx": "wraps the Exporter page's tables",
   "pages/mikrotik-guide-page.tsx": "wraps the guide's table",
-  "pages/remote-ips-page.tsx": "wraps the Remote IPs table",
   "pages/snmp-pages.tsx": "wraps the SNMP device page's tables",
-  "pages/remote-pages.tsx": "wraps a table on the Remote IP page",
   "pages/settings-page.tsx": "wraps a table in Settings",
 }
 

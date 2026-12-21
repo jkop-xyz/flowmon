@@ -9,7 +9,9 @@ import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { RemoteIPLogsCard } from "@/components/log-link-cards"
 import { logCountLabel, useMentionLogCount } from "@/lib/log-counts"
-import { NamedHost } from "@/components/named"
+import { BytesInOut } from "@/components/bytes-table"
+import { LocalHostName, NamedHost } from "@/components/named"
+import { ResponsiveTable } from "@/components/responsive-table"
 import { useLocalNames } from "@/lib/names"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
@@ -18,13 +20,15 @@ import { ReverseDNS } from "@/components/reverse-dns"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchRDAP, fetchRemoteNames, fetchFlows, fetchRemoteIP, type Registration, type RemoteDetail } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
 import { useReverseDNS } from "@/lib/reverse-dns"
-import { sortRows, useSort } from "@/lib/sort"
+import { localHostPath } from "@/lib/hosts"
+import { bytesSortColumns, listSort, sortRows, useSort } from "@/lib/sort"
+import { pivotSearch } from "@/lib/tabs"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
@@ -143,6 +147,7 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
       sort.key
     ]
   const rows = sortRows(d.localHosts, value, sort.asc)
+  const { search } = useLocation()
   const head = (column: LocalHostColumn, text: string, numeric = false) => (
     <SortableHead column={column} sort={sort} onSort={onSort} numeric={numeric}>
       {text}
@@ -158,32 +163,43 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
         {d.localHosts.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Local Host talked to it in this time range.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {head("host", "Local Host")}
-                  {head("received", "Received", true)}
-                  {head("sent", "Sent", true)}
-                  {head("total", "Total", true)}
-                  {head("flows", "Flows", true)}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((h) => (
-                  <TableRow key={h.host}>
-                    <TableCell className="max-w-72">
-                      <NamedHost address={h.host} exporterHost={h.localIsExporterHost} />
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatBytes(h.receivedBytes)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatBytes(h.sentBytes)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatBytes(h.totalBytes)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatNumber(Math.round(h.flows))}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <ResponsiveTable
+            label="Local Hosts"
+            rows={rows}
+            rowKey={(h) => h.host}
+            listRow={(h) => ({
+              title: <LocalHostName address={h.host} />,
+              value: formatBytes(h.totalBytes),
+              detail: (
+                <>
+                  <BytesInOut item={h} /> · {formatNumber(Math.round(h.flows))} Flows
+                </>
+              ),
+              to: localHostPath(h.host, names[h.host]?.device?.mac) + pivotSearch(search),
+            })}
+            sort={listSort(sort, onSort, { ...bytesSortColumns, flows: "Flows", host: "Local Host" })}
+            head={
+              <TableRow>
+                {head("host", "Local Host")}
+                {head("received", "Received", true)}
+                {head("sent", "Sent", true)}
+                {head("total", "Total", true)}
+                {head("flows", "Flows", true)}
+              </TableRow>
+            }
+          >
+            {rows.map((h) => (
+              <TableRow key={h.host}>
+                <TableCell className="max-w-72">
+                  <NamedHost address={h.host} exporterHost={h.localIsExporterHost} />
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{formatBytes(h.receivedBytes)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatBytes(h.sentBytes)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatBytes(h.totalBytes)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatNumber(Math.round(h.flows))}</TableCell>
+              </TableRow>
+            ))}
+          </ResponsiveTable>
         )}
         <CoverageNote coverage={d} rangeFrom={rangeFrom} />
       </CardContent>
@@ -250,6 +266,7 @@ function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemo
 
 /** The names Local Hosts looked this address up as, from the DNS Data Sources. Shown only when there are any. */
 function LookedUpAsCard({ ip }: { ip: string }) {
+  const { search } = useLocation()
   const query = useQuery({
     queryKey: ["remote-names", ip],
     queryFn: ({ signal }) => fetchRemoteNames(ip, signal),
@@ -265,32 +282,49 @@ function LookedUpAsCard({ ip }: { ip: string }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <Table>
-          <TableHeader>
+        <ResponsiveTable
+          label="Looked up as"
+          rows={query.data.names}
+          rowKey={(n) => n.name}
+          listRow={(n) => ({
+            title: <span className="font-mono text-ident">{n.name}</span>,
+            value: formatNumber(n.lookups),
+            detail: (
+              <>
+                {formatNumber(n.clients)} Local Hosts · last <TimeAgo iso={n.last} now={query.dataUpdatedAt} />
+              </>
+            ),
+            to: `/dns/${encodeURIComponent(n.name)}` + pivotSearch(search),
+          })}
+          head={
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead className="text-right">Lookups</TableHead>
               <TableHead className="text-right">Local Hosts</TableHead>
               <TableHead>Last</TableHead>
             </TableRow>
-          </TableHeader>
-          <TableBody>
-            {query.data.names.map((n) => (
-              <TableRow key={n.name}>
-                <TableCell className="max-w-96 truncate font-mono text-ident" title={n.name}>
+          }
+        >
+          {query.data.names.map((n) => (
+            <TableRow key={n.name}>
+              <TableCell className="max-w-96 truncate" title={n.name}>
+                <Link
+                  to={{ pathname: `/dns/${encodeURIComponent(n.name)}`, search: pivotSearch(search) }}
+                  className="font-mono text-ident underline-offset-4 hover:underline"
+                >
                   {n.name}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">{formatNumber(n.lookups)}</TableCell>
-                <TableCell className="text-right tabular-nums">{formatNumber(n.clients)}</TableCell>
-                <TableCell>
-                  <span title={formatDateTime(n.last)}>
-                    <TimeAgo iso={n.last} now={query.dataUpdatedAt} />
-                  </span>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+                </Link>
+              </TableCell>
+              <TableCell className="text-right tabular-nums">{formatNumber(n.lookups)}</TableCell>
+              <TableCell className="text-right tabular-nums">{formatNumber(n.clients)}</TableCell>
+              <TableCell>
+                <span title={formatDateTime(n.last)}>
+                  <TimeAgo iso={n.last} now={query.dataUpdatedAt} />
+                </span>
+              </TableCell>
+            </TableRow>
+          ))}
+        </ResponsiveTable>
       </CardContent>
     </Card>
   )

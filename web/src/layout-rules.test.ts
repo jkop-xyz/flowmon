@@ -85,8 +85,6 @@ describe("layout rule", () => {
  * table of its own (or through DataTable, which is one): each is still to move over.
  */
 const ownTables: Record<string, string> = {
-  "pages/remote-ips-page.tsx": "the Remote IPs table",
-  "pages/remote-pages.tsx": "the tables on the Remote IP page",
   "pages/dns-pages.tsx": "the DNS tables",
   "pages/snmp-pages.tsx": "the SNMP device page's tables",
   "components/snmp-section.tsx": "the SNMP table in Sources",
