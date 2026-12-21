@@ -247,8 +247,9 @@ type Group struct {
 // IsZero says g counts every line together.
 func (g Group) IsZero() bool { return g.Column == "" && g.Field == "" }
 
-// GroupColumns are the columns a Group can name.
-var GroupColumns = []string{"source", "host", "app", "unit", "container"}
+// GroupColumns are the columns a Group can name. A severity's value is its name, as
+// Severity.String has it, so Only names levels the same way.
+var GroupColumns = []string{"source", "host", "app", "unit", "container", "severity"}
 
 // Validate reports why g can't be counted by.
 func (g Group) Validate() error {

@@ -411,6 +411,15 @@ func (e *Engine) Count(ctx context.Context, f logstore.Filter, bucket time.Durat
 	return out, nil
 }
 
+// severityName is the SQL of a line's severity by name, as Severity.String has it.
+var severityName = func() string {
+	var names []string
+	for s := logstore.Emergency; s <= logstore.Debug; s++ {
+		names = append(names, "'"+s.String()+"'")
+	}
+	return "[" + strings.Join(names, ", ") + "][severity + 1]"
+}()
+
 // groupSQL is the SQL of what lines are grouped by and the conditions that follow from it,
 // each with its arguments. Lines with no value are left out of a real group.
 func groupSQL(by logstore.Group) (value string, valueArgs []any, cond string, condArgs []any) {
@@ -418,6 +427,8 @@ func groupSQL(by logstore.Group) (value string, valueArgs []any, cond string, co
 	switch {
 	case by.Field != "":
 		value, valueArgs = `coalesce(element_at(fields, ?)[1], '')`, []any{by.Field}
+	case by.Column == "severity":
+		value = severityName
 	case by.Column != "":
 		value = by.Column
 	default:

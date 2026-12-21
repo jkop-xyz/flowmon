@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { deviceTitle, emptyView, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
+import { deviceTitle, emptyView, histogramPoints, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
 
 describe("log view in the URL", () => {
   const view: LogView = {
@@ -131,5 +131,23 @@ describe("naming a Device on a line", () => {
     expect(deviceTitle({ mac: "02:00:5e:00:00:20", label: "Mail server", vendor: "Acme" })).toBe("Mail server")
     expect(deviceTitle({ mac: "02:00:5e:00:00:20", vendor: "Acme" })).toBe("Acme device")
     expect(deviceTitle({ mac: "02:00:5e:00:00:20" })).toBe("02:00:5e:00:00:20")
+  })
+})
+
+describe("the histogram as chart points", () => {
+  it("has a point per step, at its start and middle, with every severity counted and 0 for none", () => {
+    const points = histogramPoints({
+      from: "2026-12-08T10:00:00Z",
+      to: "2026-12-08T10:02:00Z",
+      step: 60,
+      series: [{ severity: "error", counts: [1, 0] }, { severity: "info", counts: [3, 4] }],
+      cutShort: [],
+    })
+    const at = Date.parse("2026-12-08T10:00:00Z")
+    expect(points.map((p) => [p.time - at, p.mid - at, p.error, p.info, p.debug])).toEqual([
+      [0, 30_000, 1, 3, 0],
+      [60_000, 90_000, 0, 4, 0],
+    ])
+    expect(histogramPoints({ from: "2026-12-08T10:00:00Z", to: "2026-12-08T10:02:00Z", step: 60, series: [], cutShort: [] })).toEqual([])
   })
 })

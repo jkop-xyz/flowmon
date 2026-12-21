@@ -35,6 +35,7 @@ export function LogsPage() {
     >
       <LogBrowser
         api={logsApi}
+        histogram
         ownLines={canSeeSystem}
         emptyWhenNoLines={
           showEmpty ? (

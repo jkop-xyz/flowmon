@@ -202,6 +202,37 @@ export function fetchLogFacets(api: LogApi, query: URLSearchParams, signal?: Abo
   return getJSON<LogFacets>(`${api.base}/facets?${query}`, signal)
 }
 
+/** Lines per step by severity (GET /api/logs/histogram). Step i starts at `from` + i × `step` seconds. */
+export type LogHistogram = {
+  from: string
+  to: string
+  step: number
+  /** The severities that have lines, most severe first, each with a count for every step. */
+  series: { severity: SeverityName; counts: number[] }[]
+  cutShort: LogCutShort[]
+}
+
+/** How many lines match per step, by severity, for the chart above the Logs list. */
+export function fetchLogHistogram(query: URLSearchParams, signal?: AbortSignal) {
+  return getJSON<LogHistogram>(`${logsApi.base}/histogram?${query}`, signal)
+}
+
+/** A step of the histogram: its start (`time`) and middle (`mid`) in ms, and its count of each severity, 0 for none. */
+export type HistogramPoint = { time: number; mid: number } & Record<SeverityName, number>
+
+/** The histogram as chart points, one per step. */
+export function histogramPoints(h: LogHistogram): HistogramPoint[] {
+  const from = new Date(h.from).getTime()
+  const step = h.step * 1000
+  const steps = h.series[0]?.counts.length ?? 0
+  return Array.from({ length: steps }, (_, i) => {
+    const point = { time: from + i * step, mid: from + i * step + step / 2 } as HistogramPoint
+    for (const s of severityNames) point[s] = 0
+    for (const s of h.series) point[s.severity] = s.counts[i]
+    return point
+  })
+}
+
 /** How many lines match, for a count beside a link to them. */
 export function fetchLogCount(query: URLSearchParams, signal?: AbortSignal) {
   return getJSON<{ count: number; cutShort: LogCutShort[] }>(`${logsApi.base}/count?${query}`, signal)
@@ -241,6 +272,21 @@ export const severityStyle: Record<SeverityName, { badge: string; stripe: string
   info: { badge: "border-info/30 bg-info/10 text-info-foreground", stripe: "border-l-info" },
   notice: { badge: "border-border bg-muted text-foreground", stripe: "border-l-muted-foreground/50" },
   debug: { badge: "border-border bg-muted text-muted-foreground", stripe: "border-l-transparent" },
+}
+
+/**
+ * Each severity's colour in a chart, on the badges' scale: reds from emergency (darkest) to error
+ * (lightest), amber warning, grey notice, blue info, and a faint grey debug.
+ */
+export const severityColors: Record<SeverityName, string> = {
+  emergency: "color-mix(in oklab, var(--destructive) 55%, var(--foreground))",
+  alert: "color-mix(in oklab, var(--destructive) 78%, var(--foreground))",
+  critical: "var(--destructive)",
+  error: "color-mix(in oklab, var(--destructive) 60%, var(--background))",
+  warning: "var(--warning)",
+  notice: "var(--muted-foreground)",
+  info: "var(--info)",
+  debug: "color-mix(in oklab, var(--muted-foreground) 40%, var(--background))",
 }
 
 /** A line's time of day to the millisecond, with the date when the lines span more than a day. */

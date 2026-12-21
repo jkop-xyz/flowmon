@@ -49,6 +49,21 @@ Takes the filters above (`limit` and `cursor` don't apply) and answers how many 
 
 The receivers record the address that connected as a line's sender. When that is a trusted proxy (`FLOWMON_TRUSTED_PROXIES`), it stands for every client behind it, so a line from it is given no Device by address or host name, and the Device filter leaves the proxy's address out. Matching by the forwarded client address is not done: the receivers don't read it.
 
+## `GET /api/logs/histogram`
+
+Takes the filters above (`limit` and `cursor` don't apply) and answers how many lines match per step, by severity, for the chart above the Logs page's list. Only on `/api/logs`.
+
+```json
+{"from": "2026-12-21T10:00:00Z", "to": "2026-12-21T11:00:00Z", "step": 60,
+ "series": [{"severity": "error", "counts": [0, 2, 0, ...]}, {"severity": "info", "counts": [14, 9, 11, ...]}], "cutShort": []}
+```
+
+- `step` is in seconds. It is the shortest of 5, 10, 15 and 30 seconds, 1, 2, 5, 10, 15 and 30 minutes, 1, 2, 3, 6 and 12 hours, and a day that cuts the window into at most 120 steps, counting the extra step an unaligned start adds: a minute for an hour, 15 minutes for a day, a day for 90 days.
+- `from` is the window's start rounded down to a step; step `i` starts at `from + i × step`. Every series has a count for every step, 0 when it had no lines.
+- `series` holds the severities that have lines in the window, most severe first.
+- With no `from` the window is the hour up to `to` (default now). A window longer than 90 days keeps its newest 90.
+- Like the count it reads day by day, newest first; when the time limit hits, the older steps are short and `cutShort` has `"timeout"`.
+
 ## `GET /api/logs/session/{spanId}`
 
 Every line of one span, oldest first: `{"spanId": "...", "lines": [...], "cutShort": []}`. `cutShort` may hold `"limit"` (10000 lines) or `"timeout"`.

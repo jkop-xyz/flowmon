@@ -318,8 +318,8 @@ type EventView struct {
 	Body      string    `json:"body"`
 	// Link is the page of what caused it, from the Flowmon root; absent when it has none.
 	Link *EventLink `json:"link,omitempty"`
-	// MoreLinks are further pages for readers who may open them, such as System logs
-	// around this time for an Admin. The stored message link is only Link.
+	// MoreLinks are further pages for readers who may open them, such as the Log lines from
+	// a Device around this time, or System logs around this time for an Admin. The stored message link is only Link.
 	MoreLinks []EventLink `json:"moreLinks,omitempty"`
 	// Note says how the message was written when that isn't the usual way, such as that the
 	// Rule's own Message Template failed.
@@ -365,10 +365,11 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 				v.KindLabel = k.Label
 			}
 		}
-		if path := pathOfLink(l.Link); path != "" {
+		path := pathOfLink(l.Link)
+		if path != "" {
 			v.Link = &EventLink{Label: eventLinks[l.Kind].Label, Path: path}
 		}
-		v.MoreLinks = moreLinks(l.At, who)
+		v.MoreLinks = moreLinks(l.Kind, l.At, path, who)
 		for _, d := range l.Deliveries {
 			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error, Reason: d.Reason, User: d.User}
 			if d.User != "" {

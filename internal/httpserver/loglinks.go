@@ -509,37 +509,16 @@ func registerLogCount(rt *router, lr logRoutes, lim LogSearchLimits, opts Option
 		searched := capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
-		eng := opts.LogStore.Engine
-		days, err := eng.Days(ctx)
-		if logEngineError(w, opts, "log count", err) {
-			return
-		}
 		var n int64
-		cut := false
-		for i := len(days) - 1; i >= 0; i-- {
-			start, end := days[i], days[i].Add(24*time.Hour)
-			if (!q.f.To.IsZero() && !start.Before(q.f.To)) || !end.After(q.f.From) {
-				continue
-			}
-			f := q.f
-			f.From, f.To = start, end
-			if !q.f.From.IsZero() && q.f.From.After(start) {
-				f.From = q.f.From
-			}
-			if !q.f.To.IsZero() && q.f.To.Before(end) {
-				f.To = q.f.To
-			}
-			b, err := eng.Count(ctx, f, 0)
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				cut = true
-				break
-			}
-			if logEngineError(w, opts, "log count", err) {
-				return
-			}
+		cut, err := eachDay(ctx, opts.LogStore.Engine, q.f, func(f logstore.Filter) error {
+			b, err := opts.LogStore.Engine.Count(ctx, f, 0)
 			for _, x := range b {
 				n += x.Count
 			}
+			return err
+		})
+		if logEngineError(w, opts, "log count", err) {
+			return
 		}
 		writeJSON(w, http.StatusOK, logCountJSON{Count: n, CutShort: append(cutShortList(cut, searched), q.cut...)})
 	})

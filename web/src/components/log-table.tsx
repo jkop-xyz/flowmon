@@ -1,7 +1,7 @@
 import { ChevronRight, Filter, ListTree } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 
-import { DeviceLink, IPMenu } from "@/components/log-links"
+import { DeviceLink, IPMenu, LineContext } from "@/components/log-links"
 import { NamedSource } from "@/components/named"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -221,6 +221,7 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
 
   return (
     <div className="flex flex-col gap-3">
+      <LineContext line={line} />
       {line.spanId && (
         <div>
           <Button size="sm" variant="outline" onClick={() => actions.showSession(line.spanId!)}>
