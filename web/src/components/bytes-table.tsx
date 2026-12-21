@@ -1,7 +1,5 @@
-import type { ReactNode } from "react"
-
 import { SortableHead } from "@/components/sortable-head"
-import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
+import { TableCell } from "@/components/ui/table"
 import { formatBytes } from "@/lib/format"
 import type { Sort } from "@/lib/sort"
 
@@ -39,15 +37,16 @@ export function BytesHeads<K extends string>({ sort, onSort }: { sort: Sort<K | 
   )
 }
 
-export function DataTable({ head, children }: { head: ReactNode; children: ReactNode }) {
+/** Received and sent for a list row's line two: "↓ 1.2 MB ↑ 30 kB". */
+export function BytesInOut({ item }: { item: { receivedBytes: number; sentBytes: number } }) {
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>{head}</TableRow>
-        </TableHeader>
-        <TableBody>{children}</TableBody>
-      </Table>
-    </div>
+    <span className="tabular-nums">
+      <span aria-hidden>↓ </span>
+      <span className="sr-only">received </span>
+      {formatBytes(item.receivedBytes)}
+      <span aria-hidden> ↑ </span>
+      <span className="sr-only">, sent </span>
+      {formatBytes(item.sentBytes)}
+    </span>
   )
 }

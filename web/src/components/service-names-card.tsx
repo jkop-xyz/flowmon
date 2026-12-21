@@ -8,7 +8,9 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { useOpenRows } from "@/hooks/use-open-rows"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { deleteServiceName, fetchServiceNames, setServiceName, type UserServiceName } from "@/lib/api"
 import { serviceKey } from "@/lib/services"
 import { useSaveMutation } from "@/lib/query-client"
@@ -46,6 +48,36 @@ export function ServiceNamesCard() {
   })
   const confirm = useConfirm()
 
+  // Rename and Remove: in the table row, or in a phone's opened row.
+  const actions = (n: UserServiceName) => (
+    <div className="flex justify-end gap-1">
+      <Button size="icon-sm" variant="ghost" aria-label={`Rename ${portLabel(n)}`} onClick={() => setEditing(n)}>
+        <Pencil />
+      </Button>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={`Remove the name of ${portLabel(n)}`}
+        disabled={remove.isPending}
+        onClick={async () => {
+          const ok = await confirm({
+            title: `Remove the name of ${portLabel(n)}?`,
+            body: (
+              <p>
+                Charts and tables go back to showing {n.ianaName ?? "the bare port"} for it. Add the name again to bring it back.
+              </p>
+            ),
+            confirmLabel: "Remove name",
+            destructive: true,
+          })
+          if (ok) remove.mutate(n)
+        }}
+      >
+        <Trash2 />
+      </Button>
+    </div>
+  )
+  const opens = useOpenRows()
   return (
     <Section
       title="Service Names"
@@ -72,61 +104,44 @@ export function ServiceNamesCard() {
       ) : names.length === 0 ? (
         editing === null && <p className="text-sm text-muted-foreground">You haven't named any ports yet.</p>
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Port</TableHead>
-                <TableHead>Your name</TableHead>
-                <TableHead>IANA name</TableHead>
-                <TableHead>Changed</TableHead>
-                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+        <ResponsiveTable
+          label="Service names"
+          rows={names}
+          rowKey={(n) => serviceKey(n.protocol, n.port)}
+          listRow={(n) => ({
+            title: n.name,
+            value: <span className="font-mono text-ident">{portLabel(n)}</span>,
+            detail: (
+              <>
+                IANA: {n.ianaName ?? "—"} · changed <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
+              </>
+            ),
+            ...opens(serviceKey(n.protocol, n.port), actions(n)),
+          })}
+          head={
+            <TableRow>
+              <TableHead>Port</TableHead>
+              <TableHead>Your name</TableHead>
+              <TableHead>IANA name</TableHead>
+              <TableHead>Changed</TableHead>
+              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
+            </TableRow>
+          }
+        >
+          {names.map((n) => (
+              <TableRow key={serviceKey(n.protocol, n.port)}>
+                <TableCell className="font-mono text-ident">{portLabel(n)}</TableCell>
+                <TableCell className="max-w-48 truncate" title={n.name}>
+                  {n.name}
+                </TableCell>
+                <TableCell className="text-muted-foreground">{n.ianaName ?? "—"}</TableCell>
+                <TableCell className="text-muted-foreground">
+                  <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
+                </TableCell>
+                <TableCell>{actions(n)}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {names.map((n) => (
-                  <TableRow key={serviceKey(n.protocol, n.port)}>
-                    <TableCell className="font-mono text-ident">{portLabel(n)}</TableCell>
-                    <TableCell className="max-w-48 truncate" title={n.name}>
-                      {n.name}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{n.ianaName ?? "—"}</TableCell>
-                    <TableCell className="text-muted-foreground">
-                      <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button size="icon-sm" variant="ghost" aria-label={`Rename ${portLabel(n)}`} onClick={() => setEditing(n)}>
-                          <Pencil />
-                        </Button>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={`Remove the name of ${portLabel(n)}`}
-                          disabled={remove.isPending}
-                          onClick={async () => {
-                            const ok = await confirm({
-                              title: `Remove the name of ${portLabel(n)}?`,
-                              body: (
-                                <p>
-                                  Charts and tables go back to showing {n.ianaName ?? "the bare port"} for it. Add the name again to bring it back.
-                                </p>
-                              ),
-                              confirmLabel: "Remove name",
-                              destructive: true,
-                            })
-                            if (ok) remove.mutate(n)
-                          }}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+          ))}
+        </ResponsiveTable>
       )}
       <FormError error={remove.error} />
     </Section>

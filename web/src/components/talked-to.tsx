@@ -1,8 +1,10 @@
 import type { UseQueryResult } from "@tanstack/react-query"
 import { Link, useLocation, useSearchParams } from "react-router"
 
-import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
-import { NamedHost, NamedRemote } from "@/components/named"
+import { BytesCells, BytesHeads, BytesInOut, type BytesColumn } from "@/components/bytes-table"
+import { LocalHostName, NamedHost, NamedRemote, RemoteName } from "@/components/named"
+import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
+import { useOpenRows } from "@/hooks/use-open-rows"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { ServicePort } from "@/components/service-port"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -12,9 +14,9 @@ import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { useCan } from "@/hooks/use-can"
 import type { HostPeers, WithIncomplete } from "@/lib/api"
 import { countryName } from "@/lib/countries"
-import { formatNumber } from "@/lib/format"
+import { formatBytes, formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
-import { sortRows, useSort } from "@/lib/sort"
+import { sortRows, useSort, listSort, bytesSortColumns } from "@/lib/sort"
 import {
   canFilterByPeer,
   flowsPivot,
@@ -116,6 +118,7 @@ function PeersTable({ host, result, by }: { host: string; result: HostPeers; by:
   const { search } = useLocation()
   const canLogs = useCan("logs:read")
   const [sort, onSort] = useSort<Column>({ key: "total", asc: false })
+  const opens = useOpenRows()
   const groups = sortRows(
     groupPeers(result.items, by),
     (g) => (sort.key === "received" ? g.receivedBytes : sort.key === "sent" ? g.sentBytes : g.totalBytes),
@@ -125,23 +128,32 @@ function PeersTable({ host, result, by }: { host: string; result: HostPeers; by:
     result.exact ? result.items.map((r) => ({ protocol: r.protocol, port: r.servicePort })) : [],
   )
   return (
-    <DataTable
+    <ResponsiveTable
+      label={by === "peer" ? "Peers" : "Services"}
+      rows={groups}
+      rowKey={(g) => g.key}
+      listRow={(g) => ({
+        ...(by === "peer" ? peerLine(g, names, result.exact) : serviceLine(g, names)),
+        value: formatBytes(g.totalBytes),
+        ...opens(g.key, <PhonePivots host={host} g={g} search={search} canLogs={canLogs} />),
+      })}
+      sort={listSort(sort, onSort, bytesSortColumns)}
       head={
         by === "peer" ? (
-          <>
+          <TableRow>
             <TableHead>Peer</TableHead>
             <TableHead>{result.exact ? "Services" : "Service"}</TableHead>
             <TableHead>Country</TableHead>
             <BytesHeads sort={sort} onSort={onSort} />
             <TableHead aria-label="Open in" />
-          </>
+          </TableRow>
         ) : (
-          <>
+          <TableRow>
             <TableHead>Service</TableHead>
             <TableHead>Peers</TableHead>
             <BytesHeads sort={sort} onSort={onSort} />
             <TableHead aria-label="Open in" />
-          </>
+          </TableRow>
         )
       }
     >
@@ -158,7 +170,7 @@ function PeersTable({ host, result, by }: { host: string; result: HostPeers; by:
           </TableCell>
         </TableRow>
       ))}
-    </DataTable>
+    </ResponsiveTable>
   )
 }
 
@@ -228,6 +240,58 @@ function ServiceCells({ g, names }: { g: PeerGroup; names: Names }) {
         </div>
       </TableCell>
     </>
+  )
+}
+
+/** A Peer on a phone: its name, then where it is, what it used and the bytes each way. */
+function peerLine(g: PeerGroup, names: Names, exact: boolean): Pick<ListRow, "title" | "detail"> {
+  const peer = g.peer ?? ""
+  const first = g.rows[0]
+  return {
+    title: g.kind === "local" ? <LocalHostName address={peer} /> : <RemoteName address={peer} />,
+    detail: (
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="shrink-0">{g.country ?? (g.kind === "local" ? "Local" : "Unknown")}</span>
+        {exact && first && (
+          <>
+            <span aria-hidden>·</span>
+            <ServicePort protocol={first.protocol} port={first.servicePort} name={names[serviceKey(first.protocol, first.servicePort)]} />
+            {g.rows.length > 1 && <span className="shrink-0">+ {g.rows.length - 1}</span>}
+          </>
+        )}
+        <span aria-hidden>·</span>
+        <BytesInOut item={g} />
+      </span>
+    ),
+  }
+}
+
+/** A service on a phone: the service, then its busiest Peer and the bytes each way. */
+function serviceLine(g: PeerGroup, names: Names): Pick<ListRow, "title" | "detail"> {
+  const top = g.rows[0]
+  return {
+    title: <ServicePort protocol={g.protocol ?? 0} port={g.servicePort ?? 0} name={names[serviceKey(g.protocol ?? 0, g.servicePort ?? 0)]} />,
+    detail: (
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="min-w-0 truncate">
+          {top.kind === "local" ? <LocalHostName address={top.peer} /> : <RemoteName address={top.peer} />}
+        </span>
+        {g.rows.length > 1 && <span className="shrink-0">+ {g.rows.length - 1}</span>}
+        <span aria-hidden>·</span>
+        <BytesInOut item={g} />
+      </span>
+    ),
+  }
+}
+
+/** An opened row on a phone: the Peer's own page, then Flows and Logs. */
+function PhonePivots({ host, g, search, canLogs }: { host: string; g: PeerGroup; search: string; canLogs: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {g.peer !== undefined &&
+        (g.kind === "local" ? <NamedHost address={g.peer} tight /> : <NamedRemote address={g.peer} tight />)}
+      <Pivots host={host} g={g} search={search} canLogs={canLogs} />
+    </div>
   )
 }
 

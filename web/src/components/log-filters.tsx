@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { FilterSheet } from "@/components/filter-sheet"
 import { Field } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -11,6 +12,7 @@ import { formatNumber } from "@/lib/format"
 import { NamePending } from "@/components/named"
 import { sourceName } from "@/lib/names"
 import { useSources } from "@/lib/sources"
+import { SM, useMinWidth } from "@/hooks/use-min-width"
 
 const ANY = "any"
 
@@ -83,13 +85,86 @@ export function LogFilters({
   onChange: (v: LogView) => void
 }) {
   const sources = useSources()
+  const wide = useMinWidth(SM)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const menuDims = defaultMenus.filter(({ dim }) => !hide.includes(dim))
+  const set = [view.severity, ...menuDims.map(({ dim }) => view[dim]), view.group].filter(Boolean).length
   // Every source the menu lists, so Data Sources that are gone can be told apart without their IDs.
   const sourceIds = [...facetsOf(facets, "source").map((f) => f.value), view.source].filter(Boolean)
+  const menus = (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-[repeat(7,minmax(0,1fr))]">
+      <Field id="f-severity" label="Minimum severity">
+        <Select value={view.severity || ANY} onValueChange={(v) => onChange({ ...view, severity: v === ANY ? "" : (v as LogView["severity"]) })}>
+          <SelectTrigger id="f-severity" size="sm" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ANY}>Any</SelectItem>
+            {severityNames.map((s) => (
+              <SelectItem key={s} value={s}>
+                {s}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      {menuDims.map(({ dim, label: defaultLabel }) => {
+        const label = labels[dim] ?? defaultLabel
+        const list = facetsOf(facets, dim)
+        const current = view[dim]
+        const shown = current && !list.some((f) => f.value === current) ? [...list, { value: current, count: 0 }] : list
+        return (
+          <Field key={dim} id={`f-${dim}`} label={label}>
+            <Select value={current || ANY} onValueChange={(v) => onChange({ ...view, [dim]: v === ANY ? "" : v })}>
+              <SelectTrigger id={`f-${dim}`} size="sm" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANY}>Any</SelectItem>
+                {shown
+                  .filter((f) => f.value !== "")
+                  .map((f) => (
+                    <SelectItem key={f.value} value={f.value}>
+                      {dim === "source" ? (
+                        sources.isPending ? <NamePending what="Loading" /> : sourceName(f.value, sources.data, sourceIds).text
+                      ) : (
+                        f.value
+                      )}
+                      {f.count > 0 && <span className="text-muted-foreground tabular-nums"> · {formatNumber(f.count)}</span>}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )
+      })}
+      <Field id="f-group" label="Group by">
+        <Select value={view.group || ANY} disabled={tailOn} onValueChange={(v) => onChange({ ...view, group: v === ANY ? "" : (v as Grouping) })}>
+          <SelectTrigger id="f-group" size="sm" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ANY}>No grouping</SelectItem>
+            {groupings.filter((g) => !hide.includes(g)).map((g) => (
+              <SelectItem key={g} value={g}>
+                {g[0].toUpperCase() + g.slice(1)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+    </div>
+  )
   return (
     <div className="flex flex-col gap-3">
       {/* Remounts when the URL's search changes (a "filter on this" or a shared link), so the box follows. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <SearchBox key={`${view.q}|${view.regex}`} view={view} onChange={onChange} />
+        {!wide && (
+          <FilterSheet set={set} description="Log lines that match every filter set here. Each applies as you pick it." open={sheetOpen} onOpenChange={setSheetOpen}>
+            {menus}
+          </FilterSheet>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <Switch checked={tailOn} onCheckedChange={onTail} aria-label="Live tail" />
           Live tail
@@ -101,68 +176,7 @@ export function LogFilters({
           </label>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-[repeat(7,minmax(0,1fr))]">
-        <Field id="f-severity" label="Minimum severity">
-          <Select value={view.severity || ANY} onValueChange={(v) => onChange({ ...view, severity: v === ANY ? "" : (v as LogView["severity"]) })}>
-            <SelectTrigger id="f-severity" size="sm" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ANY}>Any</SelectItem>
-              {severityNames.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {s}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-        {defaultMenus.filter(({ dim }) => !hide.includes(dim)).map(({ dim, label: defaultLabel }) => {
-          const label = labels[dim] ?? defaultLabel
-          const list = facetsOf(facets, dim)
-          const current = view[dim]
-          const shown = current && !list.some((f) => f.value === current) ? [...list, { value: current, count: 0 }] : list
-          return (
-            <Field key={dim} id={`f-${dim}`} label={label}>
-              <Select value={current || ANY} onValueChange={(v) => onChange({ ...view, [dim]: v === ANY ? "" : v })}>
-                <SelectTrigger id={`f-${dim}`} size="sm" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ANY}>Any</SelectItem>
-                  {shown
-                    .filter((f) => f.value !== "")
-                    .map((f) => (
-                      <SelectItem key={f.value} value={f.value}>
-                        {dim === "source" ? (
-                          sources.isPending ? <NamePending what="Loading" /> : sourceName(f.value, sources.data, sourceIds).text
-                        ) : (
-                          f.value
-                        )}
-                        {f.count > 0 && <span className="text-muted-foreground tabular-nums"> · {formatNumber(f.count)}</span>}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )
-        })}
-        <Field id="f-group" label="Group by">
-          <Select value={view.group || ANY} disabled={tailOn} onValueChange={(v) => onChange({ ...view, group: v === ANY ? "" : (v as Grouping) })}>
-            <SelectTrigger id="f-group" size="sm" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ANY}>No grouping</SelectItem>
-              {groupings.filter((g) => !hide.includes(g)).map((g) => (
-                <SelectItem key={g} value={g}>
-                  {g[0].toUpperCase() + g.slice(1)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      </div>
+      {wide && menus}
     </div>
   )
 }

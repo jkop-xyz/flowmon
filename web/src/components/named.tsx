@@ -4,7 +4,7 @@ import { Link, useLocation } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { exporterPath } from "@/lib/anchors"
-import { hostPath } from "@/lib/hosts"
+import { localHostPath } from "@/lib/hosts"
 import { flowmonSource } from "@/lib/logs"
 import { useExporterName, useLocalName, useRemoteName, useSourceName, type AddressName } from "@/lib/names"
 import { sourcesLink } from "@/lib/sources"
@@ -141,7 +141,7 @@ export function NamedHost({
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
       <AddressLink
-        to={{ pathname: mac ? `/devices/${mac}` : hostPath(address), search: search ?? pivotSearch(location.search) }}
+        to={{ pathname: localHostPath(address, mac), search: search ?? pivotSearch(location.search) }}
         address={address}
         found={found}
         detail={addressCount(addresses)}
@@ -232,4 +232,29 @@ export function NamedSource({ id, among, className }: { id: string; among?: stri
       {content}
     </Link>
   )
+}
+
+/** An address in plain text, for a list row whose whole row is the link or button. */
+export function PlainAddress({ value }: { value: string }) {
+  return <span className="font-mono text-ident">{value}</span>
+}
+
+/** A Local Host's best name in plain text, else its address: NamedHost for a list row. */
+export function LocalHostName({
+  address,
+  device,
+  dnsOnly,
+}: {
+  address: string
+  device?: { mac: string; vendor?: string; privateMac?: boolean } | null
+  dnsOnly?: boolean
+}) {
+  const name = useLocalName(address, { device, dnsOnly }).name
+  return name ? <span title={address}>{name}</span> : <PlainAddress value={address} />
+}
+
+/** A Remote IP's best name in plain text, else its address: NamedRemote for a list row. */
+export function RemoteName({ address, answer }: { address: string; answer?: string }) {
+  const name = useRemoteName(address, answer).name
+  return name ? <span title={address}>{name}</span> : <PlainAddress value={address} />
 }

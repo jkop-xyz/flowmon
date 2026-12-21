@@ -15,7 +15,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import {
   fetchDeviceHealth,
   fetchInterfaceSeries,
@@ -104,70 +105,100 @@ export function SNMPDevicePage() {
             {d.interfaces.length === 0 ? (
               <p className="text-sm text-muted-foreground">No interfaces yet: they appear after the first poll.</p>
             ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Interface</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Speed</TableHead>
-                      <TableHead className="text-right">In</TableHead>
-                      <TableHead className="text-right">Out</TableHead>
-                      <TableHead className="text-right">Used</TableHead>
-                      <TableHead className="text-right">Errors · discards</TableHead>
+              <ResponsiveTable
+                label="Interfaces"
+                rows={d.interfaces}
+                rowKey={(i) => String(i.ifIndex)}
+                listRow={(i) => {
+                  const u = utilisation(i)
+                  return {
+                    title: (
+                      <>
+                        <span className="font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
+                        {i.alias && <span className="font-normal text-muted-foreground"> {i.alias}</span>}
+                      </>
+                    ),
+                    value: i.now ? (
+                      <>
+                        <span>↓ {formatBitsPerSecond(i.now.inBps)}</span>
+                        <span>↑ {formatBitsPerSecond(i.now.outBps)}</span>
+                      </>
+                    ) : (
+                      "–"
+                    ),
+                    detail: [
+                      i.up ? "Up" : "Down",
+                      i.speed && formatBitsPerSecond(i.speed),
+                      u !== undefined && `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} % used`,
+                      i.now && `${formatNumber(i.now.hourErrors)} errors · ${formatNumber(i.now.hourDiscards)} discards`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                    className: shown?.ifIndex === i.ifIndex ? "bg-muted/60" : undefined,
+                    onOpen: () => setPicked(i.ifIndex),
+                    pressed: shown?.ifIndex === i.ifIndex,
+                  }
+                }}
+                head={
+                  <TableRow>
+                    <TableHead>Interface</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Speed</TableHead>
+                    <TableHead className="text-right">In</TableHead>
+                    <TableHead className="text-right">Out</TableHead>
+                    <TableHead className="text-right">Used</TableHead>
+                    <TableHead className="text-right">Errors · discards</TableHead>
+                  </TableRow>
+                }
+              >
+                {d.interfaces.map((i) => {
+                  const u = utilisation(i)
+                  const problems = i.now ? i.now.hourErrors + i.now.hourDiscards : 0
+                  return (
+                    <TableRow
+                      key={i.ifIndex}
+                      onClick={() => setPicked(i.ifIndex)}
+                      className="cursor-pointer"
+                      data-state={shown?.ifIndex === i.ifIndex ? "selected" : undefined}
+                    >
+                      <TableCell className="max-w-64">
+                        <span className="block truncate font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
+                        {i.alias && <span className="block truncate text-xs text-muted-foreground">{i.alias}</span>}
+                      </TableCell>
+                      <TableCell>
+                        <Status tone={interfaceTone(i)} label={i.up ? "Up" : "Down"} />
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {i.speed ? formatBitsPerSecond(i.speed) : "–"}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {i.now ? formatBitsPerSecond(i.now.inBps) : "–"}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {i.now ? formatBitsPerSecond(i.now.outBps) : "–"}
+                      </TableCell>
+                      <TableCell
+                        className={
+                          u !== undefined && u > 0.8
+                            ? "text-right text-warning-foreground tabular-nums"
+                            : "text-right tabular-nums"
+                        }
+                      >
+                        {u === undefined ? "–" : `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} %`}
+                      </TableCell>
+                      <TableCell
+                        className={
+                          problems > 0
+                            ? "text-right text-warning-foreground tabular-nums"
+                            : "text-right tabular-nums"
+                        }
+                      >
+                        {i.now ? `${formatNumber(i.now.hourErrors)} · ${formatNumber(i.now.hourDiscards)}` : "–"}
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {d.interfaces.map((i) => {
-                      const u = utilisation(i)
-                      const problems = i.now ? i.now.hourErrors + i.now.hourDiscards : 0
-                      return (
-                        <TableRow
-                          key={i.ifIndex}
-                          onClick={() => setPicked(i.ifIndex)}
-                          className="cursor-pointer"
-                          data-state={shown?.ifIndex === i.ifIndex ? "selected" : undefined}
-                        >
-                          <TableCell className="max-w-64">
-                            <span className="block truncate font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
-                            {i.alias && <span className="block truncate text-xs text-muted-foreground">{i.alias}</span>}
-                          </TableCell>
-                          <TableCell>
-                            <Status tone={interfaceTone(i)} label={i.up ? "Up" : "Down"} />
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {i.speed ? formatBitsPerSecond(i.speed) : "–"}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {i.now ? formatBitsPerSecond(i.now.inBps) : "–"}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {i.now ? formatBitsPerSecond(i.now.outBps) : "–"}
-                          </TableCell>
-                          <TableCell
-                            className={
-                              u !== undefined && u > 0.8
-                                ? "text-right text-warning-foreground tabular-nums"
-                                : "text-right tabular-nums"
-                            }
-                          >
-                            {u === undefined ? "–" : `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} %`}
-                          </TableCell>
-                          <TableCell
-                            className={
-                              problems > 0
-                                ? "text-right text-warning-foreground tabular-nums"
-                                : "text-right tabular-nums"
-                            }
-                          >
-                            {i.now ? `${formatNumber(i.now.hourErrors)} · ${formatNumber(i.now.hourDiscards)}` : "–"}
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
+                  )
+                })}
+              </ResponsiveTable>
             )}
           </CardContent>
         </Card>
@@ -448,47 +479,56 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Device</TableHead>
-                <TableHead>Interface</TableHead>
-                <TableHead className="text-right">Signal</TableHead>
-                <TableHead className="text-right">Rate to it</TableHead>
-                <TableHead className="text-right">Rate from it</TableHead>
-                <TableHead className="text-right">Connected</TableHead>
+        <ResponsiveTable
+          label="Wi-Fi clients"
+          rows={device.wifi}
+          rowKey={(c) => `${c.mac}/${c.ifIndex}`}
+          listRow={(c) => {
+            const q = signalQuality(c.signal)
+            return {
+              title: <span className="font-mono text-ident">{c.mac}</span>,
+              value: <span className={q.className}>{c.signal} dBm · {q.text}</span>,
+              detail: `${c.interface || `#${c.ifIndex}`} · ↓ ${formatBitsPerSecond(c.txRate)} ↑ ${formatBitsPerSecond(c.rxRate)} · ${formatUptime(c.connectedSeconds)}`,
+              to: `/devices/${encodeURIComponent(c.mac)}` + search,
+            }
+          }}
+          head={
+            <TableRow>
+              <TableHead>Device</TableHead>
+              <TableHead>Interface</TableHead>
+              <TableHead className="text-right">Signal</TableHead>
+              <TableHead className="text-right">Rate to it</TableHead>
+              <TableHead className="text-right">Rate from it</TableHead>
+              <TableHead className="text-right">Connected</TableHead>
+            </TableRow>
+          }
+        >
+          {device.wifi.map((c) => {
+            const q = signalQuality(c.signal)
+            return (
+              <TableRow key={`${c.mac}/${c.ifIndex}`}>
+                <TableCell>
+                  <Link
+                    to={{
+                      pathname: `/devices/${encodeURIComponent(c.mac)}`,
+                      search,
+                    }}
+                    className="font-mono text-ident underline-offset-4 hover:underline"
+                  >
+                    {c.mac}
+                  </Link>
+                </TableCell>
+                <TableCell className="font-mono text-ident">{c.interface || `#${c.ifIndex}`}</TableCell>
+                <TableCell className={`text-right tabular-nums ${q.className}`}>
+                  {c.signal} dBm · {q.text}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.txRate)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.rxRate)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatUptime(c.connectedSeconds)}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {device.wifi.map((c) => {
-                const q = signalQuality(c.signal)
-                return (
-                  <TableRow key={`${c.mac}/${c.ifIndex}`}>
-                    <TableCell>
-                      <Link
-                        to={{
-                          pathname: `/devices/${encodeURIComponent(c.mac)}`,
-                          search,
-                        }}
-                        className="font-mono text-ident underline-offset-4 hover:underline"
-                      >
-                        {c.mac}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="font-mono text-ident">{c.interface || `#${c.ifIndex}`}</TableCell>
-                    <TableCell className={`text-right tabular-nums ${q.className}`}>
-                      {c.signal} dBm · {q.text}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.txRate)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.rxRate)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatUptime(c.connectedSeconds)}</TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+            )
+          })}
+        </ResponsiveTable>
         <p className="mt-2 text-xs text-muted-foreground">
           Polled <TimeAgo iso={device.wifi[0].seen} now={now} />.
         </p>

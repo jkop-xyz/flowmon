@@ -13,6 +13,7 @@ import { DevicePage } from "@/pages/device-page"
 import { LocalHostPage } from "@/pages/host-pages"
 import { RemoteIPPage } from "@/pages/remote-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
+import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
 const operator: Permission[] = ["read", "labels:write", "logs:read"]
 const viewer: Permission[] = ["read", "logs:read"]
@@ -98,7 +99,7 @@ beforeEach(() => {
     }),
   )
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+  stubViewport(DESKTOP)
   Element.prototype.scrollIntoView = () => {}
 })
 afterEach(() => {
@@ -285,6 +286,18 @@ describe("the MACs counted as a Device", () => {
     const sheet = await screen.findByRole("dialog")
     expect(within(sheet).getByRole("button", { name: "Undo" })).toBeTruthy()
     expect(within(sheet).getByRole("button", { name: "Merge" })).toBeTruthy()
+  })
+
+  it("puts the Undo under the MAC's row on a phone, which opens in place", async () => {
+    stubViewport(PHONE)
+    withMerged()
+    const user = userEvent.setup()
+    renderAt("/devices/aa:bb:cc:dd:ee:ff")
+    await user.click(await screen.findByRole("button", { name: "1 more MAC counts as it" }))
+    const list = within(await screen.findByRole("dialog")).getByRole("list", { name: "Also counted as this Device" })
+    expect(within(list).queryByRole("button", { name: "Undo the merge" })).toBeNull()
+    await user.click(within(list).getByRole("button", { expanded: false }))
+    expect(within(list).getByRole("button", { name: "Undo the merge" })).toBeTruthy()
   })
 })
 

@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Permission } from "@/lib/auth"
 import { LogsPage } from "@/pages/logs-page"
 import { expectNoInternalIds } from "@/test/no-internal-ids"
+import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
 const line = {
   time: "2026-12-08T10:00:00Z",
@@ -73,7 +74,7 @@ beforeEach(() => {
   Element.prototype.hasPointerCapture = () => false
   Element.prototype.releasePointerCapture = () => {}
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+  stubViewport(DESKTOP)
 })
 afterEach(() => {
   cleanup()
@@ -210,5 +211,43 @@ describe("an expanded line's context", () => {
     expect(href("Device page of Edge router").pathname).toBe("/devices/02:00:5e:00:00:20")
     // An address named twice is offered once.
     expect(within(nav).getAllByRole("link", { name: /198\.51\.100\.7/ })).toHaveLength(2)
+  })
+})
+
+describe("Logs on a phone", () => {
+  const long = { ...line, message: "Failed password for invalid user admin from 203.0.113.9 port 51544 ssh2 after three tries" }
+
+  it("shows each line as a list row: time, severity, host and app on line one, then the whole message", async () => {
+    stubViewport(PHONE)
+    const { container } = renderLogs({ permissions: admin, lines: [long], sources: [syslog] })
+    await screen.findByText(long.message)
+    expect(container.querySelector("table")).toBeNull()
+    const row = within(screen.getByRole("list", { name: "Log lines" })).getByRole("listitem")
+    const lineOne = within(row).getByRole("button")
+    expect(lineOne.textContent).toContain("info")
+    expect(lineOne.textContent).toContain("edge · sshd")
+    expect(lineOne.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("opens a line in place with its fields and the context around it", async () => {
+    stubViewport(PHONE)
+    renderLogs({ permissions: admin, lines: [long], sources: [syslog] })
+    await screen.findByText(long.message)
+    const list = screen.getByRole("list", { name: "Log lines" })
+    await userEvent.click(within(list).getByRole("button", { name: /info/ }))
+    expect(within(list).getByRole("button", { name: /info/ }).getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByRole("navigation", { name: "Around this line" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Filter on host edge" })).toBeTruthy()
+  })
+
+  it("puts the menus behind a Filters button that says how many are set", async () => {
+    stubViewport(PHONE)
+    renderLogs({ permissions: admin, lines: [long], sources: [syslog], at: "/logs?severity=warning&host=edge" })
+    await screen.findByText(long.message)
+    expect(screen.queryByRole("combobox", { name: "Minimum severity" })).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: /Filters · 2 set/ }))
+    const sheet = await screen.findByRole("dialog", { name: "Filters" })
+    expect(within(sheet).getByRole("combobox", { name: "Minimum severity" })).toBeTruthy()
+    expect(within(sheet).getByRole("combobox", { name: "Host" })).toBeTruthy()
   })
 })

@@ -18,7 +18,48 @@ const unnamedHeaders = (text: string) => {
   return [...text.matchAll(empty)].filter((m) => !/\baria-label(?:ledby)?=/.test(m[2])).map((m) => m[0])
 }
 
+/** The opening tag around each place `needle` appears in a tag's attributes, braces and strings inside it skipped. */
+function openingTags(text: string, needle: string): string[] {
+  const tags: string[] = []
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+    const start = text.lastIndexOf("<", at)
+    let depth = 0
+    let end = start
+    for (; end < text.length; end++) {
+      const c = text[end]
+      if (c === "{") depth++
+      else if (c === "}") depth--
+      else if (c === ">" && depth === 0) break
+    }
+    tags.push(text.slice(start, end + 1))
+  }
+  return tags
+}
+
+/**
+ * A box that scrolls sideways is reached by the keyboard only when it takes focus, and a
+ * screen reader says what it is only when it has a name. A tab list or a nav is exempt: its
+ * tabs and links take focus and scroll themselves into view.
+ */
+const unreachableScrollBoxes = (text: string) =>
+  openingTags(text, "overflow-x-auto").filter(
+    (tag) => !/^<(?:Tabs\.List|TabsList|nav)\b/.test(tag) && !(/\btabIndex=/.test(tag) && /\baria-label(?:ledby)?=/.test(tag)),
+  )
+
 describe("accessibility rules", () => {
+  it("tells a scroll box the keyboard can reach from one it can't", () => {
+    expect(unreachableScrollBoxes('<div className="overflow-x-auto">')).toHaveLength(1)
+    expect(unreachableScrollBoxes('<div tabIndex={0} className="overflow-x-auto">')).toHaveLength(1)
+    expect(unreachableScrollBoxes('<div tabIndex={on ? 0 : undefined} aria-label={label} onScroll={() => {}} className="overflow-x-auto">')).toEqual([])
+    expect(unreachableScrollBoxes('<nav aria-label="Tabs" className="flex overflow-x-auto">')).toEqual([])
+    expect(unreachableScrollBoxes('<Tabs.List\n aria-label={label}\n className="overflow-x-auto">')).toEqual([])
+  })
+
+  it("lets the keyboard scroll every box that scrolls sideways: it takes focus and has a name", () => {
+    const wrong = files.flatMap((f) => unreachableScrollBoxes(f.text).map((tag) => `${f.name}: ${tag}`))
+    expect(wrong).toEqual([])
+  })
+
   it("tells a nameless header cell from a named one", () => {
     expect(unnamedHeaders('<TableHead aria-label="Actions" />')).toEqual([])
     expect(unnamedHeaders('<TableHead aria-label="Actions"></TableHead><TableHead>Name</TableHead>')).toEqual([])

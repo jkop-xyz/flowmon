@@ -95,26 +95,24 @@ export function ClassificationGuidePage() {
         title="A worked example"
         description="A home router with a fibre uplink, an IPv6 tunnel, a VLAN for smart-home devices and WireGuard."
       >
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-32">Interface</TableHead>
-                <TableHead className="w-24">Role</TableHead>
-                <TableHead>Why</TableHead>
+        <Table label="Example Interfaces">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-32">Interface</TableHead>
+              <TableHead className="w-24">Role</TableHead>
+              <TableHead>Why</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {example.map(([name, role, why]) => (
+              <TableRow key={name}>
+                <TableCell className="align-top font-mono text-ident whitespace-normal break-all">{name}</TableCell>
+                <TableCell className="align-top whitespace-normal">{roleLabel(role)}</TableCell>
+                <TableCell className="align-top whitespace-normal text-muted-foreground">{why}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {example.map(([name, role, why]) => (
-                <TableRow key={name}>
-                  <TableCell className="align-top font-mono text-ident">{name}</TableCell>
-                  <TableCell className="align-top">{roleLabel(role)}</TableCell>
-                  <TableCell className="align-top whitespace-normal text-muted-foreground">{why}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+            ))}
+          </TableBody>
+        </Table>
         <p className="text-muted-foreground">
           On a PPPoE connection, mark the pppoe-out interface WAN rather than the Ethernet port under it: Flows name
           the PPPoE interface.

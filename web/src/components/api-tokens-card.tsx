@@ -9,7 +9,9 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { useOpenRows } from "@/hooks/use-open-rows"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { useConfirm } from "@/hooks/use-confirm"
 import type { Permission } from "@/lib/auth"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
@@ -223,68 +225,96 @@ export function TokenTable({
   pending: boolean
   onRevoke: (t: ApiToken) => void
 }) {
+  const opens = useOpenRows()
   if (tokens.length === 0) return <p className="text-sm text-muted-foreground">No API tokens.</p>
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Can</TableHead>
-            <TableHead>Created</TableHead>
-            <TableHead>Expires</TableHead>
-            <TableHead>Last used</TableHead>
-            <TableHead className="sticky right-0 w-0 bg-card"><span className="sr-only">Actions</span></TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tokens.map((t) => (
-            <TableRow key={t.id}>
-              <TableCell className="font-medium whitespace-nowrap">
-                {t.name}
-                <div className="font-mono text-xs font-normal text-muted-foreground">{t.prefix}…</div>
-              </TableCell>
-              <TableCell className="max-w-64 min-w-40 text-xs whitespace-normal text-muted-foreground">
-                {permissionSummary(t.permissions)}
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                <TimeAgo iso={t.createdAt} now={now} />
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                {t.expiresAt === null ? (
-                  "Never"
-                ) : isExpired(t, now) ? (
-                  <Badge variant="destructive">Expired</Badge>
-                ) : (
-                  <TimeAgo iso={t.expiresAt} now={now} />
-                )}
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                {t.lastUsedAt ? (
-                  <>
-                    <TimeAgo iso={t.lastUsedAt} now={now} />
-                    {t.lastUsedIp && <div className="font-mono text-xs">{t.lastUsedIp}</div>}
-                  </>
-                ) : (
-                  "Never"
-                )}
-              </TableCell>
-              <TableCell className="sticky right-0 bg-card">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={`Revoke ${t.name}`}
-                  title="Revoke"
-                  disabled={pending}
-                  onClick={() => onRevoke(t)}
-                >
-                  <Trash2 />
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <ResponsiveTable
+      label="API tokens"
+      rows={tokens}
+      rowKey={(t) => String(t.id)}
+      listRow={(t) => ({
+        title: t.name,
+        value:
+          t.expiresAt === null ? (
+            "Never expires"
+          ) : isExpired(t, now) ? (
+            <Badge variant="destructive">Expired</Badge>
+          ) : (
+            <span>
+              expires <TimeAgo iso={t.expiresAt} now={now} />
+            </span>
+          ),
+        detail: (
+          <>
+            <span className="font-mono">{t.prefix}…</span> · created <TimeAgo iso={t.createdAt} now={now} /> · last used{" "}
+            {t.lastUsedAt ? <TimeAgo iso={t.lastUsedAt} now={now} /> : "never"}
+          </>
+        ),
+        body: <span className="text-xs text-muted-foreground">{permissionSummary(t.permissions)}</span>,
+        ...opens(
+          String(t.id),
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => onRevoke(t)}>
+            <Trash2 />
+            Revoke {t.name}
+          </Button>,
+        ),
+      })}
+      head={
+        <TableRow>
+          <TableHead>Name</TableHead>
+          <TableHead>Can</TableHead>
+          <TableHead>Created</TableHead>
+          <TableHead>Expires</TableHead>
+          <TableHead>Last used</TableHead>
+          <TableHead className="sticky right-0 w-0 bg-card"><span className="sr-only">Actions</span></TableHead>
+        </TableRow>
+      }
+    >
+      {tokens.map((t) => (
+        <TableRow key={t.id}>
+          <TableCell className="font-medium whitespace-nowrap">
+            {t.name}
+            <div className="font-mono text-xs font-normal text-muted-foreground">{t.prefix}…</div>
+          </TableCell>
+          <TableCell className="max-w-64 min-w-40 text-xs whitespace-normal text-muted-foreground">
+            {permissionSummary(t.permissions)}
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-muted-foreground">
+            <TimeAgo iso={t.createdAt} now={now} />
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-muted-foreground">
+            {t.expiresAt === null ? (
+              "Never"
+            ) : isExpired(t, now) ? (
+              <Badge variant="destructive">Expired</Badge>
+            ) : (
+              <TimeAgo iso={t.expiresAt} now={now} />
+            )}
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-muted-foreground">
+            {t.lastUsedAt ? (
+              <>
+                <TimeAgo iso={t.lastUsedAt} now={now} />
+                {t.lastUsedIp && <div className="font-mono text-xs">{t.lastUsedIp}</div>}
+              </>
+            ) : (
+              "Never"
+            )}
+          </TableCell>
+          <TableCell className="sticky right-0 bg-card">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Revoke ${t.name}`}
+              title="Revoke"
+              disabled={pending}
+              onClick={() => onRevoke(t)}
+            >
+              <Trash2 />
+            </Button>
+          </TableCell>
+        </TableRow>
+      ))}
+    </ResponsiveTable>
   )
 }

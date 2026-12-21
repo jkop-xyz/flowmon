@@ -7,7 +7,8 @@ import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import type { CollectorStatus } from "@/lib/api"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { rowOpen, type RowChoice } from "@/lib/rows"
@@ -85,35 +86,48 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
           {listeners.length === 0 ? (
             <p className="text-sm text-muted-foreground">Not listening: no collector addresses are configured.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Listening on</TableHead>
-                    <TableHead className="text-right">Datagrams</TableHead>
-                    <TableHead className="text-right">Dropped by the kernel</TableHead>
-                    <TableHead className="text-right">Receive buffer</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {listeners.map((l) => (
-                    <TableRow key={l.address}>
-                      <TableCell className="font-mono text-ident">{l.address}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(l.datagrams)}</TableCell>
-                      <TableCell className={`text-right tabular-nums ${l.kernelDrops > 0 ? "text-destructive" : ""}`}>
-                        {l.dropsCounted ? formatNumber(l.kernelDrops) : "not reported"}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums" title={`Asked for ${formatBytes(l.requestedBuffer)}`}>
-                        {l.grantedBuffer ? formatBytes(l.grantedBuffer) : "unknown"}
-                        {l.grantedBuffer > 0 && l.grantedBuffer < l.requestedBuffer && (
-                          <span className="text-muted-foreground"> of {formatBytes(l.requestedBuffer)}</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            <ResponsiveTable
+              label="Listeners"
+              rows={listeners}
+              rowKey={(l) => l.address}
+              listRow={(l) => ({
+                title: <span className="font-mono text-ident">{l.address}</span>,
+                value: `${formatNumber(l.datagrams)} datagrams`,
+                detail: (
+                  <>
+                    <span className={l.kernelDrops > 0 ? "text-destructive" : undefined}>
+                      {l.dropsCounted ? `${formatNumber(l.kernelDrops)} dropped by the kernel` : "drops not reported"}
+                    </span>
+                    {" · "}
+                    {l.grantedBuffer ? `${formatBytes(l.grantedBuffer)} receive buffer` : "receive buffer unknown"}
+                  </>
+                ),
+              })}
+              head={
+                <TableRow>
+                  <TableHead>Listening on</TableHead>
+                  <TableHead className="text-right">Datagrams</TableHead>
+                  <TableHead className="text-right">Dropped by the kernel</TableHead>
+                  <TableHead className="text-right">Receive buffer</TableHead>
+                </TableRow>
+              }
+            >
+              {listeners.map((l) => (
+                <TableRow key={l.address}>
+                  <TableCell className="font-mono text-ident">{l.address}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatNumber(l.datagrams)}</TableCell>
+                  <TableCell className={`text-right tabular-nums ${l.kernelDrops > 0 ? "text-destructive" : ""}`}>
+                    {l.dropsCounted ? formatNumber(l.kernelDrops) : "not reported"}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums" title={`Asked for ${formatBytes(l.requestedBuffer)}`}>
+                    {l.grantedBuffer ? formatBytes(l.grantedBuffer) : "unknown"}
+                    {l.grantedBuffer > 0 && l.grantedBuffer < l.requestedBuffer && (
+                      <span className="text-muted-foreground"> of {formatBytes(l.requestedBuffer)}</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </ResponsiveTable>
           )}
           {capped.length > 0 && kernelDrops === 0 && (
             <p className="text-xs text-muted-foreground">

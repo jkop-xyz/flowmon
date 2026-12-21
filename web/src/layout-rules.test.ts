@@ -80,6 +80,37 @@ describe("layout rule", () => {
 })
 
 /**
+ * A data table goes through ResponsiveTable, which a phone shows as list rows instead of a
+ * table that scrolls sideways. Only it draws the Table primitive. A file below draws a table
+ * of its own: reference text, whose cells wrap so it fits a phone.
+ */
+const ownTables: Record<string, string> = {
+  "pages/classification-guide-page.tsx": "reference text: its cells wrap instead of becoming list rows",
+  "pages/mikrotik-guide-page.tsx": "reference text: its cells wrap instead of becoming list rows",
+}
+
+/** Files that render a table themselves: the Table primitive, or a bare `<table>`. */
+const drawsTable = (text: string) => /<(?:Table|table)\b/.test(text)
+
+describe("tables on a phone", () => {
+  it("draws every data table through ResponsiveTable, so a phone gets list rows", () => {
+    const own = files
+      .filter((f) => drawsTable(f.text))
+      .map((f) => f.name)
+      .filter((name) => name !== "components/ui/table.tsx" && name !== "components/responsive-table.tsx" && !(name in ownTables))
+    expect(own).toEqual([])
+  })
+
+  it("keeps every table exception alive: a file that went over to ResponsiveTable leaves the list", () => {
+    const stale = Object.keys(ownTables).filter((name) => {
+      const f = files.find((x) => x.name === name)
+      return !f || !drawsTable(f.text)
+    })
+    expect(stale).toEqual([])
+  })
+})
+
+/**
  * Explanations on demand: a card or section keeps one short line of description and the rest
  * goes behind an InfoHint (the `hint` of a Section or CollapsibleRow). 100 characters is one
  * line at the description's 80ch width in the page font (about 95 characters of prose); more
