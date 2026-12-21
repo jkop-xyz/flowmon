@@ -81,16 +81,17 @@ afterEach(() => {
 describe("the Flow Explorer on a phone", () => {
   beforeEach(() => stubViewport(PHONE))
 
-  it("lists Flows as rows, not a table: who talked to whom and the bytes first, the service under them", async () => {
+  it("lists Flows as rows, not a table: the peer and the bytes first, the Local Host and the service under them", async () => {
     const { container } = renderExplorer()
     const list = await screen.findByRole("list", { name: "Flows" })
     expect(container.querySelector("table")).toBeNull()
     const [first] = within(list).getAllByRole("listitem")
-    expect(first.textContent).toContain("192.0.2.44")
-    expect(first.textContent).toContain("www.fabrikam.example")
-    expect(first.textContent).toContain("2.7 MiB")
-    expect(first.textContent).toContain("443/tcp")
-    expect(first.textContent).toContain("15.0 s")
+    const button = within(first).getByRole("button")
+    expect(button.textContent).toBe("Outbound: www.fabrikam.example")
+    const said = button.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent)
+    expect(said[0]).toContain("2.7 MiB")
+    expect(said[1]).toContain("192.0.2.44")
+    expect(said[1]).toContain("443/tcp")
   })
 
   it("opens a Flow with a tap on its row", async () => {

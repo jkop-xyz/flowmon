@@ -272,8 +272,9 @@ export function FlowTable({
 }
 
 /**
- * A Flow on a phone: who talked to whom and the bytes on line one; the service, when it
- * ended and how long it took on line two. A tap opens it like a click on its table row.
+ * A Flow on a phone: the peer and the bytes on line one, the Local Host and the service on
+ * line two, with when it ended under the bytes. Without the peer (on the peer's own page) the
+ * Local Host leads. A tap opens it like a click on its table row.
  */
 function flowListRow(
   f: FlowItem,
@@ -281,37 +282,39 @@ function flowListRow(
   { peer, onSelect }: { peer: boolean; onSelect?: (f: FlowItem) => void },
 ): ListRow {
   const d = directionInfo[f.direction]
+  const local = f.localHost ? <LocalHostName address={f.localHost} /> : <Address value={f.src} />
+  const remote = !f.peer ? (
+    <Address value={f.dst} />
+  ) : f.direction === "internal" ? (
+    <LocalHostName address={f.peer} />
+  ) : (
+    <RemoteName address={f.peer} answer={f.domain} />
+  )
+  const service = <ServicePort protocol={f.protocol} port={f.servicePort} name={services[serviceKey(f.protocol, f.servicePort)]} />
   const row: ListRow = {
     title: (
       <span className="flex min-w-0 items-center gap-1.5">
         <d.icon aria-hidden className={`size-3.5 shrink-0 ${d.className}`} />
-        <span className="sr-only">{d.label}:</span>
-        <span className="min-w-0 truncate">{f.localHost ? <LocalHostName address={f.localHost} /> : <Address value={f.src} />}</span>
-        {peer && (
-          <>
-            <span aria-hidden className="shrink-0 text-muted-foreground">→</span>
-            <span className="sr-only">with</span>
-            <span className="min-w-0 truncate">
-              {!f.peer ? <Address value={f.dst} /> : f.direction === "internal" ? <LocalHostName address={f.peer} /> : <RemoteName address={f.peer} answer={f.domain} />}
-            </span>
-          </>
-        )}
+        <span className="sr-only">{`${d.label}: `}</span>
+        <span className="min-w-0 truncate">{peer ? remote : local}</span>
       </span>
     ),
     value: (
       <>
         <Sampled rate={f.samplingRate}>{formatBytes(f.bytes)}</Sampled>
-        <span className="text-xs text-muted-foreground">{formatDuration(f.start, f.end)}</span>
-      </>
-    ),
-    detail: (
-      <span className="flex min-w-0 items-baseline gap-1.5">
-        <ServicePort protocol={f.protocol} port={f.servicePort} name={services[serviceKey(f.protocol, f.servicePort)]} />
-        <span aria-hidden>·</span>
-        <span className="shrink-0 tabular-nums" title={formatDateTime(f.end)}>
+        <span className="text-xs text-muted-foreground" title={formatDateTime(f.end)}>
           {shortEnd(f.end)}
         </span>
+      </>
+    ),
+    detail: peer ? (
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="min-w-0 truncate">{local}</span>
+        <span aria-hidden>·</span>
+        {service}
       </span>
+    ) : (
+      service
     ),
   }
   return onSelect ? { ...row, onOpen: () => onSelect(f) } : row
