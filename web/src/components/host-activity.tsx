@@ -3,9 +3,10 @@ import { type ReactNode } from "react"
 import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
-import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
+import { BytesCells, BytesHeads, BytesInOut, type BytesColumn } from "@/components/bytes-table"
 import { DomainsCard } from "@/components/domains-card"
-import { NamedHost } from "@/components/named"
+import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
+import { ResponsiveTable } from "@/components/responsive-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { ServicePort } from "@/components/service-port"
@@ -20,7 +21,9 @@ import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
-import { sortRows, useSort } from "@/lib/sort"
+import { hostPath } from "@/lib/hosts"
+import { sortRows, useSort, listSort, bytesSortColumns } from "@/lib/sort"
+import { pivotSearch } from "@/lib/tabs"
 import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
@@ -157,6 +160,7 @@ function ExplorerLink({ host }: { host: string }) {
 
 function AddressesCard({ addresses }: { addresses: { address: string; receivedBytes: number; sentBytes: number; totalBytes: number }[] }) {
   const [sort, onSort] = useSort<"address" | BytesColumn>({ key: "total", asc: false }, ["address"])
+  const { search } = useLocation()
   const rows = sortRows(addresses, (a) => (sort.key === "address" ? a.address : bytesOf(a, sort.key)), sort.asc)
   return (
     <Card>
@@ -168,14 +172,28 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
         {addresses.length === 0 ? (
           <p className="text-sm text-muted-foreground">No address had traffic in this time range.</p>
         ) : (
-          <DataTable
+          <ResponsiveTable
+            label="Addresses"
+            rows={rows}
+            rowKey={(a) => a.address}
+            listRow={(a) => ({
+              title: <LocalHostName address={a.address} device={null} dnsOnly />,
+              value: formatBytes(a.totalBytes),
+              detail: (
+                <>
+                  <PlainAddress value={a.address} /> · <BytesInOut item={a} />
+                </>
+              ),
+              to: hostPath(a.address) + pivotSearch(search),
+            })}
+            sort={listSort(sort, onSort, { address: "Address", ...bytesSortColumns })}
             head={
-              <>
+              <TableRow>
                 <SortableHead column="address" sort={sort} onSort={onSort}>
                   Address
                 </SortableHead>
                 <BytesHeads sort={sort} onSort={onSort} />
-              </>
+              </TableRow>
             }
           >
             {rows.map((a) => (
@@ -187,7 +205,7 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
                 <BytesCells item={a} />
               </TableRow>
             ))}
-          </DataTable>
+          </ResponsiveTable>
         )}
       </CardContent>
     </Card>

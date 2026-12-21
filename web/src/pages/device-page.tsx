@@ -5,13 +5,14 @@ import { Link, useLocation, useParams } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
 import { AuditHistoryLink } from "@/components/audit-log-card"
-import { DataTable } from "@/components/bytes-table"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { logCountLabel, useDeviceLogCount } from "@/lib/log-counts"
-import { NamedHost } from "@/components/named"
+import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { useOpenRows } from "@/hooks/use-open-rows"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -29,6 +30,7 @@ import { hostPath } from "@/lib/hosts"
 import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
 import { useLocalName } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
+import { pivotSearch } from "@/lib/tabs"
 import { useSaveMutation } from "@/lib/query-client"
 
 /** A Device: everything its addresses did, together. Rare forms (Merge MAC) open from its ⋯ menu. */
@@ -200,13 +202,26 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         ) : addresses.length === 0 ? (
           <p className="text-sm text-muted-foreground">No addresses known for this Device yet.</p>
         ) : (
-          <DataTable
+          <ResponsiveTable
+            label="Addresses"
+            rows={addresses}
+            rowKey={(a) => a.address}
+            listRow={(a) => ({
+              title: <LocalHostName address={a.address} device={null} />,
+              value: <TimeAgo iso={a.lastSeen} now={query.dataUpdatedAt} />,
+              detail: (
+                <>
+                  <PlainAddress value={a.address} /> · first seen <TimeAgo iso={a.firstSeen} now={query.dataUpdatedAt} />
+                </>
+              ),
+              to: hostPath(a.address) + pivotSearch(search),
+            })}
             head={
-              <>
+              <TableRow>
                 <TableHead>Address</TableHead>
                 <TableHead>First seen</TableHead>
                 <TableHead>Last seen</TableHead>
-              </>
+              </TableRow>
             }
           >
             {addresses.map((a) => (
@@ -222,7 +237,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
                 </TableCell>
               </TableRow>
             ))}
-          </DataTable>
+          </ResponsiveTable>
         )}
         {query.data?.neighbors && query.data.neighbors.length > 0 && (
           <div className="flex flex-col gap-1 text-sm">
@@ -313,32 +328,44 @@ function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPe
           <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>
         ) : (
           <div className="flex flex-col gap-3">
-            <DataTable
+            <ResponsiveTable
+              label="First seen"
+              rows={shown}
+              rowKey={(it) => `${it.dimension}/${it.value}`}
+              listRow={(it) => ({
+                title: firstSeenName(it),
+                value: <TimeAgo iso={it.firstSeen} now={query.dataUpdatedAt} />,
+                detail: (
+                  <>
+                    {firstSeenKinds[it.dimension]} · last <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />
+                  </>
+                ),
+              })}
               head={
-                <>
+                <TableRow>
                   <TableHead>What</TableHead>
                   <TableHead>First seen</TableHead>
-                  <TableHead className="hidden sm:table-cell">Last seen</TableHead>
-                </>
+                  <TableHead>Last seen</TableHead>
+                </TableRow>
               }
             >
               {shown.map((it) => (
                 <TableRow key={`${it.dimension}/${it.value}`}>
                   <TableCell>
-                    <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
-                      <span className="text-xs text-muted-foreground sm:w-40 sm:shrink-0">{firstSeenKinds[it.dimension]}</span>
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <span className="w-40 shrink-0 text-xs text-muted-foreground">{firstSeenKinds[it.dimension]}</span>
                       <span className="truncate font-medium">{firstSeenName(it)}</span>
                     </div>
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
                     <TimeAgo iso={it.firstSeen} now={query.dataUpdatedAt} />
                   </TableCell>
-                  <TableCell className="hidden whitespace-nowrap sm:table-cell">
+                  <TableCell className="whitespace-nowrap">
                     <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />
                   </TableCell>
                 </TableRow>
               ))}
-            </DataTable>
+            </ResponsiveTable>
             {items.length > firstSeenCollapsed && (
               <Button type="button" size="sm" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
                 {all ? "Show fewer" : `Show all ${items.length}`}
@@ -438,24 +465,41 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
     e.preventDefault()
     merge.mutate()
   }
+  const opens = useOpenRows()
   return (
     <div className="flex flex-col gap-3">
       {merged.length > 0 && (
-        <DataTable
+        <ResponsiveTable
+          label="Also counted as this Device"
+          rows={merged}
+          rowKey={(m) => m.mac}
+          listRow={(m) => ({
+            title: <span className="font-mono text-ident">{m.mac}</span>,
+            value: <TimeAgo iso={m.mergedAt} now={now} />,
+            detail: mergeReason(m.reason),
+            ...opens(
+              m.mac,
+              canLabel && (
+                <Button size="sm" variant="outline" disabled={split.isPending} onClick={() => split.mutate(m.mac)}>
+                  Undo the merge
+                </Button>
+              ),
+            ),
+          })}
           head={
-            <>
+            <TableRow>
               <TableHead>Also counted as this Device</TableHead>
               <TableHead>Why</TableHead>
               <TableHead>Since</TableHead>
               <TableHead><span className="sr-only">Actions</span></TableHead>
-            </>
+            </TableRow>
           }
         >
           {merged.map((m) => (
             <TableRow key={m.mac}>
               <TableCell className="font-mono text-ident">{m.mac}</TableCell>
               <TableCell className="text-sm">
-                {m.reason === "auto" ? "A new Private Address with the same name, after this one went quiet" : "Merged by hand"}
+                {mergeReason(m.reason)}
               </TableCell>
               <TableCell>
                 <TimeAgo iso={m.mergedAt} now={now} />
@@ -469,7 +513,7 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
               </TableCell>
             </TableRow>
           ))}
-        </DataTable>
+        </ResponsiveTable>
       )}
       {canLabel && (
         <form noValidate onSubmit={submit} className="flex flex-wrap items-end gap-2">
@@ -491,4 +535,9 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
       <FormError error={merge.error ?? split.error} />
     </div>
   )
+}
+
+/** Why another MAC address counts as this Device. */
+function mergeReason(reason: string) {
+  return reason === "auto" ? "A new Private Address with the same name, after this one went quiet" : "Merged by hand"
 }

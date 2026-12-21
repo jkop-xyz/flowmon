@@ -85,11 +85,6 @@ describe("layout rule", () => {
  * table of its own (or through DataTable, which is one): each is still to move over.
  */
 const ownTables: Record<string, string> = {
-  "components/bytes-table.tsx": "DataTable, the Devices and Remote IPs tables' frame",
-  "components/host-activity.tsx": "a DataTable on the Device and Local Host pages",
-  "components/talked-to.tsx": "the Talked to table, a DataTable",
-  "pages/device-page.tsx": "a DataTable on the Device page",
-  "pages/devices-page.tsx": "the Devices table, a DataTable",
   "pages/remote-ips-page.tsx": "the Remote IPs table",
   "pages/remote-pages.tsx": "the tables on the Remote IP page",
   "pages/dns-pages.tsx": "the DNS tables",

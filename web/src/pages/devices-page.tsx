@@ -5,8 +5,10 @@ import { Link, useLocation, useSearchParams } from "react-router"
 
 import { LabelForm } from "@/components/host-label-form"
 import { AddButton } from "@/components/add-button"
-import { BytesCells, BytesHeads, DataTable, type BytesColumn } from "@/components/bytes-table"
-import { NamedHost } from "@/components/named"
+import { BytesCells, BytesHeads, BytesInOut, type BytesColumn } from "@/components/bytes-table"
+import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
+import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
+import { useOpenRows } from "@/hooks/use-open-rows"
 import { FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { SortableHead } from "@/components/sortable-head"
 import { Button } from "@/components/ui/button"
@@ -16,11 +18,12 @@ import { Input } from "@/components/ui/input"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchQuietDevices, createHostLabel, deleteHostLabel, fetchTop, type HostLabel } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { bytesOf } from "@/lib/format"
-import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
+import { bytesOf, formatBytes } from "@/lib/format"
+import { hostPath, useHostLabels, useLabelInvalidation, localHostPath } from "@/lib/hosts"
 import { useLocalNames } from "@/lib/names"
 import { macMatches, useDeviceLabels } from "@/lib/devices"
-import { sortRows, useSort } from "@/lib/sort"
+import { sortRows, useSort, listSort, bytesSortColumns } from "@/lib/sort"
+import { pivotSearch } from "@/lib/tabs"
 import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 import { useSaveMutation } from "@/lib/query-client"
 
@@ -38,6 +41,7 @@ export function LocalHostsPage() {
     setFilter(qParam)
   }
   const dimension = params.get("by") === "address" ? "hosts" : "devices"
+  const { search } = useLocation()
   const setBy = (by: "device" | "address") =>
     setParams(
       (prev) => {
@@ -142,15 +146,52 @@ export function LocalHostsPage() {
         ) : shown.length === 0 && quietShown.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Local Host matches “{filter.trim()}”.</p>
         ) : (
-          <DataTable
+          <ResponsiveTable
+            label={dimension === "devices" ? "Devices" : "Local Hosts"}
+            rows={[...shown.map((it) => ({ it, quiet: false as const })), ...quietShown.map((d) => ({ d, quiet: true as const }))]}
+            rowKey={(r) => (r.quiet ? `quiet/${r.d.mac}` : `${r.it.mac}/${r.it.host}`)}
+            listRow={(r): ListRow => {
+              if (r.quiet) {
+                const device = { mac: r.d.mac, vendor: r.d.vendor, privateMac: r.d.privateMac }
+                return {
+                  title: <LocalHostName address={r.d.address} device={device} />,
+                  detail: (
+                    <>
+                      No traffic seen · <TimeAgo iso={r.d.lastSeen} now={quiet.dataUpdatedAt} />
+                    </>
+                  ),
+                  to: localHostPath(r.d.address, r.d.mac) + pivotSearch(search),
+                }
+              }
+              const { it } = r
+              const host = it.host ?? ""
+              const device = it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac } : undefined
+              return {
+                title: <LocalHostName address={host} device={device} />,
+                value: formatBytes(it.totalBytes),
+                detail: (
+                  <>
+                    {it.vendor ?? <PlainAddress value={host} />} · <BytesInOut item={it} />
+                    {dimension === "devices" && it.lastSeen && (
+                      <>
+                        {" · "}
+                        <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />
+                      </>
+                    )}
+                  </>
+                ),
+                to: localHostPath(host, it.mac ?? names[host]?.device?.mac) + pivotSearch(search),
+              }
+            }}
+            sort={listSort(sort, onSort, { host: dimension === "devices" ? "Device" : "Local Host", ...bytesSortColumns })}
             head={
-              <>
+              <TableRow>
                 <SortableHead column="host" sort={sort} onSort={onSort}>
                   {dimension === "devices" ? "Device" : "Local Host"}
                 </SortableHead>
                 {dimension === "devices" && <TableHead className="w-32">Last seen</TableHead>}
                 <BytesHeads sort={sort} onSort={onSort} />
-              </>
+              </TableRow>
             }
           >
             {shown.map((it) => (
@@ -189,7 +230,7 @@ export function LocalHostsPage() {
                 </TableCell>
               </TableRow>
             ))}
-          </DataTable>
+          </ResponsiveTable>
         )}
       </Section>
       <HostLabelsCard />
@@ -202,6 +243,8 @@ function HostLabelsCard() {
   const canLabel = useCan("labels:write")
   const labels = useHostLabels()
   const [adding, setAdding] = useState(false)
+  const { search } = useLocation()
+  const opens = useOpenRows()
   const [sort, onSort] = useSort<"name" | "prefix" | "changed">({ key: "name", asc: true }, ["name", "prefix"])
   const rows = sortRows(
     labels.data?.labels ?? [],
@@ -235,9 +278,22 @@ function HostLabelsCard() {
           </p>
         )
       ) : (
-        <DataTable
+        <ResponsiveTable
+          label="Host Labels"
+          rows={rows}
+          rowKey={(l) => l.id}
+          listRow={(l) => ({
+            title: l.name,
+            detail: (
+              <>
+                <span className="font-mono text-ident">{l.prefix}</span> · <TimeAgo iso={l.updatedAt} now={labels.dataUpdatedAt} />
+              </>
+            ),
+            ...(canLabel ? opens(l.id, <LabelPanel label={l} />) : { to: hostPath(l.prefix) + search }),
+          })}
+          sort={listSort(sort, onSort, { name: "Name", prefix: "Address or prefix", changed: "Changed" })}
           head={
-            <>
+            <TableRow>
               <SortableHead column="name" sort={sort} onSort={onSort}>
                 Name
               </SortableHead>
@@ -248,35 +304,21 @@ function HostLabelsCard() {
                 Changed
               </SortableHead>
               <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
-            </>
+            </TableRow>
           }
         >
           {rows.map((l) => (
             <LabelRow key={l.id} label={l} now={labels.dataUpdatedAt} />
           ))}
-        </DataTable>
+        </ResponsiveTable>
       )}
     </Section>
   )
 }
 
 function LabelRow({ label, now }: { label: HostLabel; now: number }) {
-  const canLabel = useCan("labels:write")
   const { search } = useLocation()
   const [editing, setEditing] = useState(false)
-  const invalidate = useLabelInvalidation()
-  const confirm = useConfirm()
-  const remove = useSaveMutation({
-    mutationFn: () => deleteHostLabel(label.id),
-    onSuccess: invalidate,
-  }, {
-    success: `Host Label ${label.name} removed.`,
-    undo: async () => {
-      await createHostLabel({ prefix: label.prefix, name: label.name })
-      invalidate()
-    },
-    failed: `Couldn't remove ${label.name}`,
-  })
   if (editing) {
     return (
       <TableRow>
@@ -300,31 +342,69 @@ function LabelRow({ label, now }: { label: HostLabel; now: number }) {
         <TimeAgo iso={label.updatedAt} now={now} />
       </TableCell>
       <TableCell>
-        <div className={canLabel ? "flex justify-end gap-1" : "hidden"}>
-          <Button size="icon-sm" variant="ghost" aria-label={`Edit ${label.name}`} onClick={() => setEditing(true)}>
-            <Pencil />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Remove ${label.name}`}
-            disabled={remove.isPending}
-            onClick={async () => {
-              const ok = await confirm({
-                title: `Remove the Host Label ${label.name}?`,
-                body: <p>{label.prefix} loses the name {label.name}. Add the label again to bring it back.</p>,
-                confirmLabel: "Remove label",
-                destructive: true,
-              })
-              if (ok) remove.mutate()
-            }}
-          >
-            <Trash2 />
-          </Button>
-        </div>
-        <FormError error={remove.error} />
+        <LabelActions label={label} onEdit={() => setEditing(true)} />
       </TableCell>
     </TableRow>
+  )
+}
+
+/** An opened Host Label on a phone: its actions, or the form that changes it. */
+function LabelPanel({ label }: { label: HostLabel }) {
+  const { search } = useLocation()
+  const [editing, setEditing] = useState(false)
+  if (editing) return <LabelForm label={label} onDone={() => setEditing(false)} />
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <Link to={{ pathname: hostPath(label.prefix), search }} className="text-sm underline-offset-4 hover:underline">
+        Open {label.prefix}
+      </Link>
+      <LabelActions label={label} onEdit={() => setEditing(true)} />
+    </div>
+  )
+}
+
+/** Edit and Remove for a Host Label, for a user who may change labels. */
+function LabelActions({ label, onEdit }: { label: HostLabel; onEdit: () => void }) {
+  const canLabel = useCan("labels:write")
+  const invalidate = useLabelInvalidation()
+  const confirm = useConfirm()
+  const remove = useSaveMutation({
+    mutationFn: () => deleteHostLabel(label.id),
+    onSuccess: invalidate,
+  }, {
+    success: `Host Label ${label.name} removed.`,
+    undo: async () => {
+      await createHostLabel({ prefix: label.prefix, name: label.name })
+      invalidate()
+    },
+    failed: `Couldn't remove ${label.name}`,
+  })
+  return (
+    <>
+      <div className={canLabel ? "flex justify-end gap-1" : "hidden"}>
+        <Button size="icon-sm" variant="ghost" aria-label={`Edit ${label.name}`} onClick={onEdit}>
+          <Pencil />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Remove ${label.name}`}
+          disabled={remove.isPending}
+          onClick={async () => {
+            const ok = await confirm({
+              title: `Remove the Host Label ${label.name}?`,
+              body: <p>{label.prefix} loses the name {label.name}. Add the label again to bring it back.</p>,
+              confirmLabel: "Remove label",
+              destructive: true,
+            })
+            if (ok) remove.mutate()
+          }}
+        >
+          <Trash2 />
+        </Button>
+      </div>
+      <FormError error={remove.error} />
+    </>
   )
 }
 

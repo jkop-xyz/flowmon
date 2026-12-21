@@ -10,6 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import type { HostPeers, PeerRow } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
 import { DevicePage } from "@/pages/device-page"
+import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 import { LocalHostPage } from "@/pages/host-pages"
 
 const operator: Permission[] = ["read", "labels:write", "logs:read"]
@@ -110,12 +111,7 @@ beforeEach(() => {
       disconnect() {}
     },
   )
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener() {},
-    removeEventListener() {},
-  }))
+  stubViewport(DESKTOP)
   Element.prototype.scrollIntoView = () => {}
   Element.prototype.hasPointerCapture = () => false
   Element.prototype.releasePointerCapture = () => {}
@@ -351,5 +347,22 @@ describe("Talked to", () => {
     expect(await screen.findByText("No traffic with other hosts in this time range.")).toBeTruthy()
     expect(screen.queryByRole("table")).toBeNull()
     expect(screen.getByRole("tab", { name: /Talked to/ }).textContent).toMatch(/Talked to\s*·\s*0/)
+  })
+})
+
+describe("Talked to on a phone", () => {
+  it("lists each Peer as a row, and opening one gives its page, Flows and Logs", async () => {
+    stubViewport(PHONE)
+    renderAt("/hosts/192.0.2.7?tab=talked-to")
+    const list = await screen.findByRole("list", { name: "Peers" })
+    expect(screen.queryByRole("table")).toBeNull()
+    const rows = within(list).getAllByRole("listitem")
+    expect(rows).toHaveLength(3)
+    expect(rows[0]!.textContent).toContain("AU")
+    expect(rows[0]!.textContent).toContain("443/tcp")
+    await userEvent.click(within(rows[0]!).getByRole("button", { expanded: false }))
+    expect(within(rows[0]!).getByRole("link", { name: "Flows with 198.51.100.1" })).toBeTruthy()
+    expect(within(rows[0]!).getByRole("link", { name: "Logs mentioning 198.51.100.1" })).toBeTruthy()
+    expect(within(rows[0]!).getByRole("link", { name: "198.51.100.1" }).getAttribute("href")).toMatch(/^\/remote\/198\.51\.100\.1/)
   })
 })

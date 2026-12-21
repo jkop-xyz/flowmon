@@ -51,7 +51,6 @@ const unreachableScrollFiles: Record<string, string> = {
   "components/api-tokens-card.tsx": "wraps the API tokens table",
   "components/interfaces-section.tsx": "wraps the interfaces table",
   "components/audit-log-card.tsx": "wraps the Audit log table",
-  "components/bytes-table.tsx": "wraps DataTable",
   "components/collector-card.tsx": "wraps the Collector table",
   "components/snmp-section.tsx": "wraps the SNMP table",
   "components/users-card.tsx": "wraps the Users table",
