@@ -154,15 +154,16 @@ export function sections(kinds: SourceKind[]): SourceSection[] {
     .filter((s) => s.exporters || s.kinds.length > 0)
 }
 
-const docs = (file: string) => `https://github.com/jkop-xyz/flowmon/blob/main/docs/${file}`
+/** A page of the repository's docs, by its path under docs/: "logs.md#ports-and-docker". */
+export const docsLink = (file: string) => `https://github.com/jkop-xyz/flowmon/blob/main/docs/${file}`
 
 /** The page in the repository's docs that explains a kind. */
 export const kindDocs: Record<string, string> = {
-  adguard: docs("deploy.md#dns-from-adguard-home"),
-  snmp: docs("mikrotik-setup.md#5-snmp-optional-recommended"),
-  syslog: docs("logs.md#syslog-routers-nas-boxes-and-other-devices"),
-  journal: docs("logs.md#journal-podman-servers-and-systemd-hosts"),
-  otlp: docs("logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps"),
+  adguard: docsLink("deploy.md#dns-from-adguard-home"),
+  snmp: docsLink("mikrotik-setup.md#5-snmp-optional-recommended"),
+  syslog: docsLink("logs.md#syslog-routers-nas-boxes-and-other-devices"),
+  journal: docsLink("logs.md#journal-podman-servers-and-systemd-hosts"),
+  otlp: docsLink("logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps"),
 }
 
 const subtitles: Record<string, string> = {

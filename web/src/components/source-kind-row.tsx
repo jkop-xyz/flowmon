@@ -36,6 +36,7 @@ import { sourceStatus, statusWords } from "@/lib/status"
 import { useSaveMutation } from "@/lib/query-client"
 import {
   kindAnchor,
+  docsLink,
   kindDocs,
   kindPlural,
   kindSubtitle,
@@ -353,7 +354,10 @@ function SourceForm({
   const confirm = useConfirm()
   const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
   const row = useRowTitle()
-  const required = kind.fields.filter((f) => !f.generated && f.type !== "select" && f.type !== "bool" && f.required && !(stored(f) && !moved))
+  const off = (f: SourceField) => !!f.enabledBy && settings[f.enabledBy] !== "true"
+  const required = kind.fields.filter(
+    (f) => !f.generated && f.type !== "select" && f.type !== "bool" && f.required && !(stored(f) && !moved) && !off(f),
+  )
   const { errors, check, clear } = useFieldErrors<string>({
     name: id("name"),
     ...Object.fromEntries(required.map((f) => [f.key, id(f.key)])),
@@ -367,6 +371,78 @@ function SourceForm({
     }
     if (check(found)) save.mutate()
   }
+
+  const shown = kind.fields.filter((f) => !f.generated)
+  const hint = (f: SourceField) =>
+    f.docs ? (
+      <>
+        {f.help}{" "}
+        <a href={docsLink(f.docs)} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+          Read more
+        </a>
+      </>
+    ) : (
+      f.help
+    )
+  /** One field's control; off is set while the switch that turns the field on is off. */
+  const control = (f: SourceField, off = false) =>
+    f.type === "select" ? (
+      <Field key={f.key} id={id(f.key)} label={f.label} hint={hint(f)}>
+        <Select
+          value={settings[f.key] || NONE}
+          onValueChange={(v) => setSettings({ ...settings, [f.key]: v === NONE ? "" : v })}
+          disabled={off}
+        >
+          <SelectTrigger id={id(f.key)} className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(f.options ?? []).map((o) => (
+              <SelectItem key={o || NONE} value={o || NONE}>
+                {o || "None"}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+    ) : f.type === "bool" ? (
+      <label key={f.key} htmlFor={id(f.key)} className="flex items-center gap-3 self-end text-sm">
+        <Switch
+          id={id(f.key)}
+          checked={settings[f.key] === "true"}
+          onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
+          disabled={off}
+          {...choiceNaming(id(f.key), !!f.help, row)}
+        />
+        <span>
+          <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
+          {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
+        </span>
+      </label>
+    ) : (
+      <Field key={f.key} id={id(f.key)} label={f.label} hint={hint(f)} error={errors[f.key]}>
+        <Input
+          id={id(f.key)}
+          {...invalid(id(f.key), errors[f.key])}
+          type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
+          autoComplete={f.type === "secret" ? "new-password" : "off"}
+          className={f.type === "url" ? "font-mono" : undefined}
+          disabled={off}
+          placeholder={
+            stored(f)
+              ? moved
+                ? "Enter again for the changed connection"
+                : "Stored; leave empty to keep"
+              : undefined
+          }
+          value={settings[f.key]}
+          onChange={(e) => {
+            clear(f.key)
+            setSettings({ ...settings, [f.key]: e.target.value })
+          }}
+        />
+      </Field>
+    )
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
@@ -382,64 +458,19 @@ function SourceForm({
             }}
           />
         </Field>
-        {kind.fields
-          .filter((f) => !f.generated)
-          .map((f) =>
-            f.type === "select" ? (
-              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
-                <Select
-                  value={settings[f.key] || NONE}
-                  onValueChange={(v) => setSettings({ ...settings, [f.key]: v === NONE ? "" : v })}
-                >
-                  <SelectTrigger id={id(f.key)} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(f.options ?? []).map((o) => (
-                      <SelectItem key={o || NONE} value={o || NONE}>
-                        {o || "None"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            ) : f.type === "bool" ? (
-              <label key={f.key} htmlFor={id(f.key)} className="flex items-center gap-3 self-end text-sm">
-                <Switch
-                  id={id(f.key)}
-                  checked={settings[f.key] === "true"}
-                  onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
-                  {...choiceNaming(id(f.key), !!f.help, row)}
-                />
-                <span>
-                  <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
-                  {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
-                </span>
-              </label>
-            ) : (
-              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help} error={errors[f.key]}>
-                <Input
-                  id={id(f.key)}
-                  {...invalid(id(f.key), errors[f.key])}
-                  type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
-                  autoComplete={f.type === "secret" ? "new-password" : "off"}
-                  className={f.type === "url" ? "font-mono" : undefined}
-                  placeholder={
-                    stored(f)
-                      ? moved
-                        ? "Enter again for the changed connection"
-                        : "Stored; leave empty to keep"
-                      : undefined
-                  }
-                  value={settings[f.key]}
-                  onChange={(e) => {
-                    clear(f.key)
-                    setSettings({ ...settings, [f.key]: e.target.value })
-                  }}
-                />
-              </Field>
-            ),
-          )}
+        {shown
+          .filter((f) => !f.enabledBy)
+          .map((f) => {
+            const parts = shown.filter((d) => d.enabledBy === f.key)
+            if (parts.length === 0) return control(f)
+            // A switch and the fields it turns on, side by side: "Listen on UDP" beside its port.
+            return (
+              <div key={f.key} role="group" aria-labelledby={`${id(f.key)}-title`} className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
+                {control(f)}
+                {parts.map((d) => control(d, off(d)))}
+              </div>
+            )
+          })}
       </div>
       <label htmlFor={id("enabled")} className="flex items-center gap-3 text-sm">
         <Switch

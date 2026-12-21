@@ -113,6 +113,13 @@ type Field struct {
 	// the Source makes it and returns it once in Status.Generated; the user can't choose
 	// or edit it, and rotating the Source makes a new one.
 	Generated bool `json:"generated,omitempty"`
+	// EnabledBy names the FieldBool, listed before it, that turns this field on, such as a
+	// port's "Listen on UDP". The form draws the field beside that switch and disables it
+	// while the switch is off.
+	EnabledBy string `json:"enabledBy,omitempty"`
+	// Docs is the section of Flowmon's docs that says more, as a path under docs/ such as
+	// "logs.md#ports-and-docker". The form links it after Help.
+	Docs string `json:"docs,omitempty"`
 }
 
 // Settings are a Source's settings by Field key. Booleans are "true" or "false".

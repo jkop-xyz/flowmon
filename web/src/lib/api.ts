@@ -1096,6 +1096,10 @@ export type SourceField = {
   endpoint?: boolean
   /** A secret Flowmon makes, shown once when the source is added or rotated. */
   generated?: boolean
+  /** The switch that turns this field on: the form draws it beside the switch, disabled while it is off. */
+  enabledBy?: string
+  /** The section of the docs that says more, as a path under docs/: "logs.md#ports-and-docker". */
+  docs?: string
 }
 
 /** A kind of Data Source, such as AdGuard Home. */

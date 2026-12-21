@@ -134,6 +134,9 @@ func New(opts Options) (*Manager, error) {
 		if info.Category != CategoryEnrichment && info.Category != CategoryLogs {
 			return nil, fmt.Errorf("data source kind %s: unknown category %q", info.Name, info.Category)
 		}
+		if err := checkEnabledBy(info); err != nil {
+			return nil, err
+		}
 		m.kinds[info.Name] = k
 	}
 	for _, src := range opts.Env {
@@ -695,6 +698,20 @@ func (r *reporter) Received(n int) {
 
 func (r *reporter) Warn(warnings []string) {
 	r.update(func(h *Health, _ time.Time) { h.Warnings = slices.Clone(warnings) })
+}
+
+// checkEnabledBy makes sure each field's EnabledBy names a switch listed before it.
+func checkEnabledBy(info KindInfo) error {
+	bools := map[string]bool{}
+	for _, f := range info.Fields {
+		if f.EnabledBy != "" && !bools[f.EnabledBy] {
+			return fmt.Errorf("data source kind %s: field %s is enabled by %q, which is no switch listed before it", info.Name, f.Key, f.EnabledBy)
+		}
+		if f.Type == FieldBool {
+			bools[f.Key] = true
+		}
+	}
+	return nil
 }
 
 // normalize keeps only k's fields, fills defaults, checks required fields and types, then

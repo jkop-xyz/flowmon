@@ -408,3 +408,34 @@ describe("a failing Data Source's diagnosis", () => {
     expect(within(diagnosis).getByRole("link", { name: "Open Network devices" })).toBeTruthy()
   })
 })
+
+describe("a form whose switches turn fields on", () => {
+  const syslog: SourceKind = {
+    ...kind("syslog", "Syslog", "logs"),
+    fields: [
+      { key: "udp", label: "Listen on UDP", type: "bool", default: "true" },
+      { ...field("udp_port", "UDP port"), enabledBy: "udp", help: "514 needs privileges.", docs: "logs.md#ports-and-docker" },
+      { key: "tls", label: "Listen on TLS", type: "bool", default: "false" },
+      { ...field("tls_port", "TLS port"), enabledBy: "tls" },
+      { ...field("tls_cert", "TLS certificate file"), enabledBy: "tls" },
+    ],
+  }
+  const routers: DataSource = { ...source("s1", "syslog", "Routers", "ok"), settings: { udp: "true", udp_port: "5514", tls: "false", tls_port: "6514" } }
+
+  it("puts each switch beside the fields it turns on, and disables them while it is off", async () => {
+    renderPage("/sources?syslog=s1", [routers], [exporter("approved")], undefined, {}, { kinds: [syslog] })
+    const udp = screen.getByRole("group", { name: "Listen on UDP" })
+    expect(within(udp).getByRole("switch", { name: /Listen on UDP/ })).toBeTruthy()
+    expect((within(udp).getByLabelText("UDP port") as HTMLInputElement).disabled).toBe(false)
+    expect(within(udp).getByRole("link", { name: "Read more" }).getAttribute("href")).toBe(
+      "https://github.com/jkop-xyz/flowmon/blob/main/docs/logs.md#ports-and-docker",
+    )
+
+    const tls = screen.getByRole("group", { name: "Listen on TLS" })
+    const port = within(tls).getByLabelText("TLS port") as HTMLInputElement
+    expect(port.disabled).toBe(true)
+    expect((within(tls).getByLabelText("TLS certificate file") as HTMLInputElement).disabled).toBe(true)
+    await userEvent.click(within(tls).getByRole("switch", { name: /Listen on TLS/ }))
+    expect(port.disabled).toBe(false)
+  })
+})
