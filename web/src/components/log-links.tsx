@@ -8,7 +8,7 @@ import { addressPath, aroundSearch, flowsAround, hostAround, lineAddresses } fro
 import type { DeviceRef } from "@/lib/api"
 import { deviceTitle, type LogIP, type LogLine } from "@/lib/logs"
 
-const contextLink = "underline-offset-4 hover:underline"
+const contextLink = "underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground"
 
 /**
  * Where to go from an expanded line: every line of its host in the minutes around it (on the page that shows

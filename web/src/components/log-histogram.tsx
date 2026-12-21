@@ -29,6 +29,9 @@ const yAxisWidth = 44
 
 const config: ChartConfig = Object.fromEntries(severityNames.map((s) => [s, { label: s, color: severityColors[s] }]))
 
+/** A step as the note under the chart says it: "minute", "hour", "day", else "5 min" or "30 s". */
+const stepPhrase = (s: number) => ({ 60: "minute", 3600: "hour", 86400: "day" })[s] ?? formatSeconds(s)
+
 const lines = (v: number) => `${formatNumber(v)} ${v === 1 ? "line" : "lines"}`
 
 /**
@@ -205,7 +208,7 @@ export function LogHistogram({
           )
         })}
         <span className="ml-auto text-muted-foreground">
-          Lines per {formatSeconds(h.step)}
+          Lines per {stepPhrase(h.step)}
           {h.cutShort.includes("timeout") && ", the oldest may be short: counting ran out of time"}
         </span>
       </div>
