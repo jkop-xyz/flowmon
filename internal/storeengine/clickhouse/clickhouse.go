@@ -20,6 +20,7 @@ import (
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
 )
 
@@ -105,7 +106,7 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	addr := net.JoinHostPort(v[Host], v[Port])
 	conn, err := open(v, answerWithin)
 	if err != nil {
-		return storeengine.Result{Outcome: storeengine.Failed, Message: err.Error()}
+		return storeengine.Result{Outcome: storeengine.Failed, Message: err.Error(), Diagnosis: diagnosis.Of(err)}
 	}
 	defer conn.Close()
 
@@ -122,8 +123,9 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	}
 	db := v[Database]
 	fail := func(step, rights string, err error) storeengine.Result {
-		r := storeengine.Result{Outcome: storeengine.Failed, Version: version}
+		r := storeengine.Result{Outcome: storeengine.Failed, Version: version, Diagnosis: diagnosis.Of(err)}
 		if isCode(err, codeAccessDenied) {
+			r.Diagnosis = nil // the Message says which right to grant
 			r.Outcome = storeengine.MissingRight
 			r.Message = fmt.Sprintf("The user %q can sign in but isn't allowed to %s. Grant it %s.", v[User], step, rights)
 			return r
@@ -189,6 +191,15 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 }
 
 func connectFailure(err error, v storeengine.Values, addr string) storeengine.Result {
+	if isCode(err, codeWrongLogin) || isCode(err, codeUnknownUser) {
+		err = diagnosis.Mark(diagnosis.CredentialsRejected, err)
+	}
+	r := connectResult(err, v, addr)
+	r.Diagnosis = diagnosis.Of(err)
+	return r
+}
+
+func connectResult(err error, v storeengine.Values, addr string) storeengine.Result {
 	silent := storeengine.Result{Outcome: storeengine.Unreachable,
 		Message: fmt.Sprintf("%s accepted the connection but didn't answer within %d seconds. Check that this is ClickHouse's native port (9000, or 9440 with TLS) and that the TLS setting matches the server.", addr, int(answerWithin/time.Second))}
 	var oe *net.OpError

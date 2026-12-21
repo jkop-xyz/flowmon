@@ -2,6 +2,7 @@ package snmp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gosnmp/gosnmp"
+
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 // Agent is a connection to a device's SNMP agent.
@@ -130,7 +133,7 @@ func (a *gosnmpAgent) Table(ctx context.Context) (Table, error) {
 	t := Table{Rows: map[uint32]IfRow{}}
 	res, err := a.g.Get([]string{oidSysUpTime})
 	if err != nil {
-		return t, fmt.Errorf("snmp: getting sysUpTime: %w", err)
+		return t, mark(fmt.Errorf("snmp: getting sysUpTime: %w", err))
 	}
 	for _, v := range res.Variables {
 		if v.Type == gosnmp.TimeTicks {
@@ -141,7 +144,7 @@ func (a *gosnmpAgent) Table(ctx context.Context) (Table, error) {
 	walk := func(base string, set func(r *IfRow, v gosnmp.SnmpPDU)) error {
 		pdus, err := a.g.BulkWalkAll(base)
 		if err != nil {
-			return fmt.Errorf("snmp: walking %s: %w", base, err)
+			return mark(fmt.Errorf("snmp: walking %s: %w", base, err))
 		}
 		for _, p := range pdus {
 			idx, ok := indexOf(p.Name, base)
@@ -187,4 +190,18 @@ func (a *gosnmpAgent) Table(ctx context.Context) (Table, error) {
 		}
 	}
 	return t, nil
+}
+
+// mark tags the gosnmp errors whose type Classify can't read: an SNMPv3 user, key or
+// password the agent rejects, and no answer after every retry, which is also what a wrong
+// SNMPv2 community gets.
+func mark(err error) error {
+	switch {
+	case errors.Is(err, gosnmp.ErrUnknownUsername), errors.Is(err, gosnmp.ErrWrongDigest), errors.Is(err, gosnmp.ErrDecryption),
+		errors.Is(err, gosnmp.ErrUnknownSecurityLevel):
+		return diagnosis.Mark(diagnosis.CredentialsRejected, err)
+	case errors.Is(err, gosnmp.ErrMaxRetriesExceeded):
+		return diagnosis.Mark(diagnosis.Timeout, err)
+	}
+	return err
 }

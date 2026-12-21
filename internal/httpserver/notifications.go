@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/notify"
 )
 
@@ -81,7 +82,7 @@ func testOutcome(w http.ResponseWriter, opts Options, what string, err error) {
 	case errors.As(err, &inv), errors.Is(err, notify.ErrNotFound), errors.Is(err, notify.ErrNoUser):
 		channelError(w, opts, what, err)
 	case err != nil:
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error(), "diagnosis": diagnosis.Of(err)})
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Sent."})
 	}

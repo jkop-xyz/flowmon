@@ -82,6 +82,11 @@ func Classify(err error) Diagnosis {
 		}
 		d.Params[k] = v
 	}
+	var c Coder
+	if errors.As(err, &c) {
+		d.Code = c.DiagnosisCode()
+		return d
+	}
 	host, port := addressOf(err)
 	var m *marked
 	var dns *net.DNSError
@@ -116,6 +121,12 @@ func Classify(err error) Diagnosis {
 		set("host", host)
 	}
 	return d
+}
+
+// Coder is an error that decides its own code. Classify reads nothing beneath it, so an
+// error that hides what it wraps keeps it hidden: no host, no port.
+type Coder interface {
+	DiagnosisCode() Code
 }
 
 // Mark tags err as code, for an error whose type Classify can't read: an SNMP agent that

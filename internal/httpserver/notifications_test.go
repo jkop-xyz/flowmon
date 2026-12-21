@@ -108,7 +108,7 @@ func TestNotificationChannelEndpoints(t *testing.T) {
 		t.Errorf("unsaved test with the stored token: %s", rec.Body)
 	}
 	rec = c.do("POST", "/api/notifications/channels/test", `{"kind":"ntfy","name":"x","settings":{"server":"`+far.URL+`"},"secrets":{"topic":"other"}}`)
-	if !strings.Contains(rec.Body.String(), `"ok":false`) || !strings.Contains(rec.Body.String(), "401") {
+	if !strings.Contains(rec.Body.String(), `"ok":false`) || !strings.Contains(rec.Body.String(), "401") || !strings.Contains(rec.Body.String(), `"diagnosis":{"code":"credentials_rejected"`) {
 		t.Errorf("unsaved test without a token: %s", rec.Body)
 	}
 	rec = c.do("POST", "/api/notifications/channels/test", `{"kind":"ntfy","name":"x","settings":{"server":"`+far.URL+`"}}`)
