@@ -6,16 +6,18 @@ import { useTimeRange } from "@/lib/time-range"
 /**
  * The window picked on a chart, which belongs to the range it was picked in: a zoom, or another range,
  * clears it. Selecting adds no history entry; only zooming does (see `useTimeRange().setWindow`).
+ * Dismissing closes the popover and keeps the window, for whatever else the page shows of it.
  */
 export function useWindowSelection() {
   const { range } = useTimeRange()
-  const [picked, setPicked] = useState<{ range: string; window: Selection }>()
-  const selection = picked?.range === range.value ? picked.window : undefined
+  const [picked, setPicked] = useState<{ range: string; window: Selection; dismissed: boolean }>()
+  const current = picked?.range === range.value ? picked : undefined
   const select = useCallback(
-    (s: Selection | null) => setPicked(s ? { range: range.value, window: s } : undefined),
+    (s: Selection | null) => setPicked(s ? { range: range.value, window: s, dismissed: false } : undefined),
     [range.value],
   )
-  return { selection, select }
+  const dismiss = useCallback(() => setPicked((p) => p && { ...p, dismissed: true }), [])
+  return { selection: current?.window, popoverOpen: current !== undefined && !current.dismissed, select, dismiss }
 }
 
 export type WindowSelection = ReturnType<typeof useWindowSelection>

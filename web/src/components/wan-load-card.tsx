@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
@@ -116,6 +116,8 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   }
   const picked = useWindowSelection()
   const selection = view === "speed" ? picked.selection : undefined
+  // The chart and the panel under it both show the window, so a press anywhere on the card keeps the popover.
+  const card = useRef<HTMLDivElement>(null)
   const unit = usageUnit(range.ms)
   const { from, to } = resolveRange(range, fetched)
   const buckets = usageBuckets(wan.points, from.getTime(), to.getTime(), unit)
@@ -132,7 +134,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
         : ""
   const peakNote = peaks ? `The dotted line is each ${wan.stepSeconds === 3600 ? "hour" : "step"}'s busiest minute.` : ""
   return (
-    <Card className="min-w-0">
+    <Card ref={card} className="min-w-0">
       <CardHeader>
         <CardTitle className="flex items-center gap-1.5">
           WAN load
@@ -218,9 +220,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               noun="counters"
               noteExtra={[peakNote, lineNote].filter(Boolean).join(" ") || undefined}
               limits={limits}
-              selectable={{ subject: { kind: "network" } }}
-              selection={selection}
-              onSelect={picked.select}
+              selectable={{ subject: { kind: "network" }, state: picked, boundary: card }}
             />
           ) : (
             <>

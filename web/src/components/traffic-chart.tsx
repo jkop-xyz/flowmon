@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { useRef, type RefObject } from "react"
 import { Link } from "react-router"
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, XAxis, YAxis } from "recharts"
 
@@ -13,11 +13,12 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart"
 import { cn } from "@/lib/utils"
-import { dragSelection, keySelection, tapSelection, type Extent, type Selection } from "@/lib/chart-selection"
+import { useChartSelection } from "@/hooks/use-chart-selection"
+import type { Extent } from "@/lib/chart-selection"
 import { classificationHistoryPath } from "@/lib/anchors"
 import type { ClassificationChange } from "@/lib/api"
-import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks, formatWindow } from "@/lib/format"
-import { peakSentence, plotPlacement, windowPeaks, useWindowSelection } from "@/lib/window-selection"
+import { formatBitsAxis, formatBitsPerSecond, formatDateTime, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
+import { plotPlacement, windowPeaks, useWindowSelection, type WindowSelection } from "@/lib/window-selection"
 import type { WindowSubject } from "@/lib/window-pivots"
 
 /**
@@ -30,9 +31,6 @@ export type TrafficSeries<K extends string> = { key: K; label: string; color: st
 const margin = { left: 8, right: 8, top: 8 }
 const yAxisWidth = 88
 
-/** Steps either side of a tap, which is less exact than a click. */
-const tapAround = 2
-
 /** Legend swatches that look like the series: a faint fill, or a dotted line. */
 const legendIcons = {
   under: (color: string) =>
@@ -43,12 +41,6 @@ const legendIcons = {
     function PeakSwatch() {
       return <span className="h-0 w-3 shrink-0 border-t border-dashed" style={{ borderColor: color }} />
     },
-}
-
-/** Recharts' active point as a data index; recharts 3 gives it as a string, such as "12". */
-const pointIndex = (state: { activeTooltipIndex?: unknown }) => {
-  const i = Number(state.activeTooltipIndex ?? NaN)
-  return Number.isInteger(i) && i >= 0 ? i : undefined
 }
 
 /**
@@ -71,8 +63,6 @@ export function TrafficChart<K extends string>({
   compact = false,
   fill = false,
   selectable,
-  selection,
-  onSelect,
 }: {
   points: ({ t: string } & Record<K, number>)[]
   series: TrafficSeries<K>[]
@@ -101,16 +91,18 @@ export function TrafficChart<K extends string>({
   /**
    * Makes the chart selectable (drag or click, tap, or the arrow keys), with a popover on the window to zoom
    * every card to it or open Flows, Logs and DNS on it. `subject` is what the page is about.
+   *
+   * A page that shows more of the window than the popover does keeps the selection itself (`state`, from
+   * `useWindowSelection`) and shows its own Clear button, and passes its box that shows the window as
+   * `boundary`: a press outside it closes the popover. Otherwise the chart keeps the selection and its box is
+   * the boundary.
    */
-  selectable?: { subject: WindowSubject }
-  /** The selection, when the page keeps it (with `onSelect`) to show more than the popover does. */
-  selection?: Selection
-  /** Called with the window picked, or null to clear it. Without `selection`, the chart keeps it itself. */
-  onSelect?: (s: Selection | null) => void
+  selectable?: { subject: WindowSubject; state?: WindowSelection; boundary?: RefObject<HTMLElement | null> }
 }) {
   const own = useWindowSelection()
-  const kept = onSelect ? selection : own.selection
-  const pick = onSelect ?? (selectable ? own.select : undefined)
+  const picked = selectable?.state ?? own
+  const kept = picked.selection
+  const box = useRef<HTMLDivElement>(null)
   const config: ChartConfig = Object.fromEntries(
     series.map((s) => [s.key, { label: s.label, color: s.color, icon: s.variant && legendIcons[s.variant](s.color) }]),
   )
@@ -128,90 +120,26 @@ export function TrafficChart<K extends string>({
           lastComplete: [...data].reverse().find((d) => d.time < shadeFrom)?.time ?? last,
         }
       : undefined
-  // A drag in progress: where it began and the window it covers so far.
-  const anchor = useRef<number | undefined>(undefined)
-  const [preview, setPreview] = useState<Selection>()
-  // A touch is followed by emulated mouse events that would replace the tap's wider window.
-  const touchedAt = useRef(0)
-  const shown = preview ?? kept
-  const hover = (state: { activeTooltipIndex?: unknown }) => {
-    const i = pointIndex(state)
-    return i === undefined ? undefined : data[i]?.time
-  }
-  const finish = () => {
-    if (preview) pick?.(preview)
-    anchor.current = undefined
-    setPreview(undefined)
-  }
-  const selecting = pick && extent
-  const handlers = selecting
-    ? {
-        onMouseDown: (state: { activeTooltipIndex?: unknown }, event: { timeStamp: number }) => {
-          const t = hover(state)
-          if (event.timeStamp - touchedAt.current < 800 || t === undefined) return
-          anchor.current = t
-          setPreview(dragSelection(t, t, extent))
-        },
-        onMouseMove: (state: { activeTooltipIndex?: unknown }) => {
-          const t = hover(state)
-          if (anchor.current !== undefined && t !== undefined) setPreview(dragSelection(anchor.current, t, extent))
-        },
-        onMouseUp: finish,
-        onMouseLeave: finish,
-      }
-    : undefined
-  // Recharts 3 doesn't say which point a touch is on, so a tap is placed from its x
-  // across the plot: the chart's width less the margins and the y axis.
-  const tapStart = useRef<{ x: number; y: number }>(undefined)
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "touch") tapStart.current = { x: e.clientX, y: e.clientY }
-  }
-  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
-    const start = tapStart.current
-    tapStart.current = undefined
-    if (e.pointerType !== "touch" || !selecting || !start) return
-    touchedAt.current = e.timeStamp
-    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return // a scroll, not a tap
-    const surface = e.currentTarget.querySelector(".recharts-surface")?.getBoundingClientRect()
-    if (!surface) return
-    const left = surface.left + margin.left + yAxisWidth
-    const right = surface.right - margin.right
-    if (e.clientX < left || e.clientX > right) return
-    const t = extent.first + ((e.clientX - left) / (right - left)) * (extent.end - extent.first)
-    const point = [...data].reverse().find((d) => d.time <= t)
-    if (point) pick(tapSelection(point.time, extent, tapAround))
-  }
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!selecting) return
-    if (e.key === "Escape") {
-      if (kept) pick(null)
-      return
-    }
-    const next = keySelection(kept ?? null, e.key, e.shiftKey, extent)
-    if (!next) return
-    e.preventDefault()
-    pick(next)
-  }
   const selectedPeaks = kept
     ? windowPeaks(data, series.filter((s) => s.variant === undefined), kept)
     : []
+  const select = useChartSelection({
+    extent: selectable ? extent : undefined,
+    times: data.map((d) => d.time),
+    // The plot is the chart less the margins and the y axis.
+    inset: { left: margin.left + yAxisWidth, right: margin.right },
+    selection: picked,
+    peaks: selectedPeaks,
+    format,
+  })
+  const shown = select.shown
   const yTicks = niceTicks(Math.max(0, ...points.flatMap((p) => series.map((s) => p[s.key])), ...limits.map((l) => l.value)))
 
   return (
     <div
-      className={cn(
-        "relative w-full min-w-0 rounded-md",
-        fill && "flex flex-1 flex-col",
-        pick && "select-none",
-      )}
-      {...(pick && {
-        tabIndex: 0,
-        role: "group",
-        "aria-label": "Chart. Use the left and right arrow keys to select a time window, Shift to extend it, Escape to clear.",
-        onKeyDown,
-        onPointerDown,
-        onPointerUp,
-      })}
+      ref={box}
+      className={cn("relative w-full min-w-0 rounded-md", fill && "flex flex-1 flex-col", select.box && "select-none")}
+      {...select.box}
     >
       <ChartContainer
         config={config}
@@ -220,7 +148,7 @@ export function TrafficChart<K extends string>({
           compact ? "h-44" : fill ? "min-h-72 flex-1" : "h-72",
         )}
       >
-        <AreaChart data={data} margin={margin} {...handlers}>
+        <AreaChart data={data} margin={margin} {...select.chart}>
           <defs>
             {series.filter((s) => s.variant === undefined).map((s) => (
               <linearGradient key={s.key} id={`fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
@@ -353,21 +281,22 @@ export function TrafficChart<K extends string>({
           <ChartLegend content={<ChartLegendContent />} />
         </AreaChart>
       </ChartContainer>
-      {selectable && pick && (
+      {select.box && (
         <p role="status" className="sr-only">
-          {kept && !preview
-            ? `Selected ${formatWindow(new Date(kept.from), new Date(kept.to))}. ${peakSentence(selectedPeaks, format)}. Press Tab for what to do with it.`
-            : ""}
+          {select.liveText}
         </p>
       )}
-      {selectable && pick && kept && !preview && extent && (
+      {selectable && kept && picked.popoverOpen && !select.dragging && extent && (
         <WindowPopover
           window={kept}
           subject={selectable.subject}
           peaks={selectedPeaks}
           format={format}
           style={plotPlacement(((kept.from + kept.to) / 2 - extent.first) / (extent.end - extent.first), margin.left + yAxisWidth, margin.right)}
-          onClose={() => pick(null)}
+          boundary={selectable.boundary ?? box}
+          onDismiss={picked.dismiss}
+          onClear={() => picked.select(null)}
+          clearButton={!selectable.state}
         />
       )}
       {empty && (
@@ -379,7 +308,7 @@ export function TrafficChart<K extends string>({
         <p className="mt-2 text-xs text-muted-foreground">
           Each point averages {formatSeconds(stepSeconds)}.{noteExtra && ` ${noteExtra}`} The shaded end is incomplete:{" "}
           {noun} for it may still arrive.
-          {selectable && !onSelect && " Drag across the chart, or click it, to pick a window."}
+          {selectable && !selectable.state && " Drag across the chart, or click it, to pick a window."}
         </p>
       )}
       {restarts.length > 0 && (

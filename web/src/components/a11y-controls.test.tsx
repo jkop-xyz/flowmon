@@ -113,7 +113,7 @@ describe("a chart", () => {
   it("keeps one named Tab stop where it takes arrow keys", () => {
     const { container } = render(
       <MemoryRouter>
-        <TrafficChart points={points} series={series} stepSeconds={60} rangeMs={3_600_000} incompleteFrom={0} onSelect={() => {}} />
+        <TrafficChart points={points} series={series} stepSeconds={60} rangeMs={3_600_000} incompleteFrom={0} selectable={{ subject: { kind: "all" } }} />
       </MemoryRouter>,
     )
     expect(container.querySelector("svg.recharts-surface")).toBeTruthy()

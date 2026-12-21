@@ -1,45 +1,56 @@
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { X } from "lucide-react"
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react"
 import { Link, useLocation } from "react-router"
 
 import { NamedHost, NamedRemote } from "@/components/named"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
-import { fetchHostPeers, fetchLogStore, fetchTop } from "@/lib/api"
+import { useDebounced } from "@/hooks/use-debounced"
+import { fetchHostPeers, fetchLogStore, fetchSources, fetchTop } from "@/lib/api"
 import type { Selection } from "@/lib/chart-selection"
-import { useDNS } from "@/lib/dns"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatWindow } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { sourcesKey } from "@/lib/sources"
+import { pivotSearch } from "@/lib/tabs"
 import { groupPeers } from "@/lib/talked-to"
-import { useTimeRange, windowKey } from "@/lib/time-range"
+import { useTimeRange, windowKey, windowSearch } from "@/lib/time-range"
 import { windowPivots, type WindowSubject } from "@/lib/window-pivots"
 import type { SeriesPeak } from "@/lib/window-selection"
 import { peakSentence } from "@/lib/window-selection"
 
 const pivotClass = "text-sm underline-offset-4 hover:underline"
 
+/** How long the window must hold still before the popover asks who moved most in it, so arrow keys don't each ask. */
+const settleMs = 300
+
 /**
  * Who moved most traffic in the window, from the Flows already ranked by the Top lists: the busiest Local Host
- * and Remote IP of the network, or the busiest Peer of a host. One light query each, only once a window is picked.
+ * and Remote IP of the network, or the busiest Peer of a host. One light query each, once the window holds still.
+ * Their links open on the window.
  */
 function TopTalker({ subject, window }: { subject: WindowSubject; window: Selection }) {
   const { exporter } = useExporterFilter()
-  const range = { from: new Date(window.from), to: new Date(window.to), exporter }
-  const key = windowKey(range.from, range.to)
+  const location = useLocation()
+  const key = useDebounced(windowKey(new Date(window.from), new Date(window.to)), settleMs)
+  const [from, to] = key.split("/").map((t) => new Date(t))
+  const range = { from: from!, to: to!, exporter }
+  const search = windowSearch(pivotSearch(location.search), range.from, range.to)
   const network = subject.kind === "network"
   const hosts = useQuery({
     queryKey: ["window-top", "hosts", key, exporter],
     queryFn: ({ signal }) => fetchTop("hosts", range, signal, 1, { internet: true }),
     enabled: network,
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   })
   const remotes = useQuery({
     queryKey: ["window-top", "remotes", key, exporter],
     queryFn: ({ signal }) => fetchTop("remotes", range, signal, 1, { internet: true }),
     enabled: network,
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   })
   const host = subject.kind === "host" ? subject.host : ""
   // The same query as the Talked to table, so zooming to this window finds it loaded.
@@ -48,19 +59,25 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
     queryFn: ({ signal }) => fetchHostPeers(host, range, signal),
     enabled: host !== "",
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   })
+  // An answer for the window before stays up, dimmed, until this one's arrives.
+  const line = cn(
+    "flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground",
+    (hosts.isPlaceholderData || remotes.isPlaceholderData || peers.isPlaceholderData) && "stale opacity-60",
+  )
   if (network) {
     const h = hosts.data?.result.items[0]
     const r = remotes.data?.result.items[0]
     if (!h?.host) return null
     return (
-      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        Mostly <NamedHost address={h.host} tight className="inline-flex text-foreground" />
+      <p className={line}>
+        Mostly <NamedHost address={h.host} tight search={search} className="inline-flex text-foreground" />
         {r?.remoteIp && (
           <>
             <span aria-hidden>→</span>
             <span className="sr-only">to</span>
-            <NamedRemote address={r.remoteIp} tight className="inline-flex text-foreground" />
+            <NamedRemote address={r.remoteIp} tight search={search} className="inline-flex text-foreground" />
           </>
         )}
       </p>
@@ -69,12 +86,12 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
   const top = peers.data ? groupPeers(peers.data.result.items, "peer")[0] : undefined
   if (!top?.peer) return null
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+    <p className={line}>
       Mostly with{" "}
       {top.kind === "local" ? (
-        <NamedHost address={top.peer} tight className="inline-flex text-foreground" />
+        <NamedHost address={top.peer} tight search={search} className="inline-flex text-foreground" />
       ) : (
-        <NamedRemote address={top.peer} tight className="inline-flex text-foreground" />
+        <NamedRemote address={top.peer} tight search={search} className="inline-flex text-foreground" />
       )}
     </p>
   )
@@ -82,9 +99,10 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
 
 /**
  * What to do with a window picked on a time chart: zoom every card to it, or open Flows, Logs or DNS on it.
- * It sits inside the chart's box (its parent element), so Tab from the chart reaches it. Escape and a press
- * outside that box close it, with `onClose` clearing the selection; Escape also returns focus to the chart.
- * `format` reads the `peaks`. The Logs pivot needs logs:read and a Log Store, the DNS pivot some DNS data.
+ * It sits inside the chart's box (its parent element), so Tab from the chart reaches it, and Escape returns
+ * focus there. A press outside `boundary` closes it and keeps the window (`onDismiss`); Escape and the Clear
+ * button clear the window (`onClear`). `clearButton` is false where the page shows its own. `format` reads the
+ * `peaks`. The Logs pivot needs logs:read and a Log Store, the DNS pivot a DNS Data Source.
  */
 export function WindowPopover({
   window: w,
@@ -92,52 +110,52 @@ export function WindowPopover({
   peaks,
   format,
   style,
-  onClose,
-  children,
+  boundary,
+  onDismiss,
+  onClear,
+  clearButton = true,
 }: {
   window: Selection
   subject: WindowSubject
   peaks: SeriesPeak[]
   format: (v: number) => string
   style?: CSSProperties
-  onClose: () => void
-  /** More facts under the peak, such as what a chart's own page adds. */
-  children?: ReactNode
+  boundary: RefObject<HTMLElement | null>
+  onDismiss: () => void
+  onClear: () => void
+  clearButton?: boolean
 }) {
   const { setWindow } = useTimeRange()
   const { search, pathname } = useLocation()
   const ref = useRef<HTMLDivElement>(null)
+  const from = new Date(w.from)
+  const to = new Date(w.to)
+  const pivots = windowPivots(subject, from, to, search, pathname)
   const canLogs = useCan("logs:read")
   const logStore = useQuery({
     queryKey: ["log-store"],
     queryFn: ({ signal }) => fetchLogStore(signal),
-    enabled: canLogs,
+    enabled: canLogs && pivots.logs !== undefined,
     staleTime: 60_000,
     retry: false,
   })
-  const dns = useDNS(
-    subject.kind === "host" ? { host: subject.host } : subject.kind === "domain" ? { domain: subject.domain } : {},
-  )
-  const from = new Date(w.from)
-  const to = new Date(w.to)
-  const pivots = windowPivots(subject, from, to, search, pathname)
-  const showLogs = canLogs && logStore.isSuccess && pivots.logs !== undefined
-  const showDNS = pivots.dns !== undefined && !!dns.data && (dns.data.dnsSources > 0 || dns.data.result.queries > 0)
+  // The Sources page's own query, which most pages have loaded already.
+  const sources = useQuery({
+    queryKey: sourcesKey,
+    queryFn: ({ signal }) => fetchSources(signal),
+    enabled: pivots.dns !== undefined,
+    staleTime: 60_000,
+  })
+  const showLogs = canLogs && logStore.isSuccess
+  const showDNS = !!sources.data?.sources.some((s) => s.kind === "adguard")
   const [now] = useState(() => new Date())
   const words = formatWindow(from, to, undefined, now)
   const chart = () => ref.current?.parentElement
-  // The click that ends a tap or a click on the chart lands wherever the popover has just appeared, so
-  // it takes no press until that click has passed.
-  const [armed, setArmed] = useState(false)
-  useEffect(() => {
-    const id = setTimeout(() => setArmed(true), 400)
-    return () => clearTimeout(id)
-  }, [])
 
   useEffect(() => {
     const press = (e: Event) => {
-      const box = chart()
-      if (box && e.target instanceof Node && !box.contains(e.target)) onClose()
+      const box = boundary.current
+      if (box && e.target instanceof Node && !box.contains(e.target)) onDismiss()
     }
     document.addEventListener("pointerdown", press)
     return () => document.removeEventListener("pointerdown", press)
@@ -147,7 +165,7 @@ export function WindowPopover({
     // The chart's own keys (arrows move the selection) are not for what is in here.
     e.stopPropagation()
     if (e.key !== "Escape") return
-    onClose()
+    onClear()
     chart()?.focus()
   }
 
@@ -161,31 +179,12 @@ export function WindowPopover({
       // A touch on the popover must not be taken for a tap that selects.
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
-      className={cn(
-        "mt-2 flex flex-col gap-2 sm:absolute sm:top-2 sm:left-(--popover-left) sm:z-20 sm:mt-0 sm:w-(--popover-width) rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10",
-        !armed && "pointer-events-none",
-      )}
+      className="relative mt-2 flex flex-col gap-2 rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10 sm:absolute sm:top-2 sm:left-(--popover-left) sm:z-20 sm:mt-0 sm:w-(--popover-width)"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-sm font-medium tabular-nums">{words}</p>
-          <p className="text-xs text-muted-foreground tabular-nums">{peakSentence(peaks, format)}</p>
-        </div>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label="Clear the selection"
-          title="Clear (Esc)"
-          onClick={() => {
-            onClose()
-            chart()?.focus()
-          }}
-        >
-          <X />
-        </Button>
+      <div className={clearButton ? "min-w-0 pr-7" : "min-w-0"}>
+        <p className="text-sm font-medium tabular-nums">{words}</p>
+        <p className="text-xs text-muted-foreground tabular-nums">{peakSentence(peaks, format)}</p>
       </div>
-      <TopTalker subject={subject} window={w} />
-      {children}
       <Button
         size="sm"
         onClick={() => {
@@ -210,6 +209,23 @@ export function WindowPopover({
           </Link>
         )}
       </div>
+      <TopTalker subject={subject} window={w} />
+      {/* Last in the tab order, after what can be done with the window, though it sits at the top. */}
+      {clearButton && (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Clear the selection"
+          title="Clear (Esc)"
+          className="absolute top-2 right-2"
+          onClick={() => {
+            onClear()
+            chart()?.focus()
+          }}
+        >
+          <X />
+        </Button>
+      )}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -29,7 +29,7 @@ const requested: string[] = []
 beforeEach(() => {
   routes = [
     [/^\/api\/log-store$/, { engine: "duckdb" }],
-    [/^\/api\/dns$/, { result: { queries: 5, blocked: 1, points: [] }, dnsSources: 1 }],
+    [/^\/api\/sources$/, { kinds: [], sources: [{ id: "a", kind: "adguard" }] }],
     [/^\/api\/overview\/top$/, { result: { items: [] } }],
     [/^\/api\/local-hosts\/peers$/, { result: { items: [] } }],
   ]
@@ -156,12 +156,27 @@ describe("selecting a window on a chart", () => {
     expect(screen.getByRole("group", { name: /^Selected window/ }).textContent).toContain("Peak Received 96 Mbit/s")
   })
 
-  it("selects a step by a touch tap, where a drag is not possible", async () => {
+  it("selects a step by a touch tap, where a drag is not possible, and cancels what the browser does after it", async () => {
     const chart = renderChart(overview)
-    // x = 300 of a plot that starts at 96 and ends at 592: just past the middle of the ten steps.
+    // x = 340 of a plot that starts at 96 and ends at 592: just past the middle of the ten steps.
     fireEvent.pointerDown(chart, { pointerType: "touch", clientX: 340, clientY: 100 })
     fireEvent.pointerUp(chart, { pointerType: "touch", clientX: 340, clientY: 100 })
-    expect(await screen.findByRole("group", { name: /^Selected window/ })).toBeTruthy()
+    // A cancelled touchend: the browser emulates no mouse events and no click for the tap.
+    expect(fireEvent.touchEnd(chart)).toBe(false)
+    const popover = await screen.findByRole("group", { name: /^Selected window/ })
+    // A tap in the popover is its own: it keeps its click, so its links work.
+    const flows = within(popover).getByRole("link", { name: "Flows" })
+    fireEvent.pointerDown(flows, { pointerType: "touch", clientX: 340, clientY: 100 })
+    fireEvent.pointerUp(flows, { pointerType: "touch", clientX: 340, clientY: 100 })
+    expect(fireEvent.touchEnd(flows)).toBe(true)
+  })
+
+  it("lets a touch that moves scroll the page", () => {
+    const chart = renderChart(overview)
+    fireEvent.pointerDown(chart, { pointerType: "touch", clientX: 340, clientY: 100 })
+    fireEvent.pointerUp(chart, { pointerType: "touch", clientX: 340, clientY: 160 })
+    expect(fireEvent.touchEnd(chart)).toBe(true)
+    expect(screen.queryByRole("group", { name: /^Selected window/ })).toBeNull()
   })
 
   it("adds no history entry by selecting, and one by zooming, which Back undoes", async () => {
@@ -198,14 +213,41 @@ describe("selecting a window on a chart", () => {
     expect(document.activeElement).toBe(chart)
   })
 
-  it("closes on a press outside the chart", async () => {
+  it("closes on a press outside the chart, and keeps the window for the arrow keys to move", async () => {
     const user = userEvent.setup()
     const chart = renderChart(overview)
     chart.focus()
     await user.keyboard("{ArrowLeft}")
-    await screen.findByRole("group", { name: /^Selected window/ })
+    const before = screen.getByRole("group", { name: /^Selected window/ }).getAttribute("aria-label")
     await user.click(document.body)
     expect(screen.queryByRole("group", { name: /^Selected window/ })).toBeNull()
+    chart.focus()
+    await user.keyboard("{ArrowLeft}")
+    const after = screen.getByRole("group", { name: /^Selected window/ }).getAttribute("aria-label")
+    expect(after).not.toBe(before)
+  })
+
+  it("tabs from Zoom to the pivots, then the busiest talker, then Clear", async () => {
+    routes = routes.filter(([re]) => !re.test("/api/overview/top"))
+    routes.push([
+      /^\/api\/overview\/top$/,
+      { result: { items: [{ host: "192.168.88.52", protocol: 6, servicePort: 443 }] } },
+    ])
+    const user = userEvent.setup()
+    const chart = renderChart(overview)
+    chart.focus()
+    await user.keyboard("{ArrowLeft}")
+    const popover = await screen.findByRole("group", { name: /^Selected window/ })
+    await within(popover).findByRole("link", { name: "DNS" })
+    await waitFor(() => expect(popover.textContent).toContain("Mostly"))
+    const order: string[] = []
+    for (let i = 0; i < 6; i++) {
+      await user.tab()
+      order.push(document.activeElement?.getAttribute("aria-label") || document.activeElement?.textContent || "")
+    }
+    expect(order.slice(0, 4)).toEqual(["Zoom everything to this window", "Flows", "Logs", "DNS"])
+    expect(order[4]).toContain("192.168.88.52")
+    expect(order[5]).toBe("Clear the selection")
   })
 
   it("does not move the selection when an arrow key is pressed inside the popover", async () => {
@@ -282,15 +324,21 @@ describe("the pivots of a window", () => {
     expect(link("Logs")).toBeNull()
   })
 
-  it("leave out DNS when there is no DNS data", async () => {
-    routes = routes.map(([re, body]) =>
-      re.test("/api/dns") ? [re, { result: { queries: 0, blocked: 0, points: [] }, dnsSources: 0 }] : [re, body],
-    )
+  it("leave out DNS when there is no DNS Data Source, and ask for no DNS data to decide", async () => {
+    routes = routes.map(([re, body]) => (re.test("/api/sources") ? [re, { kinds: [], sources: [] }] : [re, body]))
     const link = await pivots(overview)
     await screen.findByRole("link", { name: "Logs" })
-    await waitFor(() => expect(requested.some((u) => u.startsWith("/api/dns"))).toBe(true))
+    await waitFor(() => expect(requested.some((u) => u.startsWith("/api/sources"))).toBe(true))
     expect(link("DNS")).toBeNull()
     expect(link("Flows")).not.toBeNull()
+    expect(requested.some((u) => u.startsWith("/api/dns"))).toBe(false)
+  })
+
+  it("ask for no Sources where the DNS pivot is left out", async () => {
+    const link = await pivots({ kind: "domain", domain: "example.com" })
+    await screen.findByRole("link", { name: "Logs" })
+    expect(link("DNS")).toBeNull()
+    expect(requested.some((u) => u.startsWith("/api/sources"))).toBe(false)
   })
 })
 
@@ -312,6 +360,38 @@ describe("the busiest talker of a window", () => {
       .filter((u) => u.startsWith("/api/overview/top"))
       .map((u) => new URL(u, "http://x").searchParams.get("dimension"))
     expect(asked.sort()).toEqual(["hosts", "remotes"])
+  })
+
+  it("asks once more per query for five quick arrow keys, and links to the window", async () => {
+    routes = routes.filter(([re]) => !re.test("/api/overview/top"))
+    routes.push([
+      /^\/api\/overview\/top$/,
+      { result: { items: [{ host: "192.168.88.52", protocol: 6, servicePort: 443 }] } },
+    ])
+    const user = userEvent.setup()
+    const chart = renderChart(overview)
+    chart.focus()
+    await user.keyboard("{ArrowLeft}")
+    const popover = await screen.findByRole("group", { name: /^Selected window/ })
+    await waitFor(() => expect(popover.textContent).toContain("192.168.88.52"))
+    const asked = (dimension: string) =>
+      requested.filter((u) => u.startsWith("/api/overview/top") && u.includes(`dimension=${dimension}`)).length
+    expect([asked("hosts"), asked("remotes")]).toEqual([1, 1])
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}")
+    // The last answer stays up while the window moves.
+    expect(popover.textContent).toContain("192.168.88.52")
+    await waitFor(() => expect(asked("hosts")).toBe(2))
+    await new Promise((r) => setTimeout(r, 400))
+    expect([asked("hosts"), asked("remotes")]).toEqual([2, 2])
+    // The busiest host opens on the window, not the page's preset.
+    const host = new URL(
+      within(popover)
+        .getByRole("link", { name: /192\.168\.88\.52/ })
+        .getAttribute("href")!,
+      "http://x",
+    )
+    expect(host.searchParams.get("from")).toMatch(/^2026-12-17T/)
+    expect(host.searchParams.get("range")).toBeNull()
   })
 
   it("names the busiest Peer of a host, and asks for nothing on a chart with no Flows", async () => {

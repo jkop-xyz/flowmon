@@ -26,7 +26,13 @@ describe("windowPivots", () => {
   })
 
   it("filters by a Remote IP: Flows by remote, Logs by the lines that name it, and no DNS", () => {
-    const p = windowPivots({ kind: "address", address: "203.0.113.5", local: false }, from, to, "", "/remote/203.0.113.5")
+    const p = windowPivots(
+      { kind: "address", address: "203.0.113.5", local: false },
+      from,
+      to,
+      "",
+      "/remote/203.0.113.5",
+    )
     expect(params(p.flows)).toEqual({ ...window, remote: "203.0.113.5" })
     expect(params(p.logs!)).toEqual({ ...window, mention: "203.0.113.5" })
     expect(p.dns).toBeUndefined()
