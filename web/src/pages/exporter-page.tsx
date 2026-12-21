@@ -27,7 +27,8 @@ import { statusWords } from "@/lib/status"
 import { AlertTriangle, Cable, ChevronRight, Info } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { type DeviationStatus, type ExporterStatus, type Finding, type TemplateStatus, type TimingStatus } from "@/lib/api"
 
 const deviationLabels: Record<string, string> = {
@@ -360,32 +361,41 @@ function Timing({ timing }: { timing: TimingStatus }) {
 function Deviations({ deviations, now }: { deviations: DeviationStatus[]; now: number }) {
   return (
     <Section sub title="Deviations and drops">
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Kind</TableHead>
-              <TableHead className="text-right">Count</TableHead>
-              <TableHead>Last detail</TableHead>
-              <TableHead>Last seen</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {deviations.map((d) => (
-              <TableRow key={d.kind}>
-                <TableCell className="font-medium">{deviationLabel(d.kind)}</TableCell>
-                <TableCell className="text-right tabular-nums">{formatNumber(d.count)}</TableCell>
-                <TableCell className="max-w-md truncate text-muted-foreground" title={d.lastDetail}>
-                  {d.lastDetail}
-                </TableCell>
-                <TableCell className="text-muted-foreground">
-                  <TimeAgo iso={d.lastSeen} now={now} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <ResponsiveTable
+        label="Deviations and drops"
+        rows={deviations}
+        rowKey={(d) => d.kind}
+        listRow={(d) => ({
+          title: deviationLabel(d.kind),
+          value: formatNumber(d.count),
+          detail: (
+            <>
+              <TimeAgo iso={d.lastSeen} now={now} /> · {d.lastDetail}
+            </>
+          ),
+        })}
+        head={
+          <TableRow>
+            <TableHead>Kind</TableHead>
+            <TableHead className="text-right">Count</TableHead>
+            <TableHead>Last detail</TableHead>
+            <TableHead>Last seen</TableHead>
+          </TableRow>
+        }
+      >
+        {deviations.map((d) => (
+          <TableRow key={d.kind}>
+            <TableCell className="font-medium">{deviationLabel(d.kind)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatNumber(d.count)}</TableCell>
+            <TableCell className="max-w-md truncate text-muted-foreground" title={d.lastDetail}>
+              {d.lastDetail}
+            </TableCell>
+            <TableCell className="text-muted-foreground">
+              <TimeAgo iso={d.lastSeen} now={now} />
+            </TableCell>
+          </TableRow>
+        ))}
+      </ResponsiveTable>
     </Section>
   )
 }
@@ -426,39 +436,50 @@ function TemplateRow({ template, now }: { template: TemplateStatus; now: number 
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-3 px-3 pt-1 pb-3">
         {template.findings.length > 0 && <Findings findings={template.findings} />}
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-10">#</TableHead>
-                <TableHead>Field</TableHead>
-                <TableHead>Element</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead className="text-right">Length</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {template.fields.map((f, i) => (
-                <TableRow key={i}>
-                  <TableCell className="text-muted-foreground tabular-nums">{i + 1}</TableCell>
-                  <TableCell className="font-mono text-ident">
-                    {f.name}
-                    {f.scope && (
-                      <Badge variant="outline" className="ml-2">
-                        Scope
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground tabular-nums">
-                    {f.enterprise ? `${f.enterprise}/${f.id}` : f.id}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{f.type || "unknown"}</TableCell>
-                  <TableCell className="text-right tabular-nums">{f.variable ? "variable" : `${f.length} B`}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <ResponsiveTable
+          label="Fields"
+          rows={template.fields}
+          rowKey={(_, i) => String(i)}
+          listRow={(f, i) => ({
+            title: (
+              <>
+                <span className="font-normal text-muted-foreground tabular-nums">{i + 1}</span>{" "}
+                <span className="font-mono text-ident">{f.name}</span>
+                {f.scope && " · Scope"}
+              </>
+            ),
+            value: f.variable ? "variable" : `${f.length} B`,
+            detail: `${f.enterprise ? `${f.enterprise}/${f.id}` : f.id} · ${f.type || "unknown"}`,
+          })}
+          head={
+            <TableRow>
+              <TableHead className="w-10">#</TableHead>
+              <TableHead>Field</TableHead>
+              <TableHead>Element</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead className="text-right">Length</TableHead>
+            </TableRow>
+          }
+        >
+          {template.fields.map((f, i) => (
+            <TableRow key={i}>
+              <TableCell className="text-muted-foreground tabular-nums">{i + 1}</TableCell>
+              <TableCell className="font-mono text-ident">
+                {f.name}
+                {f.scope && (
+                  <Badge variant="outline" className="ml-2">
+                    Scope
+                  </Badge>
+                )}
+              </TableCell>
+              <TableCell className="text-muted-foreground tabular-nums">
+                {f.enterprise ? `${f.enterprise}/${f.id}` : f.id}
+              </TableCell>
+              <TableCell className="text-muted-foreground">{f.type || "unknown"}</TableCell>
+              <TableCell className="text-right tabular-nums">{f.variable ? "variable" : `${f.length} B`}</TableCell>
+            </TableRow>
+          ))}
+        </ResponsiveTable>
       </CollapsibleContent>
     </Collapsible>
   )

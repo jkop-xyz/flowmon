@@ -12,6 +12,7 @@ import { legacyExporterPath } from "@/lib/anchors"
 import { redirectTarget } from "@/lib/redirects"
 import { ExporterPage } from "./exporter-page"
 import { SourcesPage } from "./sources-page"
+import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
 const now = Date.now()
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString()
@@ -129,7 +130,7 @@ function renderAt(
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))))
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+  stubViewport(DESKTOP)
   Element.prototype.scrollIntoView = vi.fn()
 })
 afterEach(() => {
@@ -163,6 +164,16 @@ describe("an Exporter's page", () => {
     const unnamed = screen.getByRole("combobox", { name: "Role of interface 2" })
     expect(within(unnamed).getByText("WAN")).toBeTruthy()
     expect((unnamed as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it("gives each Interface its name and role fields under its row on a phone", () => {
+    stubViewport(PHONE)
+    renderAt("/sources/exporters/198.51.100.1", [exporter("pending")], ifaces("", true))
+    showExporters([approvedWithTemplates()])
+    const list = screen.getByRole("list", { name: "Interfaces" })
+    expect(screen.queryByRole("table")).toBeNull()
+    expect(within(within(list).getByRole("combobox", { name: "Role of interface 2" })).getByText("WAN")).toBeTruthy()
+    expect(within(list).getByRole("textbox", { name: "Name of interface 2" })).toBeTruthy()
   })
 
   it("sets a WAN on an Interface with no name, by its number, then checks the numbers and switches to the details", async () => {

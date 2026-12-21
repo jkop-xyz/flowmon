@@ -290,7 +290,7 @@ function flowListRow(
     <RemoteName address={f.peer} answer={f.domain} />
   )
   const service = <ServicePort protocol={f.protocol} port={f.servicePort} name={services[serviceKey(f.protocol, f.servicePort)]} />
-  const row: ListRow = {
+  const row = {
     title: (
       <span className="flex min-w-0 items-center gap-1.5">
         <d.icon aria-hidden className={`size-3.5 shrink-0 ${d.className}`} />

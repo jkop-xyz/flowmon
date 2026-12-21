@@ -6,7 +6,8 @@ import { Diagnosis } from "@/components/diagnosis"
 import { diagnosisOf } from "@/lib/diagnosis"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchReconciliation, fetchSNMP, type ReconDirection, type SNMPView } from "@/lib/api"
 import { sourcesLink } from "@/lib/sources"
 import { formatBytes, formatHour } from "@/lib/format"
@@ -60,6 +61,9 @@ function SourceState({ source, now }: { source: NonNullable<SNMPView["source"]>;
     </>
   )
 }
+
+/** The last six complete hours, newest first. */
+const recentHours = <H extends { complete: boolean }>(hours: H[]) => hours.filter((h) => h.complete).slice(-6).reverse()
 
 function Cell({ d, threshold }: { d: ReconDirection; threshold: number }) {
   if (d.gap === null) return <span className="text-muted-foreground">Too little traffic</span>
@@ -123,41 +127,49 @@ function ReconciliationTable({ address }: { address: string }) {
                   </AlertDescription>
                 </Alert>
               )}
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
+              {i.hours.every((h) => !h.complete) ? (
+                <p className="text-sm text-muted-foreground">
+                  {i.name}: the first complete hour appears after an hour of polling.
+                </p>
+              ) : (
+                <ResponsiveTable
+                  label={`${i.name}: interface vs Flows`}
+                  rows={recentHours(i.hours)}
+                  rowKey={(h) => h.hour}
+                  listRow={(h) => ({
+                    title: <span className="tabular-nums">{formatHour(h.hour)}</span>,
+                    detail: (
+                      <>
+                        In <Cell d={h.in} threshold={data.thresholds.gap} />
+                      </>
+                    ),
+                    body: (
+                      <span className="text-muted-foreground">
+                        Out <Cell d={h.out} threshold={data.thresholds.gap} />
+                      </span>
+                    ),
+                  })}
+                  head={
                     <TableRow>
                       <TableHead>{i.name} · hour</TableHead>
                       <TableHead>In: interface vs Flows</TableHead>
                       <TableHead>Out: interface vs Flows</TableHead>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {i.hours
-                      .filter((h) => h.complete)
-                      .slice(-6)
-                      .reverse()
-                      .map((h) => (
-                        <TableRow key={h.hour}>
-                          <TableCell className="tabular-nums">{formatHour(h.hour)}</TableCell>
-                          <TableCell>
-                            <Cell d={h.in} threshold={data.thresholds.gap} />
-                          </TableCell>
-                          <TableCell>
-                            <Cell d={h.out} threshold={data.thresholds.gap} />
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    {i.hours.every((h) => !h.complete) && (
-                      <TableRow>
-                        <TableCell colSpan={3} className="text-muted-foreground">
-                          The first complete hour appears after an hour of polling.
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+                  }
+                >
+                  {recentHours(i.hours).map((h) => (
+                    <TableRow key={h.hour}>
+                      <TableCell className="tabular-nums">{formatHour(h.hour)}</TableCell>
+                      <TableCell>
+                        <Cell d={h.in} threshold={data.thresholds.gap} />
+                      </TableCell>
+                      <TableCell>
+                        <Cell d={h.out} threshold={data.thresholds.gap} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </ResponsiveTable>
+              )}
             </div>
           ))}
         </>

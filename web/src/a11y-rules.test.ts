@@ -49,17 +49,13 @@ const unreachableScrollBoxes = (text: string) =>
 /** Files whose sideways-scrolling boxes don't take focus yet: each wraps a table that is to move to ResponsiveTable. */
 const unreachableScrollFiles: Record<string, string> = {
   "components/api-tokens-card.tsx": "wraps the API tokens table",
-  "components/interfaces-section.tsx": "wraps the interfaces table",
   "components/audit-log-card.tsx": "wraps the Audit log table",
   "components/collector-card.tsx": "wraps the Collector table",
-  "components/snmp-section.tsx": "wraps the SNMP table",
   "components/users-card.tsx": "wraps the Users table",
   "components/service-names-card.tsx": "wraps the Service names table",
   "pages/classification-guide-page.tsx": "wraps the guide's table",
   "pages/profile-page.tsx": "wraps the profile page's table",
-  "pages/exporter-page.tsx": "wraps the Exporter page's tables",
   "pages/mikrotik-guide-page.tsx": "wraps the guide's table",
-  "pages/snmp-pages.tsx": "wraps the SNMP device page's tables",
   "pages/settings-page.tsx": "wraps a table in Settings",
 }
 

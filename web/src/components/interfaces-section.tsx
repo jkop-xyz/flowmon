@@ -19,7 +19,8 @@ import { Stat, StatGrid } from "@/components/stat"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import {
   fetchInterfaces,
   setClassification,
@@ -215,31 +216,40 @@ function InterfacesEditor({
           {setup && <NoFlowsYet lastPacket={lastPacket} now={now} onSkip={onSkip} />}
         </>
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-12">#</TableHead>
-                <TableHead>Name</TableHead>
-                <TableHead className="w-36">Interface Role</TableHead>
-                <TableHead className="text-right">Flows in</TableHead>
-                <TableHead className="text-right">Flows out</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.interfaces.map((i) => (
-                <InterfaceRow
-                  key={i.index}
-                  address={address}
-                  iface={i}
-                  role={roles[i.index] ?? ""}
-                  onRole={(role) => setRoles({ ...roles, [i.index]: role })}
-                  onSaved={refresh}
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <ResponsiveTable
+          label="Interfaces"
+          rows={data.interfaces}
+          rowKey={(i) => String(i.index)}
+          listRow={(i) =>
+            interfaceListRow({
+              address,
+              iface: i,
+              role: roles[i.index] ?? "",
+              onRole: (role) => setRoles({ ...roles, [i.index]: role }),
+              onSaved: refresh,
+            })
+          }
+          head={
+            <TableRow>
+              <TableHead className="w-12">#</TableHead>
+              <TableHead>Name</TableHead>
+              <TableHead className="w-36">Interface Role</TableHead>
+              <TableHead className="text-right">Flows in</TableHead>
+              <TableHead className="text-right">Flows out</TableHead>
+            </TableRow>
+          }
+        >
+          {data.interfaces.map((i) => (
+            <InterfaceRow
+              key={i.index}
+              address={address}
+              iface={i}
+              role={roles[i.index] ?? ""}
+              onRole={(role) => setRoles({ ...roles, [i.index]: role })}
+              onSaved={refresh}
+            />
+          ))}
+        </ResponsiveTable>
       )}
       {data.hasInterfaceNumbers && <RoleKey />}
       {setup && <WanTraffic interfaces={data.interfaces} roles={roles} />}
@@ -308,19 +318,54 @@ function InterfacesEditor({
   )
 }
 
-function InterfaceRow({
-  address,
-  iface,
-  role,
-  onRole,
-  onSaved,
-}: {
+type RowProps = {
   address: string
   iface: InterfaceView
   role: InterfaceRole
   onRole: (role: InterfaceRole) => void
   onSaved: (next: InterfacesResponse) => void
-}) {
+}
+
+function InterfaceRow(props: RowProps) {
+  const { iface } = props
+  return (
+    <TableRow>
+      <TableCell className="tabular-nums text-muted-foreground">{iface.index}</TableCell>
+      <TableCell>
+        <InterfaceNameField {...props} />
+      </TableCell>
+      <TableCell>
+        <RoleSelect {...props} />
+      </TableCell>
+      <TableCell className="text-right tabular-nums">{formatNumber(iface.flowsIn)}</TableCell>
+      <TableCell className="text-right tabular-nums">{formatNumber(iface.flowsOut)}</TableCell>
+    </TableRow>
+  )
+}
+
+/** An Interface on a phone: its number and Flows on line one, its name and role as fields under them. */
+function interfaceListRow(props: RowProps): ListRow {
+  const { iface } = props
+  return {
+    title: `Interface ${iface.index}`,
+    value: (
+      <>
+        <span>{formatNumber(iface.flowsIn)} in</span>
+        <span>{formatNumber(iface.flowsOut)} out</span>
+      </>
+    ),
+    detail: "Flows",
+    controls: (
+      <div className="flex flex-col gap-2">
+        <InterfaceNameField {...props} />
+        <RoleSelect {...props} />
+      </div>
+    ),
+  }
+}
+
+/** An Interface's name, saved when the field loses focus or on Enter. */
+function InterfaceNameField({ address, iface, onSaved }: RowProps) {
   const [name, setName] = useState(iface.name)
   const rename = useSaveMutation({
     mutationFn: () => setInterfaceName(address, iface.index, name),
@@ -336,51 +381,46 @@ function InterfaceRow({
   }
 
   return (
-    <TableRow>
-      <TableCell className="tabular-nums text-muted-foreground">{iface.index}</TableCell>
-      <TableCell>
-        <div className="flex items-center gap-2">
-          <Input
-            id={`interface-name-${iface.index}`}
-            className="h-8 w-full max-w-56 min-w-32 font-mono text-ident"
-            placeholder="Name this interface"
-            value={name}
-            maxLength={64}
-            aria-label={`Name of interface ${iface.index}`}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => e.key === "Enter" && commit()}
-          />
-          {iface.suggestedWan && <Badge variant="outline">Suggested WAN</Badge>}
-          {iface.role === "wan" && !iface.name && (
-            <span className="text-xs text-muted-foreground">Name it, or add SNMP, so it survives a reconnect</span>
-          )}
-          {iface.source && iface.source !== "user" && (
-            <span className="text-xs text-muted-foreground">from {iface.source}</span>
-          )}
-        </div>
-        <FormError error={rename.error} />
-      </TableCell>
-      <TableCell>
-        <Select
-          value={role || NO_ROLE}
-          onValueChange={(v) => onRole(v === NO_ROLE ? "" : (v as InterfaceRole))}
-        >
-          <SelectTrigger size="sm" className="w-full" aria-label={`Role of interface ${iface.index}`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {roleHelp.map((r) => (
-              <SelectItem key={r.role || NO_ROLE} value={r.role || NO_ROLE}>
-                {r.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </TableCell>
-      <TableCell className="text-right tabular-nums">{formatNumber(iface.flowsIn)}</TableCell>
-      <TableCell className="text-right tabular-nums">{formatNumber(iface.flowsOut)}</TableCell>
-    </TableRow>
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={`interface-name-${iface.index}`}
+          className="h-8 w-full max-w-56 min-w-32 font-mono text-ident"
+          placeholder="Name this interface"
+          value={name}
+          maxLength={64}
+          aria-label={`Name of interface ${iface.index}`}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === "Enter" && commit()}
+        />
+        {iface.suggestedWan && <Badge variant="outline">Suggested WAN</Badge>}
+        {iface.role === "wan" && !iface.name && (
+          <span className="text-xs text-muted-foreground">Name it, or add SNMP, so it survives a reconnect</span>
+        )}
+        {iface.source && iface.source !== "user" && (
+          <span className="text-xs text-muted-foreground">from {iface.source}</span>
+        )}
+      </div>
+      <FormError error={rename.error} />
+    </>
+  )
+}
+
+function RoleSelect({ iface, role, onRole }: RowProps) {
+  return (
+    <Select value={role || NO_ROLE} onValueChange={(v) => onRole(v === NO_ROLE ? "" : (v as InterfaceRole))}>
+      <SelectTrigger size="sm" className="w-full" aria-label={`Role of interface ${iface.index}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {roleHelp.map((r) => (
+          <SelectItem key={r.role || NO_ROLE} value={r.role || NO_ROLE}>
+            {r.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

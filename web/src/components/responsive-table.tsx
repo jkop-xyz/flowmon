@@ -33,13 +33,15 @@ export type ListRow = {
 
 /**
  * What a tap anywhere on the row does: follow `to`, call `onOpen`, or, with `expanded`, open
- * the row in place to show `panel` under it. A row with none of them opens nothing and has no chevron.
+ * the row in place to show `panel` under it. A row with none of them opens nothing and has no
+ * chevron; only such a row may hold `controls` (form fields, buttons), which the row's
+ * stretched link or button would cover.
  */
 export type ListRowOpens =
-  | { to: string; onOpen?: never; expanded?: never; panel?: never }
-  | { onOpen: () => void; to?: never; expanded?: never; panel?: never }
-  | { onOpen: () => void; expanded: boolean; panel: ReactNode; to?: never }
-  | { to?: never; onOpen?: never; expanded?: never; panel?: never }
+  | { to: string; onOpen?: never; expanded?: never; panel?: never; controls?: never }
+  | { onOpen: () => void; to?: never; expanded?: never; panel?: never; controls?: never }
+  | { onOpen: () => void; expanded: boolean; panel: ReactNode; to?: never; controls?: never }
+  | { to?: never; onOpen?: never; expanded?: never; panel?: never; controls?: ReactNode }
 
 /** The phone's sort control: it does what a click on the column's header does. */
 export type ListSort<K extends string> = {
@@ -144,6 +146,7 @@ function ListItem({ row }: { row: ListRow }) {
         )}
       </div>
       {row.expanded && <div className="px-4 pb-4">{row.panel}</div>}
+      {row.controls != null && <div className="px-4 pb-4">{row.controls}</div>}
     </li>
   )
 }
