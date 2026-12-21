@@ -117,7 +117,8 @@ func registerNotificationLog(rt *router, opts Options) {
 			q.ExcludeKinds = notify.LogKinds
 		}
 		p, _ := auth.PrincipalFrom(r.Context())
-		page, err := opts.NotificationLog.Events(r.Context(), q, notify.LinkAccess{SystemLogs: p.Can(auth.SystemLogs)})
+		page, err := opts.NotificationLog.Events(r.Context(), q, notify.LinkAccess{SystemLogs: p.Can(auth.SystemLogs),
+			Logs: p.Can(auth.LogsRead) && opts.LogStore != nil && opts.LogStore.Engine != nil})
 		if fail(w, "reading notification events", err) {
 			return
 		}

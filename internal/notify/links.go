@@ -45,35 +45,81 @@ var eventLinks = map[string]linkSpec{
 // LinkAccess says which optional links a reader may see. The API that builds Activity
 // views fills it in from the user's permissions; messages use the zero value.
 type LinkAccess struct {
-	// SystemLogs adds "System logs around this time" (system:logs, Admins).
+	// SystemLogs adds "System logs around this time" (system:logs, Admins) to Data Source
+	// health and collection Events.
 	SystemLogs bool
+	// Logs adds the Log lines from a Device, a Local Host or an Exporter around this time to
+	// an Event about one (logs:read, with a Log Store).
+	Logs bool
 }
 
 // SystemLogsLabel is the text of the link to System logs.
 const SystemLogsLabel = "System logs around this time"
 
-// systemLogsWindow is how far before and after an Event System logs opens.
+// How far before and after an Event the System logs and Logs links open.
 const (
-	systemLogsBefore = 10 * time.Minute
-	systemLogsAfter  = 5 * time.Minute
+	aroundBefore = 10 * time.Minute
+	aroundAfter  = 5 * time.Minute
 )
 
-// moreLinks are the links every kind gets after its own, for what the reader may see.
-func moreLinks(at time.Time, who LinkAccess) []EventLink {
-	if !who.SystemLogs || at.IsZero() {
+// systemLogsKinds are the Events Flowmon's own logs may explain: a Data Source's health
+// and Flow collection stopping or resuming.
+var systemLogsKinds = map[string]bool{KindSourceUnhealthy: true, KindSourceRecovered: true, KindFlowsStopped: true, KindFlowsResumed: true}
+
+// logSubjects are the pages an Event's own link opens that have Log lines of their own: the
+// Logs filter the page's address fills in, and what the link calls it.
+var logSubjects = []struct{ prefix, filter, noun string }{
+	{"/devices/", "device", "Device"},
+	{"/hosts/", "address", "host"},
+	{"/sources/exporters/", "address", "Exporter"},
+}
+
+// logsLink is the Logs page on what an Event's own link opens, around the Event; false when
+// that page has no Log lines of its own.
+func logsLink(own string, at time.Time) (EventLink, bool) {
+	path, _, _ := strings.Cut(own, "?")
+	path, _, _ = strings.Cut(path, "#")
+	for _, s := range logSubjects {
+		rest, ok := strings.CutPrefix(path, s.prefix)
+		if !ok {
+			continue
+		}
+		value, err := url.PathUnescape(rest)
+		if err != nil || value == "" || strings.Contains(value, "/") {
+			return EventLink{}, false
+		}
+		return EventLink{"Log lines from this " + s.noun + " around this time",
+			"/logs" + windowQuery(at.Add(-aroundBefore), at.Add(aroundAfter)) + "&" + url.Values{s.filter: {value}}.Encode()}, true
+	}
+	return EventLink{}, false
+}
+
+// moreLinks are the links an Event gets after its own, for what the reader may see. own is
+// the path of its own link.
+func moreLinks(kind string, at time.Time, own string, who LinkAccess) []EventLink {
+	if at.IsZero() {
 		return nil
 	}
-	return []EventLink{{SystemLogsLabel, "/settings/diagnostics" + windowQuery(at.Add(-systemLogsBefore), at.Add(systemLogsAfter))}}
+	var out []EventLink
+	if l, ok := logsLink(own, at); ok && who.Logs {
+		out = append(out, l)
+	}
+	if who.SystemLogs && systemLogsKinds[kind] {
+		out = append(out, EventLink{SystemLogsLabel, "/settings/diagnostics" + windowQuery(at.Add(-aroundBefore), at.Add(aroundAfter))})
+	}
+	return out
 }
 
 // linksOf is every link of an Event, the first the one the message carries and the rest
 // for readers who may see them, such as System logs around this time.
 func linksOf(ev Event, who LinkAccess) []EventLink {
 	var links []EventLink
+	own := ""
 	if spec, ok := eventLinks[ev.Kind]; ok {
-		links = append(links, EventLink{spec.Label, spec.Path(ev)})
+		own = spec.Path(ev)
+		links = append(links, EventLink{spec.Label, own})
 	}
-	return append(links, moreLinks(ev.Time, who)...)
+	return append(links, moreLinks(ev.Kind, ev.Time, own, who)...)
 }
 
 // linkPath is the page an Event's messages open, "" when its kind has none. A message
