@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -103,5 +104,25 @@ func TestClassify(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Joined errors, as a Syslog Source reports its down listeners: the readable branch speaks,
+// with its own port, not the first branch's.
+func TestClassifyJoinedTakesTheReadableBranch(t *testing.T) {
+	denied := &net.OpError{Op: "listen", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 514}, Err: fmt.Errorf("bind: %w", syscall.EACCES)}
+	inUse := &net.OpError{Op: "listen", Net: "udp", Addr: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 5514}, Err: fmt.Errorf("bind: %w", syscall.EADDRINUSE)}
+	err := fmt.Errorf("syslog: %w", errors.Join(denied, inUse))
+	d := diagnosis.Classify(err)
+	if d.Code != diagnosis.PortInUse || d.Params["port"] != "5514" || d.Params["proto"] != "udp" || d.Raw != err.Error() {
+		t.Errorf("got %+v, want port_in_use 5514/udp with the whole text", d)
+	}
+}
+
+// A lookup that timed out says nothing about the name, so it is a timeout, not a DNS failure.
+func TestClassifyDNSTimeoutIsATimeout(t *testing.T) {
+	d := diagnosis.Classify(&net.DNSError{Name: "nas.lab.example", Err: "i/o timeout", IsTimeout: true})
+	if d.Code != diagnosis.Timeout || d.Params["host"] != "nas.lab.example" {
+		t.Errorf("got %+v, want timeout for nas.lab.example", d)
 	}
 }

@@ -11,6 +11,10 @@ const files = Object.entries(raw).map(([name, text]) => ({ name: name.slice(2), 
  * Whether a component shows an error's raw text itself: a Data Source health's `error`, a
  * Channel test's `message`, or a diagnosis's `raw`. Only components/diagnosis.tsx may, behind
  * "Technical details" or as an unknown error's text.
+ *
+ * A tripwire, not a proof: it knows the usual names for these fields, so text read through an
+ * alias (`const t = c.lastTest; t.message`) or a destructured `{ error }` gets past it. A review
+ * still checks new places that show a Source's or a Channel's error.
  */
 export function showsRawError(text: string) {
   return (

@@ -88,6 +88,17 @@ func Classify(err error) Diagnosis {
 		d.Code = c.DiagnosisCode()
 		return d
 	}
+	// Several errors joined, such as a Syslog Source's down listeners: the first one Classify
+	// can read speaks for all, with its own port and host, not another branch's.
+	if branches := joined(err); branches != nil {
+		for _, b := range branches {
+			if bd := Classify(b); bd.Code != Unknown {
+				bd.Raw = d.Raw
+				return bd
+			}
+		}
+		return d
+	}
 	host, port := addressOf(err)
 	var m *marked
 	var dns *net.DNSError
@@ -103,6 +114,9 @@ func Classify(err error) Diagnosis {
 		d.Code = PortInUse
 		set("port", port)
 		set("proto", protoOf(err))
+	case errors.As(err, &dns) && dns.IsTimeout: // the name may be fine; the resolver didn't answer
+		d.Code = Timeout
+		set("host", dns.Name)
 	case errors.As(err, &dns): // before refused: a lookup the resolver refused is still a lookup
 		d.Code = DNSFailed
 		set("host", dns.Name)
@@ -148,6 +162,17 @@ func (m *marked) Error() string { return m.err.Error() }
 func (m *marked) Unwrap() error { return m.err }
 
 // addressOf finds the far end's host and port in err's chain.
+// joined is the errors of the first join in err's chain, or nil when there is none.
+func joined(err error) []error {
+	for err != nil {
+		if j, ok := err.(interface{ Unwrap() []error }); ok {
+			return j.Unwrap()
+		}
+		err = errors.Unwrap(err)
+	}
+	return nil
+}
+
 func addressOf(err error) (host, port string) {
 	var oe *net.OpError
 	if errors.As(err, &oe) && oe.Addr != nil {
