@@ -80,6 +80,56 @@ describe("layout rule", () => {
 })
 
 /**
+ * A data table goes through ResponsiveTable, which a phone shows as list rows instead of a
+ * table that scrolls sideways. Only it draws the Table primitive. A file below still draws a
+ * table of its own (or through DataTable, which is one): each is still to move over.
+ */
+const ownTables: Record<string, string> = {
+  "components/bytes-table.tsx": "DataTable, the Devices and Remote IPs tables' frame",
+  "components/host-activity.tsx": "a DataTable on the Device and Local Host pages",
+  "components/talked-to.tsx": "the Talked to table, a DataTable",
+  "pages/device-page.tsx": "a DataTable on the Device page",
+  "pages/devices-page.tsx": "the Devices table, a DataTable",
+  "pages/remote-ips-page.tsx": "the Remote IPs table",
+  "pages/remote-pages.tsx": "the tables on the Remote IP page",
+  "pages/dns-pages.tsx": "the DNS tables",
+  "pages/snmp-pages.tsx": "the SNMP device page's tables",
+  "components/snmp-section.tsx": "the SNMP table in Sources",
+  "components/interfaces-section.tsx": "the interfaces table on the SNMP device page",
+  "pages/exporter-page.tsx": "the Exporter page's tables",
+  "components/users-card.tsx": "Settings, Users",
+  "components/audit-log-card.tsx": "Settings, Audit log",
+  "components/api-tokens-card.tsx": "the API tokens table",
+  "components/service-names-card.tsx": "Settings, Service names",
+  "components/collector-card.tsx": "the Collector card",
+  "pages/settings-page.tsx": "a table in Settings",
+  "pages/profile-page.tsx": "the profile page's table",
+  "pages/classification-guide-page.tsx": "reference text: its cells are to wrap, not become list rows",
+  "pages/mikrotik-guide-page.tsx": "reference text: its cells are to wrap, not become list rows",
+}
+
+/** Files that render a table themselves: the Table primitive, or DataTable, which wraps it. */
+const drawsTable = (text: string) => /<(?:Table|DataTable)\b/.test(text)
+
+describe("tables on a phone", () => {
+  it("draws every data table through ResponsiveTable, so a phone gets list rows", () => {
+    const own = files
+      .filter((f) => drawsTable(f.text))
+      .map((f) => f.name)
+      .filter((name) => name !== "components/ui/table.tsx" && name !== "components/responsive-table.tsx" && !(name in ownTables))
+    expect(own).toEqual([])
+  })
+
+  it("keeps every table exception alive: a file that went over to ResponsiveTable leaves the list", () => {
+    const stale = Object.keys(ownTables).filter((name) => {
+      const f = files.find((x) => x.name === name)
+      return !f || !drawsTable(f.text)
+    })
+    expect(stale).toEqual([])
+  })
+})
+
+/**
  * Explanations on demand: a card or section keeps one short line of description and the rest
  * goes behind an InfoHint (the `hint` of a Section or CollapsibleRow). 100 characters is one
  * line at the description's 80ch width in the page font (about 95 characters of prose); more
