@@ -406,7 +406,6 @@ function TemplateRow({ template, now }: { template: TemplateStatus; now: number 
   return (
     <Collapsible>
       <CollapsibleTrigger className="group flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left text-sm hover:bg-muted/50">
-        <ChevronRight className="size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
         <span className="font-medium whitespace-nowrap">
           {template.protocol === "netflow5"
             ? "NetFlow v5 records"
@@ -432,6 +431,7 @@ function TemplateRow({ template, now }: { template: TemplateStatus; now: number 
           <span className="text-xs whitespace-nowrap text-muted-foreground">
             Refreshed <TimeAgo iso={template.lastSeen} now={now} />
           </span>
+          <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-3 px-3 pt-1 pb-3">
