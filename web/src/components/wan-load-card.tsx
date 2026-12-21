@@ -218,7 +218,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               noun="counters"
               noteExtra={[peakNote, lineNote].filter(Boolean).join(" ") || undefined}
               limits={limits}
-              selectable={{ subject: { kind: "all", talkers: true } }}
+              selectable={{ subject: { kind: "network" } }}
               selection={selection}
               onSelect={picked.select}
             />

@@ -28,7 +28,7 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
   const { exporter } = useExporterFilter()
   const range = { from: new Date(window.from), to: new Date(window.to), exporter }
   const key = windowKey(range.from, range.to)
-  const network = subject.kind === "all" && subject.talkers === true
+  const network = subject.kind === "network"
   const hosts = useQuery({
     queryKey: ["window-top", "hosts", key, exporter],
     queryFn: ({ signal }) => fetchTop("hosts", range, signal, 1, { internet: true }),
@@ -121,7 +121,7 @@ export function WindowPopover({
   const from = new Date(w.from)
   const to = new Date(w.to)
   const pivots = windowPivots(subject, from, to, search, pathname)
-  const showLogs = canLogs && logStore.isSuccess
+  const showLogs = canLogs && logStore.isSuccess && pivots.logs !== undefined
   const showDNS = pivots.dns !== undefined && !!dns.data && (dns.data.dnsSources > 0 || dns.data.result.queries > 0)
   const [now] = useState(() => new Date())
   const words = formatWindow(from, to, undefined, now)
@@ -199,7 +199,7 @@ export function WindowPopover({
         <Link to={pivots.flows} className={pivotClass}>
           Flows
         </Link>
-        {showLogs && (
+        {showLogs && pivots.logs && (
           <Link to={pivots.logs} className={pivotClass}>
             Logs
           </Link>

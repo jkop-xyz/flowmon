@@ -130,7 +130,7 @@ function renderChart(
 }
 
 const where = () => screen.getByLabelText("where").textContent!
-const overview: WindowSubject = { kind: "all", talkers: true }
+const overview: WindowSubject = { kind: "network" }
 const device: WindowSubject = { kind: "host", host: "device:aa:bb:cc:dd:ee:ff" }
 
 describe("selecting a window on a chart", () => {

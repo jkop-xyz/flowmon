@@ -336,7 +336,7 @@ function BandwidthCard() {
             rangeMs={range.ms}
             incompleteFrom={new Date(query.data.incompleteFrom).getTime()}
             changes={query.data.changes ?? []}
-            selectable={{ subject: { kind: "all", talkers: true } }}
+            selectable={{ subject: { kind: "network" } }}
           />
         )}
         {query.data && (
