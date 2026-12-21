@@ -368,12 +368,12 @@ export function LearningPeriodRow() {
     <CollapsibleRow
       id="learning-period"
       title="Learning period"
-      subtitle="How long a new Flowmon records first-time Events in Activity without sending them."
       hint="A new Flowmon sees everything for the first time, so for this long after its first Flows, first-time Events (a Device talking to a new ASN Owner, country or Registrable Domain, or receiving on a new Service Port) are recorded in Activity but not sent. A Flowmon that already holds history is past it. 0 sends them at once."
       summary={
         days !== undefined && <span className="text-sm text-muted-foreground">{days === 0 ? "Off" : `${days} ${days === 1 ? "day" : "days"}`}</span>
       }
     >
+      <p className="text-sm text-muted-foreground">How long a new Flowmon records first-time Events in Activity without sending them.</p>
       {query.isPending ? (
         <SectionSkeleton rows={1} />
       ) : query.isError ? (

@@ -31,11 +31,6 @@ export function SSORow() {
       id="single-sign-on"
       heading="h2"
       title="Single sign-on"
-      subtitle={
-        sso.linked
-          ? "You can sign in with your identity provider as well as your password."
-          : "Link your identity provider account to sign in with it instead of a password."
-      }
       summary={<Status tone={sso.linked ? "ok" : "idle"} label={sso.linked ? "Linked" : "Not linked"} />}
       action={
         !sso.linked && (
@@ -46,6 +41,11 @@ export function SSORow() {
       }
       attention={!!linkError && !sso.linked}
     >
+      <p className="text-sm text-muted-foreground">
+        {sso.linked
+          ? "You can sign in with your identity provider as well as your password."
+          : "Link your identity provider account to sign in with it instead of a password."}
+      </p>
       {sso.linked &&
         (sso.hasPassword ? (
           <FormActions>

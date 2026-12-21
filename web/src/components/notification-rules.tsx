@@ -166,7 +166,6 @@ function RuleRow({
     <CollapsibleRow
       id={ruleRowId(rule.id)}
       title={rule.name}
-      subtitle={rule.sentence}
       summary={<Status tone={state.tone} label={state.word ?? told} detail={rule.enabled ? fired : told} />}
       action={
         canWrite && (
@@ -177,6 +176,7 @@ function RuleRow({
       targeted={arrived}
       highlight={arrived}
     >
+      <p className="text-sm text-muted-foreground">{rule.sentence}</p>
       <WriteGate permission="rules:write">
         <ChannelPicker id={rule.id} channels={channels} chosen={rule.recipients} onChange={(recipients) => save({ recipients })} />
         {state.nobody && (
@@ -302,7 +302,7 @@ export function RulesTab() {
     const frame = requestAnimationFrame(() => {
       const row = doc.getElementById(ruleRowId(arrived))
       row?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.focus({ preventScroll: true })
-      row?.scrollIntoView?.({ block: "center", behavior: "smooth" })
+      row?.scrollIntoView?.({ block: "start", behavior: "smooth" })
     })
     const timer = setTimeout(() => setArrived(null), 2500)
     return () => {

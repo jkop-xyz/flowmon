@@ -116,9 +116,9 @@ function PasswordRow() {
       id="password"
       heading="h2"
       title="Password"
-      subtitle="Changing it keeps this session and ends your others."
       attention={mustChange}
     >
+      <p className="text-sm text-muted-foreground">Changing it keeps this session and ends your others.</p>
       <ChangePasswordForm />
     </CollapsibleRow>
   )
@@ -159,7 +159,6 @@ function SessionsRow() {
       id="sessions"
       heading="h2"
       title="Sessions"
-      subtitle="Where you are signed in. End one you don't recognise or no longer use."
       summary={
         query.data && <span className="text-sm text-muted-foreground">{sessions.length === 1 ? "1 session" : `${sessions.length} sessions`}</span>
       }
@@ -184,6 +183,7 @@ function SessionsRow() {
         )
       }
     >
+      <p className="text-sm text-muted-foreground">Where you are signed in. End one you don't recognise or no longer use.</p>
       {query.isPending ? (
         <SectionSkeleton rows={2} />
       ) : query.isError ? (

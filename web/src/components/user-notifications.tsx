@@ -120,7 +120,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
         </label>
         {!n.email.address && (
           <p className="text-sm text-muted-foreground">
-            {self ? "Add an email address in the account card above to use this." : `${n.username} has no email address on their profile.`}
+            {self ? "Add an email address under Account above to use this." : `${n.username} has no email address on their profile.`}
           </p>
         )}
         {n.email.use && !n.email.available && (
@@ -258,11 +258,11 @@ export function UserNotificationsRow() {
       id="notifications"
       heading="h2"
       title="Notifications"
-      subtitle="How Rules and Reports that name you reach you."
       hint="Others that a Rule or Report names still get their own messages."
       summary={n && <Status tone={n.problem ? (named ? "warning" : "idle") : "ok"} label={reach ?? "Nothing reaches you"} />}
       attention={!!n?.problem && named}
     >
+      <p className="text-sm text-muted-foreground">How Rules and Reports that name you reach you.</p>
       <UserNotificationsPanel api={myNotifications} self />
     </CollapsibleRow>
   )

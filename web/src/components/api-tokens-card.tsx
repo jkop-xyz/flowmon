@@ -49,7 +49,6 @@ export function ApiTokensRow({ permissions }: { permissions: Permission[] }) {
       id="api-tokens"
       heading="h2"
       title="API tokens"
-      subtitle="For scripts, Home Assistant, Grafana and other tools."
       hint="A token can do at most what you can, and stops when you are disabled or your role is lowered."
       summary={
         count !== undefined && (
@@ -59,6 +58,7 @@ export function ApiTokensRow({ permissions }: { permissions: Permission[] }) {
       action={!creating && <AddButton noun="token" onClick={() => setCreating(true)} />}
       targeted={creating || !!issued}
     >
+      <p className="text-sm text-muted-foreground">For scripts, Home Assistant, Grafana and other tools.</p>
       {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
       {creating && (
         <Section sub title="Add token">

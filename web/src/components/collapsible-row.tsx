@@ -141,7 +141,7 @@ export function CollapsibleRow({
       id={id}
       open={open}
       onOpenChange={setChoice}
-      className={cn("scroll-mt-4 border-b transition-colors duration-700 last:border-b-0", highlight && "bg-primary/10")}
+      className={cn("scroll-mt-4 border-b transition-colors duration-700 last:border-b-0", highlight && "bg-info/10")}
     >
       {/* The trigger stretches over the whole row; the action sits above it. */}
       <div

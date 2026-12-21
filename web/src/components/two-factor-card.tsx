@@ -193,11 +193,6 @@ export function TwoFactorRow() {
       id="two-factor"
       heading="h2"
       title="Two-factor sign-in"
-      subtitle={
-        status.enabled
-          ? "Signing in with your password also asks for a code from your authenticator app."
-          : "Ask for a code from an authenticator app as well as your password."
-      }
       summary={
         <Status
           tone={low ? "warning" : status.enabled ? "ok" : "idle"}
@@ -218,6 +213,11 @@ export function TwoFactorRow() {
       }
       attention={mustSetUp && !status.enabled}
     >
+      <p className="text-sm text-muted-foreground">
+        {status.enabled
+          ? "Signing in with your password also asks for a code from your authenticator app."
+          : "Ask for a code from an authenticator app as well as your password."}
+      </p>
       {!status.available && (
         <p className="text-sm text-muted-foreground">
           Two-factor sign-in isn't available: Flowmon has no key to seal the secret with.
