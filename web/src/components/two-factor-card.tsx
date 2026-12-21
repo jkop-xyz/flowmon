@@ -81,11 +81,17 @@ function RecoveryCodes({ codes, onDone, label = "I've saved them" }: { codes: st
  * Scan the code or type the secret, confirm with a code from the app, then save the recovery codes.
  * The account only changes once the code is right, so a half-finished setup locks nobody out.
  */
-export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
+export function TwoFactorSetup({ onBegin, onDone, onCancel }: { onBegin?: () => void; onDone: () => void; onCancel?: () => void }) {
   const [setup, setSetup] = useState<Setup | null>(null)
   const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[] | null>(null)
-  const begin = useMutation({ mutationFn: beginTwoFactor, onSuccess: setSetup })
+  const begin = useMutation({
+    mutationFn: beginTwoFactor,
+    onSuccess: (r) => {
+      setSetup(r)
+      onBegin?.()
+    },
+  })
   const enable = useSaveMutation({
     mutationFn: () => enableTwoFactor(code),
     onSuccess: (r) => setCodes(r.recoveryCodes),
@@ -168,7 +174,7 @@ export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCan
   )
 }
 
-type Panel = "disable" | "codes" | null
+type Panel = "disable" | "codes" | "setup" | null
 
 /**
  * Profile → Two-factor sign-in, as a row: On or Off, and Set up from the closed row. Open by itself
@@ -246,7 +252,10 @@ export function TwoFactorRow() {
           )}
         </>
       )}
-      {!status.enabled && status.available && <TwoFactorSetup onDone={refresh} />}
+      {/* Once begun it stays mounted: a refetch that says "on" must not take the one-time recovery codes away. */}
+      {((!status.enabled && status.available) || panel === "setup") && (
+        <TwoFactorSetup onBegin={() => setPanel("setup")} onDone={refresh} />
+      )}
       {panel === "disable" && <ConfirmForm kind="disable" onDone={refresh} onCancel={() => setPanel(null)} />}
       {panel === "codes" && <ConfirmForm kind="codes" onDone={refresh} onCancel={() => setPanel(null)} />}
     </CollapsibleRow>

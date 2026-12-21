@@ -8,7 +8,7 @@ import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { Diagnosis } from "@/components/diagnosis"
 import { Status } from "@/components/status"
 import { diagnosisOf, focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
-import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
+import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { useDraft } from "@/hooks/use-draft"
 import { useCan } from "@/hooks/use-can"
@@ -108,7 +108,7 @@ export function ChannelsTab() {
         description="Where messages go."
         hintLabel="Channels"
         hint="Each Channel has its own Send test button, so you know it works before a Rule needs it."
-        action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
+        action={canChannels && <AddButton noun="Channel" onClick={() => setEditing("new")} />}
       />
       {publicUrlMissing && (
         <p className="text-sm text-muted-foreground">
@@ -123,7 +123,7 @@ export function ChannelsTab() {
         <EmptyState
           icon={Bell}
           title="No Channels yet"
-          action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
+          action={canChannels && <AddButton noun="Channel" onClick={() => setEditing("new")} />}
         >
           <p>Add an ntfy topic or a webhook, then send it a test message.</p>
         </EmptyState>
@@ -149,7 +149,9 @@ export function ChannelsTab() {
         </RowList>
       )}
       <FormError error={test.error} />
-      <UserEmailChannel channels={channels.data} />
+      <WriteGate permission="channels:write">
+        <UserEmailChannel channels={channels.data} />
+      </WriteGate>
       <ChannelSheet
         key={editing ?? "closed"}
         api={sharedChannels}

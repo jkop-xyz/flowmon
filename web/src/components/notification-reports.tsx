@@ -414,7 +414,7 @@ const reportRowId = (id: string) => `report-${id}`
 /**
  * The Reports tab: scheduled summaries, each with its schedule, when it was last sent and
  * what became of it for each Channel. Send now sends the last complete period once, to
- * try a Report out. Wrapped in a WriteGate by the page.
+ * try a Report out.
  */
 export function ReportsTab() {
   const queryClient = useQueryClient()

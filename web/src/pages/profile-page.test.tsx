@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { QueryClientProvider, focusManager } from "@tanstack/react-query"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -35,6 +35,7 @@ afterEach(() => {
   cleanup()
   toast.clear()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -234,5 +235,45 @@ describe("the Profile", () => {
     for (const name of ["Account", "Notifications", "Password", "Two-factor sign-in", "API tokens", "Sessions"]) {
       expect(await screen.findByRole("heading", { level: 2, name })).toBeTruthy()
     }
+  })
+
+  it("keeps the recovery codes on screen when the two-factor status refetches before Done", async () => {
+    let enabled = false
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const m = init?.method ?? "GET"
+      const user = { username: "maria", role: "operator", permissions: ["read"] }
+      if (url === "/api/auth/session") return json({ user })
+      if (url === "/api/me")
+        return json({ profile: { ...user, email: "", lastLoginAt: at, createdAt: at } })
+      if (url === "/api/me/2fa") return json({ enabled, recoveryCodesLeft: 10, required: false, available: true, password: true })
+      if (url === "/api/me/2fa/setup" && m === "POST")
+        return json({ secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP" })
+      if (url === "/api/me/2fa/enable" && m === "POST") {
+        enabled = true
+        return json({ recoveryCodes: ["aaaa-bbbb", "cccc-dddd"] })
+      }
+      if (url === "/api/me/sso") return json({ enabled: false })
+      if (url === "/api/me/tokens") return json({ tokens: [] })
+      if (url === "/api/me/sessions") return json({ sessions: [] })
+      if (url === "/api/me/notifications")
+        return json({ id: "u1", username: "maria", email: { address: "", use: false, available: true }, mutedRules: [], channels: [], kinds: [] })
+      return json([])
+    })
+    renderPage()
+    await userEvent.click(await screen.findByRole("link", { name: "Set up" }))
+    await userEvent.click(await screen.findByRole("button", { name: "Start setup" }))
+    await userEvent.type(await screen.findByLabelText("Code from the app"), "123456")
+    await userEvent.click(screen.getByRole("button", { name: "Turn on" }))
+    expect(await screen.findByText("aaaa-bbbb")).toBeTruthy()
+    // The person leaves to save the codes in a password manager and comes back a minute later.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() + 60_000)
+    act(() => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => u === "/api/me/2fa").length).toBeGreaterThan(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByText("aaaa-bbbb")).toBeTruthy()
   })
 })
