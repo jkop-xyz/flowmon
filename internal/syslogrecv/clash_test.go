@@ -75,7 +75,8 @@ func TestPortClashNamesTheSourceThatHoldsThePort(t *testing.T) {
 	if d == nil || d.Code != diagnosis.PortInUse {
 		t.Fatalf("diagnosis = %+v, want port_in_use (error %q)", d, h.Error)
 	}
-	want := map[string]string{"port": port, "proto": "udp", "owner_source_id": first.ID, "owner_source_name": "Network devices"}
+	want := map[string]string{"port": port, "proto": "udp", "owner_source_id": first.ID, "owner_source_name": "Network devices",
+		"owner_source_kind": "syslog", "owner_source_kind_title": "Syslog"}
 	for k, v := range want {
 		if d.Params[k] != v {
 			t.Errorf("params[%s] = %q, want %q (all: %v)", k, d.Params[k], v, d.Params)

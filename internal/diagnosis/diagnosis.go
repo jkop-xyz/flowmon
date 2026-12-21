@@ -25,7 +25,8 @@ type Code string
 // Codes, with the Params each carries.
 const (
 	// PortInUse: "port" and "proto" ("udp" or "tcp"). The Data Source manager adds
-	// "owner_source_id" and "owner_source_name" when another Source holds the port.
+	// "owner_source_id", "owner_source_name", "owner_source_kind" and
+	// "owner_source_kind_title" when another Source holds the port.
 	PortInUse Code = "port_in_use"
 	// ConnectionRefused: "host" and "port".
 	ConnectionRefused Code = "connection_refused"

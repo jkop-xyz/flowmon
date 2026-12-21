@@ -678,6 +678,8 @@ func (m *Manager) diagnoseLocked(id string, err error) *diagnosis.Diagnosis {
 		return a.src.Created.Compare(b.src.Created)
 	})
 	d.Params["owner_source_id"], d.Params["owner_source_name"] = owner.src.ID, owner.src.Name
+	// The kind, for a link to the Source and to name it: "your Syslog source".
+	d.Params["owner_source_kind"], d.Params["owner_source_kind_title"] = owner.src.Kind, infoOf(m.kinds[owner.src.Kind]).Title
 	return d
 }
 
