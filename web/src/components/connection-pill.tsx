@@ -11,7 +11,8 @@ import { cn } from "@/lib/utils"
 /**
  * Whether the data on screen is current: "Live · updated 6 s ago", or an amber "Reconnecting ·
  * data from 17:42" when Flowmon can't be reached. On a page showing a window that ended in the
- * past it says "Fixed window": nothing on it is polled, so it must not claim to be live. Below the wide layout the live pill is a dot
+ * past it says "Fixed window": the window's data stays put, so it must not claim to be live, though a card about the
+ * present, such as an SNMP device's details, still updates. Below the wide layout the live pill is a dot
  * with the same words as its name; an outage keeps its words down to phone width, then it is a dot too.
  * A hidden status line says it once when the connection is lost and once when it is back.
  */
@@ -27,7 +28,7 @@ export function ConnectionPill() {
   const words = unreachable
     ? `Reconnecting · data from ${clockTime(lastOkAt)}`
     : fixed
-      ? "Fixed window · not updating"
+      ? "Fixed window"
       : `Live · updated ${shortAgo(lastOkAt, now)}`
   return (
     <>

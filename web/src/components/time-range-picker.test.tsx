@@ -260,7 +260,7 @@ describe("the connection pill", () => {
   it("says Fixed window, not Live, on a window in the past", () => {
     pill("?from=2026-12-16T08:00:00Z&to=2026-12-16T09:00:00Z")
     expect(screen.queryByTitle(/^Live/)).toBeNull()
-    expect(screen.getByTitle("Fixed window · not updating")).toBeTruthy()
+    expect(screen.getByTitle("Fixed window")).toBeTruthy()
   })
 
   it("stays live on a page with no time range, whatever the address says", () => {
