@@ -83,12 +83,13 @@ function renderPage(
   exporters: ExporterStatus[] | null = [exporter("approved")],
   interfaces: InterfacesResponse | undefined = undefined,
   collectorOverride: Partial<CollectorStatus> = {},
+  extra: { permissions?: string[]; kinds?: SourceKind[] } = {},
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   if (interfaces) client.setQueryData(["interfaces", "198.51.100.1"], interfaces)
-  client.setQueryData(["sources"], { kinds, sources })
+  client.setQueryData(["sources"], { kinds: extra.kinds ?? kinds, sources })
   if (exporters) client.setQueryData(["exporters"], { ...collector(exporters), ...collectorOverride })
-  client.setQueryData(["session"], { username: "test", permissions: ["sources:write", "exporters:write"] })
+  client.setQueryData(["session"], { username: "test", permissions: extra.permissions ?? ["sources:write", "exporters:write"] })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
@@ -363,5 +364,47 @@ describe("Exporters row", () => {
     expect(screen.getByText("192.0.2.5:2055")).toBeTruthy()
     await userEvent.click(screen.getByRole("button", { name: "Copy" }))
     expect(writeText).toHaveBeenCalledWith("192.0.2.5:2055")
+  })
+})
+
+describe("a failing Data Source's diagnosis", () => {
+  const syslog: SourceKind = {
+    ...kind("syslog", "Syslog", "logs"),
+    fields: [field("udp_port", "UDP port"), field("tcp_port", "TCP port")],
+  }
+  const error = "UDP :5514: listen udp :5514: bind: address already in use"
+  const clashing: DataSource = {
+    ...source("s2", "syslog", "Old access point", "failing"),
+    settings: { udp_port: "5514", tcp_port: "5515" },
+    health: {
+      state: "failing",
+      since: ago(600),
+      lastError: ago(30),
+      error,
+      diagnosis: {
+        code: "port_in_use",
+        params: { port: "5514", proto: "udp", owner_source_id: "s1", owner_source_name: "Network devices", owner_source_kind: "syslog", owner_source_kind_title: "Syslog" },
+        raw: error,
+      },
+    },
+  }
+  const sources = [{ ...source("s1", "syslog", "Network devices", "ok"), settings: { udp_port: "5514" } }, clashing]
+
+  it("says it once, in Flowmon's words, and Change the port goes to the port", async () => {
+    renderPage("/sources?syslog=s2", sources, [exporter("approved")], undefined, {}, { kinds: [syslog] })
+    const diagnosis = screen.getByRole("group", { name: "UDP port 5514 is already used by your Syslog source Network devices" })
+    // The raw error is behind Technical details, and only there.
+    expect(screen.getAllByText(error)).toHaveLength(1)
+    expect(within(diagnosis).getByText(error).closest("details")).toBeTruthy()
+    await userEvent.click(within(diagnosis).getByRole("button", { name: "Change the port" }))
+    expect(document.activeElement?.id).toBe("source-s2-udp_port")
+  })
+
+  it("gives a viewer the diagnosis without the buttons that change it", () => {
+    renderPage("/sources?syslog=s2", sources, [exporter("approved")], undefined, {}, { kinds: [syslog], permissions: [] })
+    const diagnosis = screen.getByRole("group", { name: /is already used by your Syslog source Network devices/ })
+    expect(within(diagnosis).queryByRole("button", { name: "Change the port" })).toBeNull()
+    expect(within(diagnosis).queryByRole("button", { name: "Turn off" })).toBeNull()
+    expect(within(diagnosis).getByRole("link", { name: "Open Network devices" })).toBeTruthy()
   })
 })

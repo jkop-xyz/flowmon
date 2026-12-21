@@ -86,7 +86,7 @@ describe("attentionItems", () => {
 
   it("flags a failing Data Source with a link to it", () => {
     const [item] = attentionItems({ exporters: [], sources: [source("s1", "failing", "refused")], interfaces: {} })
-    expect(item).toMatchObject({ kind: "source-failing", subject: "Source s1", href: "/sources?syslog=s1#kind-syslog", error: "refused" })
+    expect(item).toMatchObject({ kind: "source-failing", subject: "Source s1", href: "/sources?syslog=s1#kind-syslog", diagnosis: { code: "unknown", raw: "refused" } })
   })
 
   it("orders by urgency: Flows dropped, then misclassified, then a failing source", () => {
@@ -151,7 +151,7 @@ describe("a failing Channel", () => {
   const failedTest = { at: "2026-12-16T10:00:00Z", ok: false, message: "403" }
 
   it("is failing when its test failed and nothing was delivered since", () => {
-    expect(failing([channel({ lastTest: failedTest })], [delivery("sent", "2026-12-16T09:00:00Z")]).map((i) => i.error)).toEqual(["403"])
+    expect(failing([channel({ lastTest: failedTest })], [delivery("sent", "2026-12-16T09:00:00Z")]).map((i) => i.diagnosis?.raw)).toEqual(["403"])
   })
 
   it("is fine when a message was delivered after the test failed", () => {
@@ -160,12 +160,12 @@ describe("a failing Channel", () => {
 
   it("is failing when a message failed after a test that passed", () => {
     const passed = { at: "2026-12-16T10:00:00Z", ok: true, message: "ok" }
-    expect(failing([channel({ lastTest: passed })], [delivery("failed", "2026-12-16T11:00:00Z")]).map((i) => i.error)).toEqual(["refused"])
+    expect(failing([channel({ lastTest: passed })], [delivery("failed", "2026-12-16T11:00:00Z")]).map((i) => i.diagnosis?.raw)).toEqual(["refused"])
   })
 
   it("shows a viewer that it fails, without a reason, and lets a later delivery clear it", () => {
     const viewers = channel({ failing: true, testedAt: failedTest.at })
-    expect(failing([viewers], [])).toMatchObject([{ kind: "channel-failing", subject: "Ops", error: undefined }])
+    expect(failing([viewers], [])).toMatchObject([{ kind: "channel-failing", subject: "Ops", diagnosis: undefined }])
     expect(failing([viewers], [delivery("sent", "2026-12-16T11:00:00Z")])).toEqual([])
     expect(failing([channel({ failing: true })], [delivery("sent", "2026-12-16T11:00:00Z")])).toHaveLength(1)
   })

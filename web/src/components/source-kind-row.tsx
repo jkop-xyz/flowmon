@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Activity, CircleCheck, CircleX, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
+import { Activity, CircleCheck, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
+import { Diagnosis } from "@/components/diagnosis"
+import { diagnosisOf, focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
 import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, Section, TimeAgo } from "@/components/page"
 import { choiceNaming } from "@/lib/choice"
 import { NamedStatus, Status } from "@/components/status"
@@ -155,7 +157,7 @@ export function SourceKindRow({
                 attention={s.health.state === "failing"}
                 targeted={s.id === picked}
               >
-                <SourceDetails source={s} kind={kind} now={now} />
+                <SourceDetails source={s} kind={kind} now={now} canWrite={canWrite && !s.locked} />
                 {issued?.id === s.id && (
                   <IssuedKey name={issued.name} secret={issued.key} kind={kind} onDone={() => setIssued(undefined)} />
                 )}
@@ -182,9 +184,52 @@ export function SourceKindRow({
   )
 }
 
+/**
+ * The id of the form field a fix focuses: the port that clashes, where the source connects, or
+ * its first secret. undefined when the kind has no such field.
+ */
+function fixField(kind: SourceKind, settings: Record<string, string>, setting: FixSetting, port?: string) {
+  const fields = kind.fields.filter((f) => !f.generated)
+  const value = (key: string) => settings[key] || fields.find((f) => f.key === key)?.default
+  switch (setting) {
+    case "port":
+      return fields.find((f) => f.key.endsWith("_port") && value(f.key) === port)?.key
+    case "address":
+      return fields.find((f) => f.endpoint && (f.type === "url" || f.type === "text"))?.key
+    case "credentials":
+      return fields.find((f) => f.type === "secret")?.key
+  }
+}
+
 /** What a source reports about itself: where it is, since when, the last success and error. */
-function SourceDetails({ source: s, kind, now }: { source: DataSource; kind: SourceKind; now: number }) {
+function SourceDetails({
+  source: s,
+  kind,
+  now,
+  canWrite,
+}: {
+  source: DataSource
+  kind: SourceKind
+  now: number
+  /** May change it: the diagnosis then offers its fixes. */
+  canWrite: boolean
+}) {
   const h = s.health
+  const queryClient = useQueryClient()
+  const off = useSaveMutation({
+    mutationFn: () => updateSource(s.id, { kind: s.kind, name: s.name, enabled: false, settings: s.settings }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: sourcesKey }),
+  }, { success: `${s.name} is off.`, failed: "Couldn't turn it off" })
+  const diagnosis = diagnosisOf(h)
+  const fixes: DiagnosisFixes = canWrite
+    ? {
+        focus: (setting) => {
+          const key = fixField(kind, s.settings, setting, diagnosis?.params?.port)
+          focusField(`source-${s.id}-${key ?? "name"}`)
+        },
+        turnOff: { name: s.name, run: () => off.mutate() },
+      }
+    : {}
   return (
     <div className="flex flex-col gap-2">
       {s.locked && (
@@ -220,15 +265,22 @@ function SourceDetails({ source: s, kind, now }: { source: DataSource; kind: Sou
             </>
           )
         )}
-        {h.lastError && h.error && (
+        {h.lastError && diagnosis && (
           <>
             <dt className="text-muted-foreground">Last error</dt>
             <dd>
-              <TimeAgo iso={h.lastError} now={now} /> · <span className="text-destructive">{h.error}</span>
+              <TimeAgo iso={h.lastError} now={now} />
+              {h.state !== "failing" && (
+                <>
+                  {" · "}
+                  <Diagnosis compact diagnosis={diagnosis} className="text-muted-foreground" />
+                </>
+              )}
             </dd>
           </>
         )}
       </dl>
+      {h.state === "failing" && diagnosis && <Diagnosis diagnosis={diagnosis} fixes={fixes} />}
       {h.warnings?.map((w) => (
         <Alert key={w} variant="warning">
           <AlertDescription>{w}</AlertDescription>
@@ -398,19 +450,19 @@ function SourceForm({
         />
         <span id={`${id("enabled")}-title`}>Collect from it</span>
       </label>
-      {test.data && (
-        <p
-          className={
-            test.data.ok ? "flex items-center gap-2 text-sm" : "flex items-center gap-2 text-sm text-destructive"
-          }
-        >
-          {test.data.ok ? (
-            <CircleCheck className="size-4 shrink-0 text-success" />
-          ) : (
-            <CircleX className="size-4 shrink-0" />
-          )}
+      {test.data?.ok && (
+        <p className="flex items-center gap-2 text-sm">
+          <CircleCheck className="size-4 shrink-0 text-success" />
           {test.data.message}
         </p>
+      )}
+      {test.data && !test.data.ok && (
+        <Diagnosis
+          diagnosis={diagnosisOf(test.data)!}
+          fixes={{
+            focus: (setting) => focusField(id(fixField(kind, settings, setting, test.data.diagnosis?.params?.port) ?? "name")),
+          }}
+        />
       )}
       {!source && kind.fields.some((f) => f.generated) && (
         <p className="text-sm text-muted-foreground">Flowmon makes the key when you add this, and shows it once.</p>

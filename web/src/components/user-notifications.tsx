@@ -3,6 +3,7 @@ import { Send } from "lucide-react"
 import { useState } from "react"
 
 import { AddButton } from "@/components/add-button"
+import type { FixSetting } from "@/lib/diagnosis"
 import { ChannelSheet, LastTest } from "@/components/notification-channels"
 import { FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -44,6 +45,12 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
   const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal) })
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
+  // The setting a fix opened the sheet at.
+  const [focus, setFocus] = useState<FixSetting>()
+  const edit = (id: string | null, at?: FixSetting) => {
+    setEditing(id)
+    setFocus(at)
+  }
   const refresh = () => void queryClient.invalidateQueries({ queryKey: key })
   type Patch = { useEmail?: boolean; mutedRules?: string[] }
   /** One thing that changed, as a function of the settings as they are when it runs, so Undo never puts back an older snapshot. */
@@ -155,13 +162,18 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
                   </Alert>
                 )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <LastTest channel={c} now={query.dataUpdatedAt} sending={test.isPending && test.variables?.id === c.id} />
+                  <LastTest
+                    channel={c}
+                    now={query.dataUpdatedAt}
+                    sending={test.isPending && test.variables?.id === c.id}
+                    fixes={{ focus: (at) => edit(c.id, at) }}
+                  />
                   <div className="ml-auto flex items-center gap-2">
                     <Button size="sm" variant="outline" disabled={test.isPending || !!c.problem} onClick={() => test.mutate(c)}>
                       <Send />
                       {test.isPending && test.variables?.id === c.id ? "Sending…" : "Send test"}
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => setEditing(c.id)}>
+                    <Button size="sm" variant="outline" onClick={() => edit(c.id)}>
                       Edit
                     </Button>
                   </div>
@@ -218,7 +230,8 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
         kinds={n.kinds}
         channel={edited}
         open={editing !== null && (editing === "new" || !!edited)}
-        onClose={() => setEditing(null)}
+        focus={focus}
+        onClose={() => edit(null)}
         onSaved={refresh}
       />
     </div>

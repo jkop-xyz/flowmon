@@ -2,6 +2,7 @@ import { Check, CircleDashed } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 
+import { Diagnosis } from "@/components/diagnosis"
 import { ApproveButton } from "@/components/exporter-approval"
 import { Section, TimeAgo } from "@/components/page"
 import { Status } from "@/components/status"
@@ -172,13 +173,25 @@ function describe(item: AttentionItem, now: number): ReactNode {
     case "source-failing":
       return (
         <>
-          <b className="font-medium">{item.subject}</b> can't collect{item.error && <span className="text-muted-foreground">: {item.error}</span>}
+          <b className="font-medium">{item.subject}</b> can't collect
+          {item.diagnosis && (
+            <>
+              <span className="text-muted-foreground">: </span>
+              <Diagnosis compact diagnosis={item.diagnosis} className="text-muted-foreground" />
+            </>
+          )}
         </>
       )
     case "channel-failing":
       return (
         <>
-          Channel <b className="font-medium">{item.subject}</b> can't deliver{item.error && <span className="text-muted-foreground">: {item.error}</span>}
+          Channel <b className="font-medium">{item.subject}</b> can't deliver
+          {item.diagnosis && (
+            <>
+              <span className="text-muted-foreground">: </span>
+              <Diagnosis compact diagnosis={item.diagnosis} className="text-muted-foreground" />
+            </>
+          )}
         </>
       )
     case "unreachable":
