@@ -103,13 +103,13 @@ func Classify(err error) Diagnosis {
 		d.Code = PortInUse
 		set("port", port)
 		set("proto", protoOf(err))
+	case errors.As(err, &dns): // before refused: a lookup the resolver refused is still a lookup
+		d.Code = DNSFailed
+		set("host", dns.Name)
 	case errors.Is(err, syscall.ECONNREFUSED):
 		d.Code = ConnectionRefused
 		set("host", host)
 		set("port", port)
-	case errors.As(err, &dns):
-		d.Code = DNSFailed
-		set("host", dns.Name)
 	case isTLS(err):
 		d.Code = TLS
 		set("host", host)
