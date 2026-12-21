@@ -113,6 +113,7 @@ var writePermissions = map[string]auth.Permission{
 	"GET /api/logs/tail":                                         auth.LogsRead,
 	"GET /api/logs/facets":                                       auth.LogsRead,
 	"GET /api/logs/count":                                        auth.LogsRead,
+	"GET /api/logs/histogram":                                    auth.LogsRead,
 	"GET /api/logs/session/{spanId}":                             auth.LogsRead,
 	"GET /api/system-logs":                                       auth.SystemLogs,
 	"GET /api/system-logs/tail":                                  auth.SystemLogs,
