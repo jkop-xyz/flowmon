@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Lock, Plus, RotateCcw, X } from "lucide-react"
-import { useState, type FormEvent } from "react"
+import { useState, type FormEvent, type ReactNode } from "react"
 import { Link } from "react-router"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
@@ -24,6 +24,16 @@ function useSave(name: string, feedback: { failed: string; show: string }) {
     mutationFn: saveSettings,
     onSuccess: (s) => client.setQueryData(["settings"], s),
   }, { success: null, ...feedback })
+}
+
+/** A setting's current value on its row's summary, with a lock when an environment variable sets it. */
+export function SettingValue({ locked, children }: { locked?: boolean; children: ReactNode }) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5 text-sm text-muted-foreground">
+      {locked && <Lock aria-label="Set by an environment variable" className="size-3.5 shrink-0" />}
+      <span className="truncate">{children}</span>
+    </span>
+  )
 }
 
 export function EnvLock({ env }: { env: string }) {

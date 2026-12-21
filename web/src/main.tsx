@@ -86,7 +86,7 @@ createRoot(document.getElementById("root")!).render(
                         <Route path="service-names"element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
                         <Route path="retention" element={<WriteGate permission="settings:write"><RetentionCard /></WriteGate>} />
                         <Route path="stores" element={<StoresSettings />} />
-                        <Route path="geoip" element={<WriteGate permission="settings:write"><GeoIPCard /></WriteGate>} />
+                        <Route path="geoip" element={<GeoIPCard />} />
                         <Route path="users" element={<UsersSettings />} />
                         <Route path="sso" element={<SSOSettings />} />
                         <Route path="audit" element={<AuditSettings />} />
