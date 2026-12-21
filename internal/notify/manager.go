@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -114,12 +115,41 @@ type Manager struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	created func(ctx context.Context, id string)
+	// tried is each owner's last test of settings not yet saved: saving those settings
+	// keeps its result, so a Channel tested in its dialog shows it was tested.
+	tried map[string]triedInput
+}
+
+// triedInput is a test of unsaved settings, by what it sent through.
+type triedInput struct {
+	fingerprint string
+	result      TestResult
+}
+
+// fingerprint identifies what a Channel sends through: its kind, settings and secrets.
+func fingerprint(kind Kind, settings, secrets map[string]string) string {
+	// Maps marshal in key order, so the same settings give the same text.
+	b, _ := json.Marshal([]any{kind, settings, secrets})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// takeTried returns the result of the owner's last test of exactly these settings, once.
+func (m *Manager) takeTried(owner string, kind Kind, settings, secrets map[string]string) *TestResult {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tried[owner]
+	if !ok || t.fingerprint != fingerprint(kind, settings, secrets) {
+		return nil
+	}
+	delete(m.tried, owner)
+	return &t.result
 }
 
 // New returns a Manager with no Channels; Load reads the stored ones.
 func New(opts Options) *Manager {
 	m := &Manager{store: opts.Store, box: opts.Box, logger: opts.Logger, now: opts.Now, client: opts.Client, personal: opts.PersonalClient,
-		publicURL: opts.PublicURL, userAgent: "flowmon/" + opts.Version, entries: map[string]*entry{}}
+		publicURL: opts.PublicURL, userAgent: "flowmon/" + opts.Version, entries: map[string]*entry{}, tried: map[string]triedInput{}}
 	if m.logger == nil {
 		m.logger = slog.Default()
 	}
@@ -248,7 +278,7 @@ func (m *Manager) CreateFor(ctx context.Context, owner string, in Input) (Status
 	}
 	now := m.now().UTC()
 	e := &entry{id: newID(), name: strings.TrimSpace(in.Name), owner: owner, kind: in.Kind, enabled: in.Enabled,
-		settings: settings, secrets: secrets, created: now, updated: now}
+		settings: settings, secrets: secrets, created: now, updated: now, lastTest: m.takeTried(owner, in.Kind, settings, secrets)}
 	st, err := m.save(ctx, e)
 	if err != nil {
 		return Status{}, err
@@ -289,7 +319,7 @@ func (m *Manager) UpdateFor(ctx context.Context, owner, id string, in Input) (St
 		return Status{}, err
 	}
 	e := &entry{id: id, name: strings.TrimSpace(in.Name), owner: owner, kind: kind, enabled: in.Enabled,
-		settings: settings, secrets: secrets, created: created, updated: m.now().UTC()}
+		settings: settings, secrets: secrets, created: created, updated: m.now().UTC(), lastTest: m.takeTried(owner, kind, settings, secrets)}
 	return m.save(ctx, e)
 }
 
@@ -333,13 +363,10 @@ func (m *Manager) TestFor(ctx context.Context, owner, id string) error {
 	} else {
 		err = m.send(ctx, owner, kind, settings, secrets)
 	}
-	res := &TestResult{At: m.now().UTC(), OK: err == nil, Message: "Sent.", Diagnosis: diagnosis.Of(err)}
-	if err != nil {
-		res.Message = err.Error()
-	}
+	res := testResult(m.now(), err)
 	m.mu.Lock()
 	if e, ok := m.entries[id]; ok {
-		e.lastTest = res
+		e.lastTest = &res
 	}
 	m.mu.Unlock()
 	return err
@@ -378,7 +405,20 @@ func (m *Manager) TestInputFor(ctx context.Context, owner, id string, in Input) 
 	if err != nil {
 		return err
 	}
-	return m.send(ctx, owner, in.Kind, settings, secrets)
+	err = m.send(ctx, owner, in.Kind, settings, secrets)
+	m.mu.Lock()
+	m.tried[owner] = triedInput{fingerprint(in.Kind, settings, secrets), testResult(m.now(), err)}
+	m.mu.Unlock()
+	return err
+}
+
+// testResult is what a test that ended with err says.
+func testResult(at time.Time, err error) TestResult {
+	res := TestResult{At: at.UTC(), OK: err == nil, Message: "Sent.", Diagnosis: diagnosis.Of(err)}
+	if err != nil {
+		res.Message = err.Error()
+	}
+	return res
 }
 
 // send sends the test message. owner is the Channel's owner, "" for a shared one.
@@ -504,7 +544,7 @@ func (m *Manager) save(ctx context.Context, e *entry) (Status, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if old, ok := m.entries[e.id]; ok {
+	if old, ok := m.entries[e.id]; ok && e.lastTest == nil {
 		e.lastTest = old.lastTest
 	}
 	m.entries[e.id] = e

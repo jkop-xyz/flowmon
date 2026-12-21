@@ -196,6 +196,78 @@ func TestTestResultAndPublicLink(t *testing.T) {
 	}
 }
 
+func TestSavingTheSettingsJustTestedKeepsTheTest(t *testing.T) {
+	ctx := context.Background()
+	srv, _ := receiver(t, 200, "")
+	other, _ := receiver(t, 200, "")
+	e := newEnv(t, "")
+	hook := Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "abc"}}
+	lastTest := func(id string) *TestResult {
+		for _, s := range e.m.List() {
+			if s.ID == id {
+				return s.LastTest
+			}
+		}
+		return nil
+	}
+
+	// Tested in the Add dialog, then added: it was tested.
+	if err := e.m.TestInput(ctx, "", hook); err != nil {
+		t.Fatal(err)
+	}
+	st, err := e.m.Create(ctx, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := lastTest(st.ID); l == nil || !l.OK {
+		t.Errorf("added after its test: last test = %+v", l)
+	}
+
+	// Changed after the test, or with another secret: that test wasn't of it.
+	if err := e.m.TestInput(ctx, "", hook); err != nil {
+		t.Fatal(err)
+	}
+	moved := hook
+	moved.Settings = map[string]string{"url": other.URL}
+	st2, _ := e.m.Create(ctx, moved)
+	if l := lastTest(st2.ID); l != nil {
+		t.Errorf("added with other settings: last test = %+v", l)
+	}
+	resigned := hook
+	resigned.Secrets = map[string]string{"signingSecret": "xyz"}
+	st3, _ := e.m.Create(ctx, resigned)
+	if l := lastTest(st3.ID); l != nil {
+		t.Errorf("added with another secret: last test = %+v", l)
+	}
+
+	// A test counts once, and only for its owner.
+	if err := e.m.TestInputFor(ctx, "u1", "", moved); err != nil {
+		t.Fatal(err)
+	}
+	st4, _ := e.m.Create(ctx, moved)
+	if l := lastTest(st4.ID); l != nil {
+		t.Errorf("another owner's test: last test = %+v", l)
+	}
+
+	// A failed test in the Edit dialog, then saved: the failure is its last test.
+	bad, _ := receiver(t, 403, "forbidden here")
+	failing := Input{Name: "Hook", Settings: map[string]string{"url": bad.URL}, Secrets: map[string]string{"signingSecret": "abc"}}
+	_ = e.m.TestInput(ctx, st.ID, failing)
+	if _, err := e.m.Update(ctx, st.ID, failing); err != nil {
+		t.Fatal(err)
+	}
+	if l := lastTest(st.ID); l == nil || l.OK {
+		t.Errorf("saved after a failed test: last test = %+v", l)
+	}
+	// Saved again untested, it keeps that result.
+	if _, err := e.m.Update(ctx, st.ID, failing); err != nil {
+		t.Fatal(err)
+	}
+	if l := lastTest(st.ID); l == nil || l.OK {
+		t.Errorf("saved again: last test = %+v", l)
+	}
+}
+
 func TestTestInputUsesStoredSecretsForAnId(t *testing.T) {
 	ctx := context.Background()
 	srv, got := receiver(t, 200, "")
