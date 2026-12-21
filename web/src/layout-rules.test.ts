@@ -89,8 +89,8 @@ const ownTables: Record<string, string> = {
   "pages/mikrotik-guide-page.tsx": "reference text: its cells wrap instead of becoming list rows",
 }
 
-/** Files that render a table themselves. */
-const drawsTable = (text: string) => /<Table\b/.test(text)
+/** Files that render a table themselves: the Table primitive, or a bare `<table>`. */
+const drawsTable = (text: string) => /<(?:Table|table)\b/.test(text)
 
 describe("tables on a phone", () => {
   it("draws every data table through ResponsiveTable, so a phone gets list rows", () => {

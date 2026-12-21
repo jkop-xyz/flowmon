@@ -9,6 +9,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchLogStore, type LogStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
 import { engineName } from "@/lib/stores"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 
 /** How big the Log Store is, what its disk budget did, and what each Data Source sent. */
 export function LogStoreCard() {
@@ -145,32 +147,39 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         {info.sources.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Data Source has sent logs yet.</p>
         ) : (
-          <table className="w-full text-sm tabular-nums">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-1 text-left font-normal">Data Source</th>
-                <th className="py-1 text-right font-normal">Accepted</th>
-                <th className="py-1 text-right font-normal" title="Turned away because the write queue was full; the sender retries.">
+          <ResponsiveTable
+            label="Log lines by Data Source"
+            rows={info.sources}
+            rowKey={(s) => s.source}
+            listRow={(s) => ({
+              title: <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />,
+              value: `${s.accepted.toLocaleString()} accepted`,
+              detail: `${s.refused.toLocaleString()} refused · ${s.failed.toLocaleString()} failed`,
+            })}
+            head={
+              <TableRow>
+                <TableHead>Data Source</TableHead>
+                <TableHead className="text-right">Accepted</TableHead>
+                <TableHead className="text-right" title="Turned away because the write queue was full; the sender retries.">
                   Refused
-                </th>
-                <th className="py-1 text-right font-normal" title="Accepted but the Log Store couldn't write them.">
+                </TableHead>
+                <TableHead className="text-right" title="Accepted but the Log Store couldn't write them.">
                   Failed
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {info.sources.map((s) => (
-                <tr key={s.source} className="border-t">
-                  <td className="py-1">
-                    <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />
-                  </td>
-                  <td className="py-1 text-right">{s.accepted.toLocaleString()}</td>
-                  <td className="py-1 text-right">{s.refused.toLocaleString()}</td>
-                  <td className="py-1 text-right">{s.failed.toLocaleString()}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                </TableHead>
+              </TableRow>
+            }
+          >
+            {info.sources.map((s) => (
+              <TableRow key={s.source}>
+                <TableCell>
+                  <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{s.accepted.toLocaleString()}</TableCell>
+                <TableCell className="text-right tabular-nums">{s.refused.toLocaleString()}</TableCell>
+                <TableCell className="text-right tabular-nums">{s.failed.toLocaleString()}</TableCell>
+              </TableRow>
+            ))}
+          </ResponsiveTable>
         )}
         <p className="text-xs text-muted-foreground">
           Write queue: {info.queue.queued.toLocaleString()} of {info.queue.capacity.toLocaleString()} lines waiting. When it's
