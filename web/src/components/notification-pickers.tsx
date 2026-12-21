@@ -4,7 +4,8 @@ import { Link } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { fetchNotificationUsers, userRecipient, type Channel } from "@/lib/api"
+import { useSession } from "@/hooks/use-can"
+import { fetchNotificationUsers, userRecipient, type Channel, type NotificationUser } from "@/lib/api"
 import { userNote } from "@/lib/channels"
 import { cooldownLabel, cooldowns } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
@@ -20,6 +21,7 @@ export function ChannelPicker({
   chosen,
   onChange,
   logs,
+  noteUnreachable = true,
 }: {
   id: string
   channels: Channel[]
@@ -27,6 +29,8 @@ export function ChannelPicker({
   onChange: (ids: string[]) => void
   /** The Rule's messages carry Log Lines: a user who can't read logs gets none, and a Channel gives them to all who read it. */
   logs?: boolean
+  /** Off where the page says once which users can't be reached (UnreachableUsers), as the Rules list does. */
+  noteUnreachable?: boolean
 }) {
   const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) }).data ?? []
   const set = new Set(chosen)
@@ -39,7 +43,7 @@ export function ChannelPicker({
       "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
       pressed ? "border-primary bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
     )
-  const silent = users.filter((u) => set.has(userRecipient(u.id)) && userNote(u))
+  const silent = noteUnreachable ? users.filter((u) => set.has(userRecipient(u.id)) && userNote(u)) : []
   const blind = logs ? users.filter((u) => set.has(userRecipient(u.id)) && !u.readsLogs) : []
   const sharedChosen = logs && channels.some((c) => set.has(c.id))
   return (
@@ -74,18 +78,13 @@ export function ChannelPicker({
               <button key={rid} type="button" aria-pressed={set.has(rid)} onClick={() => toggle(rid)} className={chip(set.has(rid))}>
                 <User className="size-3.5" aria-hidden />
                 {u.username}
-                {userNote(u) && <span className="text-xs text-muted-foreground">({u.disabled ? "disabled" : "no settings"})</span>}
+                {userNote(u) && <span className="text-xs text-muted-foreground">({u.disabled ? "disabled" : "can't be reached yet"})</span>}
               </button>
             )
           })}
         </div>
       )}
-      {silent.map((u) => (
-        <p key={u.id} className="text-sm text-muted-foreground">
-          {u.username} {userNote(u)}, so they get nothing from this.{" "}
-          {!u.disabled && "They set up where to be reached on their profile."}
-        </p>
-      ))}
+      {silent.length > 0 && <UnreachableUsers users={silent} what="this" />}
       {blind.map((u) => (
         <p key={`logs-${u.id}`} className="text-sm text-muted-foreground">
           {u.username} can't read logs, so they get nothing from this Rule.
@@ -94,6 +93,34 @@ export function ChannelPicker({
       {sharedChosen && (
         <p className="text-sm text-muted-foreground">Its messages carry log lines. A Channel gives them to everyone who reads it, whether or not they can read logs in Flowmon.</p>
       )}
+    </div>
+  )
+}
+
+/**
+ * Says which users get nothing because they can't be reached, with where they fix it: the
+ * signed-in user is linked to their Profile, anyone else sets it up on theirs.
+ */
+export function UnreachableUsers({ users, what, className }: { users: NotificationUser[]; what: string; className?: string }) {
+  const me = useSession()?.username
+  return (
+    <div className={cn("flex flex-col gap-1 text-sm text-muted-foreground", className)}>
+      {users.map((u) => (
+        <p key={u.id}>
+          {u.username} {userNote(u)}, so they get nothing from {what}.{" "}
+          {u.disabled ? null : u.username === me ? (
+            <>
+              Set up where to reach you on{" "}
+              <Link to="/profile" className="underline underline-offset-4 hover:text-foreground">
+                your Profile
+              </Link>
+              .
+            </>
+          ) : (
+            "They set up where to be reached on their own Profile."
+          )}
+        </p>
+      ))}
     </div>
   )
 }

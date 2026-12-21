@@ -13,5 +13,5 @@ export function inputOf(c: Channel, enabled = c.enabled): ChannelInput {
 /** Why a message to a user would go nowhere, in words that follow their name; empty when it reaches them. */
 export function userNote(u: NotificationUser) {
   if (u.disabled) return "is disabled"
-  return u.problem ? "has no notification settings" : ""
+  return u.problem ? "can't be reached yet" : ""
 }

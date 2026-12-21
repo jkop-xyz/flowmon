@@ -71,7 +71,7 @@ const rule = (id: string, name: string, more: Partial<NotificationRule> = {}): N
 })
 
 /** A server that keeps the Rules it is told about. */
-function server(rules: NotificationRule[], permissions = ["read", "rules:write", "settings:write"]) {
+function server(rules: NotificationRule[], permissions = ["read", "rules:write", "settings:write"], users: unknown[] = []) {
   const state = { rules, puts: [] as { url: string; body: unknown }[] }
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET"
@@ -97,6 +97,7 @@ function server(rules: NotificationRule[], permissions = ["read", "rules:write",
     if (url === "/api/notifications/templates")
       return json([{ id: "seen", name: "Device seen", sentence: "When a Device is seen.", params: [] }])
     if (url === "/api/settings") return json({ learningDays: 7 })
+    if (url === "/api/notifications/users") return json(users)
     if (url === "/api/me/notifications")
       return json({
         id: "u1",
@@ -139,6 +140,19 @@ describe("the Rules tab", () => {
     expect(within(await row("New ASN Owner")).getByText(/alpha, beta \+1/).textContent).toContain("never fired")
     expect(within(await row("Line busy")).getByText(/^alpha/).textContent).toContain("fired")
     expect(screen.queryByRole("group", { name: "Tell" })).toBeNull()
+  })
+
+  it("says once at the top, not in each Rule, that a user picked can't be reached, and links your Profile", async () => {
+    const me = { id: "u1", username: "me", disabled: false, readsLogs: true, problem: "the user has no notification settings" }
+    server([rule("r1", "New ASN Owner", { recipients: ["user:u1"] }), rule("r2", "Line busy", { recipients: ["user:u1"] })], undefined, [me])
+    renderTab()
+    const note = await screen.findByRole("note")
+    expect(note.textContent).toContain("me can't be reached yet, so they get nothing from the Rules that tell them.")
+    expect(within(note).getByRole("link", { name: "your Profile" }).getAttribute("href")).toBe("/profile")
+    // Both Rules tell nobody, so both are open; neither says it again.
+    await waitFor(async () => expect(await isOpen("New ASN Owner")).toBe(true))
+    expect(screen.getAllByText(/can't be reached yet, so/)).toHaveLength(1)
+    expect(screen.getAllByRole("button", { name: /^me ?\(can't be reached yet\)$/ })).toHaveLength(2)
   })
 
   it("puts the Learning period first, as a row that shows its days", async () => {

@@ -7,7 +7,7 @@ import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { LearningPeriodRow } from "@/components/collection-settings"
 import { MessageSheet } from "@/components/notification-message-editor"
-import { ChannelPicker, CooldownSelect } from "@/components/notification-pickers"
+import { ChannelPicker, CooldownSelect, UnreachableUsers } from "@/components/notification-pickers"
 import { RuleSheet } from "@/components/notification-rule-form"
 import { EmptyState, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
 import { Status } from "@/components/status"
@@ -178,7 +178,13 @@ function RuleRow({
     >
       <p className="text-sm text-muted-foreground">{rule.sentence}</p>
       <WriteGate permission="rules:write">
-        <ChannelPicker id={rule.id} channels={channels} chosen={rule.recipients} onChange={(recipients) => save({ recipients })} />
+        <ChannelPicker
+          id={rule.id}
+          channels={channels}
+          chosen={rule.recipients}
+          onChange={(recipients) => save({ recipients })}
+          noteUnreachable={false}
+        />
         {state.nobody && (
           <Alert variant="warning">
             <AlertDescription>
@@ -343,6 +349,8 @@ export function RulesTab() {
   if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
   if (users.isError) return <QueryError title="Couldn't load the users" error={users.error} />
   if (templates.isError) return <QueryError title="Couldn't load the Rule Templates" error={templates.error} />
+  // Said once here, not in each Rule that tells them.
+  const unreachable = users.data.filter((u) => userNote(u) && rules.data.some((r) => r.recipients.includes(userRecipient(u.id))))
   const editRule = rules.data.find((r) => r.id === editing)
   const messageRule = rules.data.find((r) => r.id === editingMessage)
   return (
@@ -361,6 +369,13 @@ export function RulesTab() {
         }
         action={canWrite && <AddButton noun="Rule" onClick={() => setEditing("new")} />}
       />
+      {unreachable.length > 0 && (
+        <Alert role="note">
+          <AlertDescription>
+            <UnreachableUsers users={unreachable} what="the Rules that tell them" />
+          </AlertDescription>
+        </Alert>
+      )}
       {(remove.isError || setTold.isError) && (
         <Alert variant="destructive" role="note">
           <AlertDescription>{(remove.error ?? setTold.error)?.message}</AlertDescription>
