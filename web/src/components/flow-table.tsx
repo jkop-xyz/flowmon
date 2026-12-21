@@ -10,7 +10,7 @@ import {
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react"
 import type { ReactNode } from "react"
 
-import { NamedExporter, NamedHost, NamedRemote } from "@/components/named"
+import { LocalHostName, NamedExporter, NamedHost, NamedRemote, PlainAddress, RemoteName } from "@/components/named"
 import { FlowLogLines } from "@/components/log-link-cards"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { ServicePort } from "@/components/service-port"
@@ -23,7 +23,6 @@ import { fetchFlow, type Direction, type FlowDetail, type FlowItem, type Service
 import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
 import { formatBytes, formatDateTime, formatNumber, protocolName } from "@/lib/format"
-import { useLocalName, useRemoteName } from "@/lib/names"
 import { serviceKey, useServiceNames } from "@/lib/services"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -282,9 +281,9 @@ function flowListRow(
   { peer, onSelect }: { peer: boolean; onSelect?: (f: FlowItem) => void },
 ): ListRow {
   const d = directionInfo[f.direction]
-  const local = f.localHost ? <LocalHostName address={f.localHost} /> : <Address value={f.src} />
+  const local = f.localHost ? <LocalHostName address={f.localHost} /> : <PlainAddress value={f.src} />
   const remote = !f.peer ? (
-    <Address value={f.dst} />
+    <PlainAddress value={f.dst} />
   ) : f.direction === "internal" ? (
     <LocalHostName address={f.peer} />
   ) : (
@@ -325,23 +324,6 @@ function shortEnd(iso: string) {
   const end = new Date(iso)
   const time = timeFormat.format(end)
   return end.toDateString() === new Date().toDateString() ? time : `${dateFormat.format(end)} ${time}`
-}
-
-/** An address in plain text, for a list row whose whole row is a button. */
-function Address({ value }: { value: string }) {
-  return <span className="font-mono text-ident">{value}</span>
-}
-
-/** A Local Host's best name in plain text, else its address. */
-function LocalHostName({ address }: { address: string }) {
-  const name = useLocalName(address).name
-  return name ? <span title={address}>{name}</span> : <Address value={address} />
-}
-
-/** A Remote IP's best name in plain text, else its address. */
-function RemoteName({ address, answer }: { address: string; answer?: string }) {
-  const name = useRemoteName(address, answer).name
-  return name ? <span title={address}>{name}</span> : <Address value={address} />
 }
 
 /** Everything stored about one Flow, in a side panel. */
