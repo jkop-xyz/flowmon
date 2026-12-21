@@ -89,7 +89,8 @@
     --muted-foreground: #525252;
     --accent: #f4f4f4;
     --accent-foreground: #171717;
-    --destructive: oklch(0.577 0.245 27.325);
+    /* Failures and deleting. Dark enough for small text, also in a badge's tint: 4.5:1 (contrast.test.ts). */
+    --destructive: oklch(0.505 0.213 27.518);
     /* Warnings: something to look at, not a failure. */
     --warning: oklch(0.666 0.157 58.318);
     --warning-foreground: oklch(0.476 0.114 61.907);
