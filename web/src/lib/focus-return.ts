@@ -33,8 +33,10 @@ export function closeFocus(event: Event, opener: HTMLElement | null, own?: (even
     opener.focus()
     return
   }
-  // Radix may still give focus to a Trigger; if that leaves it nowhere, the page is the place.
+  // Radix may still give focus to a Trigger; if that leaves it nowhere, the page is the place. The document is held
+  // here because the timer can outlive the page it was set on (a test's teardown removes the global).
+  const doc = document
   setTimeout(() => {
-    if (document.activeElement === document.body) document.getElementById("main")?.focus()
+    if (doc.activeElement === doc.body) doc.getElementById("main")?.focus()
   }, 0)
 }
