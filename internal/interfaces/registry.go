@@ -90,11 +90,21 @@ type Registry struct {
 	// indexRoles are the roles of Interfaces that have no name yet.
 	indexRoles map[netip.Addr]map[uint32]Role
 	changes    map[netip.Addr][]Change
+	// reported is the name a source last reported for an Interface the user named, which it
+	// can't replace: a conflict is news only when that name changes.
+	reported map[reportKey]string
+}
+
+type reportKey struct {
+	exporter netip.Addr
+	index    uint32
+	source   string
 }
 
 // Load returns a Registry with the stored mappings and roles.
 func Load(ctx context.Context, store Persister) (*Registry, error) {
-	r := &Registry{store: store, mappings: map[netip.Addr]map[uint32][]mapping{}, roles: map[netip.Addr]map[string]Role{}, indexRoles: map[netip.Addr]map[uint32]Role{}, changes: map[netip.Addr][]Change{}}
+	r := &Registry{store: store, mappings: map[netip.Addr]map[uint32][]mapping{}, roles: map[netip.Addr]map[string]Role{}, indexRoles: map[netip.Addr]map[uint32]Role{}, changes: map[netip.Addr][]Change{},
+		reported: map[reportKey]string{}}
 	if store == nil {
 		return r, nil
 	}
@@ -148,8 +158,9 @@ func current(hist []mapping) (mapping, bool) {
 var ErrBadName = errors.New("interfaces: name must be 1–64 characters")
 
 // SetName maps an interface number to a name from a source. A name the user set is only
-// replaced by the user; a different name from SNMP or an Options Template is recorded as
-// a conflict instead. It reports whether the mapping changed.
+// replaced by the user; when SNMP or an Options Template reports a name for it other than
+// the one it reported before, that is recorded as a conflict instead. It reports whether
+// the mapping changed.
 func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint32, name, source string, now time.Time) (bool, error) {
 	if name == "" || len([]rune(name)) > 64 {
 		return false, ErrBadName
@@ -163,7 +174,12 @@ func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint3
 		// Nothing changed, but an earlier fold of this Interface's role may have failed.
 		return false, r.foldRoles(ctx, exporter)
 	case ok && priority(source) < priority(cur.source):
-		r.recordLocked(exporter, Change{Index: index, OldName: cur.name, NewName: name, Source: source, At: now.UTC(), Conflict: true})
+		// The Exporter still saying what it said when the user renamed it is no news; a new
+		// name from it is, such as another Interface taking the number.
+		if before := r.lastReportedLocked(exporter, index, source); before != "" && before != name {
+			r.recordLocked(exporter, Change{Index: index, OldName: cur.name, NewName: name, Source: source, At: now.UTC(), Conflict: true})
+		}
+		r.reported[reportKey{exporter, index, source}] = name
 		r.mu.Unlock()
 		return false, nil
 	}
@@ -257,6 +273,22 @@ func (r *Registry) roleLocked(exporter netip.Addr, index uint32) Role {
 		}
 	}
 	return r.indexRoles[exporter][index]
+}
+
+// lastReportedLocked is the name source last reported for an Interface: the one it reported
+// since the user named it, or else its last name in the mapping history. "" if neither.
+// Callers hold r.mu.
+func (r *Registry) lastReportedLocked(exporter netip.Addr, index uint32, source string) string {
+	if name, ok := r.reported[reportKey{exporter, index, source}]; ok {
+		return name
+	}
+	hist := r.mappings[exporter][index]
+	for i := len(hist) - 1; i >= 0; i-- {
+		if hist[i].source == source {
+			return hist[i].name
+		}
+	}
+	return ""
 }
 
 func (r *Registry) recordLocked(exporter netip.Addr, c Change) {

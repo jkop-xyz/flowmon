@@ -80,8 +80,15 @@ func TestUserNamesWinOverReportedOnes(t *testing.T) {
 	if ok, _ := r.SetName(ctx, exp, 1, "ether1", SourceSNMP, t0.Add(2*time.Minute)); ok {
 		t.Error("SNMP must not override a name the user set")
 	}
+	// SNMP's first report, and the Options Template saying what it said before the rename: no news.
+	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceOptions, t0.Add(2*time.Minute))
+	if ch := r.Changes(exp, t0.Add(time.Hour)); len(ch) != 0 {
+		t.Errorf("the Exporter's unchanged name is a change: %+v", ch)
+	}
+	// Another Interface takes the number: the Exporter's name for it changes, and that is news.
+	_, _ = r.SetName(ctx, exp, 1, "ether9", SourceSNMP, t0.Add(3*time.Minute))
 	ch := r.Changes(exp, t0.Add(time.Hour))
-	if len(ch) != 1 || !ch[0].Conflict || ch[0].NewName != "ether1" {
+	if len(ch) != 1 || !ch[0].Conflict || ch[0].NewName != "ether9" || ch[0].OldName != "WAN uplink" {
 		t.Errorf("changes %+v", ch)
 	}
 	if _, err := r.SetName(ctx, exp, 1, "", SourceUser, t0); err != ErrBadName {
