@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useRowTitle } from "@/hooks/use-row-title"
+import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { IssuedKey, ReceiveAddress } from "@/components/source-receive"
 import { cn } from "@/lib/utils"
@@ -469,10 +470,25 @@ function SourceForm({
           .map((f) => {
             const parts = shown.filter((d) => d.enabledBy === f.key)
             if (parts.length === 0) return control(f)
-            // A switch and the fields it turns on, side by side: "Listen on UDP" beside its port.
+            // A switch and the fields it turns on, side by side: "Listen on UDP" beside its port. An
+            // unseen label above the switch puts it level with the field's input, its hint under it.
             return (
               <div key={f.key} role="group" aria-labelledby={`${id(f.key)}-title`} className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
-                {control(f)}
+                <div className="flex flex-col gap-2">
+                  <Label aria-hidden className="invisible max-sm:hidden">
+                    {f.label}
+                  </Label>
+                  <label htmlFor={id(f.key)} className="flex min-h-8 items-center gap-3 text-sm">
+                    <Switch
+                      id={id(f.key)}
+                      checked={settings[f.key] === "true"}
+                      onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
+                      {...choiceNaming(id(f.key), !!f.help, row)}
+                    />
+                    <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
+                  </label>
+                  {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
+                </div>
                 {parts.map((d) => control(d, off(d)))}
               </div>
             )
