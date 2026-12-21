@@ -77,15 +77,18 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
       rows={lines}
       rowKey={(_, i) => keys[i]}
       listRow={(line, i) => ({
+        // One line for the facts, as the mockup has it: time and severity, then where the line came from.
         title: (
           <span className="flex items-center gap-2">
-            <span className="tabular-nums" title={formatDateTime(line.time)}>
+            <span className="shrink-0 tabular-nums" title={formatDateTime(line.time)}>
               {formatLogTime(line.time, withDate)}
             </span>
             <SeverityBadge line={line} />
+            <span className="ml-auto min-w-0 truncate text-sm font-normal text-muted-foreground">
+              {[!compact && !hideHost && line.host, lineOrigin(line)].filter(Boolean).join(" · ")}
+            </span>
           </span>
         ),
-        detail: [!compact && !hideHost && line.host, lineOrigin(line)].filter(Boolean).join(" · ") || undefined,
         body: line.message,
         className: cn("border-l-2", severityStyle[line.severityName].stripe),
         onOpen: () => toggle(keys[i]),

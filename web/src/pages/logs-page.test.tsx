@@ -217,14 +217,16 @@ describe("an expanded line's context", () => {
 describe("Logs on a phone", () => {
   const long = { ...line, message: "Failed password for invalid user admin from 203.0.113.9 port 51544 ssh2 after three tries" }
 
-  it("shows each line as a list row with its whole message, time and severity first and host and app under them", async () => {
+  it("shows each line as a list row: time, severity, host and app on line one, then the whole message", async () => {
     stubViewport(PHONE)
     const { container } = renderLogs({ permissions: admin, lines: [long], sources: [syslog] })
     await screen.findByText(long.message)
     expect(container.querySelector("table")).toBeNull()
     const row = within(screen.getByRole("list", { name: "Log lines" })).getByRole("listitem")
-    expect(row.textContent).toContain("edge · sshd")
-    expect(within(row).getByRole("button").getAttribute("aria-expanded")).toBe("false")
+    const lineOne = within(row).getByRole("button")
+    expect(lineOne.textContent).toContain("info")
+    expect(lineOne.textContent).toContain("edge · sshd")
+    expect(lineOne.getAttribute("aria-expanded")).toBe("false")
   })
 
   it("opens a line in place with its fields and the context around it", async () => {
