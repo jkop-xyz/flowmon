@@ -4,29 +4,46 @@ import { Link } from "react-router"
 
 import { NamedSource } from "@/components/named"
 import { Meter, Stat, StatGrid } from "@/components/stat"
-import { QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchLogStore, type LogStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
+import type { Tone } from "@/lib/status"
 import { engineName } from "@/lib/stores"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 
-/** How big the Log Store is, what its disk budget did, and what each Data Source sent. */
-export function LogStoreCard() {
+/** How big the Log Store is, what its disk budget did, and what each Data Source sent, as a row. It opens by itself when it needs a look. */
+export function LogStoreRow() {
   const query = useQuery({ queryKey: ["log-store"], queryFn: ({ signal }) => fetchLogStore(signal), refetchInterval: 30_000 })
+  const info = query.data
+  const state = info && logStoreState(info)
   return (
-    <Section
+    <CollapsibleRow
+      id="log-store"
+      heading="h3"
       title="Log Store"
-      description="Log Lines from your servers and apps, in a file of their own."
+      summary={
+        info &&
+        state && (
+          <Status
+            tone={state.tone}
+            label={state.word ?? engineName(info.engine)}
+            detail={[state.word ? engineName(info.engine) : undefined, formatBytes(info.usedBytes), `${info.days} ${info.days === 1 ? "day" : "days"}`].filter(Boolean).join(" · ")}
+          />
+        )
+      }
+      attention={query.isError || (!!state && state.tone !== "ok")}
       hint={
         <>
           <p>A separate file means a burst of logs never slows down Flows.</p>
-          {query.data && <LogStoreNote info={query.data} />}
+          {info && <LogStoreNote info={info} />}
         </>
       }
-      className="gap-6"
     >
+      <p className="text-sm text-muted-foreground">Log Lines from your servers and apps, in a file of their own.</p>
       {query.isPending ? (
         <SectionSkeleton rows={3} />
       ) : query.isError ? (
@@ -34,16 +51,25 @@ export function LogStoreCard() {
       ) : (
         <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 
-/** The retention, the disk budget and where the file is, behind the section's (i). */
+/** What needs a look: it can't be read, it is over its budget, or a Data Source had lines refused or failed. */
+function logStoreState(info: LogStoreInfo): { tone: Tone; word?: string } {
+  if (info.unavailable) return { tone: "failing", word: "Can't be read" }
+  if (info.budget?.over) return { tone: "failing", word: "Over its disk budget" }
+  if (info.sources.some((s) => s.failed > 0)) return { tone: "warning", word: "Lines failed" }
+  if (info.sources.some((s) => s.refused > 0)) return { tone: "warning", word: "Lines refused" }
+  return { tone: "ok" }
+}
+
+/** The retention, the disk budget and where the file is, behind the row's (i). */
 function LogStoreNote({ info }: { info: LogStoreInfo }) {
   return (
     <p>
       Logs are kept {info.retentionDays} {info.retentionDays === 1 ? "day" : "days"}, set under{" "}
-      <Link to="/settings/retention" className="underline underline-offset-4">
+      <Link to={{ hash: "retention" }} className="underline underline-offset-4">
         Retention
       </Link>
       .{" "}

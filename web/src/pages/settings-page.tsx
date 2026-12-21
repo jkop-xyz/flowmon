@@ -3,10 +3,11 @@ import { Navigate, NavLink, Outlet, useLocation } from "react-router"
 
 import { AuditLogCard } from "@/components/audit-log-card"
 import { Diagnostics } from "@/components/diagnostics"
-import { AppStoreCard } from "@/components/app-store-card"
-import { FlowStoreCard } from "@/components/flow-store-card"
-import { LogStoreCard } from "@/components/log-store-card"
-import { StorageEnginesCard } from "@/components/storage-engines-card"
+import { AppStoreRow } from "@/components/app-store-card"
+import { RowList } from "@/components/collapsible-row"
+import { BackupRow, FlowStoreRow } from "@/components/flow-store-card"
+import { LogStoreRow } from "@/components/log-store-card"
+import { StorageEnginesRow } from "@/components/storage-engines-card"
 import { DBIPAttribution } from "@/components/geoip"
 import { GeoIPSettings } from "@/components/geoip-settings"
 import { SSOSettingsCard } from "@/components/sso-settings"
@@ -90,12 +91,13 @@ export function StoresSettings() {
   // Connections show hosts and users, so only those who may change settings see them.
   const canConnect = useCan("settings:write")
   return (
-    <>
-      <AppStoreCard />
-      <FlowStoreCard />
-      <LogStoreCard />
-      {canConnect && <StorageEnginesCard />}
-    </>
+    <RowList>
+      <AppStoreRow />
+      <FlowStoreRow />
+      <BackupRow />
+      <LogStoreRow />
+      {canConnect && <StorageEnginesRow />}
+    </RowList>
   )
 }
 

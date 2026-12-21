@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CircleCheck, CircleX, Lock, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { CollapsibleRow } from "@/components/collapsible-row"
 import { Diagnosis } from "@/components/diagnosis"
+import { Status } from "@/components/status"
 import { focusField, type DiagnosisFixes } from "@/lib/diagnosis"
 import { AddButton } from "@/components/add-button"
 import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
@@ -40,7 +42,7 @@ const storageKey = ["storage"]
  * Which engine each store uses, and the connections to external engines. The form is
  * built from what the server says each engine needs, so a new engine needs no code here.
  */
-export function StorageEnginesCard() {
+export function StorageEnginesRow() {
   const query = useQuery({
     queryKey: storageKey,
     queryFn: ({ signal }) => fetchStorage(signal),
@@ -50,13 +52,23 @@ export function StorageEnginesCard() {
   const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal) })
   const [adding, setAdding] = useState(false)
   const stores = engineStores(status.data)
+  const moving = !!query.data?.stores.some((m) => m.phase === "moving" || m.phase === "paused")
   return (
-    <Section
+    <CollapsibleRow
+      id="storage-engines"
+      heading="h3"
       title="Storage engines"
-      description="The stores keep their data in the built-in DuckDB until one is moved."
+      summary={
+        moving ? (
+          <Status tone="warning" label="A move is running" detail={stores.map((st) => `${st.name}: ${st.engine}`).join(" · ")} />
+        ) : (
+          stores.length > 0 && <span className="text-sm text-muted-foreground">{stores.map((st) => `${st.name} on ${st.engine}`).join(" · ")}</span>
+        )
+      }
+      attention={moving}
       hint="Connect an external engine here, then move a store to it and back. Connecting doesn't move anything."
-      className="gap-6"
     >
+      <p className="text-sm text-muted-foreground">The stores keep their data in the built-in DuckDB until one is moved.</p>
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
         {stores.map((s) => (
           <div key={s.name} className="contents">
@@ -96,7 +108,7 @@ export function StorageEnginesCard() {
           </Section>
         </>
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 
