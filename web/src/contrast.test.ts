@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
-// Read from disk: Vite hands CSS to tests empty, even with ?raw.
-const css = readFileSync(new URL("./index.css", import.meta.url), "utf8")
+// Vite hands tests every CSS file empty, ?raw too, so the tokens are read from disk. The name is
+// a string so that the app's types, which leave Node out, don't need to know the module.
+const fs: { readFileSync: (path: URL, encoding: "utf8") => string } = await import(/* @vite-ignore */ "node:fs" as string)
+const css = fs.readFileSync(new URL("./index.css", import.meta.url), "utf8")
 
 /** The custom properties a selector's block in index.css sets, by name. */
 function tokens(selector: string): Record<string, string> {
