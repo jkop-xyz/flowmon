@@ -54,6 +54,10 @@ export const fetchAudit = (f: AuditFilters, now: number, offset: number, signal?
   return getJSON<AuditPage>(`/api/audit?${p}`, signal)
 }
 
+/** The newest entry, for the Audit log's row on Settings. */
+export const fetchLastAuditEntry = (signal?: AbortSignal) =>
+  getJSON<AuditPage>("/api/audit?limit=1", signal).then((p) => p.entries[0] ?? null)
+
 export const auditExportURL = (f: AuditFilters, now: number) => `/api/audit/export?${auditQuery(f, now)}`
 
 export const saveAuditRetention = (days: number) => putJSON<{ retentionDays: number }>("/api/audit/retention", { days })

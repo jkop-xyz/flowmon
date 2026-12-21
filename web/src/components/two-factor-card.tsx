@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Copy, Download } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react"
+import { Link } from "react-router"
 
-import { Field, FormActions, FormError, Section } from "@/components/page"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { Field, FormActions, FormError } from "@/components/page"
+import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useSession } from "@/hooks/use-can"
 import { encodeQr, qrPath } from "@/lib/qr"
 import { useSaveMutation } from "@/lib/query-client"
 import {
@@ -78,11 +81,17 @@ function RecoveryCodes({ codes, onDone, label = "I've saved them" }: { codes: st
  * Scan the code or type the secret, confirm with a code from the app, then save the recovery codes.
  * The account only changes once the code is right, so a half-finished setup locks nobody out.
  */
-export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
+export function TwoFactorSetup({ onBegin, onDone, onCancel }: { onBegin?: () => void; onDone: () => void; onCancel?: () => void }) {
   const [setup, setSetup] = useState<Setup | null>(null)
   const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[] | null>(null)
-  const begin = useMutation({ mutationFn: beginTwoFactor, onSuccess: setSetup })
+  const begin = useMutation({
+    mutationFn: beginTwoFactor,
+    onSuccess: (r) => {
+      setSetup(r)
+      onBegin?.()
+    },
+  })
   const enable = useSaveMutation({
     mutationFn: () => enableTwoFactor(code),
     onSuccess: (r) => setCodes(r.recoveryCodes),
@@ -165,12 +174,16 @@ export function TwoFactorSetup({ onDone, onCancel }: { onDone: () => void; onCan
   )
 }
 
-type Panel = "setup" | "disable" | "codes" | null
+type Panel = "disable" | "codes" | "setup" | null
 
-/** Profile → Two-factor sign-in: a code from an authenticator app after the password. Hidden for accounts without a password. */
-export function TwoFactorCard() {
+/**
+ * Profile → Two-factor sign-in, as a row: On or Off, and Set up from the closed row. Open by itself
+ * for a user who must set it up. Hidden for accounts without a password.
+ */
+export function TwoFactorRow() {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["two-factor"], queryFn: ({ signal }) => fetchTwoFactor(signal) })
+  const mustSetUp = useSession()?.mustSetUpTwoFactor ?? false
   const [panel, setPanel] = useState<Panel>(null)
   const status = query.data
   if (!status?.password) return null
@@ -182,26 +195,51 @@ export function TwoFactorCard() {
   const low = status.enabled && status.recoveryCodesLeft <= 3
 
   return (
-    <Section
-      title={
-        <>
-          Two-factor sign-in
-          {status.enabled && <Badge variant="secondary">On</Badge>}
-        </>
-      }
-      description={
-        <>
-          {status.enabled
-            ? "Signing in with your password also asks for a code from your authenticator app."
-            : "Ask for a code from an authenticator app as well as your password."}
-        </>
+    <CollapsibleRow
+      id="two-factor"
+      heading="h2"
+      title="Two-factor sign-in"
+      summary={
+        <Status
+          tone={low ? "warning" : status.enabled ? "ok" : "idle"}
+          label={status.enabled ? "On" : "Off"}
+          detail={low ? `${status.recoveryCodesLeft} recovery codes left` : undefined}
+        />
       }
       action={
-        panel === null &&
-        status.available && (
-          <>
-          {status.enabled ? (
-            <>
+        // A link to the row's own anchor opens it, also after it was closed by hand.
+        status.available &&
+        !status.enabled && (
+          <Button asChild size="sm" variant="outline">
+            <Link to={{ hash: "two-factor" }} replace>
+              Set up
+            </Link>
+          </Button>
+        )
+      }
+      attention={mustSetUp && !status.enabled}
+    >
+      <p className="text-sm text-muted-foreground">
+        {status.enabled
+          ? "Signing in with your password also asks for a code from your authenticator app."
+          : "Ask for a code from an authenticator app as well as your password."}
+      </p>
+      {!status.available && (
+        <p className="text-sm text-muted-foreground">
+          Two-factor sign-in isn't available: Flowmon has no key to seal the secret with.
+        </p>
+      )}
+      {status.enabled && panel === null && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            <span className={low ? "font-medium text-destructive" : undefined}>
+              {status.recoveryCodesLeft} of 10 recovery codes left.
+            </span>{" "}
+            {low && "Make new ones before you run out. "}
+            {status.required && "An admin requires two-factor sign-in for your account, so it can't be turned off."}
+          </p>
+          {status.available && (
+            <FormActions>
               <Button size="sm" variant="outline" onClick={() => setPanel("codes")}>
                 New recovery codes
               </Button>
@@ -210,35 +248,17 @@ export function TwoFactorCard() {
                   Turn off
                 </Button>
               )}
-            </>
-          ) : (
-            <Button size="sm" variant="outline" onClick={() => setPanel("setup")}>
-              Set up
-            </Button>
+            </FormActions>
           )}
-          </>
-        )
-      }
-      className="gap-4"
-    >
-      {!status.available && (
-        <p className="text-sm text-muted-foreground">
-          Two-factor sign-in isn't available: Flowmon has no key to seal the secret with.
-        </p>
+        </>
       )}
-      {status.enabled && panel === null && (
-        <p className="text-sm text-muted-foreground">
-          <span className={low ? "font-medium text-destructive" : undefined}>
-            {status.recoveryCodesLeft} of 10 recovery codes left.
-          </span>{" "}
-          {low && "Make new ones before you run out. "}
-          {status.required && "An admin requires two-factor sign-in for your account, so it can't be turned off."}
-        </p>
+      {/* Once begun it stays mounted: a refetch that says "on" must not take the one-time recovery codes away. */}
+      {((!status.enabled && status.available) || panel === "setup") && (
+        <TwoFactorSetup onBegin={() => setPanel("setup")} onDone={refresh} />
       )}
-      {panel === "setup" && <TwoFactorSetup onDone={refresh} onCancel={() => setPanel(null)} />}
       {panel === "disable" && <ConfirmForm kind="disable" onDone={refresh} onCancel={() => setPanel(null)} />}
       {panel === "codes" && <ConfirmForm kind="codes" onDone={refresh} onCancel={() => setPanel(null)} />}
-    </Section>
+    </CollapsibleRow>
   )
 }
 

@@ -190,7 +190,8 @@ export function RuleSheet({
   rule?: NotificationRule
   open: boolean
   onClose: () => void
-  onSaved: () => void
+  /** Gets the Rule as saved. */
+  onSaved: (rule: NotificationRule) => void
 }) {
   const [templateId, setTemplateId] = useState(rule?.template ?? templates[0]?.id ?? "")
   // A built-in Rule with settings is edited from its own fields; the others are made from the list.
@@ -235,7 +236,7 @@ function RuleForm({
   channels: Channel[]
   rule?: NotificationRule
   onClose: () => void
-  onSaved: () => void
+  onSaved: (rule: NotificationRule) => void
 }) {
   const [values, setValues] = useState(() => defaults(template, rule?.values))
   const [recipients, setRecipients] = useState<string[]>(rule?.recipients ?? channels.filter((c) => c.enabled).map((c) => c.id))
@@ -247,16 +248,18 @@ function RuleForm({
     for (const f of template.params) if (fieldShown(f, template.params, values)) out[f.key] = values[f.key] ?? ""
     return out
   }
+  // A new Rule's row opens, comes into view with focus and is marked, which says it was added; a toast
+  // would cover that row on a phone.
   const save = useSaveMutation({
     mutationFn: () =>
       rule
         ? updateNotificationRule(rule.id, { params: params(), recipients, cooldownSeconds: cooldown })
         : createNotificationRule({ template: template.id, params: params(), recipients, cooldownSeconds: cooldown }),
-    onSuccess: () => {
-      onSaved()
+    onSuccess: (saved) => {
+      onSaved(saved)
       onClose()
     },
-  }, { success: rule ? `${rule.name} saved.` : "Rule added.", failed: "Couldn't save the Rule" })
+  }, { success: rule ? `${rule.name} saved.` : null, failed: "Couldn't save the Rule" })
   const cancel = useDraft({ values, recipients, cooldown })
   const { errors, check, clear } = useFieldErrors<string>(Object.fromEntries(template.params.map((f) => [f.key, id(f.key)])))
   const preview = useMutation({

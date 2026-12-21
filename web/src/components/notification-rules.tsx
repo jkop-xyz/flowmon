@@ -1,16 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ListChecks, MessageSquareText, Pencil, Trash2 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
+import { CollapsibleRow, RowList } from "@/components/collapsible-row"
+import { LearningPeriodRow } from "@/components/collection-settings"
 import { MessageSheet } from "@/components/notification-message-editor"
 import { ChannelPicker, CooldownSelect } from "@/components/notification-pickers"
 import { RuleSheet } from "@/components/notification-rule-form"
-import { EmptyState, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
+import { EmptyState, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
+import { Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import {
   deleteNotificationRule,
@@ -29,12 +34,9 @@ import {
 } from "@/lib/api"
 import { userNote } from "@/lib/channels"
 import { useSaveMutation } from "@/lib/query-client"
-import { cn } from "@/lib/utils"
+import { statusWords, type Tone } from "@/lib/status"
 
 const rulesKey = ["notification-rules"]
-
-/** The element an error toast's Show goes to. */
-const ruleCardId = (id: string) => `rule-card-${id}`
 
 /**
  * One change to a Rule, as the one thing that changed: Undo and the save itself apply it to the
@@ -80,7 +82,43 @@ function ruleSaved(name: string, e: RuleEdit) {
   return `Cooldown for ${name} is saved.`
 }
 
-export function RuleCard({
+/** The anchor of a Rule's row: a link or a toast's Show to it opens the row. */
+const ruleRowId = (id: string) => `rule-${id}`
+
+/** Who a Rule tells, in a few words: "Ops, maria +2". */
+function toldNames(rule: NotificationRule, channels: Channel[], users: NotificationUser[]) {
+  const names = rule.recipients.flatMap((r) => {
+    const c = channels.find((c) => c.id === r)
+    if (c) return [c.name]
+    const u = users.find((u) => userRecipient(u.id) === r)
+    return u ? [u.username] : []
+  })
+  if (names.length === 0) return "Nobody"
+  return names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ")
+}
+
+/**
+ * How a Rule is doing, as its row shows it. A Rule that is on but reaches nobody, whose last
+ * message failed, or that can't measure anything needs a look, and its row opens by itself.
+ */
+function ruleState(rule: NotificationRule, channels: Channel[], users: NotificationUser[]) {
+  const reachable = channels.filter((c) => rule.recipients.includes(c.id) && c.enabled)
+  const reachableUsers = users.filter((u) => rule.recipients.includes(userRecipient(u.id)) && !userNote(u))
+  // With no Channel or user at all, every Rule reaches nobody; the picker says so instead.
+  const nobody = (channels.length > 0 || users.length > 0) && reachable.length + reachableUsers.length === 0
+  const state: { tone: Tone; word?: string } = !rule.enabled
+    ? { tone: "idle", word: statusWords.off.word }
+    : rule.lastSendFailed
+      ? { tone: "failing", word: "Last send failed" }
+      : nobody
+        ? { tone: "warning", word: "Tells nobody" }
+        : rule.problem
+          ? { tone: "warning", word: "Can't measure" }
+          : { tone: "ok" }
+  return { ...state, nobody: rule.enabled && nobody, attention: state.tone === "failing" || state.tone === "warning" }
+}
+
+function RuleRow({
   rule,
   channels,
   users,
@@ -90,6 +128,7 @@ export function RuleCard({
   saving,
   error,
   now,
+  arrived,
   onEdit,
   onEditMessage,
   onDelete,
@@ -103,108 +142,118 @@ export function RuleCard({
   setTold: (told: boolean) => void
   save: (u: NotificationRuleUpdate) => void
   saving: boolean
-  /** Why the last change to this Rule didn't save. It shows on the card, where the control that failed is. */
+  /** Why the last change to this Rule didn't save. It shows in the row, which opens, where the control that failed is. */
   error?: string
   now: number
+  /** The Rule was just added: its row opens and is marked for a moment. */
+  arrived?: boolean
   onEdit: () => void
   onEditMessage: () => void
   onDelete: () => void
 }) {
-  const reachable = channels.filter((c) => rule.recipients.includes(c.id) && c.enabled)
-  const reachableUsers = users.filter((u) => rule.recipients.includes(userRecipient(u.id)) && !userNote(u))
+  const canWrite = useCan("rules:write")
+  const state = ruleState(rule, channels, users)
+  const told = toldNames(rule, channels, users)
   const namesMe = !!me && rule.recipients.includes(userRecipient(me.id))
+  const fired = rule.lastFired ? (
+    <>
+      fired <TimeAgo iso={rule.lastFired} now={now} />
+    </>
+  ) : (
+    "never fired"
+  )
   return (
-    <li id={ruleCardId(rule.id)} className={cn("flex flex-col gap-4 rounded-lg border p-4", !rule.enabled && "opacity-80", error && "border-destructive/50")}>
-      <div className="flex items-start gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{rule.name}</span>
-            {rule.builtin && <Badge variant="secondary">Built in</Badge>}
-            {!rule.enabled && <Badge variant="outline">Off</Badge>}
-          </div>
-          <p className="text-sm text-muted-foreground">{rule.sentence}</p>
-          <p className="text-xs text-muted-foreground">
-            {rule.lastFired ? (
-              <>
-                Last fired <TimeAgo iso={rule.lastFired} now={now} />
-              </>
-            ) : (
-              "Never fired"
-            )}
-          </p>
-        </div>
-        <label className="flex shrink-0 items-center gap-2 text-sm">
+    <CollapsibleRow
+      id={ruleRowId(rule.id)}
+      title={rule.name}
+      summary={<Status tone={state.tone} label={state.word ?? told} detail={rule.enabled ? fired : told} />}
+      action={
+        canWrite && (
           <Switch checked={rule.enabled} disabled={saving} onCheckedChange={(enabled) => save({ enabled })} aria-label={`${rule.name} is on`} />
-          <span className="sr-only sm:not-sr-only">{rule.enabled ? "On" : "Off"}</span>
-        </label>
-      </div>
-      <ChannelPicker id={rule.id} channels={channels} chosen={rule.recipients} onChange={(recipients) => save({ recipients })} />
-      {rule.enabled && (channels.length > 0 || users.length > 0) && reachable.length + reachableUsers.length === 0 && (
-        <Alert variant="warning">
-          <AlertDescription>
-            {rule.recipients.length === 0 ? "Nobody is told yet. Pick a Channel or a user above." : "Every Channel picked is off, and no user picked can be reached."}{" "}
-            Events are still recorded in Activity.
-          </AlertDescription>
-        </Alert>
-      )}
-      {namesMe && me && (
-        <label className="flex items-center gap-3 text-sm">
-          <Switch
-            checked={!me.mutedRules.includes(rule.id)}
-            onCheckedChange={setTold}
-            aria-label={`Tell me about ${rule.name}`}
-          />
-          <span>
-            Tell me about this
-            <span className="text-muted-foreground"> · only you; the others still get it</span>
+        )
+      }
+      attention={state.attention || !!error}
+      targeted={arrived}
+      highlight={arrived}
+    >
+      <p className="text-sm text-muted-foreground">{rule.sentence}</p>
+      <WriteGate permission="rules:write">
+        <ChannelPicker id={rule.id} channels={channels} chosen={rule.recipients} onChange={(recipients) => save({ recipients })} />
+        {state.nobody && (
+          <Alert variant="warning">
+            <AlertDescription>
+              {rule.recipients.length === 0 ? "Nobody is told yet. Pick a Channel or a user above." : "Every Channel picked is off, and no user picked can be reached."}{" "}
+              Events are still recorded in Activity.
+            </AlertDescription>
+          </Alert>
+        )}
+        {rule.enabled && rule.lastSendFailed && (
+          <Alert variant="destructive" role="note">
+            <AlertDescription>
+              Its last message didn't reach everyone.{" "}
+              <Link to="/activity?problems=1" className="underline underline-offset-4">
+                See the problems in Activity
+              </Link>
+            </AlertDescription>
+          </Alert>
+        )}
+        {namesMe && me && (
+          <label className="flex items-center gap-3 text-sm">
+            <Switch checked={!me.mutedRules.includes(rule.id)} onCheckedChange={setTold} aria-label={`Tell me about ${rule.name}`} />
+            <span>
+              Tell me about this
+              <span className="text-muted-foreground"> · only you; the others still get it</span>
+            </span>
+          </label>
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <span className="font-medium" id={`${rule.id}-cooldown`}>
+            Cooldown
           </span>
-        </label>
-      )}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        <span className="font-medium" id={`${rule.id}-cooldown`}>
-          Cooldown
-        </span>
-        <CooldownSelect id={`${rule.id}-cooldown`} value={rule.cooldownSeconds} onChange={(cooldownSeconds) => save({ cooldownSeconds })} disabled={saving} />
-        {rule.batches && <span className="text-muted-foreground">· batches within 10 min</span>}
-      </div>
-      {error && (
-        <Alert variant="destructive" role="note">
-          <AlertDescription>Didn't save: {error}. It is back as it was.</AlertDescription>
-        </Alert>
-      )}
-      {rule.problem && (
-        <Alert variant="warning">
-          <AlertDescription>{rule.problem}</AlertDescription>
-        </Alert>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button size="sm" variant="outline" onClick={onEditMessage}>
-          <MessageSquareText />
-          Message
-          {rule.kinds.some((k) => k.override.title || k.override.body) && <Badge variant="secondary">Edited</Badge>}
-        </Button>
-        {(!rule.builtin || rule.params.length > 0) && (
-          <Button size="sm" variant="outline" onClick={onEdit}>
-            <Pencil />
-            Edit
-          </Button>
+          <CooldownSelect id={`${rule.id}-cooldown`} value={rule.cooldownSeconds} onChange={(cooldownSeconds) => save({ cooldownSeconds })} disabled={saving} />
+          {rule.batches && <span className="text-muted-foreground">· batches within 10 min</span>}
+        </div>
+        {error && (
+          <Alert variant="destructive" role="note">
+            <AlertDescription>Didn't save: {error}. It is back as it was.</AlertDescription>
+          </Alert>
         )}
-        {!rule.builtin && (
-          <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete: ${rule.sentence}`} onClick={onDelete}>
-            <Trash2 />
-            Delete
-          </Button>
+        {rule.problem && (
+          <Alert variant="warning">
+            <AlertDescription>{rule.problem}</AlertDescription>
+          </Alert>
         )}
-      </div>
-    </li>
+        {canWrite && (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={onEditMessage}>
+              <MessageSquareText />
+              Message
+              {rule.kinds.some((k) => k.override.title || k.override.body) && <Badge variant="secondary">Edited</Badge>}
+            </Button>
+            {(!rule.builtin || rule.params.length > 0) && (
+              <Button size="sm" variant="outline" onClick={onEdit}>
+                <Pencil />
+                Edit
+              </Button>
+            )}
+            {!rule.builtin && (
+              <Button size="sm" variant="ghost" className="text-destructive" aria-label={`Delete: ${rule.sentence}`} onClick={onDelete}>
+                <Trash2 />
+                Delete
+              </Button>
+            )}
+          </div>
+        )}
+      </WriteGate>
+    </CollapsibleRow>
   )
 }
 
 /**
- * The Rules tab: the Rules as sentences, each with an on/off switch, the Channels it tells,
- * its cooldown and when it last fired, and Add Rule to make one from a Rule Template.
- * Wrapped in a WriteGate by the page, so a user who can't change Rules sees them with every
- * control disabled.
+ * The Rules tab: the Learning period, then one row per Rule with its on/off switch, whom it
+ * tells and when it last fired; opening a Rule shows the rest. Add Rule makes one from a Rule
+ * Template, and the new Rule's row opens and comes into view. A user who can't change Rules
+ * sees them with every control disabled and no switches or buttons.
  */
 export function RulesTab() {
   const queryClient = useQueryClient()
@@ -238,6 +287,30 @@ export function RulesTab() {
   // A Rule's id while its message is edited.
   const [editingMessage, setEditingMessage] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: rulesKey })
+  // The Rule just added: its row opens, comes into view with focus on it, and is marked for a moment.
+  const [arrived, setArrived] = useState<string | null>(null)
+  const added = (rule: NotificationRule) => {
+    queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => (old?.some((r) => r.id === rule.id) ? old : [...(old ?? []), rule]))
+    setArrived(rule.id)
+    refresh()
+  }
+  useEffect(() => {
+    if (!arrived) return
+    // Held here: the timers can outlive the page they were set on (a test's teardown removes the global).
+    const doc = document
+    // A frame later, so the closing sheet has let go of focus and finds it moved on purpose.
+    const frame = requestAnimationFrame(() => {
+      const row = doc.getElementById(ruleRowId(arrived))
+      row?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.focus({ preventScroll: true })
+      row?.scrollIntoView?.({ block: "start", behavior: "smooth" })
+    })
+    const timer = setTimeout(() => setArrived(null), 2500)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+    }
+  }, [arrived])
+  const canWrite = useCan("rules:write")
   const confirm = useConfirm()
   const remove = useSaveMutation({
     mutationFn: (rule: NotificationRule) => deleteNotificationRule(rule.id),
@@ -262,7 +335,7 @@ export function RulesTab() {
     success: (c) => ruleSaved(c.name, c.edit),
     undo: (c) => apply(c.id, reverse(c.edit)),
     failed: "Couldn't save the Rule",
-    show: (c) => ruleCardId(c.id),
+    show: (c) => ruleRowId(c.id),
   })
 
   if (rules.isPending || channels.isPending || users.isPending || templates.isPending) return <SectionSkeleton rows={3} />
@@ -286,53 +359,54 @@ export function RulesTab() {
             </p>
           </>
         }
-        action={<AddButton noun="Rule" onClick={() => setEditing("new")} />}
+        action={canWrite && <AddButton noun="Rule" onClick={() => setEditing("new")} />}
       />
       {(remove.isError || setTold.isError) && (
         <Alert variant="destructive" role="note">
           <AlertDescription>{(remove.error ?? setTold.error)?.message}</AlertDescription>
         </Alert>
       )}
-      {rules.data.length === 0 ? (
+      <RowList>
+        <LearningPeriodRow />
+        {rules.data.map((r) => (
+          <RuleRow
+            key={r.id}
+            rule={r}
+            channels={channels.data}
+            users={users.data}
+            me={mine.data}
+            setTold={(told) => setTold.mutate({ rule: r.id, told, name: r.name })}
+            saving={save.isPending && save.variables?.id === r.id}
+            error={save.isError && save.variables?.id === r.id ? save.error.message : undefined}
+            save={(update) => {
+              const edit = editOf(r, update)
+              if (edit) save.mutate({ id: r.id, name: r.name, edit })
+            }}
+            now={rules.dataUpdatedAt}
+            arrived={arrived === r.id}
+            onEdit={() => setEditing(r.id)}
+            onEditMessage={() => setEditingMessage(r.id)}
+            onDelete={async () => {
+              const ok = await confirm({
+                title: `Delete ${r.name}?`,
+                body: (
+                  <>
+                    <p>{r.sentence}</p>
+                    <p>It stops telling anyone. Its earlier Events stay in Activity.</p>
+                  </>
+                ),
+                confirmLabel: "Delete Rule",
+                destructive: true,
+              })
+              if (ok) remove.mutate(r)
+            }}
+          />
+        ))}
+      </RowList>
+      {rules.data.length === 0 && (
         <EmptyState icon={ListChecks} title="No Rules">
           <p>The built-in Rules are created when Flowmon starts.</p>
         </EmptyState>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {rules.data.map((r) => (
-            <RuleCard
-              key={r.id}
-              rule={r}
-              channels={channels.data}
-              users={users.data}
-              me={mine.data}
-              setTold={(told) => setTold.mutate({ rule: r.id, told, name: r.name })}
-              saving={save.isPending && save.variables?.id === r.id}
-              error={save.isError && save.variables?.id === r.id ? save.error.message : undefined}
-              save={(update) => {
-                const edit = editOf(r, update)
-                if (edit) save.mutate({ id: r.id, name: r.name, edit })
-              }}
-              now={rules.dataUpdatedAt}
-              onEdit={() => setEditing(r.id)}
-              onEditMessage={() => setEditingMessage(r.id)}
-              onDelete={async () => {
-                const ok = await confirm({
-                  title: `Delete ${r.name}?`,
-                  body: (
-                    <>
-                      <p>{r.sentence}</p>
-                      <p>It stops telling anyone. Its earlier Events stay in Activity.</p>
-                    </>
-                  ),
-                  confirmLabel: "Delete Rule",
-                  destructive: true,
-                })
-                if (ok) remove.mutate(r)
-              }}
-            />
-          ))}
-        </ul>
       )}
       {messageRule && (
         <MessageSheet key={messageRule.id} rule={messageRule} open onClose={() => setEditingMessage(null)} onSaved={refresh} />
@@ -344,7 +418,7 @@ export function RulesTab() {
         rule={editRule}
         open={editing !== null && (editing === "new" || !!editRule)}
         onClose={() => setEditing(null)}
-        onSaved={refresh}
+        onSaved={(saved) => (editing === "new" ? added(saved) : refresh())}
       />
     </div>
   )

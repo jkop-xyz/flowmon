@@ -5,7 +5,9 @@ import { useState } from "react"
 import { AddButton } from "@/components/add-button"
 import type { FixSetting } from "@/lib/diagnosis"
 import { ChannelSheet, LastTest } from "@/components/notification-channels"
+import { CollapsibleRow } from "@/components/collapsible-row"
 import { FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,6 +16,7 @@ import { Switch } from "@/components/ui/switch"
 import { useSaveMutation } from "@/lib/query-client"
 import {
   fetchNotificationRules,
+  fetchReports,
   myNotifications,
   notificationsOf,
   userRecipient,
@@ -117,7 +120,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
         </label>
         {!n.email.address && (
           <p className="text-sm text-muted-foreground">
-            {self ? "Add an email address in the account card above to use this." : `${n.username} has no email address on their profile.`}
+            {self ? "Add an email address under Account above to use this." : `${n.username} has no email address on their profile.`}
           </p>
         )}
         {n.email.use && !n.email.available && (
@@ -238,17 +241,41 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
   )
 }
 
-/** Your notifications, on your profile. */
-export function UserNotificationsCard() {
+/**
+ * Your notifications, on your profile, as a row: how messages reach you. It opens by itself while
+ * a Rule or Report names you but nothing reaches you.
+ */
+export function UserNotificationsRow() {
+  const mine = useQuery({ queryKey: keyOf(myNotifications), queryFn: ({ signal }) => myNotifications.fetch(signal) })
+  const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal) })
+  const reports = useQuery({ queryKey: ["notification-reports"], queryFn: ({ signal }) => fetchReports(signal) })
+  const n = mine.data
+  const me = n && userRecipient(n.id)
+  const named = !!me && [...(rules.data ?? []), ...(reports.data ?? [])].some((r) => r.enabled && r.recipients.includes(me))
+  const reach = n && reachedBy(n)
   return (
-    <Section
+    <CollapsibleRow
+      id="notifications"
+      heading="h2"
       title="Notifications"
-      description="How Rules and Reports that name you reach you: the Channels and email address you set up here."
       hint="Others that a Rule or Report names still get their own messages."
+      summary={n && <Status tone={n.problem ? (named ? "warning" : "idle") : "ok"} label={reach ?? "Nothing reaches you"} />}
+      attention={!!n?.problem && named}
     >
+      <p className="text-sm text-muted-foreground">How Rules and Reports that name you reach you.</p>
       <UserNotificationsPanel api={myNotifications} self />
-    </Section>
+    </CollapsibleRow>
   )
+}
+
+/** How messages reach a user, in a few words ("Email and 2 Channels"), or undefined when nothing does. */
+function reachedBy(n: UserNotifications) {
+  const channels = n.channels.filter((c) => c.enabled).length
+  const parts = [
+    n.email.use && n.email.address ? "Email" : "",
+    channels === 0 ? "" : channels === 1 ? "1 Channel" : `${channels} Channels`,
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join(" and ") : undefined
 }
 
 /** An admin's view of one user's notification settings, from the Users card. */

@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "react-router"
 
-import { FormError, Section } from "@/components/page"
-import { Badge } from "@/components/ui/badge"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { FormActions, FormError } from "@/components/page"
+import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { fetchMySSO, ssoErrorMessage, startLink, unlinkSSO } from "@/lib/sso"
 import { useSaveMutation } from "@/lib/query-client"
 
-/** Profile → Single sign-on: link this account to the identity provider, or unlink it. Hidden while SSO is off. */
-export function SSOCard() {
+/** Profile → Single sign-on, as a row: link this account to the identity provider, or unlink it. Hidden while SSO is off. */
+export function SSORow() {
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
   const query = useQuery({ queryKey: ["my-sso"], queryFn: ({ signal }) => fetchMySSO(signal) })
@@ -26,47 +27,39 @@ export function SSOCard() {
   const linkError = ssoErrorMessage(params.get("sso_error"))
 
   return (
-    <Section
-      title={
-        <>
-          Single sign-on
-          {sso.linked && <Badge variant="secondary">Linked</Badge>}
-        </>
+    <CollapsibleRow
+      id="single-sign-on"
+      heading="h2"
+      title="Single sign-on"
+      summary={<Status tone={sso.linked ? "ok" : "idle"} label={sso.linked ? "Linked" : "Not linked"} />}
+      action={
+        !sso.linked && (
+          <Button size="sm" variant="outline" disabled={link.isPending} onClick={() => link.mutate()}>
+            Link your SSO account
+          </Button>
+        )
       }
-      description={
-        <>
-          {sso.linked
+      attention={!!linkError && !sso.linked}
+    >
+      <p className="text-sm text-muted-foreground">
+        {sso.linked
           ? "You can sign in with your identity provider as well as your password."
           : "Link your identity provider account to sign in with it instead of a password."}
-        </>
-      }
-      action={
-        <>
-          {sso.linked ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={unlink.isPending || !sso.hasPassword}
-              onClick={() => unlink.mutate()}
-            >
+      </p>
+      {sso.linked &&
+        (sso.hasPassword ? (
+          <FormActions>
+            <Button size="sm" variant="outline" disabled={unlink.isPending} onClick={() => unlink.mutate()}>
               Unlink
             </Button>
-          ) : (
-            <Button size="sm" variant="outline" disabled={link.isPending} onClick={() => link.mutate()}>
-              Link your SSO account
-            </Button>
-          )}
-        </>
-      }
-      className="gap-2"
-    >
-      {sso.linked && !sso.hasPassword && (
-        <p className="text-sm text-muted-foreground">
-          This account has no password, so single sign-on is the only way in and can't be unlinked.
-        </p>
-      )}
+          </FormActions>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            This account has no password, so single sign-on is the only way in and can't be unlinked.
+          </p>
+        ))}
       {linkError && !sso.linked && <p className="text-sm text-destructive">{linkError}</p>}
       <FormError error={link.error ?? unlink.error} />
-    </Section>
+    </CollapsibleRow>
   )
 }

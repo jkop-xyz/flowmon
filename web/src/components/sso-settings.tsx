@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
-import { EnvLock } from "@/components/collection-settings"
-import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { EnvLock, SettingValue } from "@/components/collection-settings"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
 import { choiceNaming } from "@/lib/choice"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,15 +11,31 @@ import { Switch } from "@/components/ui/switch"
 import { fetchSSOSettings, saveSSOSettings, type SSOSettings } from "@/lib/sso"
 import { useSaveMutation } from "@/lib/query-client"
 
-/** Settings → Access → Single sign-on: the OpenID Connect provider people can sign in with. */
-export function SSOSettingsCard() {
+/** The provider's host name, as the row's summary shows it. */
+function hostOf(issuer: string) {
+  try {
+    return new URL(issuer).host
+  } catch {
+    return issuer
+  }
+}
+
+/** Settings, Access, Single sign-on as a row: the OpenID Connect provider people can sign in with. */
+export function SSOSettingsRow() {
   const query = useQuery({ queryKey: ["sso-settings"], queryFn: ({ signal }) => fetchSSOSettings(signal) })
   return (
-    <Section
+    <CollapsibleRow
+      id="sso"
+      heading="h3"
       title="Single sign-on"
-      description="Let people sign in with the identity provider you already run."
+      summary={
+        query.data && (
+          <SettingValue locked={query.data.locked}>{query.data.issuer ? hostOf(query.data.issuer) : "Not set up"}</SettingValue>
+        )
+      }
       hint="Authentik, Authelia, Keycloak, Pocket ID, Zitadel, Google and the like, with their two-factor sign-in. Passwords keep working next to it."
     >
+      <p className="text-sm text-muted-foreground">Let people sign in with the identity provider you already run.</p>
       {query.isPending ? (
         <SectionSkeleton rows={4} />
       ) : query.isError ? (
@@ -26,7 +43,7 @@ export function SSOSettingsCard() {
       ) : (
         <SSOForm settings={query.data} />
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 

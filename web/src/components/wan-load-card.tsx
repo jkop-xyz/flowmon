@@ -148,7 +148,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           {view !== "data" && limits.length === 0 && !wan.line.fromSetting && (
             <>
               {" "}
-              <Link to="/settings/internet-line" className="underline underline-offset-4">
+              <Link to="/settings#internet-line" className="underline underline-offset-4">
                 Set your line's speed
               </Link>{" "}
               to see how full it is.

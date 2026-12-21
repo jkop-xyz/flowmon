@@ -1,15 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
-import { ApiTokensCard } from "@/components/api-tokens-card"
+import { ApiTokensRow } from "@/components/api-tokens-card"
 import { ChangePasswordForm } from "@/components/change-password-form"
-import { SSOCard } from "@/components/sso-card"
-import { TwoFactorCard } from "@/components/two-factor-card"
-import { UserNotificationsCard } from "@/components/user-notifications"
-import { Field, FormActions, FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { CollapsibleRow, RowList } from "@/components/collapsible-row"
+import { SSORow } from "@/components/sso-card"
+import { TwoFactorRow } from "@/components/two-factor-card"
+import { UserNotificationsRow } from "@/components/user-notifications"
+import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useSession } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { ResponsiveTable } from "@/components/responsive-table"
@@ -18,7 +20,10 @@ import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { endOtherSessions, endSession, fetchProfile, fetchSessions, roleLabel, saveEmail, type Profile } from "@/lib/users"
 import { useSaveMutation } from "@/lib/query-client"
 
-/** Your own account: email address, password and where you are signed in. */
+/**
+ * Your own account, one row per part: email address, notifications, password, two-factor sign-in,
+ * API tokens and where you are signed in. Rows are closed unless one needs you.
+ */
 export function ProfilePage() {
   const query = useQuery({ queryKey: ["profile"], queryFn: ({ signal }) => fetchProfile(signal) })
   return (
@@ -28,26 +33,21 @@ export function ProfilePage() {
       ) : query.isError ? (
         <QueryError title="Couldn't load your profile" error={query.error} />
       ) : (
-        <>
-          <AccountCard profile={query.data.profile} now={query.dataUpdatedAt} />
-          <UserNotificationsCard />
-          <Section
-            title="Password"
-            description="Changing it keeps this session and ends your others."
-          >
-            <ChangePasswordForm />
-          </Section>
-          <TwoFactorCard />
-          <SSOCard />
-          <ApiTokensCard permissions={query.data.profile.permissions} />
-          <SessionsCard />
-        </>
+        <RowList>
+          <AccountRow profile={query.data.profile} now={query.dataUpdatedAt} />
+          <UserNotificationsRow />
+          <PasswordRow />
+          <TwoFactorRow />
+          <SSORow />
+          <ApiTokensRow permissions={query.data.profile.permissions} />
+          <SessionsRow />
+        </RowList>
       )}
     </Page>
   )
 }
 
-function AccountCard({ profile, now }: { profile: Profile; now: number }) {
+function AccountRow({ profile, now }: { profile: Profile; now: number }) {
   const queryClient = useQueryClient()
   const [email, setEmail] = useState(profile.email)
   const save = useSaveMutation({
@@ -65,25 +65,22 @@ function AccountCard({ profile, now }: { profile: Profile; now: number }) {
   }
   const changed = email.trim() !== profile.email
   return (
-    <Section
-      title={
-        <>
-          {profile.username}
-          <Badge variant="secondary">{roleLabel(profile.role)}</Badge>
-        </>
-      }
-      description={
-        <>
-          {profile.lastLoginAt ? (
-            <>
-              Last signed in <TimeAgo iso={profile.lastLoginAt} now={now} />.
-            </>
-          ) : (
-            "You haven't signed in before."
-          )}
-        </>
-      }
+    <CollapsibleRow
+      id="account"
+      heading="h2"
+      title="Account"
+      subtitle={`${profile.username} · ${roleLabel(profile.role)}`}
+      summary={<span className="text-sm text-muted-foreground">{profile.email || "No email address"}</span>}
     >
+      <p className="text-sm text-muted-foreground">
+        {profile.lastLoginAt ? (
+          <>
+            Last signed in <TimeAgo iso={profile.lastLoginAt} now={now} />.
+          </>
+        ) : (
+          "You haven't signed in before."
+        )}
+      </p>
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
         <Field id="profile-email" label="Email address" error={errors.email} hint="Optional. Flowmon uses it for notifications you choose to get.">
           <Input
@@ -107,11 +104,27 @@ function AccountCard({ profile, now }: { profile: Profile; now: number }) {
           </Button>
         </FormActions>
       </form>
-    </Section>
+    </CollapsibleRow>
   )
 }
 
-function SessionsCard() {
+/** Open by itself for a user who must change their password. */
+function PasswordRow() {
+  const mustChange = useSession()?.mustChangePassword ?? false
+  return (
+    <CollapsibleRow
+      id="password"
+      heading="h2"
+      title="Password"
+      attention={mustChange}
+    >
+      <p className="text-sm text-muted-foreground">Changing it keeps this session and ends your others.</p>
+      <ChangePasswordForm />
+    </CollapsibleRow>
+  )
+}
+
+function SessionsRow() {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["sessions"], queryFn: ({ signal }) => fetchSessions(signal) })
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["sessions"] })
@@ -142,15 +155,19 @@ function SessionsCard() {
   )
 
   return (
-    <Section
+    <CollapsibleRow
+      id="sessions"
+      heading="h2"
       title="Sessions"
-      description="Where you are signed in. End one you don't recognise or no longer use."
+      summary={
+        query.data && <span className="text-sm text-muted-foreground">{sessions.length === 1 ? "1 session" : `${sessions.length} sessions`}</span>
+      }
       action={
-        <>
+        others > 0 && (
           <Button
             size="sm"
             variant="outline"
-            disabled={others === 0 || endOthers.isPending}
+            disabled={endOthers.isPending}
             onClick={async () => {
               const ok = await confirm({
                 title: `End ${others === 1 ? "the other session" : `${others} other sessions`}?`,
@@ -163,10 +180,10 @@ function SessionsCard() {
           >
             End all other sessions
           </Button>
-        </>
+        )
       }
-      className="gap-4"
     >
+      <p className="text-sm text-muted-foreground">Where you are signed in. End one you don't recognise or no longer use.</p>
       {query.isPending ? (
         <SectionSkeleton rows={2} />
       ) : query.isError ? (
@@ -226,6 +243,6 @@ function SessionsCard() {
         </ResponsiveTable>
       )}
       <FormError error={end.error ?? endOthers.error} />
-    </Section>
+    </CollapsibleRow>
   )
 }

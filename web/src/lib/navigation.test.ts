@@ -16,7 +16,7 @@ const insideArea: Record<string, string> = {
   "/remote": "/remote/192.0.2.1",
   "/sources": "/snmp/router-1",
   "/notifications": "/notifications/rules",
-  "/settings": "/settings/stores",
+  "/settings": "/settings/users",
 }
 
 const pathsOf = (item: NavItem) => [item.path, ...(insideArea[item.path] ? [insideArea[item.path]] : [])]
@@ -57,7 +57,7 @@ describe("navigation permissions", () => {
   it("has no System logs item: Diagnostics is a Settings page, and its title and filters are Settings'", () => {
     const titles = (perms: Permission[]) => visibleNavItems(perms).map((i) => i.title)
     for (const perms of [rolePermissions.viewer, rolePermissions.operator, rolePermissions.admin]) expect(titles(perms)).not.toContain("System logs")
-    expect(routeMeta("/settings/diagnostics")).toMatchObject({ title: "Settings", activePath: "/settings", filters: { timeRange: true } })
+    expect(routeMeta("/settings/diagnostics")).toMatchObject({ title: "Diagnostics", activePath: "/settings", parent: { path: "/settings" }, filters: { timeRange: true } })
     expect(canOpenPath("/settings/diagnostics", rolePermissions.operator)).toBe(true)
   })
 

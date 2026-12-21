@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { LogStoreCard } from "@/components/log-store-card"
+import { LogStoreRow } from "@/components/log-store-card"
 import { expectNoInternalIds } from "@/test/no-internal-ids"
 
 const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices", enabled: true, settings: {}, created: "", secretsSet: [], locked: false, health: { state: "ok", since: "" } }
@@ -26,18 +27,19 @@ const info = {
 
 afterEach(cleanup)
 
-describe("LogStoreCard", () => {
-  it("names each Data Source and never shows its ID", () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+describe("LogStoreRow", () => {
+  it("names each Data Source and never shows its ID", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     client.setQueryData(["log-store"], info)
     client.setQueryData(["sources"], { kinds: [{ name: "syslog", title: "Syslog", category: "logs", description: "", fields: [] }], sources: [syslog] })
     const { container } = render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <LogStoreCard />
+          <LogStoreRow />
         </MemoryRouter>
       </QueryClientProvider>,
     )
+    await userEvent.click(screen.getByRole("button", { name: "Log Store" }))
     expect(screen.getByText("Network devices")).toBeTruthy()
     expect(screen.getByText("deleted source")).toBeTruthy()
     expectNoInternalIds(container, [syslog.id, "00ff00ff00ff00ff"])

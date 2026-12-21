@@ -1,10 +1,9 @@
 import { NavLink, Navigate, useLocation, useParams } from "react-router"
 
-import { LearningPeriodCard } from "@/components/collection-settings"
 import { ChannelsTab } from "@/components/notification-channels"
 import { ReportsTab } from "@/components/notification-reports"
 import { RulesTab } from "@/components/notification-rules"
-import { Page, WriteGate } from "@/components/page"
+import { Page } from "@/components/page"
 import { notificationTabs } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
 
@@ -15,19 +14,10 @@ const tabs: Tab[] = [
   {
     id: "rules",
     title: notificationTabs.rules,
-    content: (
-      <div className="flex flex-col gap-4">
-        <WriteGate permission="settings:write">
-          <LearningPeriodCard />
-        </WriteGate>
-        <WriteGate permission="rules:write">
-          <RulesTab />
-        </WriteGate>
-      </div>
-    ),
+    content: <RulesTab />,
   },
-  { id: "reports", title: notificationTabs.reports, content: <WriteGate permission="rules:write"><ReportsTab /></WriteGate> },
-  { id: "channels", title: notificationTabs.channels, content: <WriteGate permission="channels:write"><ChannelsTab /></WriteGate> },
+  { id: "reports", title: notificationTabs.reports, content: <ReportsTab /> },
+  { id: "channels", title: notificationTabs.channels, content: <ChannelsTab /> },
 ]
 
 export function NotificationsPage() {

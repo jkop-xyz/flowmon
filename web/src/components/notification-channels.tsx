@@ -4,9 +4,11 @@ import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
+import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { Diagnosis } from "@/components/diagnosis"
+import { Status } from "@/components/status"
 import { diagnosisOf, focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
-import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
+import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { useDraft } from "@/hooks/use-draft"
 import { useCan } from "@/hooks/use-can"
@@ -14,7 +16,6 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { useSaveMutation } from "@/lib/query-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -23,6 +24,8 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import {
   fetchChannelKinds,
+  fetchNotificationRules,
+  fetchReports,
   fetchSettings,
   fetchUserEmailChannel,
   saveUserEmailChannel,
@@ -33,12 +36,14 @@ import {
   type ChannelInput,
   type ChannelKind,
 } from "@/lib/api"
+import { channelHealth, latestDeliveries, recentEventsQuery } from "@/lib/attention"
 import { inputOf, target } from "@/lib/channels"
+import { statusWords } from "@/lib/status"
 
 const channelsKey = ["notification-channels"]
 
 /** The element an error toast's Show goes to. */
-const channelCardId = (id: string) => `channel-card-${id}`
+const channelRowId = (id: string) => `channel-${id}`
 
 /**
  * The Channels tab: every Channel with its on switch and last test, and a sheet to add or edit one.
@@ -52,6 +57,11 @@ export function ChannelsTab() {
   const channels = useQuery({ queryKey: channelsKey, queryFn: ({ signal }) => sharedChannels.list(signal) })
   const kinds = useQuery({ queryKey: ["notification-kinds"], queryFn: ({ signal }) => fetchChannelKinds(signal), staleTime: Infinity })
   const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  // Who uses each Channel, and its latest message, for the rows' summaries. Either may be refused or
+  // fail; the rows then say less.
+  const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal), enabled: full })
+  const reports = useQuery({ queryKey: ["notification-reports"], queryFn: ({ signal }) => fetchReports(signal), enabled: full })
+  const events = useQuery({ ...recentEventsQuery, enabled: full })
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   // The setting a fix opened the sheet at.
@@ -73,7 +83,7 @@ export function ChannelsTab() {
       refresh()
     },
     failed: "Couldn't change the Channel",
-    show: (c) => channelCardId(c.id),
+    show: (c) => channelRowId(c.id),
   })
   const test = useMutation({ mutationFn: (c: Channel) => sharedChannels.test(c.id), onSettled: refresh })
 
@@ -83,6 +93,14 @@ export function ChannelsTab() {
   const now = channels.dataUpdatedAt
   const editChannel = channels.data.find((c) => c.id === editing)
   const publicUrlMissing = settings.data && !settings.data.publicUrl.value
+  const deliveries = latestDeliveries(events.data?.events ?? [])
+  const usedBy = (id: string) => {
+    if (!rules.data && !reports.data) return undefined
+    const n = (rules.data ?? []).filter((r) => r.recipients.includes(id)).length
+    const m = (reports.data ?? []).filter((r) => r.recipients.includes(id)).length
+    const parts = [n > 0 && plural(n, "Rule"), m > 0 && plural(m, "Report")].filter(Boolean)
+    return parts.length ? `used by ${parts.join(", ")}` : "used by nothing"
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -90,12 +108,12 @@ export function ChannelsTab() {
         description="Where messages go."
         hintLabel="Channels"
         hint="Each Channel has its own Send test button, so you know it works before a Rule needs it."
-        action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
+        action={canChannels && <AddButton noun="Channel" onClick={() => setEditing("new")} />}
       />
       {publicUrlMissing && (
         <p className="text-sm text-muted-foreground">
           No Public URL is set, so messages go without links.{" "}
-          <Link to="/settings/public-url" className="underline underline-offset-4">
+          <Link to="/settings#public-url" className="underline underline-offset-4">
             Set it in Settings
           </Link>
           .
@@ -105,83 +123,35 @@ export function ChannelsTab() {
         <EmptyState
           icon={Bell}
           title="No Channels yet"
-          action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
+          action={canChannels && <AddButton noun="Channel" onClick={() => setEditing("new")} />}
         >
           <p>Add an ntfy topic or a webhook, then send it a test message.</p>
         </EmptyState>
-      ) : !full ? (
-        <ul className="flex flex-col gap-3">
-          {channels.data.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-4">
-              <span className="font-medium">{c.name}</span>
-              <Badge variant="secondary">{c.kindName}</Badge>
-              {!c.enabled && <Badge variant="outline">Off</Badge>}
-            </li>
-          ))}
-        </ul>
       ) : (
-        <ul className="flex flex-col gap-3">
+        <RowList>
           {channels.data.map((c) => (
-            <li key={c.id} id={channelCardId(c.id)} className="flex flex-col gap-3 rounded-lg border p-4">
-              <div className="flex items-start gap-3">
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">{c.name}</span>
-                    <Badge variant="secondary">{c.kindName}</Badge>
-                    {!c.enabled && <Badge variant="outline">Off</Badge>}
-                  </div>
-                  <p className="truncate font-mono text-xs text-muted-foreground" title={target(c)}>
-                    {target(c)}
-                  </p>
-                </div>
-                <label className="flex shrink-0 items-center gap-2 text-sm">
-                  <Switch
-                    checked={c.enabled}
-                    disabled={toggle.isPending || !!c.problem}
-                    onCheckedChange={() => toggle.mutate(c)}
-                    aria-label={`${c.name} is on`}
-                  />
-                  <span className="sr-only sm:not-sr-only">{c.enabled ? "On" : "Off"}</span>
-                </label>
-              </div>
-              {c.problem && (
-                <Alert variant="warning">
-                  <AlertDescription>{c.problem}</AlertDescription>
-                </Alert>
-              )}
-              {toggle.isError && toggle.variables?.id === c.id && (
-                <Alert variant="destructive" role="note">
-                  <AlertDescription>Didn't save: {toggle.error.message}. It is back as it was.</AlertDescription>
-                </Alert>
-              )}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <LastTest
-                  channel={c}
-                  now={now}
-                  sending={test.isPending && test.variables?.id === c.id}
-                  fixes={canChannels ? { focus: (at) => edit(c.id, at) } : undefined}
-                />
-                <div className="ml-auto flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={test.isPending || !!c.problem}
-                    onClick={() => test.mutate(c)}
-                  >
-                    <Send />
-                    {test.isPending && test.variables?.id === c.id ? "Sending…" : "Send test"}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => edit(c.id)}>
-                    Edit
-                  </Button>
-                </div>
-              </div>
-            </li>
+            <ChannelRow
+              key={c.id}
+              channel={c}
+              health={channelHealth(c, deliveries.get(c.id))}
+              usedBy={usedBy(c.id)}
+              full={full}
+              now={now}
+              toggling={toggle.isPending}
+              toggleError={toggle.isError && toggle.variables?.id === c.id ? toggle.error.message : undefined}
+              onToggle={() => toggle.mutate(c)}
+              sending={test.isPending && test.variables?.id === c.id}
+              onTest={() => test.mutate(c)}
+              testBusy={test.isPending}
+              onEdit={canChannels ? (at) => edit(c.id, at) : undefined}
+            />
           ))}
-        </ul>
+        </RowList>
       )}
       <FormError error={test.error} />
-      <UserEmailChannel channels={channels.data} />
+      <WriteGate permission="channels:write">
+        <UserEmailChannel channels={channels.data} />
+      </WriteGate>
       <ChannelSheet
         key={editing ?? "closed"}
         api={sharedChannels}
@@ -193,6 +163,135 @@ export function ChannelsTab() {
         onSaved={refresh}
       />
     </div>
+  )
+}
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
+
+/**
+ * A Channel as a row: on its summary the state of its latest test or message, its kind and who uses
+ * it, with its on switch. It opens by itself while it can't deliver, at the diagnosis and fixes.
+ * Someone who can change neither Rules nor Channels sees only the summary.
+ */
+function ChannelRow({
+  channel: c,
+  health,
+  usedBy,
+  full,
+  now,
+  toggling,
+  toggleError,
+  onToggle,
+  sending,
+  testBusy,
+  onTest,
+  onEdit,
+}: {
+  channel: Channel
+  health: ReturnType<typeof channelHealth>
+  usedBy?: string
+  full: boolean
+  now: number
+  toggling: boolean
+  /** Why turning it on or off didn't save. */
+  toggleError?: string
+  onToggle: () => void
+  sending: boolean
+  testBusy: boolean
+  onTest: () => void
+  /** For someone who may edit the Channel; `at` is the setting a fix goes to. */
+  onEdit?: (at?: FixSetting) => void
+}) {
+  const failing = c.enabled && health.failed
+  const at = health.delivery ? new Date(health.delivery.at).toISOString() : (c.lastTest?.at ?? c.testedAt)
+  const state = !c.enabled
+    ? { tone: "idle" as const, word: statusWords.off.word }
+    : health.by === "problem"
+      ? { tone: "failing" as const, word: "Can't send" }
+      : health.by === "send"
+        ? health.failed
+          ? { tone: "failing" as const, word: "Last send failed" }
+          : { tone: "ok" as const, word: "Sent" }
+        : health.by === "test"
+          ? health.failed
+            ? { tone: "failing" as const, word: "Test failed" }
+            : { tone: "ok" as const, word: "Test sent" }
+          : { tone: "idle" as const, word: "Not tested" }
+  return (
+    <CollapsibleRow
+      id={channelRowId(c.id)}
+      title={c.name}
+      summary={
+        <Status
+          tone={state.tone}
+          label={
+            <>
+              {state.word}
+              {at && c.enabled && health.by !== "problem" && (
+                <>
+                  {" "}
+                  <TimeAgo iso={at} now={now} />
+                </>
+              )}
+            </>
+          }
+          detail={[c.kindName, usedBy].filter(Boolean).join(" · ")}
+        />
+      }
+      action={
+        onEdit && (
+          <Switch checked={c.enabled} disabled={toggling || !!c.problem} onCheckedChange={onToggle} aria-label={`${c.name} is on`} />
+        )
+      }
+      attention={failing || !!toggleError}
+    >
+      {!full ? (
+        <p className="text-sm text-muted-foreground">
+          A {c.kindName} Channel. Where it sends and what it answered are for those who can change Channels or Rules.
+        </p>
+      ) : (
+        <>
+          <p className="truncate font-mono text-xs text-muted-foreground" title={target(c)}>
+            {target(c)}
+          </p>
+          {c.problem && (
+            <Alert variant="warning">
+              <AlertDescription>{c.problem}</AlertDescription>
+            </Alert>
+          )}
+          {toggleError && (
+            <Alert variant="destructive" role="note">
+              <AlertDescription>Didn't save: {toggleError}. It is back as it was.</AlertDescription>
+            </Alert>
+          )}
+          {health.delivery?.failed && (
+            <div className="flex w-full min-w-0 flex-col gap-1.5">
+              <p className="text-sm text-muted-foreground">
+                Last message failed · <TimeAgo iso={new Date(health.delivery.at).toISOString()} now={now} /> ·{" "}
+                <Link to="/activity?problems=1" className="underline underline-offset-4">
+                  See it in Activity
+                </Link>
+              </p>
+              {health.diagnosis && <Diagnosis diagnosis={health.diagnosis} fixes={onEdit ? { focus: onEdit } : undefined} />}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <LastTest channel={c} now={now} sending={sending} fixes={onEdit ? { focus: onEdit } : undefined} />
+            {onEdit && (
+              <div className="ml-auto flex items-center gap-2">
+                <Button size="sm" variant="outline" disabled={testBusy || !!c.problem} onClick={onTest}>
+                  <Send />
+                  {sending ? "Sending…" : "Send test"}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => onEdit()}>
+                  Edit
+                </Button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </CollapsibleRow>
   )
 }
 

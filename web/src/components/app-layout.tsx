@@ -69,7 +69,7 @@ function AppFooter() {
       {driver && (
         <>
           <span aria-hidden>·</span>
-          <Link to="/settings/stores" className="underline-offset-4 hover:underline">
+          <Link to="/settings#app-store" className="underline-offset-4 hover:underline">
             App Store: {appStoreNames[driver]}
           </Link>
         </>
@@ -77,7 +77,7 @@ function AppFooter() {
       {engineStores(status.data).map((s) => (
         <Fragment key={s.name}>
           <span aria-hidden>·</span>
-          <Link to="/settings/stores" className="underline-offset-4 hover:underline">
+          <Link to={`/settings#${s.name === "Log Store" ? "log-store" : "flow-store"}`} className="underline-offset-4 hover:underline">
             {s.name}: {s.engine}
           </Link>
         </Fragment>

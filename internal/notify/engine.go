@@ -50,7 +50,7 @@ type EngineStore interface {
 	AddNotificationRule(ctx context.Context, r flowstore.NotificationRule) (bool, error)
 	UpdateNotificationRule(ctx context.Context, r flowstore.NotificationRule) error
 	DeleteNotificationRule(ctx context.Context, id, statePrefix string) (bool, error)
-	LastNotificationMessages(ctx context.Context) (map[string]time.Time, error)
+	LastNotificationMessages(ctx context.Context) (map[string]flowstore.LastMessage, error)
 	NotificationState(ctx context.Context, prefix string) (map[string]string, error)
 	NotificationUsers(ctx context.Context) ([]flowstore.NotificationUser, error)
 	SetNotificationState(ctx context.Context, values map[string]string) error

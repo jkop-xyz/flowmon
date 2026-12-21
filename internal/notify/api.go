@@ -49,6 +49,8 @@ type RuleView struct {
 	Problem string `json:"problem,omitempty"`
 	// LastFired is when the Rule last started a message; nil if it never did.
 	LastFired *time.Time `json:"lastFired"`
+	// LastSendFailed says a delivery of the Rule's latest message failed.
+	LastSendFailed bool `json:"lastSendFailed,omitempty"`
 }
 
 // RuleUpdate is what a user changes of a Rule. Nil fields stay as they are.
@@ -99,8 +101,8 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 			v.Kinds = append(v.Kinds, KindView{Kind: k.Kind, Label: k.Label, Recovery: k.Recovery, Title: k.Message.Title, Body: k.Message.Body,
 				Override: overridesOf(r)[k.Kind], Placeholders: placeholders(k.Sample)})
 		}
-		if at, ok := last[r.ID]; ok {
-			v.LastFired = &at
+		if m, ok := last[r.ID]; ok {
+			v.LastFired, v.LastSendFailed = &m.At, m.Failed
 		}
 		switch {
 		case isThresholdTemplate(t.ID):

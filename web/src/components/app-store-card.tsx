@@ -1,20 +1,28 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
-import { NamedStatus } from "@/components/status"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { NamedStatus, Status } from "@/components/status"
 import { appStoreNames, fetchStatus } from "@/lib/api"
 
 /** Which database the App Store is in, and whether it answers. */
-export function AppStoreCard() {
+export function AppStoreRow() {
   const query = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
   const s = query.data?.appStore
   return (
-    <Section
+    <CollapsibleRow
+      id="app-store"
+      heading="h3"
       title="App Store"
-      description="Accounts, sessions, Host Labels and Service Names."
+      summary={
+        s?.driver && (
+          <Status tone={s.available ? "ok" : "failing"} label={appStoreNames[s.driver]} detail={s.available ? "Answering" : "Not answering"} />
+        )
+      }
+      attention={!!s?.configured && !!s.driver && !s.available}
       hint={
         <>
-          <p>Flows and the settings above are in the Flow Store, below.</p>
+          <p>Flows and the settings above are in the Flow Store.</p>
           {s?.driver && (
             <p>
               {s.driver === "sqlite" && "Kept in the data directory next to the Flow Store, and backed up with it. "}
@@ -23,17 +31,17 @@ export function AppStoreCard() {
           )}
         </>
       }
-      className="text-sm"
     >
+      <p className="text-sm text-muted-foreground">Accounts, sessions, Host Labels and Service Names.</p>
       {query.isPending ? (
         <SectionSkeleton rows={2} />
       ) : query.isError ? (
         <QueryError title="Couldn't load the App Store's status" error={query.error} />
       ) : !s?.configured || !s.driver ? (
-        <p className="text-muted-foreground">Not set up yet.</p>
+        <p className="text-sm text-muted-foreground">Not set up yet.</p>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium">{appStoreNames[s.driver]}</span>
             {s.available ? (
               <NamedStatus status="healthy" />
@@ -52,6 +60,6 @@ export function AppStoreCard() {
           )}
         </>
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }

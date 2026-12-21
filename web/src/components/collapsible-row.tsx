@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react"
 import { useId, useState, type ReactNode } from "react"
-import { useLocation } from "react-router"
+import { Link, useLocation } from "react-router"
 
 import { DocsLink, InfoHint, type DocsTarget } from "@/components/info-hint"
 import { RowTitleContext } from "@/hooks/use-row-title"
@@ -36,6 +36,35 @@ export function RowList({ className, children }: { className?: string; children:
   return <div className={cn("overflow-hidden rounded-lg border bg-card", className)}>{children}</div>
 }
 
+/**
+ * A row that goes to a page of its own: its title, a summary and a chevron, the whole row a link.
+ * It sits among collapsible rows, with its title in a heading of the same level.
+ */
+export function LinkRow({ to, title, summary, heading: Heading = "h3" }: { to: string; title: string; summary?: ReactNode; heading?: "h2" | "h3" }) {
+  const names = useId()
+  return (
+    <div className="relative flex items-center gap-3 border-b px-4 py-3 last:border-b-0 hover:bg-muted/60 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        <Heading className="min-w-32 flex-1 truncate font-medium">
+          <Link
+            to={to}
+            aria-describedby={summary ? `${names}-summary` : undefined}
+            className="outline-none after:absolute after:inset-0 after:content-['']"
+          >
+            {title}
+          </Link>
+        </Heading>
+        {summary && (
+          <span id={`${names}-summary`} className="shrink-0 max-sm:w-full">
+            {summary}
+          </span>
+        )}
+      </div>
+      <ChevronRight aria-hidden className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
+    </div>
+  )
+}
+
 /** `hint` is more about the row, in an (i) before the action; a `title` that isn't a string needs a `hintLabel` ("About <hintLabel>"). */
 type RowHinted =
   | { title: ReactNode; hint?: undefined; hintDocs?: undefined; hintLabel?: undefined }
@@ -44,8 +73,8 @@ type RowHinted =
 
 /**
  * One thing on a page as a row: icon, title, a line below it, a summary and an action on the
- * right, and a chevron. Closed until it is opened, except that it opens by itself while it
- * `attention`s something or a link or `targeted` pick points at it. Nothing is remembered.
+ * right, and a chevron. Closed until it is opened, except that it opens by itself when it starts
+ * to need `attention` or a link or `targeted` pick points at it. Nothing is remembered.
  *
  * The whole row opens and closes it, except the action. `id` is the row's anchor: a link to
  * `#id` opens the row (and `holds` claims the links to things inside it).
@@ -62,8 +91,10 @@ export function CollapsibleRow({
   hintLabel,
   attention = false,
   targeted = false,
+  highlight = false,
   holds,
   size = "default",
+  heading,
   children,
 }: {
   id?: string
@@ -77,22 +108,28 @@ export function CollapsibleRow({
   attention?: boolean
   /** Something else points at the row, such as an item picked in the URL. */
   targeted?: boolean
+  /** Marks the row for a moment, such as one just added. */
+  highlight?: boolean
   /** Claims the URL hashes of things inside the row, so a link to one of them opens it. */
   holds?: (hash: string) => boolean
   /** "sm" for a row inside another row. */
   size?: "default" | "sm"
+  /** The level of the row's heading, for rows that are the parts of a page (an accordion): its trigger sits in it. */
+  heading?: "h2" | "h3"
   children?: ReactNode
 } & RowHinted) {
   const { hash, key } = useLocation()
   const hashed = hashTargets(hash, id, holds)
   const [choice, setChoice] = useState<RowChoice>(null)
   // A navigation to the row's hash opens it, also after it was closed by hand and also
-  // when the hash is the same. A pick (`targeted`) opens it only as it starts pointing at the row.
-  const [seen, setSeen] = useState({ hashKey: "", targeted: false })
+  // when the hash is the same. A pick (`targeted`) opens it only as it starts pointing at the row,
+  // and `attention` as it starts: the row then stays open until closed by hand, so fixing what
+  // opened it doesn't close it under the person's hands.
+  const [seen, setSeen] = useState({ hashKey: "", targeted: false, attention: false })
   const hashKey = hashed ? key : ""
-  if (hashKey !== seen.hashKey || targeted !== seen.targeted) {
-    setSeen({ hashKey, targeted })
-    if ((hashKey && hashKey !== seen.hashKey) || (targeted && !seen.targeted)) setChoice(true)
+  if (hashKey !== seen.hashKey || targeted !== seen.targeted || attention !== seen.attention) {
+    setSeen({ hashKey, targeted, attention })
+    if ((hashKey && hashKey !== seen.hashKey) || (targeted && !seen.targeted) || (attention && !seen.attention)) setChoice(true)
   }
   const open = rowOpen(choice, attention, hashed || targeted)
   // Once opened, the content stays mounted while closed, so typed input survives closing.
@@ -101,12 +138,39 @@ export function CollapsibleRow({
   const names = useId()
   const describedBy = [subtitle && `${names}-subtitle`, summary && `${names}-summary`].filter(Boolean).join(" ")
   const small = size === "sm"
+  const Heading = heading
+  const trigger = (
+    <CollapsibleTrigger
+      aria-labelledby={`${names}-title`}
+      aria-describedby={describedBy || undefined}
+      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left outline-none after:absolute after:inset-0 after:content-['']">
+      {icon && (
+        <span
+          aria-hidden
+          className={cn(
+            "flex shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4",
+            small ? "size-6" : "size-8",
+          )}
+        >
+          {icon}
+        </span>
+      )}
+      <span className="min-w-32 flex-1">
+        <span id={`${names}-title`} className={cn("block truncate font-medium", small && "text-sm")}>{title}</span>
+        {subtitle && <span id={`${names}-subtitle`} className="block truncate text-sm text-muted-foreground">{subtitle}</span>}
+      </span>
+      {summary && (
+        // On a phone the summary drops under the name, in line with it.
+        <span id={`${names}-summary`} className={cn("shrink-0 max-sm:w-full", icon && !small && "max-sm:pl-11")}>{summary}</span>
+      )}
+    </CollapsibleTrigger>
+  )
   return (
     <Collapsible
       id={id}
       open={open}
       onOpenChange={setChoice}
-      className="scroll-mt-4 border-b last:border-b-0"
+      className={cn("scroll-mt-4 border-b transition-colors duration-700 last:border-b-0", highlight && "bg-info/10")}
     >
       {/* The trigger stretches over the whole row; the action sits above it. */}
       <div
@@ -116,30 +180,13 @@ export function CollapsibleRow({
           small ? "px-3 py-2" : "px-4 py-3",
         )}
       >
-        <CollapsibleTrigger
-          aria-labelledby={`${names}-title`}
-          aria-describedby={describedBy || undefined}
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left outline-none after:absolute after:inset-0 after:content-['']">
-          {icon && (
-            <span
-              aria-hidden
-              className={cn(
-                "flex shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4",
-                small ? "size-6" : "size-8",
-              )}
-            >
-              {icon}
-            </span>
-          )}
-          <span className="min-w-32 flex-1">
-            <span id={`${names}-title`} className={cn("block truncate font-medium", small && "text-sm")}>{title}</span>
-            {subtitle && <span id={`${names}-subtitle`} className="block truncate text-sm text-muted-foreground">{subtitle}</span>}
-          </span>
-          {summary && (
-            // On a phone the summary drops under the name, in line with it.
-            <span id={`${names}-summary`} className={cn("shrink-0 max-sm:w-full", icon && !small && "max-sm:pl-11")}>{summary}</span>
-          )}
-        </CollapsibleTrigger>
+        {Heading ? (
+          <Heading aria-labelledby={`${names}-title`} className="contents">
+            {trigger}
+          </Heading>
+        ) : (
+          trigger
+        )}
         {hint && (
           <div className="relative z-10 shrink-0">
             <InfoHint title={hintLabel ?? (title as string)} docs={hintDocs}>
