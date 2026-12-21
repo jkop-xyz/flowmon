@@ -145,7 +145,8 @@ describe("the page's title", () => {
   })
 
   it("covers the sub-pages, the guides and the pages outside the sidebar", () => {
-    expect(documentTitle("/settings/retention")).toBe("Retention · Settings · Flowmon")
+    expect(documentTitle("/settings/users")).toBe("Users · Settings · Flowmon")
+    expect(documentTitle("/settings")).toBe("Settings · Flowmon")
     expect(documentTitle("/notifications/channels")).toBe("Channels · Notifications · Flowmon")
     expect(documentTitle("/guide/mikrotik")).toBe("MikroTik setup guide · Flowmon")
     expect(documentTitle("/guide/classification")).toBe("Classification guide · Sources · Flowmon")

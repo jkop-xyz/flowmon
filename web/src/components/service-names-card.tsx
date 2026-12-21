@@ -3,7 +3,10 @@ import { Pencil, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
-import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { SettingValue } from "@/components/collection-settings"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo, WriteGate } from "@/components/page"
+import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -30,7 +33,8 @@ function useInvalidate() {
 }
 
 /** The user's own Service Names, which win over the IANA registry's. */
-export function ServiceNamesCard() {
+export function ServiceNamesRow() {
+  const canWrite = useCan("labels:write")
   const query = useQuery({ queryKey: ["user-service-names"], queryFn: ({ signal }) => fetchServiceNames(signal) })
   const [editing, setEditing] = useState<UserServiceName | "new" | null>(null)
   const names = query.data?.names ?? []
@@ -79,72 +83,75 @@ export function ServiceNamesCard() {
   )
   const opens = useOpenRows()
   return (
-    <Section
-      title="Service Names"
-      description="Service Ports are named from the IANA registry, such as 443/tcp https."
+    <CollapsibleRow
+      id="service-names"
+      heading="h3"
+      title="Service names"
+      summary={query.data && <SettingValue>{names.length === 0 ? "None of your own" : `${names.length} of your own`}</SettingValue>}
       hint="Name your own services here, such as 8006 proxmox; your names win."
-      action={editing === null && (
-        <AddButton noun="name" onClick={() => setEditing("new")} />
-      )}
-      className="gap-4"
+      action={canWrite && editing === null && <AddButton noun="name" short onClick={() => setEditing("new")} />}
+      targeted={editing !== null}
     >
-      {editing !== null && (
-        <Section sub title={editing === "new" ? "Add service name" : "Edit service name"}>
-          <ServiceNameForm
-            key={editing === "new" ? "new" : serviceKey(editing.protocol, editing.port)}
-            existing={editing === "new" ? undefined : editing}
-            onDone={() => setEditing(null)}
-          />
-        </Section>
-      )}
-      {query.isPending ? (
-        <SectionSkeleton rows={2} />
-      ) : query.isError ? (
-        <QueryError title="Couldn't load your Service Names" error={query.error} />
-      ) : names.length === 0 ? (
-        editing === null && <p className="text-sm text-muted-foreground">You haven't named any ports yet.</p>
-      ) : (
-        <ResponsiveTable
-          label="Service names"
-          rows={names}
-          rowKey={(n) => serviceKey(n.protocol, n.port)}
-          listRow={(n) => ({
-            title: n.name,
-            value: <span className="font-mono text-ident">{portLabel(n)}</span>,
-            detail: (
-              <>
-                IANA: {n.ianaName ?? "—"} · changed <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
-              </>
-            ),
-            ...opens(serviceKey(n.protocol, n.port), actions(n)),
-          })}
-          head={
-            <TableRow>
-              <TableHead>Port</TableHead>
-              <TableHead>Your name</TableHead>
-              <TableHead>IANA name</TableHead>
-              <TableHead>Changed</TableHead>
-              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
-            </TableRow>
-          }
-        >
-          {names.map((n) => (
-              <TableRow key={serviceKey(n.protocol, n.port)}>
-                <TableCell className="font-mono text-ident">{portLabel(n)}</TableCell>
-                <TableCell className="max-w-48 truncate" title={n.name}>
-                  {n.name}
-                </TableCell>
-                <TableCell className="text-muted-foreground">{n.ianaName ?? "—"}</TableCell>
-                <TableCell className="text-muted-foreground">
-                  <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
-                </TableCell>
-                <TableCell>{actions(n)}</TableCell>
+      <p className="text-sm text-muted-foreground">Service Ports are named from the IANA registry, such as 443/tcp https.</p>
+      <WriteGate permission="labels:write">
+        {editing !== null && (
+          <Section sub title={editing === "new" ? "Add service name" : "Edit service name"}>
+            <ServiceNameForm
+              key={editing === "new" ? "new" : serviceKey(editing.protocol, editing.port)}
+              existing={editing === "new" ? undefined : editing}
+              onDone={() => setEditing(null)}
+            />
+          </Section>
+        )}
+        {query.isPending ? (
+          <SectionSkeleton rows={2} />
+        ) : query.isError ? (
+          <QueryError title="Couldn't load your Service Names" error={query.error} />
+        ) : names.length === 0 ? (
+          editing === null && <p className="text-sm text-muted-foreground">You haven't named any ports yet.</p>
+        ) : (
+          <ResponsiveTable
+            label="Service names"
+            rows={names}
+            rowKey={(n) => serviceKey(n.protocol, n.port)}
+            listRow={(n) => ({
+              title: n.name,
+              value: <span className="font-mono text-ident">{portLabel(n)}</span>,
+              detail: (
+                <>
+                  IANA: {n.ianaName ?? "—"} · changed <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
+                </>
+              ),
+              ...opens(serviceKey(n.protocol, n.port), actions(n)),
+            })}
+            head={
+              <TableRow>
+                <TableHead>Port</TableHead>
+                <TableHead>Your name</TableHead>
+                <TableHead>IANA name</TableHead>
+                <TableHead>Changed</TableHead>
+                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
               </TableRow>
-          ))}
-        </ResponsiveTable>
-      )}
-      <FormError error={remove.error} />
-    </Section>
+            }
+          >
+            {names.map((n) => (
+                <TableRow key={serviceKey(n.protocol, n.port)}>
+                  <TableCell className="font-mono text-ident">{portLabel(n)}</TableCell>
+                  <TableCell className="max-w-48 truncate" title={n.name}>
+                    {n.name}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{n.ianaName ?? "—"}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
+                  </TableCell>
+                  <TableCell>{actions(n)}</TableCell>
+                </TableRow>
+            ))}
+          </ResponsiveTable>
+        )}
+        <FormError error={remove.error} />
+      </WriteGate>
+    </CollapsibleRow>
   )
 }
 

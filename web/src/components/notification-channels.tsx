@@ -113,7 +113,7 @@ export function ChannelsTab() {
       {publicUrlMissing && (
         <p className="text-sm text-muted-foreground">
           No Public URL is set, so messages go without links.{" "}
-          <Link to="/settings/public-url" className="underline underline-offset-4">
+          <Link to="/settings#public-url" className="underline underline-offset-4">
             Set it in Settings
           </Link>
           .

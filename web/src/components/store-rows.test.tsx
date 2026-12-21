@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Permission } from "@/lib/auth"
-import { StoresSettings } from "@/pages/settings-page"
+import { SettingsPage } from "@/pages/settings-page"
 
 const admin: Permission[] = ["read", "settings:write", "backup"]
 const viewer: Permission[] = ["read"]
@@ -83,7 +83,7 @@ function renderStores(data: Record<string, unknown> = {}, permissions = admin) {
       <MemoryRouter>
         <TooltipProvider>
           <ConfirmProvider>
-            <StoresSettings />
+            <SettingsPage />
           </ConfirmProvider>
         </TooltipProvider>
       </MemoryRouter>

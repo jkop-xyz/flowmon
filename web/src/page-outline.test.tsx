@@ -6,13 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { RetentionCard } from "@/components/collection-settings"
 import type { Permission } from "@/lib/auth"
 import { DevicePage } from "@/pages/device-page"
 import { LocalHostPage } from "@/pages/host-pages"
 import { ExporterPage } from "@/pages/exporter-page"
 import { ProfilePage } from "@/pages/profile-page"
-import { SettingsLayout } from "@/pages/settings-page"
+import { SettingsPage } from "@/pages/settings-page"
 
 const everything: Permission[] = [
   "read", "settings:write", "labels:write", "users:admin", "exporters:write", "sources:write", "logs:read", "system:logs",
@@ -55,9 +54,7 @@ function renderAt(path: string) {
               <Route path="/hosts/*" element={<LocalHostPage />} />
               <Route path="/sources/exporters/:address" element={<ExporterPage />} />
               <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/settings" element={<SettingsLayout />}>
-                <Route path="retention" element={<RetentionCard />} />
-              </Route>
+              <Route path="/settings" element={<SettingsPage />} />
             </Routes>
           </ConfirmProvider>
         </TooltipProvider>
@@ -73,7 +70,7 @@ describe.each([
   ["a Local Host", "/hosts/192.0.2.7"],
   ["an Exporter", "/sources/exporters/198.51.100.1"],
   ["the Profile", "/profile"],
-  ["a Settings page", "/settings/retention"],
+  ["the Settings page", "/settings"],
 ])("the outline of %s", (_name, path) => {
   it("has one h1 and no skipped level", async () => {
     renderAt(path)

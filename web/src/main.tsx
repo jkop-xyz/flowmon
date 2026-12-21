@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { BrowserRouter, Navigate, Route, Routes } from "react-router"
+import { BrowserRouter, Route, Routes } from "react-router"
 
 import "./index.css"
 import { AppLayout } from "@/components/app-layout"
@@ -15,7 +15,6 @@ import { guidesPath, navItems } from "@/lib/navigation"
 import { redirects } from "@/lib/redirects"
 import { RequireAccess } from "@/components/require-access"
 import { RedirectTo } from "@/components/redirect-to"
-import { WriteGate } from "@/components/page"
 import { FlowExplorerPage } from "@/pages/flow-explorer-page"
 import { DevicePage } from "@/pages/device-page"
 import { LocalHostPage } from "@/pages/host-pages"
@@ -33,10 +32,8 @@ import { DNSDomainPage, DNSPage } from "@/pages/dns-pages"
 import { SourcesPage } from "@/pages/sources-page"
 import { ExporterPage } from "@/pages/exporter-page"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
-import { AuditSettings, DiagnosticsSettings, StoresSettings, GeoIPCard, SettingsLayout, SSOSettings, UsersSettings } from "@/pages/settings-page"
+import { AuditSettings, DiagnosticsSettings, SettingsPage, UsersSettings } from "@/pages/settings-page"
 import { ProfilePage } from "@/pages/profile-page"
-import { InternetLineCard, LocalNetworksCard, PublicURLCard, RetentionCard } from "@/components/collection-settings"
-import { ServiceNamesCard } from "@/components/service-names-card"
 
 /** Screens that exist; every other navigation item shows a placeholder. */
 const screens: Record<string, React.ReactNode> = {
@@ -78,20 +75,10 @@ createRoot(document.getElementById("root")!).render(
                         <Route key={r.from} path={r.from} element={<RedirectTo />} />
                       ))}
                       <Route path="/notifications/:tab" element={<NotificationsPage />} />
-                      <Route path="/settings" element={<SettingsLayout />}>
-                        <Route index element={<Navigate to="local-networks" replace />} />
-                        <Route path="local-networks" element={<WriteGate permission="settings:write"><LocalNetworksCard /></WriteGate>} />
-                        <Route path="internet-line" element={<WriteGate permission="settings:write"><InternetLineCard /></WriteGate>} />
-                        <Route path="public-url" element={<WriteGate permission="settings:write"><PublicURLCard /></WriteGate>} />
-                        <Route path="service-names"element={<WriteGate permission="labels:write"><ServiceNamesCard /></WriteGate>} />
-                        <Route path="retention" element={<WriteGate permission="settings:write"><RetentionCard /></WriteGate>} />
-                        <Route path="stores" element={<StoresSettings />} />
-                        <Route path="geoip" element={<GeoIPCard />} />
-                        <Route path="users" element={<UsersSettings />} />
-                        <Route path="sso" element={<SSOSettings />} />
-                        <Route path="audit" element={<AuditSettings />} />
-                        <Route path="diagnostics" element={<DiagnosticsSettings />} />
-                      </Route>
+                      <Route path="/settings" element={<SettingsPage />} />
+                      <Route path="/settings/users" element={<UsersSettings />} />
+                      <Route path="/settings/audit" element={<AuditSettings />} />
+                      <Route path="/settings/diagnostics" element={<DiagnosticsSettings />} />
                       <Route path="/profile" element={<ProfilePage />} />
                       <Route path="/hosts/*" element={<LocalHostPage />} />
                       <Route path="/devices/:mac" element={<DevicePage />} />

@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react"
 import { useId, useState, type ReactNode } from "react"
-import { useLocation } from "react-router"
+import { Link, useLocation } from "react-router"
 
 import { DocsLink, InfoHint, type DocsTarget } from "@/components/info-hint"
 import { RowTitleContext } from "@/hooks/use-row-title"
@@ -34,6 +34,35 @@ export function RowHelp({
 /** The frame that stacks rows with a line between them. Rows go inside it, or inside another row. */
 export function RowList({ className, children }: { className?: string; children: ReactNode }) {
   return <div className={cn("overflow-hidden rounded-lg border bg-card", className)}>{children}</div>
+}
+
+/**
+ * A row that goes to a page of its own: its title, a summary and a chevron, the whole row a link.
+ * It sits among collapsible rows, with its title in a heading of the same level.
+ */
+export function LinkRow({ to, title, summary, heading: Heading = "h3" }: { to: string; title: string; summary?: ReactNode; heading?: "h2" | "h3" }) {
+  const names = useId()
+  return (
+    <div className="relative flex items-center gap-3 border-b px-4 py-3 last:border-b-0 hover:bg-muted/60 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        <Heading className="min-w-32 flex-1 truncate font-medium">
+          <Link
+            to={to}
+            aria-describedby={summary ? `${names}-summary` : undefined}
+            className="outline-none after:absolute after:inset-0 after:content-['']"
+          >
+            {title}
+          </Link>
+        </Heading>
+        {summary && (
+          <span id={`${names}-summary`} className="shrink-0 max-sm:w-full">
+            {summary}
+          </span>
+        )}
+      </div>
+      <ChevronRight aria-hidden className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
+    </div>
+  )
 }
 
 /** `hint` is more about the row, in an (i) before the action; a `title` that isn't a string needs a `hintLabel` ("About <hintLabel>"). */

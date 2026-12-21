@@ -1,121 +1,190 @@
-import { Navigate, NavLink, Outlet, useLocation } from "react-router"
+import { useQuery } from "@tanstack/react-query"
+import { useEffect, type ReactNode } from "react"
+import { Navigate, useLocation } from "react-router"
 
-import { AuditLogCard } from "@/components/audit-log-card"
-import { Diagnostics } from "@/components/diagnostics"
 import { AppStoreRow } from "@/components/app-store-card"
-import { RowList } from "@/components/collapsible-row"
+import { AuditLogCard } from "@/components/audit-log-card"
+import { LinkRow, RowList } from "@/components/collapsible-row"
+import {
+  InternetLineRow,
+  LocalNetworksRow,
+  PublicURLRow,
+  RetentionRow,
+  SettingValue,
+} from "@/components/collection-settings"
+import { Diagnostics } from "@/components/diagnostics"
 import { BackupRow, FlowStoreRow } from "@/components/flow-store-card"
-import { LogStoreRow } from "@/components/log-store-card"
-import { StorageEnginesRow } from "@/components/storage-engines-card"
 import { GeoIPRows } from "@/components/geoip-settings"
-import { SSOSettingsCard } from "@/components/sso-settings"
+import { LogStoreRow } from "@/components/log-store-card"
+import { Page, Section, TimeAgo } from "@/components/page"
+import { ServiceNamesRow } from "@/components/service-names-card"
+import { SSOSettingsRow } from "@/components/sso-settings"
+import { StorageEnginesRow } from "@/components/storage-engines-card"
+import { Status } from "@/components/status"
 import { UsersCard } from "@/components/users-card"
-import { useCan } from "@/hooks/use-can"
-import { Page } from "@/components/page"
-import { settingsPages } from "@/lib/navigation"
-import { cn } from "@/lib/utils"
-
-type SettingsLink = { to: string; title: string; detail?: string }
-
-/** The pages of Settings, in groups. */
-function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
-  const canAdminUsers = useCan("users:admin")
-  const canSeeSystemLogs = useCan("system:logs")
-  const link = (to: keyof typeof settingsPages): SettingsLink => ({ to, title: settingsPages[to] })
-  return [
-    { title: "Network", links: (["local-networks", "internet-line", "public-url", "service-names", "geoip"] as const).map(link) },
-    { title: "Storage", links: (["retention", "stores"] as const).map(link) },
-    ...(canAdminUsers ? [{ title: "Access", links: (["users", "sso", "audit"] as const).map(link) }] : []),
-    ...(canSeeSystemLogs ? [{ title: "System", links: [link("diagnostics")] }] : []),
-  ]
-}
+import { useCan, useSession } from "@/hooks/use-can"
+import { fetchLastAuditEntry } from "@/lib/audit"
+import { levelSummary, useSystemLogLevel } from "@/lib/system-logs"
+import { fetchUsers } from "@/lib/users"
 
 /**
- * Settings: a menu of its pages beside the one open. It sits against the app's sidebar,
- * not centred, so the menu stays where it is and the open page has the room to its right.
+ * Settings: one page of rows in groups, each row closed with its current value. Users, the Audit log
+ * and Diagnostics are pages of their own, reached from link rows. A link to a row's anchor, which
+ * every old /settings/<section> address redirects to, opens it, scrolls to it and focuses its heading.
  */
-export function SettingsLayout() {
-  const groups = useSettingsGroups()
-  const { search } = useLocation()
+export function SettingsPage() {
+  const session = useSession()
+  const canConnect = useCan("settings:write")
+  const canAdminUsers = useCan("users:admin")
+  const canSeeSystemLogs = useCan("system:logs")
+  useArrival(session !== undefined)
   return (
-    <Page className="mx-0">
-      <div className="grid items-start gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
-        <nav aria-label="Settings" className="flex flex-col gap-4 lg:sticky lg:top-4">
-          {groups.map((g) => (
-            <div key={g.title} className="flex flex-col gap-1">
-              <h2 className="px-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{g.title}</h2>
-              <div className="flex flex-wrap gap-1 lg:flex-col">
-                {g.links.map((l) => (
-                  <NavLink
-                    key={l.to}
-                    to={{ pathname: l.to, search }}
-                    className={({ isActive }) =>
-                      cn(
-                        "flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-sm hover:bg-muted",
-                        isActive && "bg-accent font-medium hover:bg-accent",
-                      )
-                    }
-                  >
-                    {l.title}
-                    {l.detail && (
-                      <span className="min-w-5 rounded-full bg-foreground/10 px-1.5 text-center text-xs font-medium text-foreground tabular-nums">
-                        {l.detail}
-                      </span>
-                    )}
-                  </NavLink>
-                ))}
-              </div>
-            </div>
-          ))}
-        </nav>
-        <div className="flex min-w-0 flex-col gap-6">
-          <Outlet />
-        </div>
-      </div>
+    <Page narrow className="max-w-4xl">
+      <Group title="Network">
+        <LocalNetworksRow />
+        <InternetLineRow />
+        <PublicURLRow />
+        <ServiceNamesRow />
+      </Group>
+      <Group title="GeoIP">
+        <GeoIPRows />
+      </Group>
+      <Group title="Storage">
+        <RetentionRow />
+        <AppStoreRow />
+        <FlowStoreRow />
+        <BackupRow />
+        <LogStoreRow />
+        {/* Connections show hosts and users, so only those who may change settings see them. */}
+        {canConnect && <StorageEnginesRow />}
+      </Group>
+      {canAdminUsers && (
+        <Group title="Access">
+          <UsersLinkRow />
+          <SSOSettingsRow />
+          <AuditLinkRow />
+        </Group>
+      )}
+      {canSeeSystemLogs && (
+        <Group title="System">
+          <DiagnosticsLinkRow />
+        </Group>
+      )}
     </Page>
   )
 }
 
-export function StoresSettings() {
-  // Connections show hosts and users, so only those who may change settings see them.
-  const canConnect = useCan("settings:write")
+function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <RowList>
-      <AppStoreRow />
-      <FlowStoreRow />
-      <BackupRow />
-      <LogStoreRow />
-      {canConnect && <StorageEnginesRow />}
-    </RowList>
+    <Section title={title}>
+      <RowList>{children}</RowList>
+    </Section>
+  )
+}
+
+/**
+ * Once the rows a user may see are drawn, the row the address points at comes into view with focus
+ * on its heading. The row opens itself from the anchor. A frame later, so it has opened.
+ */
+function useArrival(ready: boolean) {
+  const { hash, key } = useLocation()
+  useEffect(() => {
+    if (!ready || !hash) return
+    // Held here: the frame can outlive the page it was set on (a test's teardown removes the global).
+    const doc = document
+    const frame = requestAnimationFrame(() => {
+      const row = doc.getElementById(decodeURIComponent(hash.slice(1)))
+      row?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.focus({ preventScroll: true })
+      row?.scrollIntoView?.({ block: "start" })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [hash, key, ready])
+}
+
+function UsersLinkRow() {
+  const users = useQuery({ queryKey: ["users"], queryFn: ({ signal }) => fetchUsers(signal) }).data?.users
+  return (
+    <LinkRow
+      to="/settings/users"
+      title="Users"
+      summary={users && <SettingValue>{`${users.length} ${users.length === 1 ? "user" : "users"}`}</SettingValue>}
+    />
+  )
+}
+
+function AuditLinkRow() {
+  const query = useQuery({ queryKey: ["audit", "last"], queryFn: ({ signal }) => fetchLastAuditEntry(signal) })
+  return (
+    <LinkRow
+      to="/settings/audit"
+      title="Audit log"
+      summary={
+        query.isSuccess && (
+          <SettingValue>
+            {query.data ? (
+              <>
+                Last change <TimeAgo iso={query.data.at} now={query.dataUpdatedAt} />
+              </>
+            ) : (
+              "Nothing recorded yet"
+            )}
+          </SettingValue>
+        )
+      }
+    />
+  )
+}
+
+function DiagnosticsLinkRow() {
+  const state = useSystemLogLevel().data
+  const level = state && levelSummary(state)
+  return (
+    <LinkRow
+      to="/settings/diagnostics"
+      title="Diagnostics"
+      summary={
+        level &&
+        (level.temporary ? (
+          <Status tone="warning" label={`Log level ${level.label}`} detail={level.detail} />
+        ) : (
+          <SettingValue>Log level {level.label}</SettingValue>
+        ))
+      }
+    />
   )
 }
 
 /** Users are for admins; anyone else who opens the address lands on Settings. */
 export function UsersSettings() {
   const allowed = useCan("users:admin")
-  return allowed ? <UsersCard /> : <Navigate to="/settings" replace />
-}
-
-export function SSOSettings() {
-  const allowed = useCan("users:admin")
-  return allowed ? <SSOSettingsCard /> : <Navigate to="/settings" replace />
+  return allowed ? (
+    <Page>
+      <UsersCard />
+    </Page>
+  ) : (
+    <Navigate to="/settings" replace />
+  )
 }
 
 /** Flowmon's own logs are for Admins (`system:logs`); anyone else who opens the address lands on Settings. */
 export function DiagnosticsSettings() {
   const allowed = useCan("system:logs")
-  return allowed ? <Diagnostics /> : <Navigate to="/settings" replace />
+  return allowed ? (
+    <Page>
+      <Diagnostics />
+    </Page>
+  ) : (
+    <Navigate to="/settings" replace />
+  )
 }
 
 export function AuditSettings() {
   const allowed = useCan("users:admin")
-  return allowed ? <AuditLogCard /> : <Navigate to="/settings" replace />
-}
-
-export function GeoIPCard() {
-  return (
-    <RowList>
-      <GeoIPRows />
-    </RowList>
+  return allowed ? (
+    <Page>
+      <AuditLogCard />
+    </Page>
+  ) : (
+    <Navigate to="/settings" replace />
   )
 }

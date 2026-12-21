@@ -185,9 +185,9 @@ export function routeMeta(pathname: string): RouteMeta {
   const item = navItems.find((i) => i.path === pathname)
   if (item) return { ...within(item.path), filters: item.ready ? item.filters : none }
   // Diagnostics reads Flowmon's own log lines, so the time range applies.
-  if (pathname === "/settings/diagnostics") return { ...within("/settings"), filters: { exporter: false, timeRange: true } }
+  if (pathname === "/settings/diagnostics") return { ...within("/settings", settingsPages.diagnostics), filters: { exporter: false, timeRange: true } }
   if (pathname.startsWith("/notifications/")) return { ...within("/notifications"), filters: none }
-  if (pathname.startsWith("/settings/")) return { ...within("/settings"), filters: none }
+  if (pathname.startsWith("/settings/")) return { ...within("/settings", settingsPageTitle(pathname)), filters: none }
   if (pathname.startsWith("/hosts/")) return { ...within("/hosts", "Local Host"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/devices/")) return { ...within("/hosts", "Device"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/remote/")) return { ...within("/remote", "Remote IP"), filters: { exporter: true, timeRange: true } }
@@ -199,20 +199,17 @@ export function routeMeta(pathname: string): RouteMeta {
   return { title: "Page not found", area: "overview", icon: CircleHelp, activePath: "", filters: none }
 }
 
-/** The pages of Settings (/settings/<key>), by the name the menu and the tab title use. */
-export const settingsPages = {
-  "local-networks": "Local Networks",
-  "internet-line": "Internet line",
-  "public-url": "Public URL",
-  "service-names": "Service names",
-  geoip: "GeoIP",
-  retention: "Retention",
-  stores: "Stores",
+/** The pages below Settings (/settings/<key>), by the name the page and the tab title use. The rest of Settings is rows on its page. */
+export const settingsPages: Record<string, string> = {
   users: "Users",
-  sso: "Single sign-on",
   audit: "Audit log",
   diagnostics: "Diagnostics",
-} as const
+}
+
+function settingsPageTitle(pathname: string): string | undefined {
+  const page = pathname.slice("/settings/".length)
+  return Object.hasOwn(settingsPages, page) ? settingsPages[page] : undefined
+}
 
 /** The tabs of Notifications (/notifications/<key>). */
 export const notificationTabs = { rules: "Rules", reports: "Reports", channels: "Channels" } as const

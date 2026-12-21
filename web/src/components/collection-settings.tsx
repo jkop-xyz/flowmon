@@ -4,12 +4,13 @@ import { useState, type FormEvent, type ReactNode } from "react"
 import { Link } from "react-router"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
-import { Field, FormActions, FormError, QueryError, SavedNote, Section, SectionSkeleton, WriteGate } from "@/components/page"
+import { Field, FormActions, FormError, QueryError, SavedNote, SectionSkeleton, WriteGate } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { fetchSettings, saveSettings, type Settings } from "@/lib/api"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
+import { formatBitsPerSecond } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
 
 function useSettings() {
@@ -36,6 +37,8 @@ export function SettingValue({ locked, children }: { locked?: boolean; children:
   )
 }
 
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
+
 export function EnvLock({ env }: { env: string }) {
   return (
     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -48,12 +51,14 @@ export function EnvLock({ env }: { env: string }) {
 }
 
 /** Which address ranges are yours: they decide every Flow's Direction. */
-export function LocalNetworksCard() {
+export function LocalNetworksRow() {
   const query = useSettings()
   return (
-    <Section
+    <CollapsibleRow
+      id="local-networks"
+      heading="h3"
       title="Local Networks"
-      description="Addresses in these ranges are Local Hosts; everything else is a Remote IP."
+      summary={query.data && <SettingValue locked={query.data.localNetworks.locked}>{plural(query.data.localNetworks.value.length, "range")}</SettingValue>}
       hint={
         <>
           <p>
@@ -71,14 +76,17 @@ export function LocalNetworksCard() {
         </>
       }
     >
+      <p className="text-sm text-muted-foreground">Addresses in these ranges are Local Hosts; everything else is a Remote IP.</p>
       {query.isPending ? (
         <SectionSkeleton rows={3} />
       ) : query.isError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
-        <LocalNetworksForm key={query.data.localNetworks.value.join(",")} settings={query.data} />
+        <WriteGate permission="settings:write">
+          <LocalNetworksForm key={query.data.localNetworks.value.join(",")} settings={query.data} />
+        </WriteGate>
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 
@@ -184,12 +192,14 @@ const retentionFields = [
 const days = (seconds: number) => Math.round((seconds / 86400) * 100) / 100
 
 /** How long each kind of data is kept. */
-export function RetentionCard() {
+export function RetentionRow() {
   const query = useSettings()
   return (
-    <Section
+    <CollapsibleRow
+      id="retention"
+      heading="h3"
       title="Retention"
-      description="How long each kind of data is kept."
+      summary={query.data && <SettingValue>Raw Flows {days(query.data.retention.raw.seconds)} d · Logs {days(query.data.retention.logs.seconds)} d</SettingValue>}
       hint={
         <>
           <dl className="flex flex-col gap-1.5">
@@ -208,17 +218,20 @@ export function RetentionCard() {
         </>
       }
     >
+      <p className="text-sm text-muted-foreground">How long each kind of data is kept.</p>
       {query.isPending ? (
         <SectionSkeleton rows={3} />
       ) : query.isError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
-        <RetentionForm
-          key={retentionFields.map((f) => query.data.retention[f.key].seconds).join(",")}
-          settings={query.data}
-        />
+        <WriteGate permission="settings:write">
+          <RetentionForm
+            key={retentionFields.map((f) => query.data.retention[f.key].seconds).join(",")}
+            settings={query.data}
+          />
+        </WriteGate>
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 
@@ -284,42 +297,52 @@ function RetentionForm({ settings }: { settings: Settings }) {
 }
 
 /** The internet line's speed, which the Overview measures WAN load against. */
-export function InternetLineCard() {
+export function InternetLineRow() {
   const query = useSettings()
   return (
-    <Section
+    <CollapsibleRow
+      id="internet-line"
+      heading="h3"
       title="Internet line"
-      description="Your line's download and upload speed, as your provider sells it."
+      summary={query.data && <SettingValue>{query.data.line.downBps || query.data.line.upBps ? `${formatBitsPerSecond(query.data.line.downBps)} down · ${formatBitsPerSecond(query.data.line.upBps)} up` : "Not set"}</SettingValue>}
       hint="The Overview shows how full the line is against these, from the router's WAN Interface counters. Empty, it uses the interface's own speed."
     >
+      <p className="text-sm text-muted-foreground">Your line's download and upload speed, as your provider sells it.</p>
       {query.isPending ? (
         <SectionSkeleton rows={1} />
       ) : query.isError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
-        <InternetLineForm key={`${query.data.line.downBps}/${query.data.line.upBps}`} settings={query.data} />
+        <WriteGate permission="settings:write">
+          <InternetLineForm key={`${query.data.line.downBps}/${query.data.line.upBps}`} settings={query.data} />
+        </WriteGate>
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 
 /** Where Flowmon is reached, which notification links are built from. */
-export function PublicURLCard() {
+export function PublicURLRow() {
   const query = useSettings()
   return (
-    <Section
+    <CollapsibleRow
+      id="public-url"
+      heading="h3"
       title="Public URL"
-      description="The address you open Flowmon at, such as https://flowmon.example.net."
+      summary={query.data && <SettingValue locked={query.data.publicUrl.locked}>{query.data.publicUrl.value || "Not set"}</SettingValue>}
       hint="Notifications link to it, so a tap on a message opens the right page. Empty, messages are sent without links."
     >
+      <p className="text-sm text-muted-foreground">The address you open Flowmon at, such as https://flowmon.example.net.</p>
       {query.isPending ? (
         <SectionSkeleton rows={1} />
       ) : query.isError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
-        <PublicURLForm key={query.data.publicUrl.value} setting={query.data.publicUrl} />
+        <WriteGate permission="settings:write">
+          <PublicURLForm key={query.data.publicUrl.value} setting={query.data.publicUrl} />
+        </WriteGate>
       )}
-    </Section>
+    </CollapsibleRow>
   )
 }
 
