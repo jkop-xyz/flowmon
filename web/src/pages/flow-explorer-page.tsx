@@ -4,12 +4,14 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router"
 
+import { FilterSheet } from "@/components/filter-sheet"
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
 import { Field, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { SM, useMinWidth } from "@/hooks/use-min-width"
 import { fetchExporterOptions, fetchFlows, type Direction, type FlowFilters, type FlowPage, type FlowSort } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { directionInfo } from "@/lib/flows"
@@ -65,6 +67,7 @@ export function FlowExplorerPage() {
   // The Exporter column says nothing when one is picked, or when there is only one.
   const exporterColumnHidden = exporter !== "" || (exporterOptions.data?.length ?? 0) <= 1
   const { filters, sort, asc, size, page, update } = useExplorerState()
+  const wide = useMinWidth(SM)
   const [params] = useSearchParams()
   const selected = params.get("flow")
   const query = useQuery({
@@ -87,9 +90,16 @@ export function FlowExplorerPage() {
         hint="Filter, sort by a column, and click a Flow for every field the Exporter sent."
         className="gap-4"
       >
-        <FilterForm key={filterKeys.map((k) => filters[k]).join("|")} filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
-        <div className="flex flex-wrap items-center gap-1 text-sm">
-          <span className="mr-1 text-muted-foreground">Direction</span>
+        {wide ? (
+          <FilterForm key={filterKeys.map((k) => filters[k]).join("|")} filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
+        ) : (
+          <PhoneFilters filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
+        )}
+        {/* On a phone the directions are a row of chips. */}
+        <div role="group" aria-labelledby="direction-label" className="flex flex-wrap items-center gap-1 text-sm max-sm:gap-1.5">
+          <span id="direction-label" className="mr-1 text-muted-foreground max-sm:sr-only">
+            Direction
+          </span>
           {directions.map((d) => {
             const active = (filters.direction ?? "").split(",").filter(Boolean)
             const on = active.includes(d)
@@ -98,7 +108,8 @@ export function FlowExplorerPage() {
               <Button
                 key={d}
                 size="sm"
-                variant={on ? "secondary" : "ghost"}
+                variant={wide ? (on ? "secondary" : "ghost") : on ? "default" : "outline"}
+                className="max-sm:rounded-full"
                 aria-pressed={on}
                 onClick={() => {
                   const next = on ? active.filter((x) => x !== d) : [...active, d]
@@ -185,6 +196,29 @@ export function FlowExplorerPage() {
       </Section>
       <FlowDetailSheet id={selected} onClose={() => update({ flow: undefined })} />
     </Page>
+  )
+}
+
+/** The filters on a phone, in a sheet that closes once they are applied. */
+function PhoneFilters({ filters, onApply }: { filters: FlowFilters; onApply: (f: FlowFilters) => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <FilterSheet
+        set={filterKeys.filter((k) => k !== "direction" && filters[k]).length}
+        description="Flows that match every filter set here."
+        open={open}
+        onOpenChange={setOpen}
+      >
+        <FilterForm
+          filters={filters}
+          onApply={(f) => {
+            onApply(f)
+            setOpen(false)
+          }}
+        />
+      </FilterSheet>
+    </div>
   )
 }
 

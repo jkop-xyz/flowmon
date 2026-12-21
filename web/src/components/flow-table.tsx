@@ -16,12 +16,14 @@ import { QueryError, SectionSkeleton } from "@/components/page"
 import { ServicePort } from "@/components/service-port"
 import { Badge } from "@/components/ui/badge"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable, type ListRow, type ListSort } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { EstimateMark } from "@/components/estimate"
 import { fetchFlow, type Direction, type FlowDetail, type FlowItem, type ServiceName } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
 import { formatBytes, formatDateTime, formatNumber, protocolName } from "@/lib/format"
+import { useLocalName, useRemoteName } from "@/lib/names"
 import { serviceKey, useServiceNames } from "@/lib/services"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -192,67 +194,151 @@ export function FlowTable({
     onSortingChange,
   })
 
+  const first = sorting?.[0]
+  const sort: ListSort<string> | undefined =
+    onSortingChange && first
+      ? {
+          columns: table
+            .getVisibleLeafColumns()
+            .filter((c) => c.getCanSort())
+            .map((c) => ({ id: c.id, label: String(c.columnDef.header) })),
+          active: first.id,
+          desc: first.desc,
+          onSort: (id) => table.getColumn(id)?.toggleSorting(),
+        }
+      : undefined
+
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
-          {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id}>
-              {group.headers.map((header) => {
-                const numeric = (header.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
-                const sorted = header.column.getIsSorted()
-                const label = flexRender(header.column.columnDef.header, header.getContext())
-                return (
-                  <TableHead key={header.id} className={numeric ? "text-right" : undefined}>
-                    {header.column.getCanSort() ? (
-                      <button
-                        type="button"
-                        onClick={header.column.getToggleSortingHandler()}
-                        className={`inline-flex items-center gap-1 hover:text-foreground ${numeric ? "flex-row-reverse" : ""}`}
-                        aria-label={`Sort by ${String(header.column.columnDef.header)}`}
-                      >
-                        {label}
-                        {sorted === "asc" ? (
-                          <ArrowUp className="size-3.5" />
-                        ) : sorted === "desc" ? (
-                          <ArrowDown className="size-3.5" />
-                        ) : (
-                          <ChevronsUpDown className="size-3.5 text-muted-foreground" />
-                        )}
-                      </button>
+    <ResponsiveTable
+      label="Flows"
+      rows={items}
+      rowKey={(f, i) => `${f.id}/${i}`}
+      listRow={(f) => flowListRow(f, services, { peer: !hidden.includes("peer"), onSelect })}
+      sort={sort}
+      head={table.getHeaderGroups().map((group) => (
+        <TableRow key={group.id}>
+          {group.headers.map((header) => {
+            const numeric = (header.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
+            const sorted = header.column.getIsSorted()
+            const label = flexRender(header.column.columnDef.header, header.getContext())
+            return (
+              <TableHead key={header.id} className={numeric ? "text-right" : undefined}>
+                {header.column.getCanSort() ? (
+                  <button
+                    type="button"
+                    onClick={header.column.getToggleSortingHandler()}
+                    className={`inline-flex items-center gap-1 hover:text-foreground ${numeric ? "flex-row-reverse" : ""}`}
+                    aria-label={`Sort by ${String(header.column.columnDef.header)}`}
+                  >
+                    {label}
+                    {sorted === "asc" ? (
+                      <ArrowUp className="size-3.5" />
+                    ) : sorted === "desc" ? (
+                      <ArrowDown className="size-3.5" />
                     ) : (
-                      label
+                      <ChevronsUpDown className="size-3.5 text-muted-foreground" />
                     )}
-                  </TableHead>
-                )
-              })}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
-          {table.getRowModel().rows.map((row) => (
-            <TableRow
-              key={row.id}
-              className={onSelect ? "cursor-pointer" : undefined}
-              onClick={(e) => {
-                // Links inside a row open their own page.
-                if (!(e.target as HTMLElement).closest("a")) onSelect?.(row.original)
-              }}
-            >
-              {row.getVisibleCells().map((cell) => {
-                const numeric = (cell.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
-                return (
-                  <TableCell key={cell.id} className={numeric ? "text-right tabular-nums" : undefined}>
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </TableCell>
-                )
-              })}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+                  </button>
+                ) : (
+                  label
+                )}
+              </TableHead>
+            )
+          })}
+        </TableRow>
+      ))}
+    >
+      {table.getRowModel().rows.map((row) => (
+        <TableRow
+          key={row.id}
+          className={onSelect ? "cursor-pointer" : undefined}
+          onClick={(e) => {
+            // Links inside a row open their own page.
+            if (!(e.target as HTMLElement).closest("a")) onSelect?.(row.original)
+          }}
+        >
+          {row.getVisibleCells().map((cell) => {
+            const numeric = (cell.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
+            return (
+              <TableCell key={cell.id} className={numeric ? "text-right tabular-nums" : undefined}>
+                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+              </TableCell>
+            )
+          })}
+        </TableRow>
+      ))}
+    </ResponsiveTable>
   )
+}
+
+/**
+ * A Flow on a phone: who talked to whom and the bytes on line one; the service, when it
+ * ended and how long it took on line two. A tap opens it like a click on its table row.
+ */
+function flowListRow(
+  f: FlowItem,
+  services: Record<string, ServiceName>,
+  { peer, onSelect }: { peer: boolean; onSelect?: (f: FlowItem) => void },
+): ListRow {
+  const d = directionInfo[f.direction]
+  const row: ListRow = {
+    title: (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <d.icon aria-hidden className={`size-3.5 shrink-0 ${d.className}`} />
+        <span className="sr-only">{d.label}:</span>
+        <span className="min-w-0 truncate">{f.localHost ? <LocalHostName address={f.localHost} /> : <Address value={f.src} />}</span>
+        {peer && (
+          <>
+            <span aria-hidden className="shrink-0 text-muted-foreground">→</span>
+            <span className="sr-only">with</span>
+            <span className="min-w-0 truncate">
+              {!f.peer ? <Address value={f.dst} /> : f.direction === "internal" ? <LocalHostName address={f.peer} /> : <RemoteName address={f.peer} answer={f.domain} />}
+            </span>
+          </>
+        )}
+      </span>
+    ),
+    value: (
+      <>
+        <Sampled rate={f.samplingRate}>{formatBytes(f.bytes)}</Sampled>
+        <span className="text-xs text-muted-foreground">{formatDuration(f.start, f.end)}</span>
+      </>
+    ),
+    detail: (
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <ServicePort protocol={f.protocol} port={f.servicePort} name={services[serviceKey(f.protocol, f.servicePort)]} />
+        <span aria-hidden>·</span>
+        <span className="shrink-0 tabular-nums" title={formatDateTime(f.end)}>
+          {shortEnd(f.end)}
+        </span>
+      </span>
+    ),
+  }
+  return onSelect ? { ...row, onOpen: () => onSelect(f) } : row
+}
+
+/** When a Flow ended: the time, with the date before it when that isn't today. */
+function shortEnd(iso: string) {
+  const end = new Date(iso)
+  const time = timeFormat.format(end)
+  return end.toDateString() === new Date().toDateString() ? time : `${dateFormat.format(end)} ${time}`
+}
+
+/** An address in plain text, for a list row whose whole row is a button. */
+function Address({ value }: { value: string }) {
+  return <span className="font-mono text-ident">{value}</span>
+}
+
+/** A Local Host's best name in plain text, else its address. */
+function LocalHostName({ address }: { address: string }) {
+  const name = useLocalName(address).name
+  return name ? <span title={address}>{name}</span> : <Address value={address} />
+}
+
+/** A Remote IP's best name in plain text, else its address. */
+function RemoteName({ address, answer }: { address: string; answer?: string }) {
+  const name = useRemoteName(address, answer).name
+  return name ? <span title={address}>{name}</span> : <Address value={address} />
 }
 
 /** Everything stored about one Flow, in a side panel. */
@@ -355,44 +441,74 @@ function FlowDetailView({ d }: { d: FlowDetail }) {
         {d.fieldsError ? (
           <p className="text-sm text-destructive">The stored fields can't be read: {d.fieldsError}</p>
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Element</TableHead>
-                  <TableHead>Value</TableHead>
-                  <TableHead>Raw</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {d.fields.map((f, i) => (
-                  <TableRow key={`${f.enterprise ?? 0}/${f.id}/${i}`}>
-                    <TableCell>
-                      <div className="flex flex-col">
-                        <span className="font-mono text-ident">{f.name}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {f.enterprise ? `enterprise ${f.enterprise}, ` : ""}id {f.id}
-                          {f.type ? `, ${f.type}` : ""}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="max-w-56 font-mono text-ident break-all whitespace-normal">
-                      {f.value}
-                      {!f.known && (
-                        <Badge variant="outline" className="ml-2">
-                          raw
-                        </Badge>
-                      )}
-                      {f.error && <p className="font-sans text-destructive">{f.error}</p>}
-                    </TableCell>
-                    <TableCell className="max-w-40 font-mono text-ident break-all whitespace-normal text-muted-foreground">{f.raw}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <ResponsiveTable
+            label="Fields"
+            rows={d.fields}
+            rowKey={(f, i) => `${f.enterprise ?? 0}/${f.id}/${i}`}
+            listRow={(f) => ({
+              title: <span className="font-mono text-ident">{f.name}</span>,
+              detail: <FieldID f={f} />,
+              body: (
+                <>
+                  <FieldValue f={f} />
+                  <span className="mt-1 block font-mono text-ident break-all text-muted-foreground">raw {f.raw}</span>
+                </>
+              ),
+            })}
+            head={
+              <TableRow>
+                <TableHead>Element</TableHead>
+                <TableHead>Value</TableHead>
+                <TableHead>Raw</TableHead>
+              </TableRow>
+            }
+          >
+            {d.fields.map((f, i) => (
+              <TableRow key={`${f.enterprise ?? 0}/${f.id}/${i}`}>
+                <TableCell>
+                  <div className="flex flex-col">
+                    <span className="font-mono text-ident">{f.name}</span>
+                    <span className="text-xs text-muted-foreground">
+                      <FieldID f={f} />
+                    </span>
+                  </div>
+                </TableCell>
+                <TableCell className="max-w-56 whitespace-normal">
+                  <FieldValue f={f} />
+                </TableCell>
+                <TableCell className="max-w-40 font-mono text-ident break-all whitespace-normal text-muted-foreground">{f.raw}</TableCell>
+              </TableRow>
+            ))}
+          </ResponsiveTable>
         )}
       </div>
+    </>
+  )
+}
+
+type Field = FlowDetail["fields"][number]
+
+/** Which Information Element a field is: its enterprise, id and type. */
+function FieldID({ f }: { f: Field }) {
+  return (
+    <>
+      {f.enterprise ? `enterprise ${f.enterprise}, ` : ""}id {f.id}
+      {f.type ? `, ${f.type}` : ""}
+    </>
+  )
+}
+
+/** A field's decoded value, marked when Flowmon doesn't know the element, with its decoding error. */
+function FieldValue({ f }: { f: Field }) {
+  return (
+    <>
+      <span className="font-mono text-ident break-all">{f.value}</span>
+      {!f.known && (
+        <Badge variant="outline" className="ml-2">
+          raw
+        </Badge>
+      )}
+      {f.error && <span className="block text-destructive">{f.error}</span>}
     </>
   )
 }
