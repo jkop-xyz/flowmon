@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 // client talks to AdGuard Home's HTTP API (openapi/openapi.yaml in its repository).
@@ -29,7 +31,7 @@ func newClient(base, user, pass string, skipTLSVerify bool) *client {
 }
 
 // errUnauthorized is a wrong user or password.
-var errUnauthorized = errors.New("AdGuard Home refused the user name or password")
+var errUnauthorized = diagnosis.Mark(diagnosis.CredentialsRejected, errors.New("AdGuard Home refused the user name or password"))
 
 func (c *client) get(ctx context.Context, path string, q url.Values, into any) error {
 	u := c.base + "/control/" + path

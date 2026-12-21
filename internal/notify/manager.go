@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 )
@@ -63,6 +64,8 @@ type TestResult struct {
 	At      time.Time `json:"at"`
 	OK      bool      `json:"ok"`
 	Message string    `json:"message"`
+	// Diagnosis is a failure classified, for the UI to word.
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
 }
 
 // Status is a Channel as shown to the user. Secrets are never in it.
@@ -330,7 +333,7 @@ func (m *Manager) TestFor(ctx context.Context, owner, id string) error {
 	} else {
 		err = m.send(ctx, owner, kind, settings, secrets)
 	}
-	res := &TestResult{At: m.now().UTC(), OK: err == nil, Message: "Sent."}
+	res := &TestResult{At: m.now().UTC(), OK: err == nil, Message: "Sent.", Diagnosis: diagnosis.Of(err)}
 	if err != nil {
 		res.Message = err.Error()
 	}

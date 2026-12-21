@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"net/http"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
@@ -129,7 +130,7 @@ func registerSources(rt *router, opts Options) {
 			sourceError(w, opts, "testing a data source", err)
 		case err != nil:
 			// The connection failed: that is the answer, not a server error.
-			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error(), "diagnosis": diagnosis.Of(err)})
 		default:
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
 		}

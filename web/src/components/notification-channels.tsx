@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Bell, CircleCheck, CircleX, Send, Trash2 } from "lucide-react"
+import { Bell, CircleCheck, Send, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
+import { Diagnosis } from "@/components/diagnosis"
+import { diagnosisOf, focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section } from "@/components/page"
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { useDraft } from "@/hooks/use-draft"
@@ -52,6 +54,12 @@ export function ChannelsTab() {
   const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
+  // The setting a fix opened the sheet at.
+  const [focus, setFocus] = useState<FixSetting>()
+  const edit = (id: string | null, at?: FixSetting) => {
+    setEditing(id)
+    setFocus(at)
+  }
   const refresh = () => void queryClient.invalidateQueries({ queryKey: channelsKey })
   const toggle = useSaveMutation({
     mutationFn: (c: Channel) => sharedChannels.update(c.id, inputOf(c, !c.enabled)),
@@ -147,7 +155,12 @@ export function ChannelsTab() {
                 </Alert>
               )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <LastTest channel={c} now={now} sending={test.isPending && test.variables?.id === c.id} />
+                <LastTest
+                  channel={c}
+                  now={now}
+                  sending={test.isPending && test.variables?.id === c.id}
+                  fixes={canChannels ? { focus: (at) => edit(c.id, at) } : undefined}
+                />
                 <div className="ml-auto flex items-center gap-2">
                   <Button
                     size="sm"
@@ -158,7 +171,7 @@ export function ChannelsTab() {
                     <Send />
                     {test.isPending && test.variables?.id === c.id ? "Sending…" : "Send test"}
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => setEditing(c.id)}>
+                  <Button size="sm" variant="outline" onClick={() => edit(c.id)}>
                     Edit
                   </Button>
                 </div>
@@ -175,25 +188,54 @@ export function ChannelsTab() {
         kinds={kinds.data}
         channel={editChannel}
         open={editing !== null && (editing === "new" || !!editChannel)}
-        onClose={() => setEditing(null)}
+        focus={focus}
+        onClose={() => edit(null)}
         onSaved={refresh}
       />
     </div>
   )
 }
 
-export function LastTest({ channel: c, now, sending }: { channel: Channel; now: number; sending: boolean }) {
+/** A Channel's last test. A failed one is a diagnosis, with `fixes` for someone who may edit the Channel. */
+export function LastTest({
+  channel: c,
+  now,
+  sending,
+  fixes,
+}: {
+  channel: Channel
+  now: number
+  sending: boolean
+  fixes?: DiagnosisFixes
+}) {
   if (sending) return <p className="text-sm text-muted-foreground">Sending a test…</p>
   const t = c.lastTest
   if (!t) return <p className="text-sm text-muted-foreground">Not tested since Flowmon started.</p>
+  if (!t.ok) {
+    return (
+      <div className="flex w-full min-w-0 flex-col gap-1.5">
+        <p className="text-sm text-muted-foreground">
+          Test failed · <TimeAgo iso={t.at} now={now} />
+        </p>
+        <Diagnosis diagnosis={diagnosisOf(t)!} fixes={fixes} />
+      </div>
+    )
+  }
   return (
-    <p className={`flex min-w-0 items-start gap-2 text-sm ${t.ok ? "" : "text-destructive"}`}>
-      {t.ok ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" /> : <CircleX className="mt-0.5 size-4 shrink-0" />}
+    <p className="flex min-w-0 items-start gap-2 text-sm">
+      <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
       <span className="min-w-0 break-words">
-        {t.ok ? "Test sent" : t.message} <span className="text-muted-foreground">· <TimeAgo iso={t.at} now={now} /></span>
+        Test sent <span className="text-muted-foreground">· <TimeAgo iso={t.at} now={now} /></span>
       </span>
     </p>
   )
+}
+
+/** The field of kind a fix focuses: where the Channel sends, or its first secret. */
+function fixField(kind: ChannelKind, setting: FixSetting) {
+  return setting === "credentials"
+    ? kind.fields.find((f) => f.type === "secret")?.key
+    : kind.fields.find((f) => f.endpoint && f.type !== "secret")?.key ?? kind.fields.find((f) => f.endpoint)?.key
 }
 
 /** A select's value for "none": Radix selects can't hold an empty string. */
@@ -208,6 +250,7 @@ export function ChannelSheet({
   kinds,
   channel,
   open,
+  focus,
   onClose,
   onSaved,
 }: {
@@ -215,14 +258,24 @@ export function ChannelSheet({
   kinds: ChannelKind[]
   channel?: Channel
   open: boolean
+  /** The setting to put the focus on as it opens, for a fix. */
+  focus?: FixSetting
   onClose: () => void
   onSaved: () => void
 }) {
   const [kindName, setKindName] = useState(channel?.kind ?? kinds[0]?.kind ?? "")
   const kind = kinds.find((k) => k.kind === kindName)
+  const focusKey = kind && focus && fixField(kind, focus)
   return (
     <GuardedSheet thing="Channel" open={open} onClose={onClose}>
-      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+      <SheetContent
+        className="data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+        onOpenAutoFocus={(e) => {
+          if (!focusKey) return
+          e.preventDefault()
+          focusField(`channel-${channel?.id ?? "new"}-${focusKey}`)
+        }}
+      >
         <SheetHeader>
           <SheetTitle>{channel ? `Edit ${channel.name}` : "Add a Channel"}</SheetTitle>
           <SheetDescription>
@@ -471,15 +524,22 @@ function ChannelForm({
           <Switch id={id("enabled")} checked={enabled} onCheckedChange={setEnabled} />
           Send messages to it
         </label>
-        {test.data && (
-          <p className={`flex items-start gap-2 text-sm ${test.data.ok ? "" : "text-destructive"}`}>
-            {test.data.ok ? (
-              <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
-            ) : (
-              <CircleX className="mt-0.5 size-4 shrink-0" />
-            )}
-            <span className="min-w-0 break-words">{test.data.ok ? "Test sent. Check the other end." : test.data.message}</span>
+        {test.data?.ok && (
+          <p className="flex items-start gap-2 text-sm">
+            <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
+            <span className="min-w-0 break-words">Test sent. Check the other end.</span>
           </p>
+        )}
+        {test.data && !test.data.ok && (
+          <Diagnosis
+            diagnosis={diagnosisOf(test.data)!}
+            fixes={{
+              focus: (setting) => {
+                const key = fixField(kind, setting)
+                if (key) focusField(id(key))
+              },
+            }}
+          />
         )}
         <FormError error={test.error ?? save.error ?? remove.error} />
       </div>

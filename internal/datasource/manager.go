@@ -12,10 +12,12 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 )
@@ -185,6 +187,7 @@ func (m *Manager) Load(ctx context.Context) error {
 		if problem != "" {
 			t := m.now()
 			e.health.State, e.health.Error, e.health.LastError = StateFailing, problem, &t
+			e.health.Diagnosis = diagnosis.Of(errors.New(problem))
 		}
 		m.entries[d.ID] = e
 	}
@@ -635,8 +638,55 @@ func (r *reporter) Failed(err error) {
 			h.State, h.Since = StateFailing, now
 		}
 		h.LastError, h.Error = &now, err.Error()
+		h.Diagnosis = r.m.diagnoseLocked(r.id, err)
 		r.m.entries[r.id].push.clearQuiet()
 	})
+}
+
+// diagnoseLocked classifies a failure of Source id. A port it can't bind is named with
+// the other Source that listens on it, if one does. m.mu must be held.
+func (m *Manager) diagnoseLocked(id string, err error) *diagnosis.Diagnosis {
+	d := diagnosis.Of(err)
+	if d.Code != diagnosis.PortInUse {
+		return d
+	}
+	port, perr := strconv.Atoi(d.Params["port"])
+	if perr != nil {
+		return d
+	}
+	var owners []*entry
+	for oid, e := range m.entries {
+		if oid != id && e.src.Enabled && m.listensOn(e.src, d.Params["proto"], port) {
+			owners = append(owners, e)
+		}
+	}
+	if len(owners) == 0 {
+		return d
+	}
+	// The Source that has the port is one not failing for lack of a port; among equals,
+	// the oldest.
+	clash := func(e *entry) bool {
+		return e.health.Diagnosis != nil && e.health.Diagnosis.Code == diagnosis.PortInUse
+	}
+	owner := slices.MinFunc(owners, func(a, b *entry) int {
+		if clash(a) != clash(b) {
+			if clash(a) {
+				return 1
+			}
+			return -1
+		}
+		return a.src.Created.Compare(b.src.Created)
+	})
+	d.Params["owner_source_id"], d.Params["owner_source_name"] = owner.src.ID, owner.src.Name
+	// The kind, for a link to the Source and to name it: "your Syslog source".
+	d.Params["owner_source_kind"], d.Params["owner_source_kind_title"] = owner.src.Kind, infoOf(m.kinds[owner.src.Kind]).Title
+	return d
+}
+
+// listensOn says whether src listens on port over proto.
+func (m *Manager) listensOn(src Source, proto string, port int) bool {
+	l, ok := m.kinds[src.Kind].(Listener)
+	return ok && slices.Contains(l.Listens(src.Settings), Port{Proto: proto, Port: port})
 }
 
 func (r *reporter) Received(n int) {

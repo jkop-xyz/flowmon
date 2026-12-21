@@ -10,12 +10,14 @@ import {
   type Channel,
   type CollectionStatus,
   type DataSource,
+  type Diagnosis,
   type ExporterStatus,
   type InterfacesResponse,
   type ListenerStatus,
   type NotificationEvent,
 } from "@/lib/api"
 import { exporterPath } from "@/lib/anchors"
+import { diagnosisOf } from "@/lib/diagnosis"
 import { useExporters } from "@/lib/exporters"
 import { useConnection } from "@/hooks/use-connection"
 import { isUnreachable } from "@/lib/connection"
@@ -79,14 +81,14 @@ export type AttentionItem =
       subject: string
       href: string
       sourceKind: string
-      error?: string
+      diagnosis?: Diagnosis
     }
   | {
       /** A Notification Channel that can't deliver: its last test or its latest message failed. */
       kind: "channel-failing"
       subject: string
       href: string
-      error?: string
+      diagnosis?: Diagnosis
     }
   | {
       /** The same Event over and over, grouped: "Phone bypassed AdGuard Home 42× to 15 addresses". */
@@ -199,8 +201,12 @@ function failingChannels(channels: Channel[], events: NotificationEvent[]) {
     const deliveryDecides = !!delivery && (!testedAt || delivery.at > new Date(testedAt).getTime())
     const failed = unusable || (deliveryDecides ? delivery.failed : testFailed)
     if (!failed) return []
-    const error = c.problem ?? (deliveryDecides ? delivery.error : c.lastTest?.message)
-    return [{ name: c.name, error: error || undefined }]
+    const diagnosis = c.problem
+      ? diagnosisOf({ error: c.problem })
+      : deliveryDecides
+        ? diagnosisOf({ error: delivery.error || undefined })
+        : c.lastTest && diagnosisOf(c.lastTest)
+    return [{ name: c.name, diagnosis }]
   })
 }
 
@@ -279,11 +285,11 @@ export function attentionItems({
           subject: s.name,
           href: sourcesLink(s.kind, s.id),
           sourceKind: s.kind,
-          error: s.health.error,
+          diagnosis: diagnosisOf(s.health),
         }),
       ),
     ...failingChannels(channels, events).map(
-      (c): AttentionItem => ({ kind: "channel-failing", subject: c.name, href: channelsLink, error: c.error }),
+      (c): AttentionItem => ({ kind: "channel-failing", subject: c.name, href: channelsLink, diagnosis: c.diagnosis }),
     ),
     // A problem is listed above as what it is; what repeats here is the notices.
     ...byRuleAndKind(groupEvents(events).filter((g) => !g.problem && g.events.length >= repeatedFrom)).map(

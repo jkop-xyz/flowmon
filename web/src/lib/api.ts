@@ -1117,6 +1117,28 @@ export type SourceKind = {
 
 export type SourceState = "disabled" | "starting" | "ok" | "failing"
 
+/** What went wrong, as `internal/diagnosis` classifies an error. The UI words it (see components/diagnosis.tsx). */
+export type DiagnosisCode =
+  | "port_in_use"
+  | "connection_refused"
+  | "timeout"
+  | "credentials_rejected"
+  | "dns_failed"
+  | "tls"
+  | "unreachable"
+  | "no_lines"
+  | "unknown"
+
+export type Diagnosis = {
+  code: DiagnosisCode
+  params?: Record<string, string>
+  /** The error's own text, for "Technical details". */
+  raw: string
+}
+
+/** The answer to a Test: what it found, or why it failed. */
+export type TestAnswer = { ok: boolean; message: string; diagnosis?: Diagnosis }
+
 export type SourceHealth = {
   state: SourceState
   since: string
@@ -1124,6 +1146,8 @@ export type SourceHealth = {
   detail?: string
   lastError?: string
   error?: string
+  /** `error` classified; set whenever it is. */
+  diagnosis?: Diagnosis
   warnings?: string[]
 }
 
@@ -1164,7 +1188,7 @@ export async function deleteSource(id: string) {
 
 /** Connects once with these settings; with an id, empty secrets mean the stored ones. */
 export const testSource = (s: SourceInput & { id?: string }) =>
-  postJSON<{ ok: boolean; message: string }>("/api/sources/test", s)
+  postJSON<TestAnswer>("/api/sources/test", s)
 
 export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device" | "logfilter"
 
@@ -1185,7 +1209,7 @@ export type ChannelField = {
 
 export type ChannelKind = { kind: string; name: string; fields: ChannelField[] }
 
-export type ChannelTestResult = { at: string; ok: boolean; message: string }
+export type ChannelTestResult = { at: string; ok: boolean; message: string; diagnosis?: Diagnosis }
 
 /**
  * A configured Notification Channel: settings without their secrets, which secretsSet lists.
@@ -1232,8 +1256,8 @@ export type ChannelApi = {
   create: (c: ChannelInput) => Promise<Channel>
   update: (id: string, c: ChannelInput) => Promise<Channel>
   remove: (id: string) => Promise<void>
-  test: (id: string) => Promise<{ ok: boolean; message: string }>
-  testInput: (c: ChannelInput & { id?: string }) => Promise<{ ok: boolean; message: string }>
+  test: (id: string) => Promise<TestAnswer>
+  testInput: (c: ChannelInput & { id?: string }) => Promise<TestAnswer>
 }
 
 /** The Channel calls under `base`: `/api/notifications` for the shared ones, `/api/me/notifications` for your own. */
@@ -1247,8 +1271,8 @@ export function channelApi(base: string, list: (signal?: AbortSignal) => Promise
       const response = await request(one(id), { method: "DELETE" })
       if (!response.ok) await parse(one(id), response)
     },
-    test: (id) => postJSON<{ ok: boolean; message: string }>(`${one(id)}/test`, {}),
-    testInput: (c) => postJSON<{ ok: boolean; message: string }>(`${base}/channels/test`, c),
+    test: (id) => postJSON<TestAnswer>(`${one(id)}/test`, {}),
+    testInput: (c) => postJSON<TestAnswer>(`${base}/channels/test`, c),
   }
 }
 
@@ -1890,6 +1914,8 @@ export type StorageTestResult = {
   /** In plain words. */
   message: string
   version?: string
+  /** The error behind a failure, classified; absent when `message` is all there is. */
+  diagnosis?: Diagnosis
 }
 
 export type StorageInput = { name: string; engine: string; values: Record<string, string> }

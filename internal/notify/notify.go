@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 // Priority says how urgent a message is. The zero value is Normal.
@@ -180,6 +182,15 @@ func (e *deliveryFailed) Error() string {
 
 func (e *deliveryFailed) Unwrap() error { return e.err }
 
+// DiagnosisCode keeps a diagnosis to what Error says: a refused login is the internet's
+// answer, and anything else, such as a refused connection or a timeout, stays unsaid.
+func (e *deliveryFailed) DiagnosisCode() diagnosis.Code {
+	if re, ok := errors.AsType[*replyError](e.err); ok && (re.status == http.StatusUnauthorized || re.status == http.StatusForbidden) {
+		return diagnosis.CredentialsRejected
+	}
+	return diagnosis.Unknown
+}
+
 // hide replaces a personal Channel's error with one that says only that delivery failed.
 func (e Env) hide(what string, err error) error {
 	if err == nil || !e.Personal {
@@ -208,6 +219,9 @@ type replyError struct {
 func (e *replyError) Error() string {
 	return fmt.Sprintf("%s: %d %s%s", e.what, e.status, http.StatusText(e.status), trimmedBody(e.body))
 }
+
+// HTTPStatus is the far end's status, which tells a refused token from other failures.
+func (e *replyError) HTTPStatus() int { return e.status }
 
 func replyErr(r reply, what string) error {
 	return &replyError{what: what, status: r.status, body: r.body}
@@ -307,8 +321,18 @@ func redact(err error, secrets ...string) error {
 			msg = strings.ReplaceAll(msg, s, "…")
 		}
 	}
-	return errors.New(msg)
+	return &redacted{msg: msg, err: err}
 }
+
+// redacted is an error with secrets cut from its text. It keeps the error it was made
+// from, so a diagnosis can still read the error's kind; only the text is ever shown.
+type redacted struct {
+	msg string
+	err error
+}
+
+func (r *redacted) Error() string { return r.msg }
+func (r *redacted) Unwrap() error { return r.err }
 
 const maxErrorBody = 200
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -81,7 +82,7 @@ type server struct {
 	stalledAt   atomic.Int64 // unix nanos of the last wait on a full queue
 
 	mu      sync.Mutex
-	down    map[string]string     // listeners that aren't bound, by name, with why
+	down    map[string]error      // listeners that aren't bound, by name, with why
 	failing bool                  // Failed was reported and not yet followed by a Succeeded
 	conns   map[*tcpConn]struct{} // TCP and TLS connections that count against the limits
 	live    int                   // connection goroutines that have not exited, evicted ones included
@@ -92,7 +93,7 @@ type server struct {
 func newServer(o Options, c config, id string, rep datasource.Reporter) *server {
 	return &server{sink: o.Sink, id: id, cfg: c, log: o.Logger.With("source", id), rep: rep, now: o.Now,
 		dir: SelfSignedDir(o.DataDir, id), lim: newLimiter(c.rate), recv: logreceive.NewReceiver(id, rep),
-		down: map[string]string{}, conns: map[*tcpConn]struct{}{}, winding: map[netip.Addr]int{},
+		down: map[string]error{}, conns: map[*tcpConn]struct{}{}, winding: map[netip.Addr]int{},
 		idle: or(o.IdleTimeout, idleTimeout), firstLine: or(o.FirstLineTimeout, firstLineTimeout), perSenderCap: int(or(time.Duration(o.MaxConnsPerSender), maxConnsPerSender)), listen: o.listen}
 }
 
@@ -153,10 +154,22 @@ func (s *server) markDown(name string, err error) {
 	}
 	s.log.Warn("syslog listener is down", "listener", name, "err", err)
 	s.mu.Lock()
-	s.down[name] = err.Error()
+	s.down[name] = fmt.Errorf("%s: %w", name, err)
 	s.failing = true
+	why := s.downLocked()
 	s.mu.Unlock()
-	s.rep.Failed(fmt.Errorf("%s: %w", name, err))
+	s.rep.Failed(why)
+}
+
+// downLocked is the failure of every listener that is down, in name order. s.mu must be
+// held. It is the Source's one error: the UI shows it as a diagnosis, so the listeners
+// aren't repeated as warnings.
+func (s *server) downLocked() error {
+	errs := make([]error, 0, len(s.down))
+	for _, name := range slices.Sorted(maps.Keys(s.down)) {
+		errs = append(errs, s.down[name])
+	}
+	return errors.Join(errs...)
 }
 
 func (s *server) markUp(name string) {
@@ -168,7 +181,14 @@ func (s *server) markUp(name string) {
 	if recovered {
 		s.failing = false
 	}
+	var still error
+	if wasDown && len(s.down) > 0 {
+		still = s.downLocked()
+	}
 	s.mu.Unlock()
+	if still != nil {
+		s.rep.Failed(still)
+	}
 	if recovered {
 		s.rep.Succeeded("listening on " + strings.Join(s.cfg.listeners(), ", "))
 	}
@@ -213,12 +233,6 @@ func (s *server) anyDown() bool {
 
 func (s *server) warnings(now time.Time) []string {
 	var w []string
-	s.mu.Lock()
-	for name, why := range s.down {
-		w = append(w, fmt.Sprintf("%s is not listening: %s. Flowmon tries again every %d seconds.", name, why, int(rebindEvery.Seconds())))
-	}
-	s.mu.Unlock()
-	slices.Sort(w)
 	if n := s.notAllowed.Load(); n > 0 {
 		last := ""
 		if p := s.lastBlocked.Load(); p != nil {

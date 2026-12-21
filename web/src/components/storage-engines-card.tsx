@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CircleCheck, CircleX, Lock, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
+import { Diagnosis } from "@/components/diagnosis"
+import { focusField, type DiagnosisFixes } from "@/lib/diagnosis"
 import { AddButton } from "@/components/add-button"
 import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { choiceNaming } from "@/lib/choice"
@@ -257,8 +259,10 @@ function StoreMovePanel({
   )
 }
 
-function Outcome({ result }: { result: StorageTestResult }) {
+/** A storage test's answer. A failure with an error behind it is a diagnosis; `fixes` point at the form's fields. */
+function Outcome({ result, fixes }: { result: StorageTestResult; fixes?: DiagnosisFixes }) {
   const ok = result.outcome === "ok"
+  if (result.diagnosis) return <Diagnosis diagnosis={result.diagnosis} cause={result.message} fixes={fixes} />
   return (
     <p className={ok ? "flex items-center gap-2 text-sm" : "flex items-center gap-2 text-sm text-destructive"}>
       {ok ? <CircleCheck className="size-4 shrink-0 text-success" /> : <CircleX className="size-4 shrink-0" />}
@@ -438,7 +442,18 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
           ),
         )}
       </div>
-      {test.data && <Outcome result={test.data} />}
+      {test.data && (
+        <Outcome
+          result={test.data}
+          fixes={{
+            focus: (setting) => {
+              // ClickHouse names where it connects "host"; any engine's first secret is its password.
+              const key = setting === "credentials" ? engine.fields.find((f) => f.secret)?.key : "host"
+              if (key && engine.fields.some((f) => f.key === key)) focusField(id(key))
+            },
+          }}
+        />
+      )}
       <FormError error={test.error ?? save.error} />
       <FormActions>
         <Button type="button" variant="outline" disabled={test.isPending} onClick={() => test.mutate()}>

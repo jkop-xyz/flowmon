@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 var emailSpec = KindSpec{
@@ -462,7 +464,11 @@ func (a *loginAuth) Next(challenge []byte, more bool) ([]byte, error) {
 func smtpError(err error) error {
 	var te *textproto.Error
 	if errors.As(err, &te) {
-		return fmt.Errorf("email: %d %s", te.Code, te.Msg)
+		err := fmt.Errorf("email: %d %s", te.Code, te.Msg)
+		if te.Code == 535 { // authentication credentials invalid (RFC 4954)
+			return diagnosis.Mark(diagnosis.CredentialsRejected, err)
+		}
+		return err
 	}
 	return fmt.Errorf("email: %w", err)
 }
