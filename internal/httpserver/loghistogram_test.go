@@ -104,6 +104,33 @@ func TestLogHistogramWindowIsCapped(t *testing.T) {
 	}
 }
 
+// A regex searches only the newest RegexMaxRange, so the chart spans only that: no false zeros before it.
+func TestLogHistogramSpansOnlyARegexSearchedRange(t *testing.T) {
+	s := newLogServer(t, LogSearchLimits{RegexMaxRange: 24 * time.Hour})
+	for d := range 7 {
+		s.append(logstore.LogLine{Time: s.now.Add(-time.Duration(d)*24*time.Hour - time.Hour), Source: "ds", Severity: logstore.Info, Message: "boom"})
+	}
+	q := url.Values{"from": {s.now.Add(-7 * 24 * time.Hour).Format(time.RFC3339)}, "to": {s.now.Format(time.RFC3339)}, "regex": {"bo+m"}}
+	_, h := s.histogram(s.operator, q)
+	if !slices.Contains(h.CutShort, cutShortRegexRange) || h.From.Before(s.now.Add(-25*time.Hour)) || h.Step != 15*60 {
+		t.Errorf("regex: cut %v from %v step %d, want regexRange from the last day at 15 min", h.CutShort, h.From, h.Step)
+	}
+}
+
+// However the window's start falls, the chart never has more than maxHistogramBars steps.
+func TestLogHistogramStepsStayWithinTheCap(t *testing.T) {
+	for _, window := range []time.Duration{time.Hour, 2*time.Hour - time.Second, 6*time.Hour + 7*time.Second, 90 * 24 * time.Hour} {
+		step := histogramStep(window)
+		for _, off := range []time.Duration{0, time.Second, step - time.Second} {
+			from := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC).Add(off)
+			first := from.Truncate(step)
+			if bars := int((from.Add(window).Sub(first) + step - 1) / step); bars > maxHistogramBars {
+				t.Errorf("%v from +%v: %d steps of %v", window, off, bars, step)
+			}
+		}
+	}
+}
+
 func sum(xs []int64) (n int64) {
 	for _, x := range xs {
 		n += x

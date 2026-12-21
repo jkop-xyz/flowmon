@@ -26,12 +26,11 @@ var histogramSteps = []time.Duration{
 	time.Hour, 2 * time.Hour, 3 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour,
 }
 
-// histogramStep is the shortest step that cuts the window into fewer than maxHistogramBars,
-// so an unaligned start's extra step keeps it at most that: a minute for an hour, five for
-// six hours, a day for 90 days.
+// histogramStep is the shortest step that cuts the window into at most maxHistogramBars, counting
+// the extra step an unaligned start adds: a minute for an hour, five for six hours, a day for 90 days.
 func histogramStep(window time.Duration) time.Duration {
 	for _, s := range histogramSteps {
-		if window < s*maxHistogramBars {
+		if window <= s*(maxHistogramBars-1) {
 			return s
 		}
 	}
@@ -80,10 +79,12 @@ func registerLogHistogram(rt *router, lr logRoutes, lim LogSearchLimits, opts Op
 			from = to.Add(-maxHistogramRange)
 		}
 		q.f.From, q.f.To = from, to
+		// A regex searches a shorter range; the chart spans only what was searched, so it shows no false zeros.
+		searched := capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
+		from = q.f.From
 		step := histogramStep(to.Sub(from))
 		first := from.UTC().Truncate(step)
 		bars := int((to.Sub(first) + step - 1) / step)
-		searched := capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
 
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()

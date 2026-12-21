@@ -20,7 +20,7 @@ import {
   type SeverityName,
 } from "@/lib/logs"
 import { cn } from "@/lib/utils"
-import { pollEvery, resolveRange, useTimeRange } from "@/lib/time-range"
+import { pollEvery, resolveRange, type TimeRange, useTimeRange } from "@/lib/time-range"
 import type { WindowSubject } from "@/lib/window-pivots"
 import { plotPlacement, useWindowSelection, windowPeaks } from "@/lib/window-selection"
 
@@ -39,6 +39,15 @@ const lines = (v: number) => `${formatNumber(v)} ${v === 1 ? "line" : "lines"}`
  * on top. A window picked on it (drag, click, tap or arrow keys) zooms Logs to it or opens Flows and DNS on it;
  * a severity in the legend sets the page's minimum severity, and clicking it again clears it.
  */
+/**
+ * How often the chart polls: a finished step doesn't change, so a wide range, whose steps are long, polls about
+ * once a step (the server cuts the range into at most 120), and never more than every 30 s.
+ */
+function histogramPollMs(range: TimeRange): number {
+  const { from, to } = resolveRange(range)
+  return Math.max(30_000, (to.getTime() - from.getTime()) / 120)
+}
+
 export function LogHistogram({
   view,
   hideOwn,
@@ -59,7 +68,7 @@ export function LogHistogram({
     // The range is resolved when fetching, so a poll of a preset counts up to now.
     queryFn: ({ signal }) => fetchLogHistogram(logQuery(view, resolveRange(range), hideOwn), signal),
     placeholderData: keepPreviousData,
-    refetchInterval: pollEvery(range, 30_000),
+    refetchInterval: pollEvery(range, histogramPollMs(range)),
   })
   const picked = useWindowSelection()
   const kept = picked.selection
@@ -209,6 +218,7 @@ export function LogHistogram({
         })}
         <span className="ml-auto text-muted-foreground">
           Lines per {stepPhrase(h.step)}
+          {h.cutShort.includes("regexRange") && ", only the newest part of the range: a regex searches less"}
           {h.cutShort.includes("timeout") && ", the oldest may be short: counting ran out of time"}
         </span>
       </div>

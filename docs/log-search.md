@@ -58,7 +58,7 @@ Takes the filters above (`limit` and `cursor` don't apply) and answers how many 
  "series": [{"severity": "error", "counts": [0, 2, 0, ...]}, {"severity": "info", "counts": [14, 9, 11, ...]}], "cutShort": []}
 ```
 
-- `step` is in seconds. It is the shortest of 5, 10, 15 and 30 seconds, 1, 2, 5, 10, 15 and 30 minutes, 1, 2, 3, 6 and 12 hours, and a day that cuts the window into fewer than 120 steps: a minute for an hour, 15 minutes for a day, a day for 90 days.
+- `step` is in seconds. It is the shortest of 5, 10, 15 and 30 seconds, 1, 2, 5, 10, 15 and 30 minutes, 1, 2, 3, 6 and 12 hours, and a day that cuts the window into at most 120 steps, counting the extra step an unaligned start adds: a minute for an hour, 15 minutes for a day, a day for 90 days.
 - `from` is the window's start rounded down to a step; step `i` starts at `from + i × step`. Every series has a count for every step, 0 when it had no lines.
 - `series` holds the severities that have lines in the window, most severe first.
 - With no `from` the window is the hour up to `to` (default now). A window longer than 90 days keeps its newest 90.
