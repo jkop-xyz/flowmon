@@ -165,7 +165,12 @@ function RuleRow({
   return (
     <CollapsibleRow
       id={ruleRowId(rule.id)}
-      title={rule.name}
+      title={
+        // The condition tells two Rules of one kind apart; the kind follows, quieter.
+        <span title={`${rule.sentence} · ${rule.name}`}>
+          {rule.sentence} <span className="font-normal text-muted-foreground">{rule.name}</span>
+        </span>
+      }
       summary={<Status tone={state.tone} label={state.word ?? told} detail={rule.enabled ? fired : told} />}
       action={
         canWrite && (
@@ -176,7 +181,6 @@ function RuleRow({
       targeted={arrived}
       highlight={arrived}
     >
-      <p className="text-sm text-muted-foreground">{rule.sentence}</p>
       <WriteGate permission="rules:write">
         <ChannelPicker
           id={rule.id}

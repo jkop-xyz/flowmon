@@ -159,7 +159,13 @@ export function CollapsibleRow({
         </span>
       )}
       <span className="min-w-32 flex-1">
-        <span id={`${names}-title`} className={cn("block truncate font-medium", small && "text-sm")}>{title}</span>
+        {/* A title cut to one line shows in full while the row is focused or open. */}
+        <span
+          id={`${names}-title`}
+          className={cn("block truncate font-medium in-focus-visible:whitespace-normal group-data-[open=true]/row:whitespace-normal", small && "text-sm")}
+        >
+          {title}
+        </span>
         {subtitle && <span id={`${names}-subtitle`} className="block truncate text-sm text-muted-foreground">{subtitle}</span>}
       </span>
       {summary && (

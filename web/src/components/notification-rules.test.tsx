@@ -125,7 +125,8 @@ function renderTab() {
   )
 }
 
-const row = (name: string) => screen.findByRole("button", { name })
+/** A Rule's row, named by its condition, then its kind. */
+const row = (name: string) => screen.findByRole("button", { name: `${name}, in words. ${name}` })
 const isOpen = async (name: string) => (await row(name)).getAttribute("aria-expanded") === "true"
 
 describe("the Rules tab", () => {
@@ -140,6 +141,19 @@ describe("the Rules tab", () => {
     expect(within(await row("New ASN Owner")).getByText(/alpha, beta \+1/).textContent).toContain("never fired")
     expect(within(await row("Line busy")).getByText(/^alpha/).textContent).toContain("fired")
     expect(screen.queryByRole("group", { name: "Tell" })).toBeNull()
+  })
+
+  it("titles a closed row with its condition, so two Rules of one kind tell apart", async () => {
+    server([
+      rule("r1", "Traffic over a limit", { sentence: "When any Device downloads more than 50 MB in 1 hour" }),
+      rule("r2", "Traffic over a limit", { sentence: "When the TV uploads more than 1 GB in 1 day" }),
+    ])
+    renderTab()
+    const first = await screen.findByRole("button", { name: "When any Device downloads more than 50 MB in 1 hour Traffic over a limit" })
+    expect(screen.getByRole("button", { name: "When the TV uploads more than 1 GB in 1 day Traffic over a limit" })).toBeTruthy()
+    // Cut to one line, the whole condition is in the title on hover.
+    expect(within(first).getByTitle("When any Device downloads more than 50 MB in 1 hour · Traffic over a limit")).toBeTruthy()
+    expect(first.getAttribute("aria-expanded")).toBe("false")
   })
 
   it("says once at the top, not in each Rule, that a user picked can't be reached, and links your Profile", async () => {
@@ -158,7 +172,7 @@ describe("the Rules tab", () => {
   it("puts the Learning period first, as a row that shows its days", async () => {
     server([rule("r1", "New ASN Owner")])
     renderTab()
-    const learning = await row("Learning period")
+    const learning = await screen.findByRole("button", { name: "Learning period" })
     expect(await within(learning).findByText("7 days")).toBeTruthy()
     expect(document.querySelector('[data-slot="collapsible-trigger"]')).toBe(learning)
   })
