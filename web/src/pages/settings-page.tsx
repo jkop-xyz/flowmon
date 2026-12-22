@@ -39,7 +39,7 @@ export function SettingsPage() {
   return (
     // The rows a user may see are drawn once their session is in.
     <ArrivalReady value={session !== undefined}>
-    <Page narrow className="max-w-4xl">
+    <Page>
       <Group title="Network">
         <LocalNetworksRow />
         <InternetLineRow />

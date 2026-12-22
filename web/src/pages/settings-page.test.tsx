@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
+import { pageWidth } from "@/components/page"
 import { RedirectTo } from "@/components/redirect-to"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Permission } from "@/lib/auth"
@@ -121,6 +122,13 @@ const rowTitles: Record<string, string> = {
 }
 
 describe("the Settings page", () => {
+  it("is as wide as every other page and the banners above it, not a narrow column", () => {
+    renderAt("/settings")
+    const column = screen.getByRole("heading", { level: 1 }).closest(".mx-auto")!
+    expect(column.className).toContain(pageWidth)
+    expect(column.className).not.toMatch(/max-w-(3xl|4xl)/)
+  })
+
   it("shows each setting closed with its current value", () => {
     renderAt("/settings")
     for (const name of ["Local Networks", "Public URL", "Retention", "Single sign-on"])

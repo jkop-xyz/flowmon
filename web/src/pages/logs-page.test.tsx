@@ -229,6 +229,18 @@ describe("Logs on a phone", () => {
     expect(lineOne.getAttribute("aria-expanded")).toBe("false")
   })
 
+  it("keeps where a line came from whole: it wraps under the time rather than being cut", async () => {
+    stubViewport(PHONE)
+    const origin = { ...long, host: "app-01", app: "mail-delivery-agent-with-a-long-name" }
+    renderLogs({ permissions: admin, lines: [origin], sources: [syslog] })
+    await screen.findByText(origin.message)
+    const sender = screen.getByText("app-01 · mail-delivery-agent-with-a-long-name")
+    expect(sender.className.split(" ")).not.toContain("truncate")
+    expect(sender.parentElement!.className).toContain("flex-wrap")
+    // The row's title truncates; the facts line under it says where wrapping is allowed.
+    expect(sender.parentElement!.className).toContain("whitespace-normal")
+  })
+
   it("opens a line in place with its fields and the context around it", async () => {
     stubViewport(PHONE)
     renderLogs({ permissions: admin, lines: [long], sources: [syslog] })

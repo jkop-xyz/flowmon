@@ -78,16 +78,17 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
       columns={[
         {
           // One line for the facts on a phone, as the mockup has it: time and severity, then where the line came from.
+          // Where it came from is never cut: too long for the line, it wraps under the time.
           id: "summary",
           header: "Line",
           desktop: false,
           cell: (line) => (
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-x-2 whitespace-normal">
               <span className="shrink-0 tabular-nums" title={formatDateTime(line.time)}>
                 {formatLogTime(line.time, withDate)}
               </span>
               <SeverityBadge line={line} />
-              <span className="ml-auto min-w-0 truncate text-sm font-normal text-muted-foreground">
+              <span className="ml-auto min-w-0 text-sm font-normal break-words text-muted-foreground">
                 {[!compact && !hideHost && line.host, lineOrigin(line)].filter(Boolean).join(" · ")}
               </span>
             </span>
