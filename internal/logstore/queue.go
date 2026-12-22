@@ -84,7 +84,7 @@ type QueueOptions struct {
 type SourceCounts struct {
 	// Accepted lines were queued; Refused were turned away because the queue was full.
 	Accepted, Refused int64
-	// Failed were accepted but the engine couldn't store them.
+	// Failed were accepted but the engine refused them for good.
 	Failed int64
 }
 

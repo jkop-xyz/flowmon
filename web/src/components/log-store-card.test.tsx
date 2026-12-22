@@ -44,4 +44,21 @@ describe("LogStoreRow", () => {
     expect(screen.getByText("deleted source")).toBeTruthy()
     expectNoInternalIds(container, [syslog.id, "00ff00ff00ff00ff"])
   })
+
+  it("says that lines wait while the Log Store takes none", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(["log-store"], { ...info, engine: "clickhouse", queue: { queued: 40, capacity: 100, retrying: "connection refused" } })
+    client.setQueryData(["sources"], { kinds: [], sources: [] })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <LogStoreRow />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText("Can't be written")).toBeTruthy()
+    expect(screen.getByText("The Log Store can't be written")).toBeTruthy()
+    expect(screen.getByText(/40 lines wait in memory/)).toBeTruthy()
+    expect(screen.getByText("connection refused")).toBeTruthy()
+  })
 })

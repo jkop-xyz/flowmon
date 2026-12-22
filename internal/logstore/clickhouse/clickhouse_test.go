@@ -161,8 +161,7 @@ func TestMigrationRerunsAfterACrash(t *testing.T) {
 	}
 }
 
-// Slow reads fill the read pool. An Append must still get a connection at once, because
-// the Queue drops a batch whose Append fails.
+// Slow reads fill the read pool. An Append must still get a connection at once.
 func TestSlowReadsDoNotStarveAppend(t *testing.T) {
 	ctx := context.Background()
 	e := open(t, clickhousetest.NewDatabase(t))

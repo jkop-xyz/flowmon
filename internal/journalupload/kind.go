@@ -144,7 +144,8 @@ func (k *Kind) Info() datasource.KindInfo {
 		KeyInPath:    true,
 		Description: "Receives a systemd journal from systemd-journal-upload, for Podman hosts with quadlets and containers, and any systemd server. " +
 			"systemd-journal-upload can't send a header, so the key is the last part of the address: put the address below, a slash and the key in its upload.conf. " +
-			"It remembers how far it got, and Flowmon drops lines it has stored already, so a restart or an outage loses and doubles nothing. " +
+			"It remembers how far it got, and Flowmon drops lines it has stored already, so a restart or an outage doubles nothing. " +
+			"It loses nothing either, except lines that still wait in Flowmon's memory when Flowmon stops while the Log Store is down. " +
 			"Log lines are kept for the log retention under Settings › Retention (30 days unless changed), apart from Flows. " +
 			"Logs can hold personal data, so only Admins and Operators read them.",
 		Fields: []datasource.Field{

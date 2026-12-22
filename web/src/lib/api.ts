@@ -1009,6 +1009,8 @@ export type LogStoreStatus = {
   usedBytes: number
   maxBytes: number
   overBudget: boolean
+  /** Set while the Log Store takes no lines and they wait in the write queue. */
+  retrying?: boolean
   /** The engine the Log Store is being moved to, while it is. */
   movingTo?: string
 }
@@ -1082,7 +1084,8 @@ export type LogStoreInfo = {
   /** How many days hold logs, and the oldest. */
   days: number
   oldestDay?: string
-  queue: { queued: number; capacity: number }
+  /** retrying is why the Log Store takes no lines right now, while they wait here. */
+  queue: { queued: number; capacity: number; retrying?: string }
   /** Lines per Data Source since Flowmon started. */
   sources: { source: string; accepted: number; refused: number; failed: number }[]
 }

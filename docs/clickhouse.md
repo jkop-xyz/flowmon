@@ -71,6 +71,10 @@ Only one Flowmon may use a database: a second one is refused. The Log Store can 
 
 Turn on `FLOWMON_CLICKHOUSE_TLS=true` (Settings has the same switch) and use the server's secure native port, `9440` by default. Flowmon checks the server's certificate against the system roots; for a private CA, add it to the image's trust store. `FLOWMON_CLICKHOUSE_TLS_SKIP_VERIFY=true` skips the check and should only be a stop-gap. Don't expose port 9000 beyond the host without TLS.
 
+## When ClickHouse goes away
+
+**The Log Store.** Lines that arrive while the server restarts or can't be reached wait in Flowmon's memory, up to 100,000 lines or about 128 MiB, and are stored when it is back. After that log senders are told to keep theirs. Stopping Flowmon meanwhile loses what waits. [Logs](logs.md#when-the-log-store-is-down) has the details.
+
 ## Moving Flow Data
 
 1. Settings → Storage → Storage engines, **Add connection** (or set `FLOWMON_CLICKHOUSE_*`) and **Test** it.

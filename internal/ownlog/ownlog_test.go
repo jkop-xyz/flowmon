@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -539,5 +540,55 @@ func TestAttachWhileLoggingSendsEachRecordOnce(t *testing.T) {
 				t.Fatalf("round %d: %s sent %d times", round, m, c)
 			}
 		}
+	}
+}
+
+// deadEngine is a Log Store whose server is away.
+type deadEngine struct{ logstore.Engine }
+
+func (deadEngine) Append(context.Context, []logstore.LogLine) error {
+	return fmt.Errorf("%w: connection refused", logstore.ErrRetry)
+}
+
+// While the Log Store is away, its queue logs that through the same handler that feeds the
+// queue. Those records must not end up in the queue, and once the queue is full Flowmon's
+// other records are counted and kept in memory, without waiting.
+func TestAnOutageOfTheLogStoreDoesNotFillItsQueue(t *testing.T) {
+	ring := ownlog.NewRing(100)
+	level := &slog.LevelVar{}
+	level.Set(slog.LevelDebug)
+	h := ownlog.NewHandler(slog.NewTextHandler(io.Discard, nil), level, ring, "host")
+	log := slog.New(h)
+	q := logstore.NewQueue(deadEngine{}, logstore.QueueOptions{Capacity: 5, Logger: log.With("component", ownlog.LogsComponent)})
+	h.Attach(q)
+	log.Info("one")
+	said := func() int {
+		n := 0
+		for _, l := range ring.Snapshot() {
+			if l.App == ownlog.LogsComponent {
+				n++
+			}
+		}
+		return n
+	}
+	for deadline := time.Now().Add(5 * time.Second); said() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the outage was never logged")
+		}
+	}
+	time.Sleep(time.Second) // a few more tries
+	if got := q.Stats().Queued; got != 1 || said() != 1 {
+		t.Errorf("%d lines queued and %d records about the outage, want 1 and 1", got, said())
+	}
+	for range 10 {
+		log.Warn("more")
+	}
+	if got := q.Stats().Queued; got != 5 || h.Dropped() != 6 {
+		t.Errorf("%d lines queued and %d dropped, want 5 and 6", got, h.Dropped())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := q.Close(ctx); !errors.Is(err, logstore.ErrLost) {
+		t.Errorf("Close: %v", err)
 	}
 }

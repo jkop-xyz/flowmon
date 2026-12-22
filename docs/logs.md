@@ -47,7 +47,7 @@ The row's health is **Last line received** and how many lines arrived in the las
 - Trace and span IDs are kept, so the lines of one Stalwart session can be found by span.
 - A line whose time is older than the log retention, or more than a day ahead, is filed at the time Flowmon received it, and the sender's time is kept in the field `sender_time`. A sender with a wrong clock therefore can't create a day of logs for each date it claims.
 - A record with neither a body nor an attribute is refused and counted in the response's `partial_success`.
-- Flowmon answers 401 for a missing or wrong key, 413 for a request over 4 MiB (16 MiB once decompressed), and 503 with `Retry-After` when its write queue is full. OTLP senders retry on 503.
+- Flowmon answers 401 for a missing or wrong key, 413 for a request over 4 MiB (16 MiB once decompressed), and 503 with `Retry-After` when its write queue is full. OTLP senders retry on 503. [When the Log Store is down](#when-the-log-store-is-down) says when that happens.
 - `/otlp/v1/traces` and `/otlp/v1/metrics` answer 404: Flowmon takes logs only.
 
 ### Stalwart
@@ -107,9 +107,21 @@ curl -i -X POST https://flowmon.lan/otlp/v1/logs \
 
 Every log Data Source has a **Quiet after** setting, 30 minutes unless changed: after that long without a line, the row turns **Failing** with "No lines for 42 minutes", and the built-in "Data Source failing" Rule reports it once it has lasted its usual 2 minutes. The next line makes the row healthy again and the Rule sends "recovered". Set it to a time such as `2h` or `1d` (at least `1m`), or to `never` for a sender that is quiet by nature, such as a server that logs once a day. "Lines in the last minute" falls back to 0 on its own while the sender is silent. A failure of another cause, such as a Syslog port that can't be bound, shows instead of the quiet message until it is over.
 
+## When the Log Store is down
+
+This matters when the Log Store is on [ClickHouse](clickhouse.md), whose server can restart or be unreachable while Flowmon runs.
+
+- Flowmon keeps the lines it has accepted in its write queue, in memory, and tries again until ClickHouse takes them: after a quarter of a second at first, then up to every five seconds. Each line is then stored once, also when the connection broke after ClickHouse had stored it.
+- The queue holds 100,000 lines or about 128 MiB of them, whichever comes first. When it is full, nothing more is accepted. OTLP and journal senders get `503` and keep their lines, TCP and TLS syslog senders are slowed down, and UDP syslog lines are lost and counted, because UDP can't be told to wait. Flowmon's own records are then kept in memory only.
+- A banner says that the Log Store isn't taking lines. The **Log Store** row under Settings → Storage has the reason and how many lines wait, and `/metrics` has `flowmon_logstore_queue_length`.
+- An overloaded server, one out of disk space and a read-only one are waited for in the same way. Lines ClickHouse refuses for a reason that waiting doesn't mend, such as a missing right, a changed password or a dropped table, are dropped, counted as **Failed** in that row, and logged.
+- Lines in the queue are lost when Flowmon stops. If the Log Store is down at that moment, Flowmon tries for three more seconds, then logs how many lines it lost. If Flowmon is killed or crashes, it can't log that. So start ClickHouse again before you restart Flowmon.
+
+With the built-in DuckDB there is no server to lose. If a write to its file fails, for example because the disk is full, those lines are dropped, counted as **Failed** and logged.
+
 ## Journal (Podman servers and systemd hosts)
 
-A **Journal** Data Source receives a systemd journal from `systemd-journal-upload`, which ships with systemd. It takes the journal of a Podman server with its quadlets, containers and systemd units, with every field of every entry. The uploader remembers how far it got, and Flowmon drops lines it has stored already, so a restart of either side or an outage loses and doubles nothing.
+A **Journal** Data Source receives a systemd journal from `systemd-journal-upload`, which ships with systemd. It takes the journal of a Podman server with its quadlets, containers and systemd units, with every field of every entry. The uploader remembers how far it got, and Flowmon drops lines it has stored already, so a restart of either side or an outage doubles nothing. It loses nothing either, except lines that still wait in Flowmon's memory when Flowmon stops while the [Log Store is down](#when-the-log-store-is-down).
 
 ### Add the Data Source
 
@@ -216,7 +228,7 @@ Restart Docker. New containers then log with `CONTAINER_NAME` and `CONTAINER_ID`
 - While Flowmon is stopped, the uploader gets connection errors, keeps its place, and sends everything when Flowmon is back.
 - A request can legitimately be a whole backlog, because the uploader sends all it hasn't sent in one request, and after a failure it starts again with entries Flowmon already has. Flowmon reads it as it streams in and queues it a thousand lines at a time (or 8 MiB). Each read that brings bytes gives the request 30 more seconds, as long as it arrives at 64 KiB/s (about half a megabit) or faster, so a slow link still gets a resend across but a trickle is cut off. A request that brings more than 1 GiB of new entries is answered `413` after the first 1 GiB is stored, and the next attempt carries on.
 - Entries without a `__CURSOR` can't be deduplicated, are always stored, and don't count towards that limit.
-- Known limit: an entry counts as stored once the write queue has it. If the Log Store then fails to write it, the line is lost although the uploader was told `202`; Flowmon logs that error.
+- Known limit: an entry counts as stored once the write queue has it, and the uploader is then told `202`. The queue is in memory, so an entry in it is lost if Flowmon stops before the Log Store has taken it, or if the Log Store refuses it for good. [When the Log Store is down](#when-the-log-store-is-down) has the details.
 
 ### Check it works
 
