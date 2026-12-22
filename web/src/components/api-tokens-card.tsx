@@ -12,7 +12,6 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { useConfirm } from "@/hooks/use-confirm"
 import type { Permission } from "@/lib/auth"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
@@ -239,89 +238,101 @@ export function TokenTable({
       label="API tokens"
       rows={tokens}
       rowKey={(t) => String(t.id)}
-      listRow={(t) => ({
-        title: t.name,
-        value:
-          t.expiresAt === null ? (
-            "Never expires"
-          ) : isExpired(t, now) ? (
-            <Badge variant="destructive">Expired</Badge>
-          ) : (
-            <span>
-              expires <TimeAgo iso={t.expiresAt} now={now} />
-            </span>
+      columns={[
+        {
+          id: "name",
+          header: "Name",
+          className: "font-medium whitespace-nowrap",
+          cell: (t) => (
+            <>
+              {t.name}
+              <div className="font-mono text-xs font-normal text-muted-foreground">{t.prefix}…</div>
+            </>
           ),
-        detail: (
-          <>
-            <span className="font-mono">{t.prefix}…</span> · created <TimeAgo iso={t.createdAt} now={now} /> · last used{" "}
-            {t.lastUsedAt ? <TimeAgo iso={t.lastUsedAt} now={now} /> : "never"}
-          </>
-        ),
-        body: <span className="text-xs text-muted-foreground">{permissionSummary(t.permissions)}</span>,
-        ...opens(
-          String(t.id),
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => onRevoke(t)}>
-            <Trash2 />
-            Revoke {t.name}
-          </Button>,
-        ),
-      })}
-      head={
-        <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Can</TableHead>
-          <TableHead>Created</TableHead>
-          <TableHead>Expires</TableHead>
-          <TableHead>Last used</TableHead>
-          <TableHead className="sticky right-0 w-0 bg-card"><span className="sr-only">Actions</span></TableHead>
-        </TableRow>
-      }
-    >
-      {tokens.map((t) => (
-        <TableRow key={t.id}>
-          <TableCell className="font-medium whitespace-nowrap">
-            {t.name}
-            <div className="font-mono text-xs font-normal text-muted-foreground">{t.prefix}…</div>
-          </TableCell>
-          <TableCell className="max-w-64 min-w-40 text-xs whitespace-normal text-muted-foreground">
-            {permissionSummary(t.permissions)}
-          </TableCell>
-          <TableCell className="whitespace-nowrap text-muted-foreground">
-            <TimeAgo iso={t.createdAt} now={now} />
-          </TableCell>
-          <TableCell className="whitespace-nowrap text-muted-foreground">
-            {t.expiresAt === null ? (
-              "Never"
-            ) : isExpired(t, now) ? (
-              <Badge variant="destructive">Expired</Badge>
-            ) : (
-              <TimeAgo iso={t.expiresAt} now={now} />
-            )}
-          </TableCell>
-          <TableCell className="whitespace-nowrap text-muted-foreground">
-            {t.lastUsedAt ? (
+          phone: { slot: "title", cell: (t) => t.name },
+        },
+        { id: "prefix", header: "Prefix", desktop: false, cell: (t) => <span className="font-mono">{t.prefix}…</span>, phone: "detail" },
+        {
+          id: "can",
+          header: "Can",
+          className: "max-w-64 min-w-40 text-xs whitespace-normal text-muted-foreground",
+          cell: (t) => permissionSummary(t.permissions),
+          phone: { slot: "body", cell: (t) => <span className="text-xs text-muted-foreground">{permissionSummary(t.permissions)}</span> },
+        },
+        {
+          id: "created",
+          header: "Created",
+          className: "whitespace-nowrap text-muted-foreground",
+          cell: (t) => <TimeAgo iso={t.createdAt} now={now} />,
+          phone: {
+            slot: "detail",
+            cell: (t) => (
+              <>
+                created <TimeAgo iso={t.createdAt} now={now} />
+              </>
+            ),
+          },
+        },
+        {
+          id: "expires",
+          header: "Expires",
+          className: "whitespace-nowrap text-muted-foreground",
+          cell: (t) =>
+            t.expiresAt === null ? "Never" : isExpired(t, now) ? <Badge variant="destructive">Expired</Badge> : <TimeAgo iso={t.expiresAt} now={now} />,
+          phone: {
+            slot: "value",
+            cell: (t) =>
+              t.expiresAt === null ? (
+                "Never expires"
+              ) : isExpired(t, now) ? (
+                <Badge variant="destructive">Expired</Badge>
+              ) : (
+                <span>
+                  expires <TimeAgo iso={t.expiresAt} now={now} />
+                </span>
+              ),
+          },
+        },
+        {
+          id: "last-used",
+          header: "Last used",
+          className: "whitespace-nowrap text-muted-foreground",
+          cell: (t) =>
+            t.lastUsedAt ? (
               <>
                 <TimeAgo iso={t.lastUsedAt} now={now} />
                 {t.lastUsedIp && <div className="font-mono text-xs">{t.lastUsedIp}</div>}
               </>
             ) : (
               "Never"
-            )}
-          </TableCell>
-          <TableCell className="sticky right-0 bg-card">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={`Revoke ${t.name}`}
-              title="Revoke"
-              disabled={pending}
-              onClick={() => onRevoke(t)}
-            >
+            ),
+          phone: {
+            slot: "detail",
+            cell: (t) => <>last used {t.lastUsedAt ? <TimeAgo iso={t.lastUsedAt} now={now} /> : "never"}</>,
+          },
+        },
+        {
+          id: "actions",
+          header: <span className="sr-only">Actions</span>,
+          th: { className: "sticky right-0 w-0 bg-card" },
+          className: "sticky right-0 bg-card",
+          cell: (t) => (
+            <Button size="icon-sm" variant="ghost" aria-label={`Revoke ${t.name}`} title="Revoke" disabled={pending} onClick={() => onRevoke(t)}>
               <Trash2 />
             </Button>
-          </TableCell>
-        </TableRow>
-      ))}
-    </ResponsiveTable>
+          ),
+          phone: "hidden",
+        },
+      ]}
+      open={(t) =>
+        opens(
+          String(t.id),
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => onRevoke(t)}>
+            <Trash2 />
+            Revoke {t.name}
+          </Button>,
+        )
+      }
+    />
   )
 }

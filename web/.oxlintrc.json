@@ -16,7 +16,6 @@
     ]
   },
   "ignorePatterns": [
-    "src/components/ui/**",
-    "src/hooks/use-mobile.ts"
+    "src/components/ui/**"
   ]
 }

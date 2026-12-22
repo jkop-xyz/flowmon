@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { TableCell, TableRow } from "@/components/ui/table"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { retryGeoIP, saveGeoIP, type GeoIPDatabase, type GeoIPStatus } from "@/lib/api"
@@ -173,61 +173,51 @@ function GeoIPDetails({ status, now }: { status: GeoIPStatus; now: number }) {
         label="GeoIP databases"
         rows={status.databases}
         rowKey={(d) => d.kind}
-        listRow={(d) => ({
-          title: kindLabels[d.kind],
-          value: d.source ? sourceLabels[d.source] : <Badge variant="warning">Not loaded</Badge>,
-          detail: d.source ? (
-            <>
-              <span className="font-mono">{d.type}</span>
-              {d.builtAt && (
-                <>
-                  {" · built "}
-                  <TimeAgo iso={d.builtAt} now={now} />
-                </>
-              )}
-              {d.updatedAt && (
-                <>
-                  {" · updated "}
-                  <TimeAgo iso={d.updatedAt} now={now} />
-                </>
-              )}
-            </>
-          ) : undefined,
-        })}
-        head={
-          <TableRow>
-            <TableHead>Data</TableHead>
-            <TableHead>Source</TableHead>
-            <TableHead>Database</TableHead>
-            <TableHead>Built</TableHead>
-            <TableHead>Updated</TableHead>
-          </TableRow>
-        }
-      >
-        {status.databases.map((d) => (
-          <TableRow key={d.kind}>
-            <TableCell className="font-medium">{kindLabels[d.kind]}</TableCell>
-            {d.source ? (
-              <>
-                <TableCell>
-                  <Badge variant="secondary">{sourceLabels[d.source]}</Badge>
-                </TableCell>
-                <TableCell>
-                  <span className="font-mono text-ident" title={d.path}>
-                    {d.type}
-                  </span>
-                </TableCell>
-                <TableCell>{d.builtAt && <TimeAgo iso={d.builtAt} now={now} />}</TableCell>
-                <TableCell>{d.updatedAt && <TimeAgo iso={d.updatedAt} now={now} />}</TableCell>
-              </>
-            ) : (
+        columns={[
+          { id: "data", header: "Data", className: "font-medium", cell: (d) => kindLabels[d.kind], phone: "title" },
+          {
+            id: "source",
+            header: "Source",
+            cell: (d) => d.source && <Badge variant="secondary">{sourceLabels[d.source]}</Badge>,
+            phone: { slot: "value", cell: (d) => (d.source ? sourceLabels[d.source] : <Badge variant="warning">Not loaded</Badge>) },
+          },
+          {
+            id: "database",
+            header: "Database",
+            cell: (d) => (
+              <span className="font-mono text-ident" title={d.path}>
+                {d.type}
+              </span>
+            ),
+            phone: { slot: "detail", cell: (d) => d.source && <span className="font-mono">{d.type}</span> },
+          },
+          {
+            id: "built",
+            header: "Built",
+            cell: (d) => d.builtAt && <TimeAgo iso={d.builtAt} now={now} />,
+            phone: { slot: "detail", cell: (d) => d.source && d.builtAt && <>built <TimeAgo iso={d.builtAt} now={now} /></> },
+          },
+          {
+            id: "updated",
+            header: "Updated",
+            cell: (d) => d.updatedAt && <TimeAgo iso={d.updatedAt} now={now} />,
+            phone: { slot: "detail", cell: (d) => d.source && d.updatedAt && <>updated <TimeAgo iso={d.updatedAt} now={now} /></> },
+          },
+        ]}
+        desktopRow={(d, cells) =>
+          d.source ? (
+            <TableRow>{cells}</TableRow>
+          ) : (
+            // A database that isn't loaded has no source, type or dates: one cell says so.
+            <TableRow>
+              {cells[0]}
               <TableCell colSpan={4}>
                 <Badge variant="warning">Not loaded</Badge>
               </TableCell>
-            )}
-          </TableRow>
-        ))}
-      </ResponsiveTable>
+            </TableRow>
+          )
+        }
+      />
 
       {problems.map((d) => (
         <Alert key={d.kind} variant="warning">

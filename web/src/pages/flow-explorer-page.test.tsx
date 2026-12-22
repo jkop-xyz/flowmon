@@ -197,7 +197,7 @@ describe("the Flow Explorer on a desktop", () => {
   it("keeps the table with its sortable headers, and the filters on the page", async () => {
     renderExplorer()
     const table = await screen.findByRole("table")
-    expect(within(table).getByRole("button", { name: "Sort by Bytes" })).toBeTruthy()
+    expect(within(table).getByRole("button", { name: "Bytes" })).toBeTruthy()
     expect(screen.queryByRole("list", { name: "Flows" })).toBeNull()
     expect(screen.getByLabelText("Local Host")).toBeTruthy()
     expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull()

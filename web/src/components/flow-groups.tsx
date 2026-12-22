@@ -1,7 +1,7 @@
 import { NameWithAddress } from "@/components/named"
-import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
+import { ResponsiveTable } from "@/components/responsive-table"
 import { ServicePort } from "@/components/service-port"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { TableRow } from "@/components/ui/table"
 import type { FlowGroup, FlowGroupBy, ServiceName } from "@/lib/api"
 import { groupLabels } from "@/lib/flows"
 import { formatBytes, formatNumber } from "@/lib/format"
@@ -53,61 +53,61 @@ export function FlowGroupTable({
     by === "service" ? groups.map((g) => ({ protocol: g.protocol, port: g.servicePort })) : [],
   )
   const key = (g: FlowGroup) => `${g.key}/${g.protocol}/${g.servicePort}`
-  const listRow = (g: FlowGroup): ListRow => {
-    const row = {
-      title: <GroupName by={by} g={g} services={services} />,
-      value: formatBytes(g.bytes),
-      detail: `${formatNumber(g.flows)} ${g.flows === 1 ? "Flow" : "Flows"} · ${formatNumber(g.packets)} packets`,
-    }
-    return opens(by, g) ? { ...row, onOpen: () => onOpen(g) } : row
-  }
   return (
     <ResponsiveTable
       label={`Flows by ${groupLabels[by]}`}
       rows={groups}
       rowKey={key}
-      listRow={listRow}
-      head={
-        <TableRow>
-          <TableHead>{groupLabels[by]}</TableHead>
-          <TableHead className="text-right">Flows</TableHead>
-          <TableHead className="text-right">Bytes</TableHead>
-          <TableHead className="text-right">Packets</TableHead>
+      columns={[
+        {
+          id: "name",
+          header: groupLabels[by],
+          className: "max-w-72",
+          cell: (g) =>
+            opens(by, g) ? (
+              <button
+                type="button"
+                data-open-group
+                className="block max-w-full truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpen(g)
+                }}
+              >
+                <GroupName by={by} g={g} services={services} />
+                <span className="sr-only">: show these Flows</span>
+              </button>
+            ) : (
+              <GroupName by={by} g={g} services={services} />
+            ),
+          phone: { slot: "title", cell: (g) => <GroupName by={by} g={g} services={services} /> },
+        },
+        {
+          id: "flows",
+          header: "Flows",
+          numeric: true,
+          cell: (g) => formatNumber(g.flows),
+          phone: { slot: "detail", cell: (g) => `${formatNumber(g.flows)} ${g.flows === 1 ? "Flow" : "Flows"}` },
+        },
+        { id: "bytes", header: "Bytes", numeric: true, cell: (g) => formatBytes(g.bytes), phone: "value" },
+        {
+          id: "packets",
+          header: "Packets",
+          numeric: true,
+          cell: (g) => formatNumber(g.packets),
+          phone: { slot: "detail", cell: (g) => `${formatNumber(g.packets)} packets` },
+        },
+      ]}
+      open={(g) => (opens(by, g) ? { onOpen: () => onOpen(g) } : {})}
+      // A click anywhere on a group's row opens it, as its name's button does.
+      desktopRow={(g, cells) => (
+        <TableRow
+          className={opens(by, g) ? "cursor-pointer" : undefined}
+          onClick={(e) => e.currentTarget.querySelector<HTMLElement>("[data-open-group]")?.click()}
+        >
+          {cells}
         </TableRow>
-      }
-    >
-      {groups.map((g) => {
-        const name = <GroupName by={by} g={g} services={services} />
-        return (
-          <TableRow
-            key={key(g)}
-            className={opens(by, g) ? "cursor-pointer" : undefined}
-            onClick={(e) => e.currentTarget.querySelector<HTMLElement>("[data-open-group]")?.click()}
-          >
-            <TableCell className="max-w-72">
-              {opens(by, g) ? (
-                <button
-                  type="button"
-                  data-open-group
-                  className="block max-w-full truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onOpen(g)
-                  }}
-                >
-                  {name}
-                  <span className="sr-only">: show these Flows</span>
-                </button>
-              ) : (
-                name
-              )}
-            </TableCell>
-            <TableCell className="text-right tabular-nums">{formatNumber(g.flows)}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatBytes(g.bytes)}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatNumber(g.packets)}</TableCell>
-          </TableRow>
-        )
-      })}
-    </ResponsiveTable>
+      )}
+    />
   )
 }

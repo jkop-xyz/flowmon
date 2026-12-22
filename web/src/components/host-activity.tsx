@@ -3,26 +3,24 @@ import { type ReactNode } from "react"
 import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
-import { BytesCells, BytesHeads, BytesInOut, type BytesColumn } from "@/components/bytes-table"
+import { bytesColumns, type BytesColumn } from "@/components/bytes-table"
 import { DomainsCard } from "@/components/domains-card"
-import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
+import { NamedHost, PlainAddress } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { ServicePort } from "@/components/service-port"
 import { EstimateNote } from "@/components/estimate"
-import { SortableHead } from "@/components/sortable-head"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { TableCell, TableRow } from "@/components/ui/table"
 import { fetchHostTraffic, type HostItem, type HostSummary, type WithIncomplete } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { hostPath } from "@/lib/hosts"
-import { sortRows, useSort, listSort, bytesSortColumns } from "@/lib/sort"
+import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
 import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
@@ -162,6 +160,7 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
   const [sort, onSort] = useSort<"address" | BytesColumn>({ key: "total", asc: false }, ["address"])
   const { search } = useLocation()
   const rows = sortRows(addresses, (a) => (sort.key === "address" ? a.address : bytesOf(a, sort.key)), sort.asc)
+  const bytes = bytesColumns((a: (typeof addresses)[number]) => a)
   return (
     <Card>
       <CardHeader>
@@ -176,36 +175,24 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
             label="Addresses"
             rows={rows}
             rowKey={(a) => a.address}
-            listRow={(a) => ({
-              title: <LocalHostName address={a.address} device={null} dnsOnly />,
-              value: formatBytes(a.totalBytes),
-              detail: (
-                <>
-                  <PlainAddress value={a.address} /> · <BytesInOut item={a} />
-                </>
-              ),
-              to: hostPath(a.address) + pivotSearch(search),
-            })}
-            sort={listSort(sort, onSort, { address: "Address", ...bytesSortColumns })}
-            head={
-              <TableRow>
-                <SortableHead column="address" sort={sort} onSort={onSort}>
-                  Address
-                </SortableHead>
-                <BytesHeads sort={sort} onSort={onSort} />
-              </TableRow>
-            }
-          >
-            {rows.map((a) => (
-              <TableRow key={a.address}>
-                <TableCell>
-                  {/* The prefix's label names every address in it; reverse DNS may know more. No link back to a Device's own page. */}
-                  <NamedHost address={a.address} device={null} dnsOnly />
-                </TableCell>
-                <BytesCells item={a} />
-              </TableRow>
-            ))}
-          </ResponsiveTable>
+            columns={[
+              {
+                id: "address",
+                header: "Address",
+                sort: "address",
+                // The prefix's label names every address in it; reverse DNS may know more. No link back to a Device's own page.
+                cell: (a) => <NamedHost address={a.address} device={null} dnsOnly />,
+                phone: "title",
+              },
+              { id: "plain", header: "Address", desktop: false, cell: (a) => <PlainAddress value={a.address} />, phone: "detail" },
+              bytes.inOut,
+              bytes.received,
+              bytes.sent,
+              bytes.total,
+            ]}
+            sort={{ by: sort, onSort }}
+            open={(a) => ({ to: hostPath(a.address) + pivotSearch(search) })}
+          />
         )}
       </CardContent>
     </Card>

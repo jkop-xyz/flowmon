@@ -1,7 +1,5 @@
 import { useState } from "react"
 
-import type { ListSort } from "@/components/responsive-table"
-
 /** Which column a table is sorted by, and which way. */
 export type Sort<K extends string> = { key: K; asc: boolean }
 
@@ -28,16 +26,3 @@ export function sortRows<T>(rows: readonly T[], value: (row: T) => number | stri
     return c * dir
   })
 }
-
-/** The phone's sort control for a table sorted by `useSort`: the same state its headers change. */
-export function listSort<K extends string>(sort: Sort<K>, onSort: (key: K) => void, columns: Record<K, string>): ListSort<K> {
-  return {
-    columns: (Object.keys(columns) as K[]).map((id) => ({ id, label: columns[id] })),
-    active: sort.key,
-    desc: !sort.asc,
-    onSort,
-  }
-}
-
-/** The byte columns for a phone's sort menu. */
-export const bytesSortColumns = { total: "Total", received: "Received", sent: "Sent" } as const

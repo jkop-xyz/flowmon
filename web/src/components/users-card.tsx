@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { LG } from "@/hooks/use-min-width"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { useConfirm } from "@/hooks/use-confirm"
@@ -255,73 +254,70 @@ export function UsersCard() {
           label="Users"
           rows={users}
           rowKey={(u) => String(u.id)}
-          listRow={(u) => {
-            const self = u.username === me
-            return {
-              title: (
+          columns={[
+            {
+              id: "user",
+              header: "User",
+              className: "font-medium",
+              cell: (u) => (
                 <>
                   {u.username}
-                  {self && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(you)</span>}
+                  {u.username === me && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(you)</span>}
                 </>
               ),
-              value: roleLabel(u.role),
-              detail: (
+              phone: "title",
+            },
+            {
+              id: "state",
+              header: "Status",
+              desktop: false,
+              cell: (u) => (
                 <>
                   {u.disabled ? "Disabled" : "Active"}
-                  {u.twoFactor && " · 2FA"} · {signInLabel(u.signIn)} · last{" "}
-                  {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "never"} ·{" "}
-                  {u.tokenCount} API token{u.tokenCount === 1 ? "" : "s"}
+                  {u.twoFactor && " · 2FA"}
                 </>
               ),
-              ...opens(
-                String(u.id),
-                <div className="flex flex-col gap-3">
-                  {u.mustChangePassword && <Badge variant="warning" className="self-start">Must change password</Badge>}
-                  <div className="flex items-center justify-between gap-2">
-                    {roleSelect(u)}
-                    {u.tokenCount > 0 && (
-                      <Button size="sm" variant="link" className="h-auto p-0" onClick={() => setTokensOf(u)}>
-                        Show its API tokens
-                      </Button>
-                    )}
-                  </div>
-                  <div className="-ml-2">{actions(u, self)}</div>
-                </div>,
-              ),
-            }
-          }}
-          head={
-            <TableRow>
-              <TableHead>User</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Sign-in</TableHead>
-              <TableHead>Last sign-in</TableHead>
-              <TableHead>API tokens</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
-            </TableRow>
-          }
-        >
-          {users.map((u) => {
-            const self = u.username === me
-            return (
-              <TableRow key={u.id}>
-                <TableCell className="font-medium">
-                  {u.username}
-                  {self && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(you)</span>}
-                </TableCell>
-                <TableCell>{roleSelect(u)}</TableCell>
-                <TableCell className="text-muted-foreground">{signInLabel(u.signIn)}</TableCell>
-                <TableCell className="whitespace-nowrap text-muted-foreground">
-                  {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "Never"}
-                </TableCell>
-                <TableCell>{tokens(u)}</TableCell>
-                <TableCell>{status(u)}</TableCell>
-                <TableCell>{actions(u, self)}</TableCell>
-              </TableRow>
+              phone: "detail",
+            },
+            { id: "role", header: "Role", cell: (u) => roleSelect(u), phone: { slot: "value", cell: (u) => roleLabel(u.role) } },
+            { id: "sign-in", header: "Sign-in", className: "text-muted-foreground", cell: (u) => signInLabel(u.signIn), phone: "detail" },
+            {
+              id: "last",
+              header: "Last sign-in",
+              className: "whitespace-nowrap text-muted-foreground",
+              cell: (u) => (u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "Never"),
+              phone: {
+                slot: "detail",
+                cell: (u) => <>last {u.lastLoginAt ? <TimeAgo iso={u.lastLoginAt} now={query.dataUpdatedAt} /> : "never"}</>,
+              },
+            },
+            {
+              id: "tokens",
+              header: "API tokens",
+              cell: (u) => tokens(u),
+              phone: { slot: "detail", cell: (u) => `${u.tokenCount} API token${u.tokenCount === 1 ? "" : "s"}` },
+            },
+            { id: "status", header: "Status", cell: (u) => status(u), phone: "hidden" },
+            { id: "actions", header: <span className="sr-only">Actions</span>, th: { className: "w-0" }, cell: (u) => actions(u, u.username === me), phone: "hidden" },
+          ]}
+          open={(u) =>
+            opens(
+              String(u.id),
+              <div className="flex flex-col gap-3">
+                {u.mustChangePassword && <Badge variant="warning" className="self-start">Must change password</Badge>}
+                <div className="flex items-center justify-between gap-2">
+                  {roleSelect(u)}
+                  {u.tokenCount > 0 && (
+                    <Button size="sm" variant="link" className="h-auto p-0" onClick={() => setTokensOf(u)}>
+                      Show its API tokens
+                    </Button>
+                  )}
+                </div>
+                <div className="-ml-2">{actions(u, u.username === me)}</div>
+              </div>,
             )
-          })}
-        </ResponsiveTable>
+          }
+        />
       )}
       <FormError error={change.error ?? remove.error ?? reset2fa.error} />
       <TwoFactorPolicy />

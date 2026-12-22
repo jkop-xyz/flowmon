@@ -19,8 +19,7 @@ import { Stat, StatGrid } from "@/components/stat"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
 import {
   fetchInterfaces,
   setClassification,
@@ -155,6 +154,13 @@ function InterfacesEditor({
   const [mode, setMode] = useState<ClassificationMode>(data.classificationMode)
   const [roles, setRoles] = useState(() => startingRoles(data, setup))
   const refresh = (next: InterfacesResponse) => queryClient.setQueryData(["interfaces", address], next)
+  const rowProps = (i: InterfaceView): RowProps => ({
+    address,
+    iface: i,
+    role: roles[i.index] ?? "",
+    onRole: (role) => setRoles({ ...roles, [i.index]: role }),
+    onSaved: refresh,
+  })
 
   const save = useSaveMutation({
     mutationFn: () => setClassification(address, mode, roles),
@@ -220,36 +226,43 @@ function InterfacesEditor({
           label="Interfaces"
           rows={data.interfaces}
           rowKey={(i) => String(i.index)}
-          listRow={(i) =>
-            interfaceListRow({
-              address,
-              iface: i,
-              role: roles[i.index] ?? "",
-              onRole: (role) => setRoles({ ...roles, [i.index]: role }),
-              onSaved: refresh,
-            })
-          }
-          head={
-            <TableRow>
-              <TableHead className="w-12">#</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead className="w-36">Interface Role</TableHead>
-              <TableHead className="text-right">Flows in</TableHead>
-              <TableHead className="text-right">Flows out</TableHead>
-            </TableRow>
-          }
-        >
-          {data.interfaces.map((i) => (
-            <InterfaceRow
-              key={i.index}
-              address={address}
-              iface={i}
-              role={roles[i.index] ?? ""}
-              onRole={(role) => setRoles({ ...roles, [i.index]: role })}
-              onSaved={refresh}
-            />
-          ))}
-        </ResponsiveTable>
+          columns={[
+            {
+              id: "index",
+              header: "#",
+              th: { className: "w-12" },
+              className: "tabular-nums text-muted-foreground",
+              cell: (i) => i.index,
+              phone: { slot: "title", cell: (i) => `Interface ${i.index}` },
+            },
+            { id: "name", header: "Name", cell: (i) => <InterfaceNameField {...rowProps(i)} />, phone: "hidden" },
+            { id: "role", header: "Interface Role", th: { className: "w-36" }, cell: (i) => <RoleSelect {...rowProps(i)} />, phone: "hidden" },
+            { id: "flows", header: "Flows", desktop: false, cell: () => "Flows", phone: "detail" },
+            {
+              id: "in",
+              header: "Flows in",
+              numeric: true,
+              cell: (i) => formatNumber(i.flowsIn),
+              phone: { slot: "value", cell: (i) => <span>{formatNumber(i.flowsIn)} in</span> },
+            },
+            {
+              id: "out",
+              header: "Flows out",
+              numeric: true,
+              cell: (i) => formatNumber(i.flowsOut),
+              phone: { slot: "value", cell: (i) => <span>{formatNumber(i.flowsOut)} out</span> },
+            },
+          ]}
+          // A phone shows an Interface's name and role as fields under its number and Flows.
+          open={(i) => ({
+            controls: (
+              <div className="flex flex-col gap-2">
+                <InterfaceNameField {...rowProps(i)} />
+                <RoleSelect {...rowProps(i)} />
+              </div>
+            ),
+          })}
+        />
       )}
       {data.hasInterfaceNumbers && <RoleKey />}
       {setup && <WanTraffic interfaces={data.interfaces} roles={roles} />}
@@ -324,44 +337,6 @@ type RowProps = {
   role: InterfaceRole
   onRole: (role: InterfaceRole) => void
   onSaved: (next: InterfacesResponse) => void
-}
-
-function InterfaceRow(props: RowProps) {
-  const { iface } = props
-  return (
-    <TableRow>
-      <TableCell className="tabular-nums text-muted-foreground">{iface.index}</TableCell>
-      <TableCell>
-        <InterfaceNameField {...props} />
-      </TableCell>
-      <TableCell>
-        <RoleSelect {...props} />
-      </TableCell>
-      <TableCell className="text-right tabular-nums">{formatNumber(iface.flowsIn)}</TableCell>
-      <TableCell className="text-right tabular-nums">{formatNumber(iface.flowsOut)}</TableCell>
-    </TableRow>
-  )
-}
-
-/** An Interface on a phone: its number and Flows on line one, its name and role as fields under them. */
-function interfaceListRow(props: RowProps): ListRow {
-  const { iface } = props
-  return {
-    title: `Interface ${iface.index}`,
-    value: (
-      <>
-        <span>{formatNumber(iface.flowsIn)} in</span>
-        <span>{formatNumber(iface.flowsOut)} out</span>
-      </>
-    ),
-    detail: "Flows",
-    controls: (
-      <div className="flex flex-col gap-2">
-        <InterfaceNameField {...props} />
-        <RoleSelect {...props} />
-      </div>
-    ),
-  }
 }
 
 /** An Interface's name, saved when the field loses focus or on Enter. */

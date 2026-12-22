@@ -1,13 +1,13 @@
 import { ChevronRight, Filter, ListTree } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useState, type ReactElement, type ReactNode } from "react"
 
 import { DeviceLink, IPMenu, LineContext } from "@/components/log-links"
 import { NamedSource } from "@/components/named"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
-import { useMinWidth } from "@/hooks/use-min-width"
+import { TableCell, TableRow } from "@/components/ui/table"
+import { LG, MD, useMinWidth, XL } from "@/hooks/use-min-width"
 import { formatDateTime } from "@/lib/format"
 import { formatLogTime, lineOrigin, severityStyle, type Dimension, type LogLine } from "@/lib/logs"
 import { useSourceName } from "@/lib/names"
@@ -55,11 +55,10 @@ export function SeverityBadge({ line }: { line: LogLine }) {
 export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine[]; actions: LineActions; compact?: boolean; hideHost?: boolean }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const cols: Columns = {
-    app: useMinWidth(768) && !compact,
-    host: useMinWidth(1024) && !compact && !hideHost,
-    device: useMinWidth(1280) && !compact && lines.some((l) => l.device),
+    app: useMinWidth(MD) && !compact,
+    host: useMinWidth(LG) && !compact && !hideHost,
+    device: useMinWidth(XL) && !compact && lines.some((l) => l.device),
   }
-  const span = 3 + Number(cols.app) + Number(cols.host) + Number(cols.device)
   const keys = lineKeys(lines)
   // Lines of more than a day show their date.
   const withDate = lines.length > 1 && new Date(lines[0].time).getTime() - new Date(lines[lines.length - 1].time).getTime() > 12 * 3_600_000
@@ -76,57 +75,103 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
       className="table-fixed"
       rows={lines}
       rowKey={(_, i) => keys[i]}
-      listRow={(line, i) => ({
-        // One line for the facts, as the mockup has it: time and severity, then where the line came from.
-        title: (
-          <span className="flex items-center gap-2">
-            <span className="shrink-0 tabular-nums" title={formatDateTime(line.time)}>
-              {formatLogTime(line.time, withDate)}
+      columns={[
+        {
+          // One line for the facts on a phone, as the mockup has it: time and severity, then where the line came from.
+          id: "summary",
+          header: "Line",
+          desktop: false,
+          cell: (line) => (
+            <span className="flex items-center gap-2">
+              <span className="shrink-0 tabular-nums" title={formatDateTime(line.time)}>
+                {formatLogTime(line.time, withDate)}
+              </span>
+              <SeverityBadge line={line} />
+              <span className="ml-auto min-w-0 truncate text-sm font-normal text-muted-foreground">
+                {[!compact && !hideHost && line.host, lineOrigin(line)].filter(Boolean).join(" · ")}
+              </span>
             </span>
-            <SeverityBadge line={line} />
-            <span className="ml-auto min-w-0 truncate text-sm font-normal text-muted-foreground">
-              {[!compact && !hideHost && line.host, lineOrigin(line)].filter(Boolean).join(" · ")}
-            </span>
-          </span>
-        ),
-        body: line.message,
-        className: cn("border-l-2", severityStyle[line.severityName].stripe),
-        onOpen: () => toggle(keys[i]),
-        expanded: open.has(keys[i]),
-        panel: <LineDetail line={line} actions={actions} />,
-      })}
-      head={
-        <TableRow>
-          <TableHead className="w-7"><span className="sr-only">Details</span></TableHead>
-          <TableHead className={withDate ? "w-[10.5rem]" : "w-[6.5rem]"}>Time</TableHead>
-          <TableHead className="w-[5.75rem]">Severity</TableHead>
-          {cols.host && <TableHead className="w-[9rem]">Host</TableHead>}
-          {cols.device && <TableHead className="w-[9rem]">Device</TableHead>}
-          {cols.app && <TableHead className="w-[11rem]">App or unit</TableHead>}
-          <TableHead>Message</TableHead>
-        </TableRow>
-      }
-    >
-      {lines.map((line, i) => {
-        const key = keys[i]
-        return (
-          <LogRow
-            key={key}
-            line={line}
-            withDate={withDate}
-            cols={cols}
-            span={span}
-            expanded={open.has(key)}
-            onToggle={() => toggle(key)}
-            actions={actions}
-          />
-        )
-      })}
-    </ResponsiveTable>
+          ),
+          phone: "title",
+        },
+        {
+          id: "details",
+          header: <span className="sr-only">Details</span>,
+          th: { className: "w-7" },
+          className: "pr-0",
+          cell: (_, i) => (
+            <button
+              type="button"
+              aria-expanded={open.has(keys[i])}
+              aria-label={open.has(keys[i]) ? "Collapse line" : "Expand line"}
+              className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+              onClick={(e) => {
+                e.stopPropagation()
+                toggle(keys[i])
+              }}
+            >
+              <ChevronRight className={cn("size-4 transition-transform", open.has(keys[i]) && "rotate-90")} />
+            </button>
+          ),
+          phone: "hidden",
+        },
+        {
+          id: "time",
+          header: "Time",
+          th: { className: withDate ? "w-[10.5rem]" : "w-[6.5rem]" },
+          className: "font-mono text-xs tabular-nums text-muted-foreground",
+          td: (line) => ({ title: formatDateTime(line.time) }),
+          cell: (line) => formatLogTime(line.time, withDate),
+          phone: "hidden",
+        },
+        { id: "severity", header: "Severity", th: { className: "w-[5.75rem]" }, cell: (line) => <SeverityBadge line={line} />, phone: "hidden" },
+        cols.host && {
+          id: "host",
+          header: "Host",
+          th: { className: "w-[9rem]" },
+          className: "truncate",
+          td: (line) => ({ title: line.host }),
+          cell: (line) => line.host,
+          phone: "hidden",
+        },
+        cols.device && {
+          id: "device",
+          header: "Device",
+          th: { className: "w-[9rem]" },
+          className: "truncate",
+          td: () => ({ onClick: (e) => e.stopPropagation() }),
+          cell: (line) => line.device && <DeviceLink device={line.device} />,
+          phone: "hidden",
+        },
+        cols.app && {
+          id: "app",
+          header: "App or unit",
+          th: { className: "w-[11rem]" },
+          className: "truncate font-mono text-xs",
+          td: (line) => ({ title: [line.unit, line.app, line.container].filter(Boolean).join(" · ") }),
+          cell: (line) => lineOrigin(line),
+          phone: "hidden",
+        },
+        {
+          id: "message",
+          header: "Message",
+          className: "font-mono text-xs",
+          td: (_, i) => ({ className: open.has(keys[i]) ? "whitespace-pre-wrap break-words" : "truncate" }),
+          cell: (line) => line.message,
+          phone: "body",
+        },
+      ]}
+      open={(_, i) => ({ onOpen: () => toggle(keys[i]), expanded: open.has(keys[i]), panel: <LineDetail line={lines[i]} actions={actions} /> })}
+      listClassName={(line) => cn("border-l-2", severityStyle[line.severityName].stripe)}
+      desktopRow={(line, cells, i) => (
+        <LogRow line={line} cells={cells} span={cells.length} expanded={open.has(keys[i])} onToggle={() => toggle(keys[i])} actions={actions} />
+      )}
+    />
   )
 }
 
-function LogRow({ line, withDate, cols, span, expanded, onToggle, actions }: { line: LogLine; withDate: boolean; cols: Columns; span: number; expanded: boolean; onToggle: () => void; actions: LineActions }) {
+/** A line on a desktop: a click on it opens it, to every field of the line in a row under it. */
+function LogRow({ line, cells, span, expanded, onToggle, actions }: { line: LogLine; cells: ReactElement[]; span: number; expanded: boolean; onToggle: () => void; actions: LineActions }) {
   const style = severityStyle[line.severityName]
   return (
     <>
@@ -137,42 +182,7 @@ function LogRow({ line, withDate, cols, span, expanded, onToggle, actions }: { l
           if (!window.getSelection()?.toString()) onToggle()
         }}
       >
-        <TableCell className="pr-0">
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={expanded ? "Collapse line" : "Expand line"}
-            className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted"
-            onClick={(e) => {
-              e.stopPropagation()
-              onToggle()
-            }}
-          >
-            <ChevronRight className={cn("size-4 transition-transform", expanded && "rotate-90")} />
-          </button>
-        </TableCell>
-        <TableCell className="font-mono text-xs tabular-nums text-muted-foreground" title={formatDateTime(line.time)}>
-          {formatLogTime(line.time, withDate)}
-        </TableCell>
-        <TableCell>
-          <SeverityBadge line={line} />
-        </TableCell>
-        {cols.host && (
-          <TableCell className="truncate" title={line.host}>
-            {line.host}
-          </TableCell>
-        )}
-        {cols.device && (
-          <TableCell className="truncate" onClick={(e) => e.stopPropagation()}>
-            {line.device && <DeviceLink device={line.device} />}
-          </TableCell>
-        )}
-        {cols.app && (
-          <TableCell className="truncate font-mono text-xs" title={[line.unit, line.app, line.container].filter(Boolean).join(" · ")}>
-            {lineOrigin(line)}
-          </TableCell>
-        )}
-        <TableCell className={cn("font-mono text-xs", expanded ? "whitespace-pre-wrap break-words" : "truncate")}>{line.message}</TableCell>
+        {cells}
       </TableRow>
       {expanded && (
         <TableRow className={cn("border-l-2 bg-muted/40 hover:bg-muted/40", style.stripe)}>
@@ -185,7 +195,6 @@ function LogRow({ line, withDate, cols, span, expanded, onToggle, actions }: { l
     </>
   )
 }
-
 /** Every field of a line, each with a "filter on this" action. */
 function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) {
   type Entry = { name: string; value: string; filter?: () => void; label?: string; node?: ReactNode }
