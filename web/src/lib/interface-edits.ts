@@ -1,36 +1,33 @@
-import type { InterfaceRole, InterfacesResponse } from "@/lib/api"
+import type { InterfaceRole, InterfacesResponse, InterfaceView } from "@/lib/api"
+import type { Edits } from "@/lib/edits"
 
 /** By Interface number. */
-export type Roles = Record<number, InterfaceRole>
+export type Roles = Record<string, InterfaceRole>
 
-/**
- * The Interface Roles the person picked and hasn't saved. undefined while they have picked none:
- * setup then still shows its suggestion.
- */
-export type RolePicks = Roles | undefined
+export const namesOf = (interfaces: InterfaceView[]): Record<string, string> =>
+  Object.fromEntries(interfaces.map((i) => [i.index, i.name]))
+
+export const rolesOf = (interfaces: InterfaceView[]): Roles => Object.fromEntries(interfaces.map((i) => [i.index, i.role]))
 
 /** The WAN Interface setup picks by itself: the suggested one, while no Interface is marked WAN. */
-function suggestion(data: InterfacesResponse, setup: boolean): Roles {
+export function suggestion(data: InterfacesResponse, setup: boolean): Edits<InterfaceRole> {
   const suggested = data.interfaces.find((i) => i.suggestedWan)
   if (!setup || !suggested || suggested.role || data.interfaces.some((i) => i.role === "wan")) return {}
-  return { [suggested.index]: "wan" }
-}
-
-/** The role each listed Interface shows: the person's pick, else setup's suggestion, else the saved one. */
-export function shownRoles(data: InterfacesResponse, picks: RolePicks, setup: boolean): Roles {
-  const over = picks ?? suggestion(data, setup)
-  return Object.fromEntries(data.interfaces.map((i) => [i.index, over[i.index] ?? i.role]))
+  return { [suggested.index]: { value: "wan", from: "" } }
 }
 
 /**
- * The picks after `role` was picked for `index`. The first one takes setup's suggestion along as
- * a pick, so it neither goes away nor moves to another Interface from then on.
+ * The numbers that no longer stand for the Interface they did, given the last name `known` for
+ * each: the one a name left and the one it turned up under. Any other new name is a rename. A name
+ * the user gave belongs to its number and never moves.
  */
-export function pickRole(data: InterfacesResponse, picks: RolePicks, setup: boolean, index: number, role: InterfaceRole): Roles {
-  return { ...(picks ?? suggestion(data, setup)), [index]: role }
-}
-
-/** What is left of `edits` once `sent` is saved: what was changed again meanwhile. */
-export function unsaved<V>(edits: Record<number, V>, sent: Record<number, V>): Record<number, V> {
-  return Object.fromEntries(Object.entries(edits).filter(([index, v]) => sent[Number(index)] !== v))
+export function renumbered(known: Record<string, string>, interfaces: InterfaceView[]): Set<string> {
+  const moved = new Set<string>()
+  for (const { index, name, source } of interfaces) {
+    if (!name || source === "user" || known[index] === name) continue
+    for (const [was, itsName] of Object.entries(known)) {
+      if (itsName === name) moved.add(was).add(String(index))
+    }
+  }
+  return moved
 }

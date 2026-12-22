@@ -194,6 +194,53 @@ describe("an Interface's name", () => {
     ])
   })
 
+  it("says a save failed under its own field until that name is saved, whatever else is", async () => {
+    serve([iface(1), iface(2)])
+    await show()
+    onPut = () => Promise.reject(new Error("couldn't save the name"))
+    await userEvent.type(nameOf(1), "-wan")
+    await userEvent.tab()
+    expect(await screen.findByText("couldn't save the name")).toBeTruthy()
+    onPut = async () => {}
+    await userEvent.type(nameOf(2), "-lan{Enter}")
+    await waitFor(() => expect(server.interfaces[1].name).toBe("ether2-lan"))
+    await settle()
+    expect(nameOf(1).value).toBe("ether1-wan")
+    expect(screen.getByText("couldn't save the name")).toBeTruthy()
+    await userEvent.type(nameOf(1), "{Enter}")
+    await waitFor(() => expect(server.interfaces[0].name).toBe("ether1-wan"))
+    await waitFor(() => expect(screen.queryByText("couldn't save the name")).toBeNull())
+  })
+
+  it("counts text taken back after a poll renamed the Interface as nothing typed", async () => {
+    serve([iface(1)])
+    await show()
+    await userEvent.type(nameOf(1), "x")
+    await poll([iface(1, { name: "wan-fiber" })])
+    await userEvent.type(nameOf(1), "{Backspace}")
+    expect(nameOf(1).value).toBe("wan-fiber")
+    await userEvent.tab()
+    await settle()
+    expect(puts).toEqual([])
+  })
+
+  it("goes back to the old name when that is typed while the new one is being saved", async () => {
+    serve([iface(1)])
+    await show()
+    let release = () => {}
+    onPut = () => new Promise((r) => (release = r))
+    await userEvent.type(nameOf(1), "x{Enter}")
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await userEvent.type(nameOf(1), "{Backspace}")
+    await userEvent.tab()
+    onPut = async () => {}
+    release()
+    await waitFor(() => expect(puts).toHaveLength(2))
+    await settle()
+    expect(server.interfaces[0].name).toBe("ether1")
+    expect(nameOf(1).value).toBe("ether1")
+  })
+
   it("isn't saved half typed when its Interface disappears, and is still there when it comes back", async () => {
     serve([iface(1), iface(2)])
     const { unmount } = await show()
@@ -284,6 +331,85 @@ describe("picked Interface Roles", () => {
     expect(await screen.findByText("the store is busy", undefined, { timeout: 3000 })).toBeTruthy()
     expect(roleOf(1)).toBe("WAN")
     expect(nameOf(2).value).toBe("ether2-l")
+  })
+
+  it("go with the typed names when the Exporter gives their numbers to other Interfaces", async () => {
+    serve([iface(1, { name: "lan", role: "lan" }), iface(2, { name: "wan-fiber" }), iface(3)])
+    const { unmount } = await show()
+    await pick(2, "WAN")
+    await pick(3, "Tunnel")
+    await userEvent.type(nameOf(1), "-x")
+    await poll([iface(1, { name: "wan-fiber" }), iface(2, { name: "lan", role: "lan" }), iface(3)])
+    expect([roleOf(1), roleOf(2), roleOf(3)]).toEqual(["No role", "LAN", "Tunnel"])
+    expect([nameOf(1).value, nameOf(2).value]).toEqual(["wan-fiber", "lan"])
+    unmount()
+    await settle()
+    expect(puts).toEqual([])
+  })
+
+  it("go when another Interface takes the number and the one they were for isn't listed", async () => {
+    serve([iface(1, { name: "lan", role: "lan" }), iface(2, { name: "wan-fiber" })])
+    await show()
+    await pick(2, "WAN")
+    await poll([iface(1, { name: "guest" }), iface(2, { name: "lan", role: "lan" })])
+    expect(roleOf(2)).toBe("LAN")
+  })
+
+  it("stay when their Interface is only renamed, and still go if it is numbered anew after that", async () => {
+    serve([iface(1), iface(2)])
+    await show()
+    await pick(2, "WAN")
+    await poll([iface(1), iface(2, { name: "wan-fiber" })])
+    expect(roleOf(2)).toBe("WAN")
+    await poll([iface(1, { name: "wan-fiber" }), iface(2, { name: "ether1" })])
+    expect([roleOf(1), roleOf(2)]).toEqual(["No role", "No role"])
+  })
+
+  it("aren't put back by a name's answer that was made before they were saved", async () => {
+    serve([waiting(1, { suggestedWan: true }), waiting(2)], { classificationMode: "interface" })
+    await show(true)
+    await pick(1, "No role")
+    await pick(2, "WAN")
+    // The name's answer is held back, and nothing is fetched after it, so only the saves' own answers show.
+    const real = vi.mocked(fetch).getMockImplementation()!
+    let answer = () => {}
+    let answered = false
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (init?.method !== "PUT") return answered ? new Promise(() => {}) : real(url, init)
+      const r = await real(url, init)
+      if (String(url).endsWith("interfaces/2")) {
+        await new Promise<void>((ok) => (answer = ok))
+        answered = true
+      }
+      return r
+    })
+    await userEvent.type(nameOf(2), "fib")
+    await userEvent.click(screen.getByRole("button", { name: "Save and continue" }))
+    await settle()
+    answer()
+    await waitFor(() => expect(server.interfaces.map((i) => i.role)).toEqual(["", "wan"]))
+    await settle()
+    expect([roleOf(1), roleOf(2)]).toEqual(["No role", "WAN"])
+    expect(nameOf(2).value).toBe("fib")
+  })
+
+  it("changed while a save is under way stay, also one put back to how it was", async () => {
+    serve([iface(1), iface(2)])
+    await show()
+    await pick(1, "WAN")
+    let release = () => {}
+    onPut = () => new Promise((r) => (release = r))
+    await userEvent.click(screen.getByRole("button", { name: "Save classification" }))
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await pick(1, "No role")
+    await pick(2, "LAN")
+    onPut = async () => {}
+    release()
+    await settle()
+    expect([roleOf(1), roleOf(2)]).toEqual(["No role", "LAN"])
+    await userEvent.click(screen.getByRole("button", { name: "Save classification" }))
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(puts[1].body).toMatchObject({ indexRoles: { "1": "", "2": "lan" } })
   })
 
   it("aren't put back by a poll that left before the save", async () => {
