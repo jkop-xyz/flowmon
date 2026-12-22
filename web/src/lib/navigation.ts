@@ -174,8 +174,9 @@ export type PageAccess = { title: string; permission: Permission }
  * What it takes to open a path: its own page's permission, else that of the sidebar item it
  * belongs to. Undefined for a path outside every item, which stays open (the not-found page).
  */
-export function pageAccess(pathname: string, items: readonly NavItem[] = navItems): PageAccess | undefined {
-  if (gatedPages[pathname]) return gatedPages[pathname]
+export function pageAccess(path: string, items: readonly NavItem[] = navItems): PageAccess | undefined {
+  const pathname = routePath(path)
+  if (Object.hasOwn(gatedPages, pathname)) return gatedPages[pathname]
   const activePath = routeMeta(pathname).activePath
   return items.find((i) => i.path === activePath || i.path === pathname)
 }
@@ -197,8 +198,14 @@ export type RouteMeta = {
   parent?: { path: string; title: string }
 }
 
+/** A path as the router matches it, which ignores case and trailing slashes: "/Settings/Users/" is "/settings/users". */
+export function routePath(pathname: string): string {
+  return pathname.replace(/\/+$/, "").toLowerCase() || "/"
+}
+
 /** Title, active sidebar item and filters for any path, including ones not in the sidebar. */
-export function routeMeta(pathname: string): RouteMeta {
+export function routeMeta(path: string): RouteMeta {
+  const pathname = routePath(path)
   // The guide is the Setup guides item's page, under its own name.
   if (pathname === guidesPath) return { ...within(guidesPath), title: "MikroTik setup guide", filters: none }
   const item = navItems.find((i) => i.path === pathname)
@@ -240,7 +247,7 @@ export const notificationTabs = { rules: "Rules", reports: "Reports", channels: 
  */
 export function documentTitle(pathname: string, subject?: string): string {
   const meta = routeMeta(pathname)
-  const [, area, page = ""] = pathname.split("/")
+  const [, area, page = ""] = routePath(pathname).split("/")
   const within = (names: Record<string, string>, parent: string) => (names[page] ? [names[page], parent] : [parent])
   const parts =
     area === "settings" ? within(settingsPages, "Settings")

@@ -22,6 +22,7 @@ function renderAt(path: string, permissions: Permission[]) {
             <Route path="/logs" element={<p>Log lines</p>} />
             <Route path="/settings/users" element={<p>Users list</p>} />
             <Route path="/settings/audit" element={<p>Audit entries</p>} />
+            <Route path="/settings/diagnostics" element={<p>Diagnostics lines</p>} />
           </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
@@ -37,6 +38,12 @@ describe("a page the role doesn't open", () => {
     ["/logs", "Logs", "Log lines"],
     ["/settings/users", "Users", "Users list"],
     ["/settings/audit", "the Audit log", "Audit entries"],
+    ["/settings/users/", "Users", "Users list"],
+    ["/Settings/Users", "Users", "Users list"],
+    ["/settings/audit/", "the Audit log", "Audit entries"],
+    ["/settings/diagnostics/", "Diagnostics", "Diagnostics lines"],
+    ["/LOGS", "Logs", "Log lines"],
+    ["/logs/", "Logs", "Log lines"],
   ])("says a Viewer at %s has no access to %s, not that the page is missing", (path, title, content) => {
     renderAt(path, viewer)
     expect(screen.getByRole("heading", { name: `You don't have access to ${title}` })).toBeTruthy()

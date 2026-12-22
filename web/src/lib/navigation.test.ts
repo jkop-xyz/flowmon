@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Permission } from "@/lib/auth"
-import { canOpenPath, navGroups, navItems, routeMeta, visibleNavItems, type NavItem } from "@/lib/navigation"
+import { canOpenPath, navGroups, navItems, routeMeta, routePath, visibleNavItems, type NavItem } from "@/lib/navigation"
 
 /** What each role holds, as internal/auth/permission.go grants it. */
 const rolePermissions: Record<"viewer" | "operator" | "admin", Permission[]> = {
@@ -67,6 +67,21 @@ describe("navigation permissions", () => {
       expect(canOpenPath(path, rolePermissions.admin), path).toBe(true)
     }
     expect(canOpenPath("/settings", rolePermissions.viewer)).toBe(true)
+  })
+
+  it.each(["/settings/users/", "/Settings/Users", "/SETTINGS/AUDIT//", "/settings/diagnostics/", "/LOGS", "/logs/"])(
+    "gates %s as the router opens it, ignoring case and trailing slashes, and highlights the same sidebar item",
+    (path) => {
+      expect(canOpenPath(path, rolePermissions.viewer)).toBe(false)
+      expect(routeMeta(path).activePath).toBe(routeMeta(routePath(path)).activePath)
+      expect(routeMeta(path).activePath).not.toBe("")
+    },
+  )
+
+  it("keeps the root as /", () => {
+    expect(routePath("/")).toBe("/")
+    expect(routePath("//")).toBe("/")
+    expect(routeMeta("/").activePath).toBe("/")
   })
 
   it("keeps the order of the groups: Activity after Overview, Setup guides last in Manage", () => {

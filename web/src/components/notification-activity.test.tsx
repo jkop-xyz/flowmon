@@ -136,6 +136,20 @@ describe("Activity", () => {
     expect(screen.queryByText("Gotify")).toBeNull()
   })
 
+  const delivery = (state: "sent" | "failed" | "pending" | "suppressed", n: number) => ({ channel: `c${n}`, channelName: `Channel ${n}`, state, attempts: 1 })
+  it.each([
+    ["2 failed", ["sent", "failed", "pending", "suppressed", "failed"]],
+    ["Waiting", ["sent", "pending", "suppressed"]],
+    ["Not sent", ["suppressed", "suppressed"]],
+    ["No Channel", []],
+    ["Sent", ["sent", "suppressed"]],
+  ] as const)("sums up what became of the messages as %s: failures first, then any still waiting", async (word, states) => {
+    events = [event(5, { title: "Laptop bypasses AdGuard Home", deliveries: states.map(delivery) })]
+    renderActivity()
+    const trigger = await row("Laptop bypasses AdGuard Home")
+    expect(within(trigger).getByText(word)).toBeTruthy()
+  })
+
   it("opens to the message and each delivery", async () => {
     events = [event(1, { deliveries: [{ channel: "c1", channelName: "Gotify", state: "sent", attempts: 1, sentAt: new Date().toISOString() }] })]
     renderActivity()
