@@ -422,6 +422,11 @@ func (s *Store) RewriteDay(ctx context.Context, t flowdata.Table, day time.Time,
 			var n int64
 			err = conn.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+p.name+` LIMIT 1)`).Scan(&n)
 		}
+		if err == nil {
+			// Made now, while the day's table is there to copy the columns of: retention may
+			// drop the day before the first chunk.
+			err = s.inTx(ctx, func(c *sql.Conn) error { return stg.create(ctx, c) })
+		}
 	}
 	var arrival *flowdata.Arrival
 	if err == nil {
@@ -546,9 +551,8 @@ func (g *staging) write(ctx context.Context, rows []flowdata.Row) error {
 		return err
 	}
 	defer g.s.file.Unlock()
-	// The day's own table, which the first chunk copies the columns of, is made before the
-	// transaction: it commits on another connection. Later chunks don't touch it, so a day
-	// that retention drops meanwhile isn't made again.
+	// The day's own table, which the staging table gets its columns from, is made before the
+	// transaction: it commits on another connection.
 	if g.table == "" {
 		if _, err := g.s.create(ctx, g.key.t, g.key.day); err != nil {
 			return err

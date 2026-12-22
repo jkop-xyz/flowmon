@@ -1,6 +1,8 @@
 package flowdatatest
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/netip"
@@ -33,6 +35,8 @@ var writeCases = []testCase{
 	{"RetentionKeepsDaysAheadWhenNoDayIsCurrent", testWriteRetentionNoDayCurrent},
 	{"DiskCapDropsTheOldestSettledRawDaysFirst", testWriteCap},
 	{"AFlowWrittenDuringReprocessIsKept", testWriteDuringReprocess},
+	{"AnInterruptedReprocessIsRepairedByAnother", testReprocessInterrupted},
+	{"ADayDroppedDuringReprocessStaysDropped", testDropDuringReprocess},
 	{"InterfaceSamplesAreFiledInTheMiddleOfTheirInterval", testWriteInterfaceSamples},
 	{"SNMPDeltasAddAndAnIncompleteHourStaysIncomplete", testWriteSNMPDeltas},
 	{"DeviceHealthKeepsOnePollPerMinute", testWriteHealth},
@@ -79,6 +83,13 @@ func cell(t *testing.T, tb flowdata.Table, r flowdata.Row, name string) any {
 		t.Fatalf("%s has no column %s", tb, name)
 	}
 	return r[i]
+}
+
+func num(v any) float64 {
+	if u, ok := v.(uint64); ok {
+		return float64(u)
+	}
+	return v.(float64)
 }
 
 func testRollupSums(t *testing.T, newEngine NewEngine) {
@@ -514,12 +525,6 @@ func testWriteDuringReprocess(t *testing.T, newEngine NewEngine) {
 	must(t, err)
 	_, err = s.BuildTopRemote(ctx, tomorrow.Add(48*time.Hour), time.Minute)
 	must(t, err)
-	num := func(v any) float64 {
-		if u, ok := v.(uint64); ok {
-			return float64(u)
-		}
-		return v.(float64)
-	}
 	sums := func(tb flowdata.Table) map[string][2]float64 {
 		out := map[string][2]float64{}
 		for _, day := range []time.Time{yesterday, t0, tomorrow} {
@@ -542,6 +547,121 @@ func testWriteDuringReprocess(t *testing.T, newEngine NewEngine) {
 			if g := got[exp]; math.Abs(g[0]-w[0]) > 0.01 || math.Abs(g[1]-w[1]) > 0.5 {
 				t.Errorf("%s of %s: %v Flows and bytes, want %v", tb, exp, g, w)
 			}
+		}
+	}
+}
+
+// A Reprocess that stopped at any point, with Flows written before and after, leaves
+// nothing that the next one doesn't put right.
+func testReprocessInterrupted(t *testing.T, newEngine NewEngine) {
+	yesterday := t0.Add(-24 * time.Hour)
+	mk := func(when time.Time) flow.Flow {
+		f := outbound(when, when, 100)
+		f.Exporter = exporter
+		return f
+	}
+	s := load(t, newEngine, mk(yesterday), mk(t0))
+	rs, ok := s.(flowdata.ReprocessStore)
+	if !ok {
+		t.Skip("the engine can't reprocess")
+	}
+	_, err := s.BuildDomainRollups(ctx, yesterday.Add(-time.Hour))
+	must(t, err)
+	flows := 2.0
+	classify := func(f *flow.Flow) { f.PeerCountry = "NL" }
+	stopped := errors.New("stopped")
+	steps := []struct {
+		name string
+		run  func(cctx context.Context, cancel func()) error
+	}{
+		{"in the first day", func(cctx context.Context, cancel func()) error {
+			_, _, err := flowdata.Reprocess(cctx, rs, exporter, yesterday, classify, nil,
+				func(context.Context, []flow.Flow) error { return stopped })
+			return err
+		}},
+		{"between two days", func(cctx context.Context, cancel func()) error {
+			_, _, err := flowdata.Reprocess(cctx, rs, exporter, yesterday, classify, func(day time.Time, _ int) {
+				if day.Before(t0.Truncate(24 * time.Hour)) {
+					cancel()
+				}
+			}, nil)
+			return err
+		}},
+		{"before the Rollups of the last day", func(cctx context.Context, cancel func()) error {
+			_, _, err := flowdata.Reprocess(cctx, rs, exporter, yesterday, classify, func(day time.Time, _ int) {
+				if day.Equal(t0.Truncate(24 * time.Hour)) {
+					cancel()
+				}
+			}, nil)
+			return err
+		}},
+	}
+	for _, st := range steps {
+		cctx, cancel := context.WithCancel(ctx)
+		err := st.run(cctx, cancel)
+		cancel()
+		if err == nil {
+			t.Fatalf("%s: the Reprocess was meant to stop", st.name)
+		}
+		must(t, s.Write(ctx, []flow.Flow{mk(yesterday.Add(time.Minute)), mk(t0.Add(time.Minute))}))
+		flows += 2
+		_, _, err = flowdata.Reprocess(ctx, rs, exporter, yesterday, classify, nil, nil)
+		must(t, err)
+		for _, tb := range []flowdata.Table{flowdata.TableFlows, flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+			n := 0.0
+			for _, day := range []time.Time{yesterday, t0} {
+				for _, r := range rows(t, s, tb, day.Truncate(24*time.Hour)) {
+					if c := cell(t, tb, r, "peer_country"); c != "NL" {
+						t.Errorf("%s: a row of %s has country %v", st.name, tb, c)
+					}
+					if tb == flowdata.TableFlows {
+						n++
+					} else {
+						n += num(cell(t, tb, r, "flows"))
+					}
+				}
+			}
+			if math.Abs(n-flows) > 0.01 {
+				t.Errorf("%s: %v Flows in %s after the next Reprocess, want %v", st.name, n, tb, flows)
+			}
+		}
+	}
+}
+
+// Retention may drop a day that is being rewritten. It stays dropped, and its Rollups,
+// which are kept longer, are counted from all of its Flows.
+func testDropDuringReprocess(t *testing.T, newEngine NewEngine) {
+	const n = 25_000 // more than an engine reads or stages at once
+	fs := make([]flow.Flow, n)
+	for i := range fs {
+		fs[i] = outbound(t0, t0, 100)
+		fs[i].Exporter = exporter
+	}
+	s := load(t, newEngine, fs...)
+	rs, ok := s.(flowdata.ReprocessStore)
+	if !ok {
+		t.Skip("the engine can't reprocess")
+	}
+	day := t0.Truncate(24 * time.Hour)
+	var once sync.Once
+	_, _, err := flowdata.Reprocess(ctx, rs, exporter, day, func(*flow.Flow) {
+		once.Do(func() {
+			_, err := s.DropDay(ctx, flowdata.TableFlows, day)
+			must(t, err)
+			must(t, s.Compact(ctx))
+		})
+	}, nil, nil)
+	must(t, err)
+	if days, err := s.Days(ctx, flowdata.TableFlows); err != nil || len(days) != 0 {
+		t.Errorf("raw days %v, %v, want none", days, err)
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+		got := 0.0
+		for _, r := range rows(t, s, tb, day) {
+			got += num(cell(t, tb, r, "flows"))
+		}
+		if math.Abs(got-n) > 0.01 {
+			t.Errorf("%s counts %v Flows, want %d", tb, got, n)
 		}
 	}
 }

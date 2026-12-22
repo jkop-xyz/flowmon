@@ -53,10 +53,6 @@ func (a *Arrivals[K]) of(day K) *Arrival {
 	return a.days[day]
 }
 
-// Rewriting reports whether day is being rewritten, for a caller that would otherwise not
-// make its rows.
-func (a *Arrivals[K]) Rewriting(day K) bool { return a.of(day) != nil }
-
 // Wrote says rows were written to day.
 func (a *Arrivals[K]) Wrote(day K, rows ...Row) {
 	if ar := a.of(day); ar != nil {
