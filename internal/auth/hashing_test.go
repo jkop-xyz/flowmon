@@ -32,8 +32,6 @@ func TestPasswordChecksWaitForAFreeSlotThenGiveUp(t *testing.T) {
 }
 
 func TestBusyPasswordChecksDoNotCount(t *testing.T) {
-	defer func(w time.Duration) { hashWait = w }(hashWait)
-	hashWait = time.Millisecond
 	m, _, _ := setup(t)
 	whileBusy(func() {
 		for range m.AccountSourceLimiter.MaxFailures + 1 {
@@ -48,8 +46,6 @@ func TestBusyPasswordChecksDoNotCount(t *testing.T) {
 }
 
 func TestBusyPasswordChecksBeforeAChangeDoNotCount(t *testing.T) {
-	defer func(w time.Duration) { hashWait = w }(hashWait)
-	hashWait = time.Millisecond
 	m, s, _ := setup(t)
 	admin, err := s.UserByUsername(context.Background(), "admin")
 	if err != nil {
@@ -67,9 +63,12 @@ func TestBusyPasswordChecksBeforeAChangeDoNotCount(t *testing.T) {
 	}
 }
 
-// whileBusy runs f with every hash slot taken, and frees them however f ends, so a
-// failing test doesn't leave the rest of the package waiting for a slot.
+// whileBusy runs f with every hash slot taken and a short wait for one, and frees
+// them however f ends, so a failing test doesn't leave the rest of the package
+// waiting for a slot. The usual wait is back for whatever runs after f.
 func whileBusy(f func()) {
+	defer func(w time.Duration) { hashWait = w }(hashWait)
+	hashWait = time.Millisecond
 	for range cap(hashSlots) {
 		hashSlots <- struct{}{}
 	}
