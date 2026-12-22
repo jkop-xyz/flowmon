@@ -31,6 +31,7 @@ const flow: FlowItem = {
   domain: "www.fabrikam.example",
 }
 const other: FlowItem = { ...flow, id: "f2", peer: "198.51.100.30", dst: "198.51.100.30", bytes: 1024, domain: undefined }
+let inbound: FlowItem | undefined
 
 const grouped: FlowGroupPage = {
   groups: [
@@ -57,7 +58,7 @@ function renderExplorer(at = "/flows") {
     // A Flow's detail isn't what is checked here.
     if (url.startsWith("/api/flows/")) return Promise.resolve(new Response(JSON.stringify({ error: "not in this test" }), { status: 404 }))
     const body = url.startsWith("/api/flows?")
-      ? { items: [flow, other], total: 2 }
+      ? { items: inbound ? [flow, other, inbound] : [flow, other], total: inbound ? 3 : 2 }
       : url.startsWith("/api/exporters/options")
         ? []
         : { names: {} }
@@ -78,6 +79,7 @@ function renderExplorer(at = "/flows") {
 }
 
 beforeEach(() => {
+  inbound = undefined
   vi.stubGlobal("fetch", fetchMock.mockReset())
   Element.prototype.scrollIntoView = () => {}
   Element.prototype.hasPointerCapture = () => false
@@ -112,6 +114,16 @@ describe("the Flow Explorer on a phone", () => {
     expect(said[1]).toContain("192.0.2.44")
     expect(said[1]).toContain("443/tcp")
     expect(said[2]).toBe("192.0.2.44:47126 → 198.51.100.20:443")
+  })
+
+  it("draws an inbound Flow's ends from the peer to the Local Host, by the Local Host's own address", async () => {
+    // Behind NAT the Exporter may report the router's WAN address as the destination.
+    inbound = { ...flow, id: "f3", direction: "inbound", src: "198.51.100.20", srcPort: 443, dst: "203.0.113.7", dstPort: 40000, localPort: 47126 }
+    renderExplorer()
+    const list = await screen.findByRole("list", { name: "Flows" })
+    const button = within(within(list).getAllByRole("listitem")[2]).getByRole("button")
+    const said = button.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent)
+    expect(said[2]).toBe("198.51.100.20:443 → 192.0.2.44:47126")
   })
 
   it("opens a Flow with a tap on its row", async () => {

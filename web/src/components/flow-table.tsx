@@ -378,9 +378,17 @@ function flowListRow(
     ) : (
       service
     ),
-    body: <span className="font-mono text-ident text-muted-foreground">{`${addressPort(f.src, f.srcPort)} → ${addressPort(f.dst, f.dstPort)}`}</span>,
+    body: <span className="font-mono text-xs text-muted-foreground">{endsLine(f)}</span>,
   }
   return onSelect ? { ...row, onOpen: () => onSelect(f), opensDialog: true } : row
+}
+
+/** Both ends of a Flow with their ports, the way the traffic went: the Local Host's own address, not one NAT gave it. */
+function endsLine(f: FlowItem) {
+  if (!f.localHost || !f.peer) return `${addressPort(f.src, f.srcPort)} → ${addressPort(f.dst, f.dstPort)}`
+  const local = addressPort(f.localHost, f.localPort)
+  const peer = addressPort(f.peer, f.peerPort)
+  return f.direction === "inbound" ? `${peer} → ${local}` : `${local} → ${peer}`
 }
 
 /** When a Flow ended: the time, with the date before it when that isn't today. */
