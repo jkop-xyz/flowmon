@@ -36,6 +36,7 @@ type SearchData interface {
 	SearchDomains(ctx context.Context, needle string, limit int) ([]flowdata.DomainHit, error)
 	SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]flowdata.DNSNameHit, error)
 	SearchASNs(needle string, limit int) []flowdata.ASNHit
+	HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
 }
 
 // Result kinds and the heading of each group. The UI picks an icon by kind.
@@ -71,6 +72,9 @@ const (
 	domainGroupLimit   = 8
 	domainSearchWindow = 7 * 24 * time.Hour
 	minDNSNeedle       = 3
+	// localHostWindow is how recent a Local Host's traffic must be for an address search to
+	// offer it.
+	localHostWindow = 7 * 24 * time.Hour
 )
 
 // maxSearchLength bounds a query: no name or address is longer.
@@ -172,7 +176,8 @@ func (s searcher) isLocal(a netip.Addr) bool {
 
 func devicePath(mac string) string { return "/devices/" + mac }
 
-// address answers an IP: in a Local Network its Device or Local Host first, then the Remote
+// address answers an IP: in a Local Network the Devices and Local Hosts at it, and at the
+// addresses that start with it as text (192.168.88.5 offers .50 to .59 too), then the Remote
 // IP page if it was ever seen as a Peer; anywhere else the Remote IP page.
 func (s searcher) address(ctx context.Context, a netip.Addr) ([]searchGroup, error) {
 	var groups []searchGroup
@@ -188,15 +193,86 @@ func (s searcher) address(ctx context.Context, a netip.Addr) ([]searchGroup, err
 	if err != nil {
 		return nil, err
 	}
-	if len(devices) > 0 {
-		groups = append(groups, group(resultDevice, devices).cap(nil))
-	} else {
-		groups = append(groups, group(resultLocalHost, []searchResult{{Title: a.String(), Detail: "Local Host", Path: "/hosts/" + a.String()}}))
+	near, err := s.devicesStartingWith(ctx, a, len(devices) > 0)
+	if err != nil {
+		return nil, err
 	}
+	devices = append(devices, near.results...)
+	hosts, err := s.hostsStartingWith(ctx, a, near.addresses, len(devices) > 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(devices) == 0 && len(hosts) == 0 {
+		// Nothing is known there; the page still opens, and says so.
+		hosts = []searchResult{{Title: a.String(), Detail: "Local Host, no traffic in the last week", Path: "/hosts/" + a.String()}}
+	}
+	groups = append(groups, group(resultDevice, devices).cap(nil), group(resultLocalHost, hosts).cap(nil))
 	if hasSeen {
 		groups = append(groups, remote)
 	}
 	return groups, nil
+}
+
+// startsWith says whether b is another address whose text starts with a's.
+func startsWith(b, a netip.Addr) bool { return b != a && strings.HasPrefix(b.String(), a.String()) }
+
+// nearDevices are the Devices whose address starts with a searched one, and those addresses.
+type nearDevices struct {
+	results   []searchResult
+	addresses map[netip.Addr]bool
+}
+
+// devicesStartingWith finds the Devices whose newest address starts with a as text, nearest
+// first. exact says a has Devices of its own, which come before these.
+func (s searcher) devicesStartingWith(ctx context.Context, a netip.Addr, exact bool) (nearDevices, error) {
+	out := nearDevices{addresses: map[netip.Addr]bool{}}
+	if s.store == nil {
+		return out, nil
+	}
+	all, err := s.store.SearchableDevices(ctx)
+	if err != nil {
+		return out, err
+	}
+	all = slices.DeleteFunc(slices.Clone(all), func(d flowstore.SearchableDevice) bool { return !startsWith(d.Address, a) })
+	slices.SortStableFunc(all, func(x, y flowstore.SearchableDevice) int { return x.Address.Compare(y.Address) })
+	labels := s.deviceLabels(ctx)
+	for _, d := range all {
+		mac := d.MAC.String()
+		out.results = append(out.results, deviceResult(mac, labels[mac], d.Address, ""))
+		out.addresses[d.Address] = true
+	}
+	return out, nil
+}
+
+// hostsStartingWith finds the Local Hosts with traffic in the last week at a, when no Device
+// is (exact), and at the addresses that start with a as text that no Device holds.
+func (s searcher) hostsStartingWith(ctx context.Context, a netip.Addr, devices map[netip.Addr]bool, exact bool) ([]searchResult, error) {
+	if s.data == nil {
+		return nil, nil
+	}
+	bits := 24
+	if a.Is6() {
+		bits = 64
+	}
+	block, _ := a.Prefix(bits)
+	now := s.opts.Now()
+	addrs, err := s.data.HostAddresses(ctx, flowdata.HostQuery{Host: block, From: now.Add(-localHostWindow), To: now})
+	if err != nil {
+		return nil, err
+	}
+	var found []netip.Addr
+	for _, t := range addrs {
+		b, err := netip.ParseAddr(t)
+		if err == nil && !devices[b] && (startsWith(b, a) || b == a && !exact) {
+			found = append(found, b)
+		}
+	}
+	slices.SortFunc(found, func(x, y netip.Addr) int { return x.Compare(y) })
+	var out []searchResult
+	for _, b := range found {
+		out = append(out, searchResult{Title: b.String(), Detail: "Local Host", Path: "/hosts/" + b.String()})
+	}
+	return out, nil
 }
 
 func (s searcher) sighting(ctx context.Context, a netip.Addr) (flowdata.RemoteSighting, bool, error) {
@@ -505,7 +581,8 @@ func hexText(s string) bool {
 	return s != "" && strings.Trim(strings.ToLower(s), "0123456789abcdef:.-") == ""
 }
 
-// deviceMatches finds Devices by name, vendor, MAC, or an address they used.
+// deviceMatches finds Devices by name, the name the pages guess from the vendor ("Google
+// device"), vendor, MAC, or an address they used.
 func (s searcher) deviceMatches(ctx context.Context, needle string) ([]searchResult, error) {
 	if s.store == nil {
 		return nil, nil
@@ -535,7 +612,11 @@ func (s searcher) deviceMatches(ctx context.Context, needle string) ([]searchRes
 	for _, d := range all {
 		mac := d.MAC.String()
 		hw := net.HardwareAddr(d.MAC[:])
-		r := bestRank(needle, labels[mac], oui.Vendor(hw), mac, d.Address.String())
+		vendor, guess := oui.Vendor(hw), ""
+		if labels[mac] == "" && vendor != "" {
+			guess = vendor + " device" // the name the pages show for it
+		}
+		r := bestRank(needle, labels[mac], guess, vendor, mac, d.Address.String())
 		// A piece of the MAC in any notation, or of an address it used before.
 		piece := hexText(bare) && len(bare) >= 3 && strings.Contains(strings.ReplaceAll(mac, ":", ""), bare)
 		if r < 0 && (piece || usedAddress[mac]) {

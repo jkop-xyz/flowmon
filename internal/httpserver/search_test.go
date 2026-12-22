@@ -32,6 +32,7 @@ type fakeSearchStore struct {
 	domains []flowdata.DomainHit
 	names   []flowdata.DNSNameHit
 	asns    []flowdata.ASNHit
+	hosts   []string // Local Hosts with traffic
 	// onDNS, when set, sees each search of the names looked up in DNS.
 	onDNS func(ctx context.Context, needle string)
 }
@@ -75,6 +76,16 @@ func (f fakeSearchStore) SearchASNs(needle string, limit int) []flowdata.ASNHit 
 		}
 	}
 	return out
+}
+
+func (f fakeSearchStore) HostAddresses(_ context.Context, q flowdata.HostQuery) ([]string, error) {
+	var out []string
+	for _, h := range f.hosts {
+		if q.Host.Contains(netip.MustParseAddr(h)) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
 }
 
 func mustMAC(s string) flow.MAC {
@@ -442,5 +453,35 @@ func TestSearchCapsDevicesOfOneAddress(t *testing.T) {
 	h := New(Options{UI: builtUI, Devices: hopsStore{used: used}})
 	if got := searchFor(t, h, "192.168.88.20").paths(); len(got) != searchGroupLimit {
 		t.Errorf("%d results, want %d", len(got), searchGroupLimit)
+	}
+}
+
+// An address offers what the pages show at it and at the addresses that start with it, and
+// no Local Host that has had no traffic when others match.
+func TestSearchAddressOffersTheAddressesThatStartWithIt(t *testing.T) {
+	store := fakeSearchStore{
+		devices: []flowstore.SearchableDevice{{MAC: mustMAC("3c:5a:b4:00:00:50"), Address: netip.MustParseAddr("192.168.88.50")}},
+		hosts:   []string{"192.168.88.6", "192.168.88.52", "192.168.88.51", "192.168.88.50"},
+	}
+	h := New(Options{UI: builtUI, Search: store, SearchData: store})
+	got := searchFor(t, h, "192.168.88.5")
+	if want := []string{"/devices/3c:5a:b4:00:00:50", "/hosts/192.168.88.51", "/hosts/192.168.88.52"}; !equal(got.paths(), want) {
+		t.Errorf("192.168.88.5 offers %v, want %v", got.paths(), want)
+	}
+	if got := searchFor(t, h, "192.168.88.6"); !equal(got.paths(), []string{"/hosts/192.168.88.6"}) || got.Groups[0].Results[0].Detail != "Local Host" {
+		t.Errorf("a Local Host with traffic: %+v", got)
+	}
+	got = searchFor(t, h, "192.168.88.9")
+	if !equal(got.paths(), []string{"/hosts/192.168.88.9"}) || !strings.Contains(got.Groups[0].Results[0].Detail, "no traffic") {
+		t.Errorf("an address with nothing at it: %+v", got)
+	}
+}
+
+// A Device the pages call by its vendor's guess, "Google device", is found by that name.
+func TestSearchFindsTheNameGuessedFromTheVendor(t *testing.T) {
+	store := fakeSearchStore{devices: []flowstore.SearchableDevice{{MAC: mustMAC("3c:5a:b4:00:00:44"), Address: netip.MustParseAddr("192.168.88.20")}}}
+	h := New(Options{UI: builtUI, Search: store, SearchData: store})
+	if got := searchFor(t, h, "Google device"); !equal(got.paths(), []string{"/devices/3c:5a:b4:00:00:44"}) {
+		t.Errorf("Google device: %v", got.paths())
 	}
 }
