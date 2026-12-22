@@ -99,15 +99,31 @@ type logStoreStatusJSON struct {
 // statusDiskLimit is how long /api/status waits for the Log Store's size.
 const statusDiskLimit = 2 * time.Second
 
+// diskSoon is e's size, or the zero Disk when it doesn't say within statusDiskLimit. The
+// banners wait for /api/status, so a server that hangs must not hold it up, and connecting to
+// one goes on for seconds after ctx has ended.
+func diskSoon(ctx context.Context, e logstore.Engine) logstore.Disk {
+	ctx, cancel := context.WithTimeout(ctx, statusDiskLimit)
+	got := make(chan logstore.Disk, 1)
+	go func() {
+		defer cancel()
+		d, _ := e.Disk(ctx)
+		got <- d
+	}()
+	select {
+	case d := <-got:
+		return d
+	case <-ctx.Done():
+		return logstore.Disk{}
+	}
+}
+
 func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
 	lo := opts.LogStore
 	if lo == nil || lo.Engine == nil {
 		return nil
 	}
-	// The banners wait for this answer, so a server that hangs must not hold it up.
-	dctx, cancel := context.WithTimeout(ctx, statusDiskLimit)
-	defer cancel()
-	d, _ := lo.Engine.Disk(dctx)
+	d := diskSoon(ctx, lo.Engine)
 	st := lo.Keeper.Status()
 	out := &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over,
 		Retrying: lo.Queue.Stats().Retrying != nil}

@@ -145,9 +145,9 @@ func TestLogStoreThatTakesNoLinesIsNotReportedAsFine(t *testing.T) {
 type hangingDisk struct{ logstore.Engine }
 
 func (hangingDisk) Name() string { return "clickhouse" }
-func (hangingDisk) Disk(ctx context.Context) (logstore.Disk, error) {
-	<-ctx.Done()
-	return logstore.Disk{}, ctx.Err()
+func (hangingDisk) Disk(context.Context) (logstore.Disk, error) {
+	time.Sleep(6 * time.Second) // as connecting does, whatever the context says
+	return logstore.Disk{}, context.DeadlineExceeded
 }
 func (hangingDisk) Append(ctx context.Context, _ []logstore.LogLine) error {
 	<-ctx.Done()
