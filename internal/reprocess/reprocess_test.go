@@ -39,9 +39,18 @@ func (f fakeStore) ExportDay(_ context.Context, _ flowdata.Table, _ time.Time, y
 	return yield([]flowdata.Row{flowdata.FlowRow(&fl)})
 }
 
-func (f fakeStore) ReplaceDay(_ context.Context, _ flowdata.Table, _ time.Time, rows flowdata.Rows) error {
-	return rows(func([]flowdata.Row) error { return nil })
+func (f fakeStore) RewriteDay(ctx context.Context, tb flowdata.Table, day time.Time, rw flowdata.Rewrite) error {
+	return f.ExportDay(ctx, tb, day, func(batch []flowdata.Row) error {
+		_, err := rw.Rows(batch)
+		return err
+	})
 }
+
+func (fakeStore) ReplaceDay(context.Context, flowdata.Table, time.Time, flowdata.Rows) error {
+	return nil
+}
+
+func (fakeStore) Follow(func([]flow.Flow)) func() { return func() {} }
 
 func (fakeStore) RebuildDomainRollups(context.Context, netip.Addr, time.Time) error { return nil }
 func (fakeStore) Compact(context.Context) error                                     { return nil }

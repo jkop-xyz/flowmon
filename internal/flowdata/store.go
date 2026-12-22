@@ -113,3 +113,8 @@ type Store interface {
 	// SeenOf lists what a Device did first; merged are the MACs merged into mac.
 	SeenOf(ctx context.Context, mac string, merged []string, limit int) ([]Seen, error)
 }
+
+// WriteTimeout is how long an engine lets one Write take once it has its turn. Waiting for
+// the turn (a lock another job holds) is bounded by the caller's context alone, so a batch
+// doesn't run out of time before it is tried.
+const WriteTimeout = 30 * time.Second

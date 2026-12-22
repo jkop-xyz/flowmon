@@ -68,15 +68,24 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 		return err
 	}
 	defer unlock()
+	ctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
+	defer cancel()
 	batch := newBatchID()
 	if err := s.insertToken(ctx, s.table(raw), raw, rows, batch+"/"+raw.name); err != nil {
 		return err
+	}
+	for i := range rows {
+		s.arrivals.Wrote(dayKey{raw.name, partitionID(flows[i].End)}, rows[i])
 	}
 	for _, r := range rolled {
 		if err := s.insertRollups(ctx, r.sp, r.rows, r.days, batch+"/"+r.sp.name); err != nil {
 			return err
 		}
+		for _, row := range r.rows {
+			s.arrivals.Wrote(dayKey{r.sp.name, partitionID(row[0].(time.Time))}, row)
+		}
 	}
+	s.arrivals.Landed(flows)
 	s.markTopDirty(remoteSpans(flows))
 	return s.saveASNNames(ctx, flows)
 }

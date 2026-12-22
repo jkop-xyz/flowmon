@@ -92,7 +92,8 @@ type Days interface {
 	// both; ReplaceDay is what makes a day equal to rows.
 	ImportDay(ctx context.Context, t Table, day time.Time, rows Rows) error
 	// ReplaceDay makes day of t exactly rows, in one step: readers see the old day or the
-	// new one, never a mix.
+	// new one, never a mix. It is for a day nothing is written to meanwhile: what is would
+	// be replaced too. RewriteDay is for the others.
 	ReplaceDay(ctx context.Context, t Table, day time.Time, rows Rows) error
 	// DropDay removes day of t, and says whether it freed a partition. Dropping a day of
 	// raw Flows keeps what can't be rebuilt without them: the day's Top Remote IPs list is

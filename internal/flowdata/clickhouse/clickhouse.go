@@ -50,6 +50,10 @@ type Store struct {
 	// stageMu serialises the use of the per-instance staging tables, and the builds that
 	// read-modify-write a partition.
 	stageMu sync.Mutex
+	// rewriteMu serialises RewriteDay, whose calls share a staging table per Table, and
+	// arrivals keeps what is written to a day meanwhile.
+	rewriteMu sync.Mutex
+	arrivals  flowdata.Arrivals[dayKey]
 	// domainMu keeps the Domain Rollup builder and a rebuild after reprocessing apart.
 	domainMu sync.Mutex
 	// fillMu serialises FillDomains, whose calls share one scratch table.

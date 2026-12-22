@@ -434,7 +434,7 @@ func serve(stderr io.Writer) int {
 	})
 	// The DuckDB engine calls observe inside the rewrite of a day, which holds the file's
 	// write lock.
-	reprocessor := reprocess.New(data, store.SaveDeviceAddressesLocked, func(f *flow.Flow) {
+	reprocessor := reprocess.New(data, store.SaveDeviceAddresses, func(f *flow.Flow) {
 		peer := f.Peer
 		classifier.Classify(f, f.End)
 		// A Flow keeps the enrichment it was stored with, unless its Peer changed; then

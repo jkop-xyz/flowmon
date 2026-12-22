@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
@@ -12,21 +14,71 @@ import (
 // ReprocessStore is what Reprocess needs of a Store.
 type ReprocessStore interface {
 	Days
+	// RewriteDay passes day of t through rw and swaps the result in, in one step, while
+	// writes to the day go on: nothing written meanwhile is lost, and none of it waits for
+	// longer than the short steps at the start and the end.
+	RewriteDay(ctx context.Context, t Table, day time.Time, rw Rewrite) error
+	// Follow calls see with the Flows of every Write that lands, until stop is called. No
+	// RewriteDay begins or swaps between the write and the call, so a Flow is either seen
+	// by a RewriteDay of its day or passed to see after it. see must be quick and must not
+	// call the store.
+	Follow(see func(flows []flow.Flow)) (stop func())
 	// RebuildDomainRollups counts exporter's Domain Rollups again from the Flows from
 	// window on, after Reprocess rewrote them. It reads how far Domain Rollups are built
 	// itself, atomically with the recount, because the builder moves that every minute.
 	RebuildDomainRollups(ctx context.Context, exporter netip.Addr, window time.Time) error
 }
 
+// Rewrite says what RewriteDay makes of a day.
+type Rewrite struct {
+	// Rows gives the rows that take the place of batch, for the rows the day has when the
+	// rewrite begins. It may change batch.
+	Rows func(batch []Row) ([]Row, error)
+	// Arrived does the same for rows written since. Writes may be waiting while it runs, so
+	// it must be quick and must not call the store.
+	Arrived func(batch []Row) []Row
+	// Add, if set, gives rows to add to the day. It is called twice, the second time (last)
+	// right before the swap with writes waiting, so it should give most of its rows the
+	// first time. Arrived's conditions hold for it too.
+	Add func(last bool) []Row
+}
+
 // Reprocess re-classifies one Exporter's raw Flows from the start of from's UTC day (or
 // the oldest raw day, if later) and rebuilds that Exporter's Rollups and Domain Rollups
 // from there, using the day operations. Rollups before the window, and other
-// Exporters' data, are left as they were. Each day is replaced on its own, so ingest only
-// pauses briefly. progress, if set, is called after each day. observe, if set, sees the
-// Exporter's reclassified Flows, for state that follows them such as Device addresses.
-// It returns the number of Flows rewritten and the start of the window.
+// Exporters' data, are left as they were. Ingest goes on meanwhile, and what it writes is
+// kept. progress, if set, is called after each day. observe, if set, sees the Exporter's
+// reclassified Flows, for state that follows them such as Device addresses.
+// It returns the number of Flows rewritten and the start of the window. When it fails part
+// way, running it again puts the Exporter's Rollups right.
+//
+// The Exporter's Rollups from the window on are counted again from its Flows, each once:
+// when its raw day is rewritten, or, if it is written after that, as it is written. Once a
+// day of Rollups is swapped in, writes to it count by themselves.
 func Reprocess(ctx context.Context, st ReprocessStore, exporter netip.Addr, from time.Time, classify func(*flow.Flow),
 	progress func(day time.Time, flows int), observe func(ctx context.Context, flows []flow.Flow) error) (int, time.Time, error) {
+	// What is written from here on is looked at again below, once it is known which days
+	// are rewritten.
+	var mu sync.Mutex
+	var ahead map[time.Time]bool // the raw days not rewritten yet, whose Flows are counted when they are
+	var early []flow.Flow        // the Exporter's Flows written before ahead was known
+	var count func(flows []flow.Flow)
+	stop := st.Follow(func(flows []flow.Flow) {
+		mu.Lock()
+		defer mu.Unlock()
+		var mine []flow.Flow
+		for i := range flows {
+			if flows[i].Exporter == exporter && !ahead[flowDay(&flows[i])] {
+				mine = append(mine, flows[i])
+			}
+		}
+		if ahead == nil {
+			early = append(early, mine...)
+		} else if len(mine) > 0 {
+			count(mine)
+		}
+	})
+	defer stop()
 	all, err := st.Days(ctx, TableFlows)
 	if err != nil {
 		return 0, time.Time{}, err
@@ -44,51 +96,36 @@ func Reprocess(ctx context.Context, st ReprocessStore, exporter netip.Addr, from
 	if days[0].After(window) {
 		window = days[0]
 	}
-	// The Exporter's Rollups from the window on are counted again from its Flows.
-	type target struct {
-		t     Table
-		take  func(cut time.Time) map[time.Time][]Row
-		fresh func(batch []flow.Flow)
-	}
-	var targets []*target
-	for _, g := range []Granularity{Minute, Hour} {
-		acc := NewRollupAcc(g, window)
-		t := TableRollupMinute
-		if g == Hour {
-			t = TableRollupHour
-		}
-		targets = append(targets, &target{t: t, take: acc.Take, fresh: acc.Add})
-	}
-	done := map[Table]map[time.Time]bool{}
-	// replace makes day of a Rollup table its other Exporters' rows plus the new ones.
-	replace := func(tg *target, day time.Time, fresh []Row) error {
-		if done[tg.t] == nil {
-			done[tg.t] = map[time.Time]bool{}
-		}
-		done[tg.t][day] = true
-		return st.ReplaceDay(ctx, tg.t, day, func(yield func([]Row) error) error {
-			err := st.ExportDay(ctx, tg.t, day, func(batch []Row) error {
-				keep := batch[:0:0]
-				for _, r := range batch {
-					if str(r[1]) != exporter.String() {
-						keep = append(keep, r)
-					}
-				}
-				return yield(keep)
-			})
-			if err != nil {
-				return err
-			}
-			return yield(fresh)
-		})
-	}
-	flush := func(cut time.Time) error {
+	targets := []struct {
+		t   Table
+		acc *RollupAcc
+	}{{TableRollupMinute, NewRollupAcc(Minute, window)}, {TableRollupHour, NewRollupAcc(Hour, window)}}
+	mu.Lock()
+	count = func(flows []flow.Flow) {
 		for _, tg := range targets {
-			for day, rows := range tg.take(cut) {
-				if err := replace(tg, day, rows); err != nil {
-					return fmt.Errorf("rewriting %s: %w", PartitionName(tg.t, day), err)
-				}
-			}
+			tg.acc.Add(flows)
+		}
+	}
+	ahead = map[time.Time]bool{}
+	for _, d := range days {
+		ahead[d] = true
+	}
+	count(slices.DeleteFunc(early, func(f flow.Flow) bool { return ahead[flowDay(&f)] }))
+	early = nil
+	mu.Unlock()
+
+	// rebuild makes day of a Rollup table its other Exporters' rows plus the ones counted.
+	rebuild := func(t Table, acc *RollupAcc, day time.Time) error {
+		others := func(batch []Row) []Row {
+			return slices.DeleteFunc(batch, func(r Row) bool { return str(r[1]) == exporter.String() })
+		}
+		err := st.RewriteDay(ctx, t, day, Rewrite{
+			Rows:    func(batch []Row) ([]Row, error) { return others(batch), nil },
+			Arrived: others,
+			Add:     func(last bool) []Row { return acc.Take(day, last) },
+		})
+		if err != nil {
+			return fmt.Errorf("rewriting %s: %w", PartitionName(t, day), err)
 		}
 		return nil
 	}
@@ -96,59 +133,70 @@ func Reprocess(ctx context.Context, st ReprocessStore, exporter netip.Addr, from
 	total := 0
 	for _, day := range days {
 		n := 0
-		err := st.ReplaceDay(ctx, TableFlows, day, func(yield func([]Row) error) error {
-			return st.ExportDay(ctx, TableFlows, day, func(batch []Row) error {
-				var mine []flow.Flow
-				for i, r := range batch {
-					if str(r[0]) != exporter.String() {
-						continue
-					}
-					f := FlowFromRow(r)
-					classify(&f)
-					batch[i] = FlowRow(&f)
-					mine = append(mine, f)
+		mine := func(batch []Row) []flow.Flow {
+			var out []flow.Flow
+			for i, r := range batch {
+				if str(r[0]) != exporter.String() {
+					continue
 				}
-				n += len(mine)
-				if len(mine) > 0 {
-					for _, tg := range targets {
-						tg.fresh(mine)
-					}
-					if observe != nil {
-						if err := observe(ctx, mine); err != nil {
-							return err
-						}
+				f := FlowFromRow(r)
+				classify(&f)
+				batch[i] = FlowRow(&f)
+				out = append(out, f)
+			}
+			n += len(out)
+			count(out)
+			return out
+		}
+		err := st.RewriteDay(ctx, TableFlows, day, Rewrite{
+			Rows: func(batch []Row) ([]Row, error) {
+				if flows := mine(batch); len(flows) > 0 && observe != nil {
+					if err := observe(ctx, flows); err != nil {
+						return nil, err
 					}
 				}
-				return yield(batch)
-			})
+				return batch, nil
+			},
+			Arrived: func(batch []Row) []Row { mine(batch); return batch },
+			Add: func(last bool) []Row {
+				if last {
+					mu.Lock()
+					delete(ahead, day)
+					mu.Unlock()
+				}
+				return nil
+			},
 		})
 		total += n
 		if err != nil {
 			return total, window, fmt.Errorf("reprocessing %s: %w", PartitionName(TableFlows, day), err)
 		}
 		// Flows of later days reach back at most rollup.MaxSpread, so earlier days are complete.
-		if err := flush(day); err != nil {
-			return total, window, err
+		for _, tg := range targets {
+			for _, d := range tg.acc.Days(day) {
+				if err := rebuild(tg.t, tg.acc, d); err != nil {
+					return total, window, err
+				}
+			}
 		}
 		if progress != nil {
 			progress(day, n)
 		}
 	}
-	if err := flush(days[len(days)-1].Add(48 * time.Hour)); err != nil {
-		return total, window, err
-	}
-	// Days of the window with none of the Exporter's new rows still lose its old ones.
+	// The rest: the last days, and days of the window with none of the Exporter's new rows,
+	// which still lose its old ones.
 	for _, tg := range targets {
-		existing, err := st.Days(ctx, tg.t)
+		rest, err := st.Days(ctx, tg.t)
 		if err != nil {
 			return total, window, err
 		}
-		for _, day := range existing {
-			if day.Before(window) || done[tg.t][day] {
+		rest = append(rest, tg.acc.Days(days[len(days)-1].Add(48*time.Hour))...)
+		for _, day := range rest {
+			if day.Before(window) || tg.acc.Closed(day) {
 				continue
 			}
-			if err := replace(tg, day, nil); err != nil {
-				return total, window, fmt.Errorf("rewriting %s: %w", PartitionName(tg.t, day), err)
+			if err := rebuild(tg.t, tg.acc, day); err != nil {
+				return total, window, err
 			}
 		}
 	}
@@ -157,3 +205,6 @@ func Reprocess(ctx context.Context, st ReprocessStore, exporter netip.Addr, from
 	}
 	return total, window, nil
 }
+
+// flowDay is the raw day a Flow is filed under.
+func flowDay(f *flow.Flow) time.Time { return f.End.UTC().Truncate(24 * time.Hour) }

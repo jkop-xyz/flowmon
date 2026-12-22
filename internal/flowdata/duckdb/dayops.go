@@ -3,15 +3,11 @@ package duckdb
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
-	duckdb "github.com/duckdb/duckdb-go/v2"
-
-	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
@@ -231,8 +227,16 @@ func (s *Store) ExportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 	if err != nil || !p.exists {
 		return err
 	}
+	return export(ctx, s.db, p, yield)
+}
+
+type queryer interface {
+	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
+}
+
+func export(ctx context.Context, db queryer, p partition, yield func([]flowdata.Row) error) error {
 	q, args := p.selectFrom(`*`)
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("exporting %s: %w", p.name, err)
 	}
@@ -330,28 +334,7 @@ func (s *Store) appendRows(ctx context.Context, name string, rows flowdata.Rows)
 		return err
 	}
 	defer conn.Close()
-	return conn.Raw(func(dc any) error {
-		app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
-		if err != nil {
-			return fmt.Errorf("appender for %s: %w", name, err)
-		}
-		err = rows(func(batch []flowdata.Row) error {
-			for _, r := range batch {
-				vals := make([]driver.Value, len(r))
-				for i, v := range r {
-					vals[i] = importValue(v)
-				}
-				if err := app.AppendRow(vals...); err != nil {
-					return fmt.Errorf("appending to %s: %w", name, err)
-				}
-			}
-			return nil
-		})
-		if cerr := app.Close(); err == nil {
-			err = cerr
-		}
-		return err
-	})
+	return rows(func(batch []flowdata.Row) error { return appendTo(conn, name, batch) })
 }
 
 // afterImport updates what the engine keeps about a table that rows were added to.
@@ -403,84 +386,265 @@ func (s *Store) rebuildDNSNamesTx(ctx context.Context, raw string) error {
 	return tx.Commit()
 }
 
-// ReplaceDay makes day exactly rows. A whole-table day is built beside the old one and
-// swapped in; a day that is rows of a shared table is deleted and added in one transaction.
+// ReplaceDay makes day exactly rows. They are built beside the day without the write lock,
+// which is taken only for the swap at the end.
 func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
+	stg := &staging{s: s, key: dayKey{t, dayStart(day)}}
+	defer stg.drop(ctx)
+	if err := rows(func(batch []flowdata.Row) error { return stg.add(ctx, batch) }); err != nil {
+		return err
+	}
 	s.file.Lock()
 	defer s.file.Unlock()
-	name, err := s.create(ctx, t, day)
+	return stg.swap(ctx, nil)
+}
+
+// RewriteDay passes day through rw while writes to it go on. The rows the day has at the
+// start are read from one transaction's snapshot and built beside the day without the write
+// lock. Rows written since are kept in memory (arrivals) and added after each chunk, so few
+// are left for the last step, which holds the lock while it adds them and swaps.
+func (s *Store) RewriteDay(ctx context.Context, t flowdata.Table, day time.Time, rw flowdata.Rewrite) error {
+	key := dayKey{t, dayStart(day)}
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	p, err := s.partition(t, day)
-	if err != nil {
-		return err
+	defer conn.Close()
+
+	stg := &staging{s: s, key: key}
+	defer stg.drop(ctx)
+	s.file.Lock()
+	p, err := s.partition(t, key.day)
+	if err == nil && p.exists {
+		if _, err = conn.ExecContext(ctx, `BEGIN TRANSACTION`); err == nil {
+			defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`) }()
+			// The transaction's snapshot is taken when it first reads.
+			var n int64
+			err = conn.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+p.name+` LIMIT 1)`).Scan(&n)
+		}
 	}
-	if p.where == "" {
-		tmp := name + "_replace"
-		for _, q := range []string{`DROP TABLE IF EXISTS ` + tmp, `CREATE TABLE ` + tmp + ` AS SELECT * FROM ` + name + ` WHERE false`} {
-			if _, err := s.db.ExecContext(ctx, q); err != nil {
-				return fmt.Errorf("replacing %s: %w", name, err)
+	var arrival *flowdata.Arrival
+	if err == nil {
+		arrival = s.arrivals.Begin(key)
+		defer s.arrivals.End(key)
+	}
+	s.file.Unlock()
+	if err != nil {
+		return fmt.Errorf("rewriting %s: %w", flowdata.PartitionName(t, key.day), err)
+	}
+
+	if p.exists {
+		err := export(ctx, conn, p, func(batch []flowdata.Row) error {
+			batch, err := rw.Rows(batch)
+			if err != nil {
+				return err
 			}
-		}
-		if err := s.appendRows(ctx, tmp, rows); err != nil {
-			_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+tmp)
-			return err
-		}
-		tx, err := s.db.BeginTx(ctx, nil)
+			if err := stg.add(ctx, batch); err != nil {
+				return err
+			}
+			return stg.add(ctx, rw.Arrived(arrival.Take()))
+		})
 		if err != nil {
 			return err
 		}
-		defer func() { _ = tx.Rollback() }()
-		for _, q := range []string{`DROP TABLE ` + name, `ALTER TABLE ` + tmp + ` RENAME TO ` + name} {
-			if _, err := tx.ExecContext(ctx, q); err != nil {
-				return fmt.Errorf("swapping %s: %w", name, err)
-			}
-		}
-		if t == flowdata.TableDNS {
-			if err := rebuildDNSNames(ctx, tx, name); err != nil {
-				return err
-			}
-		}
-		if err := tx.Commit(); err != nil {
+		if _, err := conn.ExecContext(ctx, `ROLLBACK`); err != nil {
 			return err
 		}
-		s.afterImport(t, name, day)
-		return nil
 	}
-	// A shared table: rows are inserted one by one inside the transaction.
-	tx, err := s.db.BeginTx(ctx, nil)
+	if rw.Add != nil {
+		if err := stg.add(ctx, rw.Add(false)); err != nil {
+			return err
+		}
+	}
+	if err := stg.add(ctx, rw.Arrived(arrival.Take())); err != nil {
+		return err
+	}
+
+	s.file.Lock()
+	defer s.file.Unlock()
+	last := rw.Arrived(arrival.Take())
+	if rw.Add != nil {
+		last = append(last, rw.Add(true)...)
+	}
+	if now, err := s.partition(t, key.day); err != nil || p.exists && !now.exists {
+		return err // the day was dropped meanwhile, and stays dropped
+	}
+	if err := stg.swap(ctx, last); err != nil {
+		return err
+	}
+	if since, name := arrival.Fill(); name != nil {
+		// These names were given to the rows that were swapped out.
+		if _, err := s.fillDomainsLocked(ctx, p.name, since, name); err != nil {
+			return fmt.Errorf("naming the Flows of %s again: %w", p.name, err)
+		}
+	}
+	return nil
+}
+
+// dayKey is a day of a Table.
+type dayKey struct {
+	t   flowdata.Table
+	day time.Time
+}
+
+// stageChunk is how many rows go into a staging table at once, under one hold of the write
+// lock. Each chunk is its own transaction: a checkpoint fails while one is writing.
+const stageChunk = 20_000
+
+// staging holds the new rows of a day until they are swapped in: in memory while they fit
+// in one chunk, then in a table beside the day's.
+type staging struct {
+	s     *Store
+	key   dayKey
+	table string // "" until there is one
+	buf   []flowdata.Row
+}
+
+// stagingMark is what the name of a staging table has between its table and its day.
+const stagingMark = "_replace_"
+
+// dropStagings drops the staging tables a crash left behind.
+func (s *Store) dropStagings(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT table_name FROM information_schema.tables WHERE contains(table_name, '_replace')`)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM `+name+` WHERE `+p.where, p.args...); err != nil {
-		return fmt.Errorf("clearing %s: %w", name, err)
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		names = append(names, n)
 	}
-	var insert string
-	err = rows(func(batch []flowdata.Row) error {
-		for _, r := range batch {
-			if insert == "" {
-				insert = `INSERT INTO ` + name + ` VALUES (?` + strings.Repeat(", ?", len(r)-1) + `)`
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, n := range names {
+		if _, err := s.db.ExecContext(ctx, `DROP TABLE IF EXISTS `+n); err != nil {
+			return fmt.Errorf("dropping %s: %w", n, err)
+		}
+	}
+	return nil
+}
+
+// add takes rows, writing a chunk whenever there are more than one holds.
+func (g *staging) add(ctx context.Context, rows []flowdata.Row) error {
+	g.buf = append(g.buf, rows...)
+	for len(g.buf) > stageChunk {
+		if err := g.write(ctx, g.buf[:stageChunk]); err != nil {
+			return err
+		}
+		g.buf = append(g.buf[:0:0], g.buf[stageChunk:]...)
+	}
+	return nil
+}
+
+func (g *staging) write(ctx context.Context, rows []flowdata.Row) error {
+	if err := g.s.file.LockContext(ctx); err != nil {
+		return err
+	}
+	defer g.s.file.Unlock()
+	// The day's own table is made first: it commits on another connection.
+	if _, err := g.s.create(ctx, g.key.t, g.key.day); err != nil {
+		return err
+	}
+	return g.s.inTx(ctx, func(conn *sql.Conn) error {
+		if err := g.create(ctx, conn); err != nil {
+			return err
+		}
+		return appendTo(conn, g.table, rows)
+	})
+}
+
+// create makes the staging table unless there is one.
+func (g *staging) create(ctx context.Context, conn *sql.Conn) error {
+	if g.table != "" {
+		return nil
+	}
+	live, err := g.s.create(ctx, g.key.t, g.key.day)
+	if err != nil {
+		return err
+	}
+	name := live + stagingMark + g.key.day.Format("20060102")
+	for _, q := range []string{`DROP TABLE IF EXISTS ` + name, `CREATE TABLE ` + name + ` AS SELECT * FROM ` + live + ` WHERE false`} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("staging %s: %w", live, err)
+		}
+	}
+	g.table = name
+	return nil
+}
+
+// swap makes the staged rows and last the day, in one transaction. The write lock must be
+// held.
+func (g *staging) swap(ctx context.Context, last []flowdata.Row) error {
+	s := g.s
+	// This also makes the table of a day that is new, or was dropped since.
+	live, err := s.create(ctx, g.key.t, g.key.day)
+	if err != nil {
+		return err
+	}
+	p, err := s.partition(g.key.t, g.key.day)
+	if err != nil {
+		return err
+	}
+	rest := append(g.buf, last...)
+	err = s.inTx(ctx, func(conn *sql.Conn) error {
+		exec := func(q string, args ...any) error {
+			if _, err := conn.ExecContext(ctx, q, args...); err != nil {
+				return fmt.Errorf("replacing %s: %w", live, err)
 			}
-			vals := make([]any, len(r))
-			for i, v := range r {
-				vals[i] = v
+			return nil
+		}
+		if p.where != "" {
+			if err := exec(`DELETE FROM `+live+` WHERE `+p.where, p.args...); err != nil {
+				return err
 			}
-			if _, err := tx.ExecContext(ctx, insert, vals...); err != nil {
-				return fmt.Errorf("inserting into %s: %w", name, err)
+			if g.table != "" {
+				if err := exec(`INSERT INTO ` + live + ` SELECT * FROM ` + g.table); err != nil {
+					return err
+				}
 			}
+			return appendTo(conn, live, rest)
+		}
+		if err := g.create(ctx, conn); err != nil {
+			return err
+		}
+		if err := appendTo(conn, g.table, rest); err != nil {
+			return err
+		}
+		if err := exec(`DROP TABLE ` + live); err != nil {
+			return err
+		}
+		if err := exec(`ALTER TABLE ` + g.table + ` RENAME TO ` + live); err != nil {
+			return err
+		}
+		if g.key.t == flowdata.TableDNS {
+			return rebuildDNSNames(ctx, conn, live)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
+	if p.where == "" {
+		g.table = "" // it is the day now
 	}
-	s.afterImport(t, name, day)
+	s.afterImport(g.key.t, live, g.key.day)
 	return nil
+}
+
+// drop removes the staging table if it is still there: after a failure or, when the day is
+// rows of a shared table, after the swap.
+func (g *staging) drop(ctx context.Context) {
+	if g.table == "" {
+		return
+	}
+	g.s.file.Lock()
+	defer g.s.file.Unlock()
+	_, _ = g.s.db.ExecContext(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+g.table)
 }
 
 // DropDay drops day. A raw day's daily Top Remote IPs list is built first.

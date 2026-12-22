@@ -2,17 +2,12 @@ package duckdb
 
 import (
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
-	duckdb "github.com/duckdb/duckdb-go/v2"
-
-	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
-	"github.com/jkop-xyz/flowmon/internal/rollup"
 )
 
 func rollupTable(g flowdata.Granularity, p time.Time) string {
@@ -76,59 +71,6 @@ func (s *Store) ensureRollup(ctx context.Context, g flowdata.Granularity, period
 	s.rollups[name] = true
 	s.mu.Unlock()
 	return name, nil
-}
-
-// writeRollups appends the Rollup contributions of flows. Rows are pre-aggregated per
-// batch; the same key can appear in many batches, so queries always sum, and Compact
-// merges rows later. Because Rollups only add, late Flows are simply added too.
-// Contributions to buckets before minBucket are skipped (reprocessing keeps those).
-func (s *Store) writeRollups(ctx context.Context, dc driver.Conn, flows []flow.Flow, minBucket time.Time) error {
-	for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
-		var rows []rollup.Row
-		for i := range flows {
-			for _, r := range rollup.Contributions(&flows[i], g.Bucket()) {
-				if !r.Key.Bucket.Before(minBucket) {
-					rows = append(rows, r)
-				}
-			}
-		}
-		byTable := map[string][]rollup.Key{}
-		agg := rollup.Aggregate(rows)
-		for k := range agg {
-			name, err := s.ensureRollup(ctx, g, g.Period(k.Bucket))
-			if err != nil {
-				return err
-			}
-			byTable[name] = append(byTable[name], k)
-		}
-		names := make([]string, 0, len(byTable))
-		for n := range byTable {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			app, err := duckdb.NewAppenderFromConn(dc, "", name)
-			if err != nil {
-				return fmt.Errorf("appender for %s: %w", name, err)
-			}
-			for _, k := range byTable[name] {
-				m := agg[k]
-				if err := app.AppendRow(k.Bucket, k.Exporter, k.LocalHost, k.LocalIsExporterHost, uint8(k.PeerKind), k.PeerLocalHost,
-					k.PeerASN, k.PeerCountry, k.Protocol, k.ServicePort, m.BytesRx, m.BytesTx, m.PacketsRx, m.PacketsTx, m.Flows,
-					m.EstimatedRx, m.EstimatedTx, k.LocalMAC); err != nil {
-					_ = app.Close()
-					return fmt.Errorf("appending to %s: %w", name, err)
-				}
-			}
-			if err := app.Close(); err != nil {
-				return fmt.Errorf("flushing %s: %w", name, err)
-			}
-			s.mu.Lock()
-			s.dirty[name] = true
-			s.mu.Unlock()
-		}
-	}
-	return nil
 }
 
 // Compact merges the partial rows each write batch appends, so every key has one row

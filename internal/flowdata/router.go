@@ -64,8 +64,8 @@ type Router struct {
 	stale   map[time.Time]bool
 	quiet   atomic.Bool
 
-	// replacing is held shared by a call that rewrites days (ReplaceDay, ImportDay,
-	// RebuildDomainRollups) and exclusively for an instant by BeginDual, so none is under
+	// replacing is held shared by a call that rewrites days (ReplaceDay, RewriteDay,
+	// ImportDay, RebuildDomainRollups) and exclusively for an instant by BeginDual, so none is under
 	// way when a move starts.
 	replacing sync.RWMutex
 	// buildingTop and buildingDomain are held by the builders (Top Remote IPs, Domain
@@ -108,7 +108,10 @@ var ErrMoving = errors.New("flowdata: Flow Data is being moved to another engine
 // engine, so the copy is repeated.
 var ErrCopyBuffer = errors.New("flowdata: too much was written while the day was copied")
 
-var _ Store = (*Router)(nil)
+var (
+	_ Store          = (*Router)(nil)
+	_ ReprocessStore = (*Router)(nil)
+)
 
 // NewRouter serves from active. logger may be nil.
 func NewRouter(active *Side, logger *slog.Logger) *Router {
@@ -486,13 +489,38 @@ func (r *Router) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, 
 	if r.Moving() {
 		return ErrMoving
 	}
-	rb, ok := r.read().(interface {
-		RebuildDomainRollups(context.Context, netip.Addr, time.Time) error
-	})
+	rb, ok := r.read().(ReprocessStore)
 	if !ok {
-		return errors.New("flowdata: the engine can't rebuild Domain Rollups")
+		return errNoReprocess
 	}
 	return rb.RebuildDomainRollups(ctx, exporter, window)
+}
+
+// errNoReprocess is said for an engine that isn't a ReprocessStore, as Unavailable.
+var errNoReprocess = errors.New("flowdata: the engine can't reprocess Flows")
+
+// RewriteDay rewrites a day of the active engine. It is refused during a move.
+func (r *Router) RewriteDay(ctx context.Context, t Table, day time.Time, rw Rewrite) error {
+	r.replacing.RLock()
+	defer r.replacing.RUnlock()
+	if r.Moving() {
+		return ErrMoving
+	}
+	rs, ok := r.read().(ReprocessStore)
+	if !ok {
+		return errNoReprocess
+	}
+	return rs.RewriteDay(ctx, t, day, rw)
+}
+
+// Follow passes on the Flows written to the active engine. A move that switches engines
+// ends it, as it refuses the RewriteDay it is for.
+func (r *Router) Follow(see func([]flow.Flow)) (stop func()) {
+	rs, ok := r.read().(ReprocessStore)
+	if !ok {
+		return func() {}
+	}
+	return rs.Follow(see)
 }
 
 // FillDomains names stored Flows on the active engine and, during a move, on the new one,

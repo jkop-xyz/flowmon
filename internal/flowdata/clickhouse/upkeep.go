@@ -201,7 +201,7 @@ func (s *Store) buildTopRemote(ctx context.Context, p period) error {
 	defer unlock()
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
-	stg, err := s.stage(ctx, sp)
+	stg, err := s.stage(ctx, sp, s.stagingName(sp))
 	if err != nil {
 		return err
 	}

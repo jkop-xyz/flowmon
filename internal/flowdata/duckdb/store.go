@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"sort"
 	"sync"
 	"time"
 
@@ -52,6 +51,12 @@ type Store struct {
 	beforeStateApply func()
 
 	capMu sync.Mutex
+
+	// arrivals are the days being rewritten, and what is written to them meanwhile.
+	arrivals flowdata.Arrivals[dayKey]
+	// domainMu lets one job at a time work on Domain Rollups: the builder, or a recount
+	// after a reprocess, which reads how far the builder got.
+	domainMu sync.Mutex
 }
 
 // New applies pending Flow Data migrations to f and returns the engine on it. The caller
@@ -74,6 +79,9 @@ func New(ctx context.Context, f *duckfile.File) (*Store, error) {
 	s := &Store{file: f, db: f.DB(),
 		days: map[string]bool{}, dnsDays: map[string]bool{}, domainRollups: map[string]bool{}, ifaceTables: map[string]bool{}, rollups: map[string]bool{}, dirty: map[string]bool{}, asns: map[uint32]string{},
 		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
+	if err := s.dropStagings(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.loadDays(ctx); err != nil {
 		return nil, err
 	}
@@ -198,54 +206,129 @@ func (s *Store) ensureDay(ctx context.Context, day time.Time) (string, error) {
 	return name, nil
 }
 
-// Write appends Flows and their Rollup contributions. Each Flow goes into the table of
-// the UTC day its End falls on.
+// Write appends Flows and their Rollup contributions in one transaction: when it fails,
+// nothing of the batch is stored, so the caller can write it again. Each Flow goes into the
+// table of the UTC day its End falls on. Rollup rows are pre-aggregated per batch; the same
+// key can appear in many batches, so queries always sum, and Compact merges rows later.
+// Because Rollups only add, late Flows are simply added too.
 func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
-	s.file.Lock()
-	defer s.file.Unlock()
-	byDay := map[string][]*flow.Flow{}
-	var order []string
+	if len(flows) == 0 {
+		return nil
+	}
+	parts := map[dayKey][]flowdata.Row{}
 	for i := range flows {
-		f := &flows[i]
-		name, err := s.ensureDay(ctx, f.End)
+		k := dayKey{flowdata.TableFlows, dayStart(flows[i].End)}
+		parts[k] = append(parts[k], flowdata.FlowRow(&flows[i]))
+	}
+	for t, g := range map[flowdata.Table]flowdata.Granularity{flowdata.TableRollupMinute: flowdata.Minute, flowdata.TableRollupHour: flowdata.Hour} {
+		acc := flowdata.NewRollupAcc(g, time.Time{})
+		acc.Add(flows)
+		for _, day := range acc.Days(maxDay) {
+			parts[dayKey{t, day}] = acc.Take(day, true)
+		}
+	}
+
+	if err := s.file.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.file.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
+	defer cancel()
+	names := map[dayKey]string{}
+	for k := range parts {
+		name, err := s.create(ctx, k.t, k.day)
 		if err != nil {
 			return err
 		}
-		if _, ok := byDay[name]; !ok {
-			order = append(order, name)
-		}
-		byDay[name] = append(byDay[name], f)
+		names[k] = name
 	}
-	sort.Strings(order)
+	asns := s.changedASNNames(flows)
+	err := s.inTx(ctx, func(conn *sql.Conn) error {
+		for k, rows := range parts {
+			if err := appendTo(conn, names[k], rows); err != nil {
+				return err
+			}
+		}
+		return saveASNNames(ctx, conn, asns)
+	})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for asn, name := range asns {
+		s.asns[asn] = name
+	}
+	for k := range parts {
+		if k.t != flowdata.TableFlows {
+			s.dirty[names[k]] = true
+		}
+	}
+	s.mu.Unlock()
+	s.markTopDirty(remoteSpans(flows))
+	for k, rows := range parts {
+		s.arrivals.Wrote(k, rows...)
+	}
+	s.arrivals.Landed(flows)
+	return nil
+}
 
+// maxDay is after every day there is.
+var maxDay = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// inTx runs fn in a transaction on one connection, which appenders need. ctx doesn't
+// interrupt the commit, so an error always means nothing was stored.
+func (s *Store) inTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN TRANSACTION`); err != nil {
+		return err
+	}
+	done := context.WithoutCancel(ctx)
+	if err = fn(conn); err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		if _, err = conn.ExecContext(done, `COMMIT`); err == nil {
+			return nil
+		}
+	}
+	// A commit that failed has ended the transaction, and this then says so.
+	_, _ = conn.ExecContext(done, `ROLLBACK`)
+	return err
+}
+
+// appendTo appends rows to table name on conn, inside its transaction if it has one.
+func appendTo(conn *sql.Conn, name string, rows []flowdata.Row) error {
+	if len(rows) == 0 {
+		return nil
+	}
 	return conn.Raw(func(dc any) error {
-		for _, name := range order {
-			app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
-			if err != nil {
-				return fmt.Errorf("appender for %s: %w", name, err)
+		app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
+		if err != nil {
+			return fmt.Errorf("appender for %s: %w", name, err)
+		}
+		for _, r := range rows {
+			vals := make([]driver.Value, len(r))
+			for i, v := range r {
+				vals[i] = importValue(v)
 			}
-			for _, f := range byDay[name] {
-				if err := app.AppendRow(flowRow(f)...); err != nil {
-					_ = app.Close()
-					return fmt.Errorf("appending to %s: %w", name, err)
-				}
-			}
-			if err := app.Close(); err != nil {
-				return fmt.Errorf("flushing %s: %w", name, err)
+			if err := app.AppendRow(vals...); err != nil {
+				_ = app.Close()
+				return fmt.Errorf("appending to %s: %w", name, err)
 			}
 		}
-		if err := s.writeRollups(ctx, duckfile.Native(dc), flows, time.Time{}); err != nil {
-			return err
+		if err := app.Close(); err != nil {
+			return fmt.Errorf("flushing %s: %w", name, err)
 		}
-		s.markTopDirty(remoteSpans(flows))
-		return s.saveASNNames(ctx, flows)
+		return nil
 	})
 }
+
+// Follow calls see with the Flows of every Write that lands, under the write lock.
+func (s *Store) Follow(see func([]flow.Flow)) (stop func()) { return s.arrivals.Follow(see) }
 
 // remoteSpans returns the time each Flow with a Remote IP is spread over.
 func remoteSpans(flows []flow.Flow) []rollupSpan {
@@ -283,27 +366,28 @@ func (s *Store) loadASNNames(ctx context.Context) error {
 	return rows.Err()
 }
 
-// saveASNNames records ASN Owner names that are new or changed. Names are kept per ASN,
-// latest wins, rather than on every Flow.
-func (s *Store) saveASNNames(ctx context.Context, flows []flow.Flow) error {
+// changedASNNames returns the ASN Owner names in flows that are new or changed. Names are
+// kept per ASN, latest wins, rather than on every Flow.
+func (s *Store) changedASNNames(flows []flow.Flow) map[uint32]string {
 	changed := map[uint32]string{}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range flows {
 		f := &flows[i]
 		if f.PeerASN != 0 && f.PeerASNOrg != "" && s.asns[f.PeerASN] != f.PeerASNOrg {
 			changed[f.PeerASN] = f.PeerASNOrg
 		}
 	}
-	s.mu.Unlock()
+	return changed
+}
+
+func saveASNNames(ctx context.Context, conn *sql.Conn, names map[uint32]string) error {
 	now := time.Now().UTC()
-	for asn, name := range changed {
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO asn_names VALUES (?, ?, ?)
+	for asn, name := range names {
+		if _, err := conn.ExecContext(ctx, `INSERT INTO asn_names VALUES (?, ?, ?)
 			ON CONFLICT (asn) DO UPDATE SET name = excluded.name, updated = excluded.updated`, asn, name, now); err != nil {
 			return fmt.Errorf("saving ASN names: %w", err)
 		}
-		s.mu.Lock()
-		s.asns[asn] = name
-		s.mu.Unlock()
 	}
 	return nil
 }
@@ -313,16 +397,6 @@ func (s *Store) ASNName(asn uint32) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.asns[asn]
-}
-
-// flowRow is a Flow in day-table column order.
-func flowRow(f *flow.Flow) []driver.Value {
-	r := flowdata.FlowRow(f)
-	vals := make([]driver.Value, len(r))
-	for i, v := range r {
-		vals[i] = v
-	}
-	return vals
 }
 
 // tablesFor returns the existing day tables that can hold Flows overlapping [from, to).
@@ -340,4 +414,7 @@ func (s *Store) tablesFor(from, to time.Time) []string {
 	return out
 }
 
-var _ flowdata.Store = (*Store)(nil)
+var (
+	_ flowdata.Store          = (*Store)(nil)
+	_ flowdata.ReprocessStore = (*Store)(nil)
+)

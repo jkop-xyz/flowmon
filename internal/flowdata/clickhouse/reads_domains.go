@@ -204,6 +204,9 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 		_ = s.killFillMutations(kctx)
 		return 0, fmt.Errorf("filling domains: %w", err)
 	}
+	for id := range days {
+		s.arrivals.Filled(dayKey{"flows", id}, since, name)
+	}
 	return filled, nil
 }
 
