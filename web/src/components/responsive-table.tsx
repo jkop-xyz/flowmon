@@ -25,7 +25,7 @@ export type ListRow = {
   value?: ReactNode
   /** Line two, cut to one line. */
   detail?: ReactNode
-  /** Under line two, wrapped in full, such as a log line's message. */
+  /** Under line two, such as a log line's message: cut to three lines until the row is open. */
   body?: ReactNode
   /** On the row itself, such as a severity stripe. */
   className?: string
@@ -142,8 +142,9 @@ function ListItem({ row }: { row: ListRow }) {
             </span>
           )}
           {row.body != null && (
-            // An open row's text sits above the stretched button, so it can be selected and copied.
-            <p id={`${id}-body`} className={cn("text-sm break-words whitespace-pre-wrap", row.expanded && "relative z-10")}>
+            // A closed row's text is cut to three lines; an open row's sits above the stretched
+            // button, so it can be selected and copied.
+            <p id={`${id}-body`} className={cn("text-sm break-words whitespace-pre-wrap", row.expanded ? "relative z-10" : "line-clamp-3")}>
               {row.body}
             </p>
           )}
