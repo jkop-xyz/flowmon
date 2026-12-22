@@ -68,6 +68,7 @@ const admin: Permission[] = ["read", "logs:read", "system:logs", "sources:write"
 const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices", enabled: true, settings: {}, secretsSet: [], locked: false, health: { state: "healthy" } }
 
 beforeEach(() => {
+  localStorage.clear()
   vi.stubGlobal("fetch", fetchMock.mockReset())
   // Radix's Select, which the filter menus are, needs these in jsdom.
   Element.prototype.scrollIntoView = () => {}
@@ -93,6 +94,47 @@ describe("Logs and Flowmon's own lines", () => {
     await screen.findByText("session opened")
     expect(logRequests().length).toBeGreaterThan(0)
     expect(logRequests().some((u) => new URL(u, "http://x").searchParams.has("excludeSource"))).toBe(false)
+  })
+
+  it("remembers the switch for a visit whose link doesn't carry it, until it is turned off", async () => {
+    const visit = async (at: string) => {
+      cleanup()
+      fetchMock.mockClear()
+      renderLogs({ permissions: admin, lines: [line], sources: [syslog], at })
+      await screen.findByText("session opened")
+      return screen.getByRole("switch", { name: "Flowmon's own lines" })
+    }
+    await userEvent.click(await visit("/logs"))
+
+    const again = await visit("/logs")
+    expect(again.getAttribute("aria-checked")).toBe("true")
+    expect(logRequests().some((u) => u.includes("excludeSource"))).toBe(false)
+    await userEvent.click(again)
+    expect(again.getAttribute("aria-checked")).toBe("false")
+
+    expect((await visit("/logs")).getAttribute("aria-checked")).toBe("false")
+  })
+
+  it("shows them for a link that asks, without remembering it", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog], at: "/logs?own=1" })
+    await screen.findByText("session opened")
+    expect(screen.getByRole("switch", { name: "Flowmon's own lines" }).getAttribute("aria-checked")).toBe("true")
+    cleanup()
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(screen.getByRole("switch", { name: "Flowmon's own lines" }).getAttribute("aria-checked")).toBe("false")
+  })
+
+  it("remembers Show Flowmon's own lines from the empty state, and keeps the time range", async () => {
+    renderLogs({ permissions: admin, lines: [], sources: [], at: "/logs?range=24h" })
+    const show = await screen.findByRole("link", { name: "Show Flowmon's own lines" })
+    expect(new URL(show.getAttribute("href")!, "http://x").search).toBe("?range=24h&own=1")
+    await userEvent.click(show)
+    cleanup()
+    fetchMock.mockClear()
+    renderLogs({ permissions: admin, lines: [line], sources: [] })
+    await screen.findByText("session opened")
+    expect(logRequests().some((u) => u.includes("excludeSource"))).toBe(false)
   })
 
   it("offers the switch only to someone who may read Flowmon's own logs", async () => {

@@ -28,14 +28,25 @@ import {
   type LogLine,
   type LogView,
 } from "@/lib/logs"
+import { storedOwnLines, storeOwnLines } from "@/lib/own-lines-preference"
 import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
 import { logFacetsQuery, logLinesQuery } from "@/lib/queries"
 
-/** The view, kept in the URL next to the time range, so a filtered view can be linked to and survives a reload. */
-function useLogView() {
+/**
+ * The view, kept in the URL next to the time range, so a filtered view can be linked to and survives a reload.
+ * With `ownLines`, a URL that doesn't ask for Flowmon's own lines shows them if the person last switched them on.
+ */
+function useLogView(ownLines = false) {
   const [params, setParams] = useSearchParams()
-  const view = useMemo(() => parseLogView(params), [params])
-  const setView = (next: LogView) => setParams((prev) => withLogView(prev, next), { replace: true })
+  const remembered = ownLines && storedOwnLines()
+  const view = useMemo(() => {
+    const asked = parseLogView(params)
+    return { ...asked, own: asked.own || remembered }
+  }, [params, remembered])
+  const setView = (next: LogView) => {
+    if (ownLines && next.own !== view.own) storeOwnLines(next.own)
+    setParams((prev) => withLogView(prev, next), { replace: true })
+  }
   return { view, setView }
 }
 
@@ -62,7 +73,7 @@ export type LogBrowserProps = {
 /** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
 export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes, histogram }: LogBrowserProps) {
   const { range } = useTimeRange()
-  const { view, setView } = useLogView()
+  const { view, setView } = useLogView(ownLines)
 
   // Live tail has no time range: it shows what arrives now.
   const tailQuery = logQuery(view, undefined, ownLines).toString()

@@ -1,12 +1,13 @@
 import { ScrollText } from "lucide-react"
-import { Link } from "react-router"
+import { Link, useSearchParams } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { LogBrowser } from "@/components/log-browser"
 import { EmptyState, Page } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
-import { logsApi } from "@/lib/logs"
+import { logsApi, parseLogView, withLogView } from "@/lib/logs"
+import { storeOwnLines } from "@/lib/own-lines-preference"
 import { sourcesLink, useSources } from "@/lib/sources"
 
 /** The kinds of log sender, each linking to its row on the Sources page. */
@@ -24,6 +25,8 @@ export function LogsPage() {
   const hasLogSource = (sources.data?.sources ?? []).some((s) => sources.data?.kinds.find((k) => k.name === s.kind)?.category === "logs")
   const logKind = sources.data?.kinds.find((k) => k.category === "logs")
   const addLink = logKind ? sourcesLink(logKind.name) : "/sources"
+  const [params] = useSearchParams()
+  const withOwnLines = `?${withLogView(params, { ...parseLogView(params), own: true })}`
   const showEmpty = !hasLogSource && sources.isSuccess
 
   return (
@@ -61,7 +64,7 @@ export function LogsPage() {
               </ul>
               {canSeeSystem && (
                 <p>
-                  <Link to="?own=1" className="underline underline-offset-4">
+                  <Link to={withOwnLines} onClick={() => storeOwnLines(true)} className="underline underline-offset-4">
                     Show Flowmon's own lines
                   </Link>
                   , or its log level on{" "}
