@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { Activity, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
@@ -41,6 +41,15 @@ import {
   sourceNote,
   } from "@/lib/sources"
 import { roots, sourcesQuery } from "@/lib/queries"
+import { withSaved } from "@/lib/saved"
+
+/** After a save: what the server answered goes into the list at once, and the list is fetched again. */
+function refreshSources(client: QueryClient, saved?: DataSource) {
+  const { queryKey } = sourcesQuery()
+  // A key Flowmon just made is shown once and never cached.
+  if (saved) client.setQueryData(queryKey, (old) => old && { ...old, sources: withSaved(old.sources, { ...saved, generated: undefined })! })
+  void client.invalidateQueries({ queryKey })
+}
 
 const kindIcons: Record<string, typeof Database> = {
   adguard: ShieldCheck,
@@ -72,21 +81,16 @@ export function SourceKindRow({
   const canWrite = useCan("sources:write")
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  // A new key remounts the forms, which resets them (Cancel, saving). Closing the row does not.
-  const [formKey, setFormKey] = useState(0)
+  // By source: a new number remounts its form, which resets it (Cancel, saving). Closing the row does
+  // not, and the forms of other sources keep what was typed in them.
+  const [resets, setResets] = useState<Record<string, number>>({})
+  const reset = (id: string) => setResets((old) => ({ ...old, [id]: (old[id] ?? 0) + 1 }))
   // A key Flowmon just made is shown once, then forgotten.
   const [issued, setIssued] = useState<{ id: string; name: string; key: string }>()
   const picked = params.get(kind.name)
   const adding = canWrite && picked === "new"
-  const pick = (id: string | null) => {
-    navigate(pickedLocation(params, kindNames, kind.name, id), { replace: true })
-    setFormKey((n) => n + 1)
-  }
-  // Adding again, with the form already there, keeps what was typed and only brings the row back.
-  const add = () => {
-    if (!adding) return pick("new")
-    navigate(pickedLocation(params, kindNames, kind.name, "new"), { replace: true })
-  }
+  // Picking "new" again, with the form already there, keeps what was typed and only brings the row back.
+  const pick = (id: string | null) => navigate(pickedLocation(params, kindNames, kind.name, id), { replace: true })
   const showIssued = (saved?: DataSource) => {
     const key = saved?.generated && Object.values(saved.generated)[0]
     if (saved && key) setIssued({ id: saved.id, name: saved.name, key })
@@ -103,7 +107,7 @@ export function SourceKindRow({
       summary={<Status tone={summary.tone} label={summary.text} />}
       action={
         canWrite && (
-          <AddButton short noun={kind.title} onClick={add} />
+          <AddButton short noun={kind.title} onClick={() => pick("new")} />
         )
       }
       attention={summary.tone === "failing"}
@@ -119,7 +123,6 @@ export function SourceKindRow({
       {adding && (
         <Section sub title={`Add ${kind.title}`}>
           <SourceForm
-            key={`new/${formKey}`}
             kind={kind}
             fill={fillsOf(params)}
             onDone={(saved) => pick(saved?.id ?? null)}
@@ -158,12 +161,15 @@ export function SourceKindRow({
                 )}
                 {canWrite && !s.locked && (
                   <SourceForm
-                    key={`${s.id}/${formKey}`}
+                    key={`${s.id}/${resets[s.id] ?? 0}`}
                     kind={kind}
                     source={s}
-                    onDone={(saved) => pick(saved?.id ?? null)}
+                    onDone={(saved) => {
+                      pick(saved?.id ?? null)
+                      reset(s.id)
+                    }}
                     onIssued={showIssued}
-                    onCancel={() => setFormKey((n) => n + 1)}
+                    onCancel={() => reset(s.id)}
                   />
                 )}
               </CollapsibleRow>
@@ -196,7 +202,7 @@ function SourceDetails({
   const queryClient = useQueryClient()
   const off = useSaveMutation({
     mutationFn: () => updateSource(s.id, { kind: s.kind, name: s.name, enabled: false, settings: s.settings }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: sourcesQuery().queryKey }),
+    onSuccess: (saved) => refreshSources(queryClient, saved),
   }, { success: `${s.name} is off.`, failed: "Couldn't turn it off" })
   const diagnosis = h.diagnosis
   const fixes: DiagnosisFixes = canWrite
@@ -293,11 +299,10 @@ function SourceForm({
   const { name } = form
   // A Data Source's secrets go in its settings, where an empty one keeps what is stored.
   const input = (): SourceInput => ({ kind: kind.name, name, enabled: form.enabled, settings: form.values })
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: sourcesQuery().queryKey })
   const save = useSaveMutation({
     mutationFn: () => (source ? updateSource(source.id, input()) : createSource(input())),
     onSuccess: (next) => {
-      refresh()
+      refreshSources(queryClient, next)
       void queryClient.invalidateQueries({ queryKey: roots.domains })
       onIssued(next)
       onDone(next)
@@ -306,14 +311,14 @@ function SourceForm({
   const rotate = useSaveMutation({
     mutationFn: () => rotateSource(source!.id),
     onSuccess: (next) => {
-      refresh()
+      refreshSources(queryClient, next)
       onIssued(next)
     },
   }, { success: `New key made for ${source?.name}.`, failed: "Couldn't make a new key" })
   const remove = useSaveMutation({
     mutationFn: () => deleteSource(source!.id),
     onSuccess: () => {
-      refresh()
+      refreshSources(queryClient)
       onDone()
     },
   }, { success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" })

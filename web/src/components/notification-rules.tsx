@@ -32,6 +32,7 @@ import { userNote } from "@/lib/channels"
 import { useSaveMutation } from "@/lib/query-client"
 import { statusWords, type Tone } from "@/lib/status"
 import { notificationChannelsQuery, notificationRulesQuery, notificationUsersQuery, ruleTemplatesQuery, userNotificationsQuery } from "@/lib/queries"
+import { withSaved } from "@/lib/saved"
 
 
 /**
@@ -292,17 +293,20 @@ export function RulesTab() {
   const [editing, setEditing] = useState<string | null>(null)
   // A Rule's id while its message is edited.
   const [editingMessage, setEditingMessage] = useState<string | null>(null)
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: notificationRulesQuery().queryKey })
+  const refresh = (saved?: NotificationRule) => {
+    const { queryKey } = notificationRulesQuery()
+    if (saved) queryClient.setQueryData(queryKey, (old) => withSaved(old, saved))
+    void queryClient.invalidateQueries({ queryKey })
+  }
   // The Rule just added: the address points at its row, which opens, comes into view with focus on
   // it, and is marked for a moment.
   const navigate = useNavigate()
   const { search } = useLocation()
   const [arrived, setArrived] = useState<string | null>(null)
   const added = (rule: NotificationRule) => {
-    queryClient.setQueryData<NotificationRule[]>(notificationRulesQuery().queryKey, (old) => (old?.some((r) => r.id === rule.id) ? old : [...(old ?? []), rule]))
+    refresh(rule)
     setArrived(rule.id)
     navigate({ search, hash: `#${ruleRowId(rule.id)}` }, { replace: true })
-    refresh()
   }
   useEffect(() => {
     if (!arrived) return
@@ -313,7 +317,7 @@ export function RulesTab() {
   const confirm = useConfirm()
   const remove = useSaveMutation({
     mutationFn: (rule: NotificationRule) => deleteNotificationRule(rule.id),
-    onSuccess: refresh,
+    onSuccess: () => refresh(),
   }, { success: "Rule deleted.", failed: "Couldn't delete the Rule" })
   const put = async (id: string, update: NotificationRuleUpdate) => {
     const rule = await updateNotificationRule(id, update)
@@ -338,16 +342,18 @@ export function RulesTab() {
   })
 
   if (rules.isPending || channels.isPending || users.isPending || templates.isPending) return <SectionSkeleton rows={3} />
-  if (rules.isError) return <QueryError title="Couldn't load the Rules" error={rules.error} />
-  if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
-  if (users.isError) return <QueryError title="Couldn't load the users" error={users.error} />
-  if (templates.isError) return <QueryError title="Couldn't load the Rule Templates" error={templates.error} />
+  if (rules.isLoadingError) return <QueryError title="Couldn't load the Rules" error={rules.error} />
+  if (channels.isLoadingError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
+  if (users.isLoadingError) return <QueryError title="Couldn't load the users" error={users.error} />
+  if (templates.isLoadingError) return <QueryError title="Couldn't load the Rule Templates" error={templates.error} />
+  const stale = rules.error ?? channels.error ?? users.error ?? templates.error
   // Said once here, not in each Rule that tells them.
   const unreachable = users.data.filter((u) => userNote(u) && rules.data.some((r) => r.recipients.includes(userRecipient(u.id))))
   const editRule = rules.data.find((r) => r.id === editing)
   const messageRule = rules.data.find((r) => r.id === editingMessage)
   return (
     <div className="flex flex-col gap-4">
+      {stale && <QueryError title="Couldn't refresh the Rules" error={stale} />}
       <Section
         description="What Flowmon watches, and whom it tells."
         hintLabel="Rules"
@@ -426,7 +432,7 @@ export function RulesTab() {
         rule={editRule}
         open={editing !== null && (editing === "new" || !!editRule)}
         onClose={() => setEditing(null)}
-        onSaved={(saved) => (editing === "new" ? added(saved) : refresh())}
+        onSaved={(saved) => (editing === "new" ? added(saved) : refresh(saved))}
       />
     </div>
   )

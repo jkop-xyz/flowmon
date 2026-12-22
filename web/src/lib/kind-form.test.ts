@@ -45,6 +45,37 @@ describe("a kind form", () => {
     expect(result.current.errors.name).toBe("Give the Channel a name.")
   })
 
+  it("shows what is stored now, except where the person changed it", () => {
+    const { result, rerender } = renderHook(
+      (s: typeof stored) => useKindForm({ fields, stored: s, defaultName: "New", thing: "Channel", id: (k) => k }),
+      { initialProps: stored },
+    )
+    const clean = JSON.stringify(result.current.draft)
+    act(() => result.current.setName("Home 2"))
+    act(() => result.current.set("udp_port", "5514"))
+    // Typed and taken back is no change.
+    act(() => result.current.set("url", "https://b.example"))
+    act(() => result.current.set("url", stored.settings.url))
+    rerender({ ...stored, name: "Renamed", enabled: false, settings: { ...stored.settings, url: "https://c.example", udp_port: "1514" } })
+    expect(result.current.name).toBe("Home 2")
+    expect(result.current.enabled).toBe(false)
+    expect(result.current.values).toEqual({ url: "https://c.example", tls: "0", udp_port: "5514", token: "" })
+    expect(result.current.moved).toBe(false)
+    // With nothing changed by the person, a change elsewhere is no draft to discard.
+    act(() => result.current.setName("Renamed"))
+    act(() => result.current.set("udp_port", "1514"))
+    expect(JSON.stringify(result.current.draft)).toBe(clean)
+  })
+
+  it("keeps what a link filled in for a new one after the link leaves the address", () => {
+    const { result, rerender } = renderHook(
+      (fill: Record<string, string>) => useKindForm({ fields, fill, defaultName: "New", thing: "Data Source", id: (k) => k }),
+      { initialProps: { url: "https://a.example" } as Record<string, string> },
+    )
+    rerender({})
+    expect(result.current.values.url).toBe("https://a.example")
+  })
+
   it("puts a fix on the field at fault", () => {
     expect(fixField(fields, stored.settings, "port", "514")).toBe("udp_port")
     expect(fixField(fields, stored.settings, "address")).toBe("url")

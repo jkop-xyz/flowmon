@@ -32,7 +32,7 @@ export function SourcesPage() {
         <SectionSkeleton rows={5} />
       </Page>
     )
-  if (query.isError)
+  if (query.isLoadingError)
     return (
       <Page>
         <QueryError title="Couldn't load the Data Sources" error={query.error} />
@@ -50,6 +50,7 @@ export function SourcesPage() {
   const noWan = ofKind(attention, "exporter-no-wan").length
   return (
     <Page>
+      {query.isError && <QueryError title="Couldn't refresh the Data Sources" error={query.error} />}
       {/* The counts need both lists: with only one they read "7 sources" and then jump to "9". */}
       {exporters.isPending ? (
         <Skeleton aria-label="Counting sources" className="-mt-2 h-5 w-72" />

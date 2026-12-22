@@ -37,7 +37,8 @@ function endpointText(f: KindField, v = "") {
 
 /**
  * The state of a form for one kind of thing: its name, whether it is on, and a value per field,
- * secrets included (empty: keep the stored one). A stored secret is kept only while the thing
+ * secrets included (empty: keep the stored one). It shows `stored` as it is now with the person's
+ * unsaved edits over it. A stored secret is kept only while the thing
  * connects to the same place. `thing` names it in errors ("Give the Channel a name.").
  */
 export function useKindForm({
@@ -57,16 +58,25 @@ export function useKindForm({
   /** The id of a field's input, by key; "name" is the name's. */
   id: (key: string) => string
 }) {
-  const [name, setName] = useState(stored?.name ?? defaultName)
-  const [enabled, setEnabled] = useState(stored?.enabled ?? true)
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      fields.map((f) => [
-        f.key,
-        f.type === "secret" ? "" : (stored?.settings[f.key] ?? fill[f.key] ?? f.default ?? ""),
-      ]),
+  // What a new one starts with, and what a stored one shows for a setting it lacks. Kept from the
+  // first render, since the link that filled it in may leave the address.
+  const [initial] = useState(() => ({
+    name: defaultName,
+    settings: Object.fromEntries(fields.map((f) => [f.key, fill[f.key] ?? f.default ?? ""])),
+  }))
+  const saved = {
+    name: stored?.name ?? initial.name,
+    enabled: stored?.enabled ?? true,
+    values: Object.fromEntries(
+      fields.map((f) => [f.key, f.type === "secret" ? "" : (stored?.settings[f.key] ?? initial.settings[f.key])]),
     ),
-  )
+  }
+  // Only what the person changed. The rest shows what is stored now, so a poll or another save
+  // reaches the form, and saving never puts an old value back.
+  const [edits, setEdits] = useState<{ name?: string; enabled?: boolean; values: Record<string, string> }>({ values: {} })
+  const name = edits.name ?? saved.name
+  const enabled = edits.enabled ?? saved.enabled
+  const values: Record<string, string> = { ...saved.values, ...edits.values }
   // Stored secrets the form removes when it saves.
   const [cleared, setCleared] = useState<string[]>([])
   const moved =
@@ -88,14 +98,17 @@ export function useKindForm({
     name,
     setName: (v: string) => {
       clear("name")
-      setName(v)
+      setEdits((old) => ({ ...old, name: v === saved.name ? undefined : v }))
     },
     enabled,
-    setEnabled,
+    setEnabled: (v: boolean) => setEdits((old) => ({ ...old, enabled: v === saved.enabled ? undefined : v })),
     values,
     set: (key: string, v: string) => {
       clear(key)
-      setValues((old) => ({ ...old, [key]: v }))
+      setEdits((old) => {
+        const { [key]: _was, ...others } = old.values
+        return { ...old, values: v === saved.values[key] ? others : { ...others, [key]: v } }
+      })
     },
     cleared,
     toggleCleared: (key: string) =>
@@ -105,7 +118,7 @@ export function useKindForm({
     off,
     errors,
     /** What a draft guard compares. */
-    draft: { name, enabled, values, cleared },
+    draft: { ...edits, cleared },
     /** Marks the fields left empty; false while any is. */
     validate: () =>
       check({

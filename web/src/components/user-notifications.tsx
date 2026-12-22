@@ -25,6 +25,7 @@ import {
 } from "@/lib/api"
 import { inputOf, target } from "@/lib/channels"
 import { notificationReportsQuery, notificationRulesQuery, userNotificationsQuery } from "@/lib/queries"
+import { withSaved } from "@/lib/saved"
 
 /** The muted Rules with `rule` told or muted, the rest as they are. */
 function told(now: UserNotifications, rule: string, on: boolean) {
@@ -51,7 +52,10 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
     setEditing(id)
     setFocus(at)
   }
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: key })
+  const refresh = (saved?: Channel) => {
+    if (saved) queryClient.setQueryData(key, (old) => old && { ...old, channels: withSaved(old.channels, saved)! })
+    void queryClient.invalidateQueries({ queryKey: key })
+  }
   type Patch = { useEmail?: boolean; mutedRules?: string[] }
   /** One thing that changed, as a function of the settings as they are when it runs, so Undo never puts back an older snapshot. */
   type Change = { apply: (now: UserNotifications) => Patch; revert: (now: UserNotifications) => Patch; show: string; said: string }
@@ -71,22 +75,22 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
     success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
     undo: async (c) => {
       const now = queryClient.getQueryData<UserNotifications>(key)?.channels.find((x) => x.id === c.id) ?? c
-      await api.channels.update(c.id, inputOf(now, c.enabled))
-      refresh()
+      refresh(await api.channels.update(c.id, inputOf(now, c.enabled)))
     },
     failed: "Couldn't change the Channel",
     show: (c) => `user-channel-${c.id}`,
   })
-  const test = useMutation({ mutationFn: (c: Channel) => api.channels.test(c.id), onSettled: refresh })
+  const test = useMutation({ mutationFn: (c: Channel) => api.channels.test(c.id), onSettled: () => refresh() })
 
   if (query.isPending) return <SectionSkeleton rows={3} />
-  if (query.isError) return <QueryError title="Couldn't load the notification settings" error={query.error} />
+  if (query.isLoadingError) return <QueryError title="Couldn't load the notification settings" error={query.error} />
   const n: UserNotifications = query.data
   const who = self ? "you" : n.username
   const naming = (rules.data ?? []).filter((r) => r.recipients.includes(userRecipient(n.id)))
   const edited = n.channels.find((c) => c.id === editing)
   return (
     <div className="flex flex-col gap-5">
+      {query.isError && <QueryError title="Couldn't refresh the notification settings" error={query.error} />}
       {n.problem && (
         <Alert variant="warning">
           <AlertDescription>

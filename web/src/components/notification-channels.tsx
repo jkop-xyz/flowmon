@@ -33,6 +33,7 @@ import {
 import { channelHealth, latestDeliveries } from "@/lib/attention"
 import { inputOf, target } from "@/lib/channels"
 import { statusWords } from "@/lib/status"
+import { withSaved } from "@/lib/saved"
 import { channelKindsQuery, notificationChannelsQuery, notificationReportsQuery, notificationRulesQuery, settingsQuery, userEmailChannelQuery } from "@/lib/queries"
 
 
@@ -64,7 +65,11 @@ export function ChannelsTab() {
     setEditing(id)
     setFocus(at)
   }
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: notificationChannelsQuery().queryKey })
+  const refresh = (saved?: Channel) => {
+    const { queryKey } = notificationChannelsQuery()
+    if (saved) queryClient.setQueryData(queryKey, (old) => withSaved(old, saved))
+    void queryClient.invalidateQueries({ queryKey })
+  }
   const toggle = useSaveMutation({
     mutationFn: (c: Channel) => sharedChannels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
@@ -73,17 +78,16 @@ export function ChannelsTab() {
     undo: async (c) => {
       // Only "on" or "off" goes back; a rename or a new address since stays.
       const now = queryClient.getQueryData<Channel[]>(notificationChannelsQuery().queryKey)?.find((x) => x.id === c.id) ?? c
-      await sharedChannels.update(c.id, inputOf(now, c.enabled))
-      refresh()
+      refresh(await sharedChannels.update(c.id, inputOf(now, c.enabled)))
     },
     failed: "Couldn't change the Channel",
     show: (c) => channelRowId(c.id),
   })
-  const test = useMutation({ mutationFn: (c: Channel) => sharedChannels.test(c.id), onSettled: refresh })
+  const test = useMutation({ mutationFn: (c: Channel) => sharedChannels.test(c.id), onSettled: () => refresh() })
 
   if (channels.isPending || kinds.isPending) return <SectionSkeleton rows={3} />
-  if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
-  if (kinds.isError) return <QueryError title="Couldn't load the kinds of Channel" error={kinds.error} />
+  if (channels.isLoadingError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
+  if (kinds.isLoadingError) return <QueryError title="Couldn't load the kinds of Channel" error={kinds.error} />
   const now = channels.dataUpdatedAt
   const editChannel = channels.data.find((c) => c.id === editing)
   const publicUrlMissing = settings.data && !settings.data.publicUrl.value
@@ -98,6 +102,7 @@ export function ChannelsTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      {channels.isError && <QueryError title="Couldn't refresh the Channels" error={channels.error} />}
       <Section
         description="Where messages go."
         hintLabel="Channels"
@@ -346,7 +351,8 @@ export function ChannelSheet({
   /** The setting to put the focus on as it opens, for a fix. */
   focus?: FixSetting
   onClose: () => void
-  onSaved: () => void
+  /** After saving (with what was saved) or deleting. */
+  onSaved: (saved?: Channel) => void
 }) {
   const [kindName, setKindName] = useState(channel?.kind ?? kinds[0]?.kind ?? "")
   const kind = kinds.find((k) => k.kind === kindName)
@@ -400,7 +406,8 @@ function ChannelForm({
   channel?: Channel
   onKind: (k: string) => void
   onClose: () => void
-  onSaved: () => void
+  /** After saving (with what was saved) or deleting. */
+  onSaved: (saved?: Channel) => void
 }) {
   const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
   const form = useKindForm({ fields: kind.fields, stored: channel, defaultName: kind.name, thing: "Channel", id })
@@ -421,8 +428,8 @@ function ChannelForm({
   const confirm = useConfirm()
   const save = useSaveMutation({
     mutationFn: () => (channel ? api.update(channel.id, input()) : api.create(input())),
-    onSuccess: () => {
-      onSaved()
+    onSuccess: (saved) => {
+      onSaved(saved)
       onClose()
     },
   }, { success: channel ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Channel" })
