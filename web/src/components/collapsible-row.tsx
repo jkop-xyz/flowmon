@@ -74,7 +74,8 @@ type RowHinted =
 /**
  * One thing on a page as a row: icon, title, a line below it, a summary and an action on the
  * right, and a chevron. Closed until it is opened, except that it opens by itself when it starts
- * to need `attention` or a link or `targeted` pick points at it. Nothing is remembered.
+ * to need `attention` (until it is closed by hand) or a link or `targeted` pick points at it.
+ * Nothing is remembered past the visit.
  *
  * The whole row opens and closes it, except the action. `id` is the row's anchor: a link to
  * `#id` opens the row (and `holds` claims the links to things inside it).
@@ -124,12 +125,14 @@ export function CollapsibleRow({
   // A navigation to the row's hash opens it, also after it was closed by hand and also
   // when the hash is the same. A pick (`targeted`) opens it only as it starts pointing at the row,
   // and `attention` as it starts: the row then stays open until closed by hand, so fixing what
-  // opened it doesn't close it under the person's hands.
+  // opened it doesn't close it under the person's hands. Once closed by hand, attention no longer
+  // opens it, so a state that flaps doesn't reopen it each time.
   const [seen, setSeen] = useState({ hashKey: "", targeted: false, attention: false })
+  const [closedByHand, setClosedByHand] = useState(false)
   const hashKey = hashed ? key : ""
   if (hashKey !== seen.hashKey || targeted !== seen.targeted || attention !== seen.attention) {
     setSeen({ hashKey, targeted, attention })
-    if ((hashKey && hashKey !== seen.hashKey) || (targeted && !seen.targeted) || (attention && !seen.attention)) setChoice(true)
+    if ((hashKey && hashKey !== seen.hashKey) || (targeted && !seen.targeted) || (attention && !seen.attention && !closedByHand)) setChoice(true)
   }
   const open = rowOpen(choice, attention, hashed || targeted)
   // Once opened, the content stays mounted while closed, so typed input survives closing.
@@ -169,7 +172,10 @@ export function CollapsibleRow({
     <Collapsible
       id={id}
       open={open}
-      onOpenChange={setChoice}
+      onOpenChange={(next) => {
+        setChoice(next)
+        if (!next) setClosedByHand(true)
+      }}
       className={cn("scroll-mt-4 border-b transition-colors duration-700 last:border-b-0", highlight && "bg-info/10")}
     >
       {/* The trigger stretches over the whole row; the action sits above it. */}
