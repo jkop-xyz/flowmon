@@ -115,7 +115,7 @@ func TestStorageMoves(t *testing.T) {
 	conns, _ := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), fs, box, func(string) (string, bool) { return "", false })
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	first := &memSide{days: map[time.Time]int64{day: 3, day.AddDate(0, 0, 1): 4}}
-	subj := &memSubject{active: first, sides: map[string]*memSide{"duckdb": first}}
+	subj := &memSubject{active: first, sides: map[string]*memSide{"duckdb": first}, hold: make(chan struct{})}
 	mover := storemove.New("logs", storemove.Options{Subject: subj, Ledger: fs, Label: "Log Store", Retry: 10 * time.Millisecond, CloseDelay: time.Millisecond,
 		Describe: func(id string) string { return "engine " + id }})
 	defer mover.Close()
@@ -159,6 +159,7 @@ func TestStorageMoves(t *testing.T) {
 	if w = c.do("GET", "/api/storage", ``); !strings.Contains(w.Body.String(), `"stores":[{"store":"logs","label":"Log Store","phase":"paused"`) {
 		t.Errorf("list: %s", w.Body)
 	}
+	close(subj.hold)
 	if w = c.do("POST", "/api/storage/moves/logs/resume", ``); w.Code != http.StatusOK {
 		t.Fatalf("resume: %d %s", w.Code, w.Body)
 	}
