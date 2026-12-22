@@ -58,8 +58,8 @@ var (
 	closeGrace = time.Second
 )
 
-// sayEvery is how often the log repeats that the engine is still failing.
-const sayEvery = 5 * time.Minute
+// sayEvery is how often, at most, the log says that the engine is failing.
+const sayEvery = time.Minute
 
 // QueueOptions configure a Queue.
 type QueueOptions struct {
