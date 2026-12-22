@@ -51,7 +51,7 @@ func (s *Store) rebuildDNSNames(ctx context.Context, id string) error {
 		`ALTER TABLE ` + names + ` DROP PARTITION ID '` + id + `'`,
 		`INSERT INTO ` + names + ` ` + dnsNamesSelect(s.table(specByTable[flowdata.TableDNS]), `d._partition_id = '`+id+`'`),
 	} {
-		if err := s.write.Exec(ctx, q); err != nil {
+		if err := s.long.Exec(ctx, q); err != nil {
 			return fmt.Errorf("rebuilding DNS Names of %s: %w", id, err)
 		}
 	}

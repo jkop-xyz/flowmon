@@ -461,7 +461,7 @@ func (e *Engine) Facets(ctx context.Context, f logstore.Filter, perFacet int) (l
 // so the server reads the day in order and sends rows as it goes.
 func (e *Engine) ExportDay(ctx context.Context, day time.Time) iter.Seq2[logstore.LogLine, error] {
 	return func(yield func(logstore.LogLine, error) bool) {
-		rows, err := e.read.Query(e.rctx(ctx), `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
+		rows, err := e.long.Query(exportCtx(ctx), `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
 		if err != nil {
 			yield(logstore.LogLine{}, err)
 			return
@@ -493,11 +493,11 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		return 0, err
 	}
 	staging := e.importTable()
-	drop := func() { _ = e.write.Exec(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+staging+` SYNC`) }
-	if err := e.write.Exec(ctx, `DROP TABLE IF EXISTS `+staging+` SYNC`); err != nil {
+	drop := func() { _ = e.long.Exec(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+staging+` SYNC`) }
+	if err := e.long.Exec(ctx, `DROP TABLE IF EXISTS `+staging+` SYNC`); err != nil {
 		return 0, err
 	}
-	if err := e.write.Exec(ctx, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
+	if err := e.long.Exec(ctx, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
 		return 0, err
 	}
 	defer drop()
@@ -510,7 +510,7 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		// An empty day has no partition.
 		return 0, e.dropPartition(ctx, day)
 	}
-	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
+	if err := e.long.Exec(ctx, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
 		return 0, fmt.Errorf("replacing %s: %w", partitionID(day), err)
 	}
 	if top > e.committed.Load() {

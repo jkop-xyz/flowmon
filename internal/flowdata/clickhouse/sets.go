@@ -40,7 +40,7 @@ func (s *Store) CountSet(ctx context.Context, set flowdata.Set) (int64, error) {
 		return 0, err
 	}
 	var n uint64
-	err = s.read.QueryRow(s.rctx(ctx), `SELECT count() FROM (SELECT 1 FROM `+s.qual(sp.table)+` GROUP BY `+sp.group+`)`).Scan(&n)
+	err = s.long.QueryRow(ctx, `SELECT count() FROM (SELECT 1 FROM `+s.qual(sp.table)+` GROUP BY `+sp.group+`)`).Scan(&n)
 	return int64(n), err
 }
 
@@ -50,7 +50,7 @@ func (s *Store) ExportSet(ctx context.Context, set flowdata.Set, yield func([]fl
 	if err != nil {
 		return err
 	}
-	rows, err := s.read.Query(bulk(ctx), `SELECT `+sp.list+` FROM `+s.qual(sp.table)+` GROUP BY `+sp.group)
+	rows, err := s.long.Query(exportCtx(ctx), `SELECT `+sp.list+` FROM `+s.qual(sp.table)+` GROUP BY `+sp.group)
 	if err != nil {
 		return fmt.Errorf("exporting %s: %w", sp.table, err)
 	}
@@ -168,7 +168,7 @@ func (s *Store) DropSets(ctx context.Context) error {
 		return err
 	}
 	for _, sp := range setSpecs {
-		if err := s.write.Exec(bulk(ctx), `TRUNCATE TABLE `+s.qual(sp.table)); err != nil {
+		if err := s.long.Exec(ctx, `TRUNCATE TABLE `+s.qual(sp.table)); err != nil {
 			return fmt.Errorf("clearing %s: %w", sp.table, err)
 		}
 	}

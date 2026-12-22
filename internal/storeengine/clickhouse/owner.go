@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
@@ -38,7 +40,9 @@ type Owner struct {
 	lostFlag atomic.Bool
 	// holding is set once the claim has succeeded; before that the heartbeat only keeps the
 	// claim fresh while it waits its turn.
-	holding   atomic.Bool
+	holding atomic.Bool
+	// answered is when the server last answered the heartbeat.
+	answered  atomic.Pointer[time.Time]
 	stopBeat  chan struct{}
 	beatDone  chan struct{}
 	stopOnce  sync.Once
@@ -47,7 +51,9 @@ type Owner struct {
 
 // NewOwner prepares a claim on db's owner table (named table, created if missing). It
 // does nothing on the server until Claim. conn is the connection the claim writes with,
-// which must outlive the Owner. inUse and lost are the errors Claim and Err return.
+// which must outlive the Owner. It should be the claim's own: a heartbeat that waits for a
+// connection others hold would lose the claim, and pass for a server that is gone (Patient).
+// inUse and lost are the errors Claim and Err return.
 func NewOwner(conn driver.Conn, db, table, label string, inUse, lost error) *Owner {
 	var id [6]byte
 	_, _ = rand.Read(id[:])
@@ -125,13 +131,28 @@ func (o *Owner) heartbeat() {
 		case <-t.C:
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), Stale)
-		if err := o.beat(ctx, 0); err == nil {
+		err := o.beat(ctx, 0)
+		var answer *ch.Exception
+		if err == nil || errors.As(err, &answer) {
+			now := time.Now()
+			o.answered.Store(&now)
+		}
+		if err == nil {
 			if first, err := o.firstOwner(ctx); err == nil && first != o.instance && o.holding.Load() {
 				o.lostFlag.Store(true)
 			}
 		}
 		cancel()
 	}
+}
+
+// silentSince is how long the server has left the heartbeat without an answer, counting
+// from began at the earliest.
+func (o *Owner) silentSince(began time.Time) time.Duration {
+	if at := o.answered.Load(); at != nil && at.After(began) {
+		began = *at
+	}
+	return time.Since(began)
 }
 
 // StopHeartbeat stops refreshing the claim.

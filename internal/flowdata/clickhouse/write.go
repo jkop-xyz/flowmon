@@ -479,7 +479,7 @@ func (s *Store) importSNMPChunk(ctx context.Context, sp *spec, batch []flowdata.
 			where = append(where, `(exporter = ? AND if_name = ? AND hour = fromUnixTimestamp64Micro(?, 'UTC'))`)
 			args = append(args, r[0], r[1], r[2].(time.Time).UTC().UnixMicro())
 		}
-		if err := s.write.Exec(ctx, `DELETE FROM `+s.table(sp)+` WHERE `+strings.Join(where, ` OR `), args...); err != nil {
+		if err := s.long.Exec(ctx, `DELETE FROM `+s.table(sp)+` WHERE `+strings.Join(where, ` OR `), args...); err != nil {
 			return fmt.Errorf("importing SNMP hours: %w", err)
 		}
 	}

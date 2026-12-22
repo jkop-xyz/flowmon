@@ -66,11 +66,33 @@ func checkDatabase(v string) string {
 	return ""
 }
 
-// Open returns a connection to the server in v, which Engine().Resolve accepted. It
-// doesn't contact the server. The caller closes it.
-func Open(v storeengine.Values) (driver.Conn, error) { return open(v, 30*time.Second) }
+// ReadTimeout is how long a statement may take whose context has no deadline: the driver
+// sets it once for the whole answer, not per packet. Statements that take longer go through
+// a Patient. A variable so tests can shorten it.
+var ReadTimeout = 30 * time.Second
 
-func open(v storeengine.Values, readTimeout time.Duration) (driver.Conn, error) {
+// Open returns a pool of 4 connections to the server in v, which Engine().Resolve accepted.
+// It doesn't contact the server. The caller closes it.
+func Open(v storeengine.Values) (driver.Conn, error) { return open(v, 4, ReadTimeout) }
+
+// OpenPools opens a pool of each size. A statement that finds every connection of its pool
+// taken fails after 5 seconds, so jobs that must not wait for each other have their own.
+func OpenPools(v storeengine.Values, sizes ...int) ([]driver.Conn, error) {
+	var pools []driver.Conn
+	for _, n := range sizes {
+		p, err := open(v, n, ReadTimeout)
+		if err != nil {
+			for _, p := range pools {
+				p.Close()
+			}
+			return nil, err
+		}
+		pools = append(pools, p)
+	}
+	return pools, nil
+}
+
+func open(v storeengine.Values, conns int, readTimeout time.Duration) (driver.Conn, error) {
 	if !identifier.MatchString(v[Database]) {
 		return nil, fmt.Errorf("database name %q: use letters, digits and underscores", v[Database])
 	}
@@ -80,7 +102,7 @@ func open(v storeengine.Values, readTimeout time.Duration) (driver.Conn, error) 
 		DialTimeout:  5 * time.Second,
 		ReadTimeout:  readTimeout,
 		Compression:  &ch.Compression{Method: ch.CompressionLZ4},
-		MaxOpenConns: 4,
+		MaxOpenConns: conns,
 	}
 	if v[TLS] == "true" {
 		opts.TLS = &tls.Config{ServerName: v[Host], InsecureSkipVerify: v[SkipTLS] == "true"} //nolint:gosec // the user asked for it
@@ -104,7 +126,7 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	addr := net.JoinHostPort(v[Host], v[Port])
-	conn, err := open(v, answerWithin)
+	conn, err := open(v, 4, answerWithin)
 	if err != nil {
 		return storeengine.Result{Outcome: storeengine.Failed, Message: err.Error(), Diagnosis: diagnosis.Of(err)}
 	}

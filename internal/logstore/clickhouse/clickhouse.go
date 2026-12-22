@@ -26,9 +26,12 @@ import (
 
 // Engine is the ClickHouse Log Store engine.
 type Engine struct {
-	// read serves queries and write serves inserts, drops, imports and deletes. They are
-	// separate pools, so a few slow reads can never starve a write of a connection.
+	// read serves queries and write serves inserts, both with a short time limit. long runs
+	// what takes as long as the data does: exports, imports, drops, deletes and exact counts.
+	// They are separate pools, so none can starve another of a connection.
 	read, write driver.Conn
+	long        *chconn.Patient
+	pools       []driver.Conn // all of them, and the claim's
 	// db is the database name, which chconn.Open has checked is a plain identifier.
 	db string
 
@@ -70,7 +73,7 @@ var ErrInUse = errors.New("logstore: another Flowmon is using this ClickHouse da
 var ErrLostOwnership = errors.New("logstore: another Flowmon took over this ClickHouse database")
 
 // readLimit is the server-side time limit of a read, in seconds. It backstops calls that
-// have no deadline of their own, such as the Keeper's and the journal rebuild's.
+// have no deadline of their own.
 const readLimit = 300
 
 // Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
@@ -79,17 +82,14 @@ const readLimit = 300
 // crash gets in, and fails with ErrInUse if one is still alive. It closes its connections
 // when it fails.
 func Open(ctx context.Context, v storeengine.Values) (*Engine, error) {
-	read, err := chconn.Open(v)
+	// One long statement, such as a day's export, runs at a time, and a few beside it.
+	pools, err := chconn.OpenPools(v, 4, 4, 4, 2)
 	if err != nil {
 		return nil, fmt.Errorf("opening log store: %w", err)
 	}
-	write, err := chconn.Open(v)
-	if err != nil {
-		read.Close()
-		return nil, fmt.Errorf("opening log store: %w", err)
-	}
-	e := &Engine{read: read, write: write, db: v[chconn.Database]}
-	e.own = chconn.NewOwner(write, e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
+	e := &Engine{read: pools[0], write: pools[1], pools: pools, db: v[chconn.Database]}
+	e.own = chconn.NewOwner(pools[3], e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
+	e.long = chconn.NewPatient(pools[2], e.own)
 	if err := e.init(ctx); err != nil {
 		e.Close()
 		return nil, err
@@ -115,7 +115,7 @@ func (e *Engine) init(ctx context.Context) error {
 		return err
 	}
 	var top uint64
-	if err := e.write.QueryRow(ctx, `SELECT max(id) FROM `+e.table()).Scan(&top); err != nil {
+	if err := e.long.QueryRow(ctx, `SELECT max(id) FROM `+e.table()).Scan(&top); err != nil {
 		return fmt.Errorf("log store: reading the newest id: %w", err)
 	}
 	e.nextID.Store(top)
@@ -141,7 +141,7 @@ func (e *Engine) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		if err := e.write.Exec(ctx, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"` SYNC"); err != nil {
+		if err := e.long.Exec(ctx, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"` SYNC"); err != nil {
 			return err
 		}
 	}
@@ -167,8 +167,9 @@ func (e *Engine) Name() string { return "clickhouse" }
 func (e *Engine) Close() error {
 	e.own.Release()
 	e.closeOnce.Do(func() {
-		e.read.Close()
-		e.write.Close()
+		for _, p := range e.pools {
+			p.Close()
+		}
 	})
 	return nil
 }
@@ -231,7 +232,7 @@ func (e *Engine) migrate(ctx context.Context) error {
 	for i, m := range migrations {
 		all[i] = m(e)
 	}
-	return chconn.Migrate(ctx, e.write, e.migrations(), "log store", all)
+	return chconn.Migrate(ctx, e.long, e.migrations(), "log store", all)
 }
 
 // SchemaVersion returns the applied schema version.
@@ -433,7 +434,7 @@ func (e *Engine) Days(ctx context.Context) ([]time.Time, error) {
 // CountDay is how many lines the day holds, counted exactly.
 func (e *Engine) CountDay(ctx context.Context, day time.Time) (int64, error) {
 	var n uint64
-	err := e.read.QueryRow(e.rctx(ctx), `SELECT count() FROM `+e.table()+` WHERE `+dayCond, dayArgs(day)...).Scan(&n)
+	err := e.long.QueryRow(ctx, `SELECT count() FROM `+e.table()+` WHERE `+dayCond, dayArgs(day)...).Scan(&n)
 	return int64(n), err
 }
 
@@ -448,7 +449,7 @@ func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 }
 
 func (e *Engine) dropPartition(ctx context.Context, day time.Time) error {
-	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` DROP PARTITION ID '`+partitionID(day)+`'`); err != nil {
+	if err := e.long.Exec(ctx, `ALTER TABLE `+e.table()+` DROP PARTITION ID '`+partitionID(day)+`'`); err != nil {
 		return fmt.Errorf("dropping %s: %w", partitionID(day), err)
 	}
 	return nil
@@ -482,14 +483,14 @@ func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Tim
 		}
 		// Counted first, because a delete reports nothing.
 		var n uint64
-		if err := e.read.QueryRow(e.rctx(ctx), `SELECT count() FROM `+e.table()+` WHERE `+dayCond+` AND `+cond,
+		if err := e.long.QueryRow(ctx, `SELECT count() FROM `+e.table()+` WHERE `+dayCond+` AND `+cond,
 			append(dayArgs(d), source, cutoff.UnixMicro())...).Scan(&n); err != nil {
 			return total, fmt.Errorf("pruning %s: %w", source, err)
 		}
 		if n == 0 {
 			continue
 		}
-		if err := e.write.Exec(ctx, `DELETE FROM `+e.table()+` IN PARTITION ID '`+partitionID(d)+`' WHERE `+cond, source, cutoff.UnixMicro()); err != nil {
+		if err := e.long.Exec(ctx, `DELETE FROM `+e.table()+` IN PARTITION ID '`+partitionID(d)+`' WHERE `+cond, source, cutoff.UnixMicro()); err != nil {
 			return total, fmt.Errorf("pruning %s: %w", source, err)
 		}
 		total += int64(n)
@@ -500,6 +501,12 @@ func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Tim
 // rctx adds the server-side time limit every read gets.
 func (e *Engine) rctx(ctx context.Context) context.Context {
 	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit}))
+}
+
+// exportCtx is for a day's export, whose lines wait while what they feed is busy. By default
+// the server ends a statement whose client takes nothing for 5 minutes (send_timeout).
+func exportCtx(ctx context.Context) context.Context {
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"send_timeout": int(chconn.PatientLimit.Seconds())}))
 }
 
 // micros is a placeholder for a time given as Unix microseconds.

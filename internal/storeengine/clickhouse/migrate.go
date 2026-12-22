@@ -3,8 +3,6 @@ package clickhouse
 import (
 	"context"
 	"fmt"
-
-	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
 // Migrate applies the numbered migrations of a store that its table (qualified, created
@@ -15,7 +13,9 @@ import (
 // the statements, so a crash between the two makes the next call run them a second time.
 // Use CREATE TABLE IF NOT EXISTS, ADD COLUMN IF NOT EXISTS and the like. Never edit an
 // applied migration; add a new one.
-func Migrate(ctx context.Context, conn driver.Conn, table, label string, migrations [][]string) error {
+//
+// A migration that fills a table takes as long as the store is big, so conn is a Patient.
+func Migrate(ctx context.Context, conn *Patient, table, label string, migrations [][]string) error {
 	if err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+table+
 		` (version UInt32, applied_at DateTime64(6, 'UTC')) ENGINE = MergeTree ORDER BY version`); err != nil {
 		return fmt.Errorf("%s migrations: %w", label, err)

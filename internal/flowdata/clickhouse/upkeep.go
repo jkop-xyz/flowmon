@@ -45,7 +45,7 @@ func (s *Store) Compact(ctx context.Context) error {
 		if !partitionIDPattern.MatchString(k.id) {
 			continue
 		}
-		if err := s.write.Exec(bulk(ctx), `OPTIMIZE TABLE `+s.qual(k.table)+` PARTITION ID '`+k.id+`'`); err != nil {
+		if err := s.long.Exec(ctx, `OPTIMIZE TABLE `+s.qual(k.table)+` PARTITION ID '`+k.id+`'`); err != nil {
 			s.mu.Lock()
 			for _, r := range keys[i:] {
 				s.dirty[r] = time.Now() // try again next time
@@ -119,7 +119,7 @@ func (s *Store) markLateTopDirty(ctx context.Context, builtAt map[period]time.Ti
 		return nil
 	}
 	// Flows collapse to (first hour, last hour, newest arrival): a handful of rows.
-	rows, err := s.write.Query(bulk(ctx), `SELECT toStartOfHour(start_ts), toStartOfHour(end_ts), max(received) FROM `+s.qual("flows")+`
+	rows, err := s.long.Query(ctx, `SELECT toStartOfHour(start_ts), toStartOfHour(end_ts), max(received) FROM `+s.qual("flows")+`
 		WHERE direction IN (1, 2) GROUP BY 1, 2`)
 	if err != nil {
 		return fmt.Errorf("checking for late Flows: %w", err)
@@ -207,10 +207,10 @@ func (s *Store) buildTopRemote(ctx context.Context, p period) error {
 	}
 	defer s.clearStage(stg)
 	// The day's other periods stay as they are.
-	if err := s.write.Exec(bulk(ctx), `INSERT INTO `+stg+` SELECT * FROM `+s.table(sp)+` WHERE _partition_id = ? AND period != `+micro(start), id); err != nil {
+	if err := s.long.Exec(ctx, `INSERT INTO `+stg+` SELECT * FROM `+s.table(sp)+` WHERE _partition_id = ? AND period != `+micro(start), id); err != nil {
 		return fmt.Errorf("building Top Remote IPs: %w", err)
 	}
-	if err := s.write.Exec(bulk(ctx), `INSERT INTO `+stg+` (`+sp.colNames()+`) `+s.topRemoteSQL(p)); err != nil {
+	if err := s.long.Exec(ctx, `INSERT INTO `+stg+` (`+sp.colNames()+`) `+s.topRemoteSQL(p)); err != nil {
 		return fmt.Errorf("building Top Remote IPs: %w", err)
 	}
 	if err := s.swapPartition(ctx, sp, id, stg); err != nil {
@@ -279,7 +279,7 @@ func (s *Store) forgetTopRemote(ctx context.Context, t flowdata.Table, day time.
 	if t == flowdata.TableTopRemoteDay {
 		gran = "day"
 	}
-	if err := s.write.Exec(ctx, `DELETE FROM `+s.qual(tblBuilt)+` WHERE granularity = ? AND period >= `+micro(day)+` AND period < `+micro(day.Add(24*time.Hour)), gran); err != nil {
+	if err := s.long.Exec(ctx, `DELETE FROM `+s.qual(tblBuilt)+` WHERE granularity = ? AND period >= `+micro(day)+` AND period < `+micro(day.Add(24*time.Hour)), gran); err != nil {
 		return fmt.Errorf("Top Remote IPs retention: %w", err)
 	}
 	s.mu.Lock()
@@ -394,7 +394,7 @@ func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int
 // flowsForDomains reads the Inbound and Outbound Flows that ended in [endFrom, endTo) and
 // match where, with what Domain Rollups need. args bind the placeholders of where.
 func (s *Store) flowsForDomains(ctx context.Context, where string, args []any, endFrom, endTo time.Time) ([]flow.Flow, error) {
-	rows, err := s.write.Query(bulk(ctx), `SELECT exporter, ifNull(local_host, ''), local_mac, start_ts, end_ts, bytes, packets, direction, domain FROM `+s.qual("flows")+`
+	rows, err := s.long.Query(ctx, `SELECT exporter, ifNull(local_host, ''), local_mac, start_ts, end_ts, bytes, packets, direction, domain FROM `+s.qual("flows")+`
 		WHERE end_ts >= fromUnixTimestamp64Micro(?, 'UTC') AND end_ts < fromUnixTimestamp64Micro(?, 'UTC') AND `+where+`
 		AND direction IN (1, 2) AND local_host IS NOT NULL`, append([]any{endFrom.UTC().UnixMicro(), endTo.UTC().UnixMicro()}, args...)...)
 	if err != nil {
@@ -509,13 +509,13 @@ func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 	}
 	for _, t := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableDomainHour} {
 		sp := specByTable[t]
-		if err := s.write.Exec(bulk(ctx), `DELETE FROM `+s.table(sp)+` WHERE exporter = ? AND bucket >= fromUnixTimestamp64Micro(?, 'UTC')`,
+		if err := s.long.Exec(ctx, `DELETE FROM `+s.table(sp)+` WHERE exporter = ? AND bucket >= fromUnixTimestamp64Micro(?, 'UTC')`,
 			exporter.String(), window.UTC().UnixMicro()); err != nil {
 			return fmt.Errorf("clearing %s: %w", sp.name, err)
 		}
 	}
 	var newest time.Time
-	if err := s.write.QueryRow(bulk(ctx), `SELECT max(end_ts) FROM `+s.qual("flows")+` WHERE exporter = ? AND end_ts >= fromUnixTimestamp64Micro(?, 'UTC')`,
+	if err := s.long.QueryRow(ctx, `SELECT max(end_ts) FROM `+s.qual("flows")+` WHERE exporter = ? AND end_ts >= fromUnixTimestamp64Micro(?, 'UTC')`,
 		exporter.String(), window.UTC().UnixMicro()).Scan(&newest); err != nil {
 		return err
 	}

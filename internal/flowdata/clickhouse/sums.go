@@ -29,7 +29,7 @@ func (s *Store) SumDay(ctx context.Context, t flowdata.Table, day time.Time) ([]
 		ptrs[i] = &out[i]
 	}
 	q := `SELECT ` + strings.Join(exprs, ", ") + ` FROM ` + s.table(sp) + ` WHERE _partition_id = ?`
-	if err := s.read.QueryRow(s.rctx(ctx), q, partitionID(day)).Scan(ptrs...); err != nil {
+	if err := s.long.QueryRow(ctx, q, partitionID(day)).Scan(ptrs...); err != nil {
 		return nil, fmt.Errorf("summing %s: %w", sp.name, err)
 	}
 	return out, nil
@@ -49,7 +49,7 @@ func (s *Store) SumSet(ctx context.Context, set flowdata.Set) ([]float64, error)
 	default:
 		return nil, nil
 	}
-	rows, err := s.read.Query(s.rctx(ctx), q)
+	rows, err := s.long.Query(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (s *Store) SetTopRemoteState(ctx context.Context, from, to time.Time, state
 		}
 	}
 	s.mu.Unlock()
-	if err := s.write.Exec(ctx, `DELETE FROM `+s.qual(tblBuilt)+` WHERE period >= `+micro(from)+` AND period < `+micro(to)); err != nil {
+	if err := s.long.Exec(ctx, `DELETE FROM `+s.qual(tblBuilt)+` WHERE period >= `+micro(from)+` AND period < `+micro(to)); err != nil {
 		return fmt.Errorf("noting built Top Remote IPs: %w", err)
 	}
 	if len(states) > 0 {

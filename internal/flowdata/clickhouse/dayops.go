@@ -22,7 +22,10 @@ import (
 // REPLACE statements, which take no parameters, so nothing else gets through.
 var partitionIDPattern = regexp.MustCompile(`^[0-9]{8}$`)
 
-const exportBatch = 10_000
+// exportBatch is the most rows an export asks the server for in one block, and yields at
+// once. A few blocks of each export wait in memory while what it feeds is busy, for every
+// Table of a day at once (Router.copyDay). A variable so tests can lower it.
+var exportBatch = 10_000
 
 // loadChunk is the most rows one insert of a day operation carries.
 const loadChunk = 50_000
@@ -111,7 +114,7 @@ func (s *Store) CountDay(ctx context.Context, t flowdata.Table, day time.Time) (
 		q = `SELECT count() FROM (SELECT 1 FROM ` + s.table(sp) + ` WHERE _partition_id = ? GROUP BY ` + group + `)`
 	}
 	var n uint64
-	if err := s.read.QueryRow(bulk(ctx), q, partitionID(day)).Scan(&n); err != nil {
+	if err := s.long.QueryRow(ctx, q, partitionID(day)).Scan(&n); err != nil {
 		return 0, err
 	}
 	return int64(n), nil
@@ -128,7 +131,7 @@ func (s *Store) ExportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 	if group != "" {
 		q += ` GROUP BY ` + group
 	}
-	rows, err := s.read.Query(bulk(ctx), q, partitionID(day))
+	rows, err := s.long.Query(exportCtx(ctx), q, partitionID(day))
 	if err != nil {
 		return fmt.Errorf("exporting %s: %w", sp.name, err)
 	}
@@ -228,6 +231,10 @@ func (s *Store) insertToken(ctx context.Context, name string, sp *spec, batch []
 }
 
 func (s *Store) insertOnce(ctx context.Context, name string, sp *spec, batch []flowdata.Row) error {
+	// The day operations have no deadline. Without one the driver limits only the wait for
+	// the answer, not the sending, which can stand still for as long as TCP tries.
+	ctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
+	defer cancel()
 	if s.beforeInsert != nil {
 		if err := s.beforeInsert(sp.name); err != nil {
 			return err
@@ -328,7 +335,7 @@ func (s *Store) swapDay(ctx context.Context, t flowdata.Table, sp *spec, day tim
 	id := partitionID(day)
 	// Rows that belong to other days would be ignored by the swap; say so instead.
 	var total, inDay uint64
-	if err := s.write.QueryRow(ctx, `SELECT count(), countIf(_partition_id = ?) FROM `+stg, id).Scan(&total, &inDay); err != nil {
+	if err := s.long.QueryRow(ctx, `SELECT count(), countIf(_partition_id = ?) FROM `+stg, id).Scan(&total, &inDay); err != nil {
 		return err
 	}
 	if total != inDay {
@@ -452,10 +459,10 @@ func (s *Store) Follow(see func([]flow.Flow)) (stop func()) { return s.arrivals.
 
 // stage empties the staging table stg, shaped like sp's table, and returns it.
 func (s *Store) stage(ctx context.Context, sp *spec, stg string) (string, error) {
-	if err := s.write.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+stg+` AS `+s.table(sp)); err != nil {
+	if err := s.long.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+stg+` AS `+s.table(sp)); err != nil {
 		return "", fmt.Errorf("staging %s: %w", sp.name, err)
 	}
-	if err := s.write.Exec(ctx, `TRUNCATE TABLE `+stg); err != nil {
+	if err := s.long.Exec(ctx, `TRUNCATE TABLE `+stg); err != nil {
 		return "", fmt.Errorf("staging %s: %w", sp.name, err)
 	}
 	return stg, nil
@@ -464,7 +471,7 @@ func (s *Store) stage(ctx context.Context, sp *spec, stg string) (string, error)
 func (s *Store) clearStage(stg string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_ = s.write.Exec(ctx, `TRUNCATE TABLE IF EXISTS `+stg)
+	_ = s.long.Exec(ctx, `TRUNCATE TABLE IF EXISTS `+stg)
 }
 
 // swapPartition replaces partition id of sp's table with stg's rows (none: the partition
@@ -473,7 +480,7 @@ func (s *Store) swapPartition(ctx context.Context, sp *spec, id, stg string) err
 	if !partitionIDPattern.MatchString(id) {
 		return fmt.Errorf("partition id %q is not a day", id)
 	}
-	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` REPLACE PARTITION ID '`+id+`' FROM `+stg); err != nil {
+	if err := s.long.Exec(ctx, `ALTER TABLE `+s.table(sp)+` REPLACE PARTITION ID '`+id+`' FROM `+stg); err != nil {
 		return fmt.Errorf("replacing %s of %s: %w", sp.name, id, err)
 	}
 	return nil
@@ -483,7 +490,7 @@ func (s *Store) dropPartition(ctx context.Context, sp *spec, id string) error {
 	if !partitionIDPattern.MatchString(id) {
 		return fmt.Errorf("partition id %q is not a day", id)
 	}
-	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` DROP PARTITION ID '`+id+`'`); err != nil {
+	if err := s.long.Exec(ctx, `ALTER TABLE `+s.table(sp)+` DROP PARTITION ID '`+id+`'`); err != nil {
 		return fmt.Errorf("dropping %s of %s: %w", sp.name, id, err)
 	}
 	return nil
@@ -574,7 +581,7 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 func (s *Store) NewestReceived(ctx context.Context) (time.Time, error) {
 	var newest time.Time
 	var n uint64
-	err := s.read.QueryRow(s.rctx(ctx), `SELECT count(), max(received) FROM `+s.table(specByTable[flowdata.TableFlows])).Scan(&n, &newest)
+	err := s.long.QueryRow(ctx, `SELECT count(), max(received) FROM `+s.table(specByTable[flowdata.TableFlows])).Scan(&n, &newest)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("finding the newest stored arrival: %w", err)
 	}

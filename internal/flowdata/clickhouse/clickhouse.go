@@ -40,9 +40,12 @@ var ErrLostOwnership = errors.New("flowdata: another Flowmon took over this Clic
 
 // Store is the ClickHouse Flow Data engine. It is safe for concurrent use.
 type Store struct {
-	// read serves queries; write serves inserts, drops and replaces. Separate pools, so a
-	// few slow reads can never starve the ingest path of a connection.
+	// read serves the pages' queries and write the inserts, both with a short time limit.
+	// long runs what takes as long as the data does, such as exports, builds, merges and
+	// deletes. Separate pools, so none can starve another of a connection.
 	read, write driver.Conn
+	long        *chconn.Patient
+	pools       []driver.Conn // all of them, and the claim's
 	db          string
 	own         *chconn.Owner
 	closeOnce   sync.Once
@@ -83,25 +86,21 @@ var _ flowdata.ReprocessStore = (*Store)(nil)
 // readLimit is the server-side time limit of a read, in seconds.
 const readLimit = 300
 
-// bulkLimit is the limit of a day export or build, which may read a day of raw Flows.
-const bulkLimit = 3600
+// longConns is how many statements of s.long can run at once.
+const longConns = 8
 
 // Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
 // creates the database if it is missing, claims it, and applies pending migrations. It
 // closes its connections when it fails.
 func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
-	read, err := chconn.Open(v)
+	pools, err := chconn.OpenPools(v, 4, 4, longConns, 2)
 	if err != nil {
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	write, err := chconn.Open(v)
-	if err != nil {
-		read.Close()
-		return nil, fmt.Errorf("opening Flow Data: %w", err)
-	}
-	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
+	s := &Store{read: pools[0], write: pools[1], pools: pools, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
 		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
-	s.own = chconn.NewOwner(write, s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
+	s.own = chconn.NewOwner(pools[3], s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
+	s.long = chconn.NewPatient(pools[2], s.own)
 	if err := s.init(ctx); err != nil {
 		s.Close()
 		return nil, err
@@ -142,8 +141,9 @@ func (s *Store) init(ctx context.Context) error {
 func (s *Store) Close() error {
 	s.own.Release()
 	s.closeOnce.Do(func() {
-		s.read.Close()
-		s.write.Close()
+		for _, p := range s.pools {
+			p.Close()
+		}
 	})
 	return nil
 }
@@ -200,7 +200,7 @@ func (s *Store) migrations() [][]string {
 }
 
 func (s *Store) migrate(ctx context.Context) error {
-	return chconn.Migrate(ctx, s.write, s.qual("flowdata_migrations"), "Flow Data", s.migrations())
+	return chconn.Migrate(ctx, s.long, s.qual("flowdata_migrations"), "Flow Data", s.migrations())
 }
 
 // SchemaVersion returns the applied schema version.
@@ -220,8 +220,12 @@ func (s *Store) rctx(ctx context.Context) context.Context {
 	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit, "max_query_size": maxQuerySize}))
 }
 
-func bulk(ctx context.Context) context.Context {
-	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": bulkLimit, "max_partitions_per_insert_block": 0}))
+// exportCtx is for an export, whose rows wait while what they feed is busy. By default the
+// server ends a statement whose client takes nothing for 5 minutes (send_timeout).
+func exportCtx(ctx context.Context) context.Context {
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{
+		"send_timeout": int(chconn.PatientLimit.Seconds()), "max_block_size": exportBatch,
+	}))
 }
 
 // insertCtx lets one insert block span any number of days.
@@ -250,7 +254,7 @@ func (s *Store) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		if err := s.write.Exec(ctx, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`")+" SYNC"); err != nil {
+		if err := s.long.Exec(ctx, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`")+" SYNC"); err != nil {
 			return err
 		}
 	}

@@ -76,6 +76,8 @@ Turn on `FLOWMON_CLICKHOUSE_TLS=true` (Settings has the same switch) and use the
 
 **The Log Store.** Lines that arrive while the server restarts, can't be reached or refuses them wait in Flowmon's memory, up to 100,000 lines or about 128 MiB, and are stored when it is back. After that log senders are told to keep theirs. Stopping Flowmon meanwhile loses what waits. [Logs](logs.md#when-the-log-store-is-down) has the details.
 
+**Upkeep.** Merges, builds, deletes, a Reprocess and a move may each have statements that run for minutes or hours. Flowmon waits for them as long as the server answers its heartbeat, a small insert every 5 seconds. When the server hasn't answered one for a minute, they fail. A move, the builds and the merges try again by themselves; a Reprocess has to be started again.
+
 ## Moving Flow Data
 
 1. Settings → Storage → Storage engines, **Add connection** (or set `FLOWMON_CLICKHOUSE_*`) and **Test** it.
