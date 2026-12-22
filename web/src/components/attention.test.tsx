@@ -113,6 +113,13 @@ describe("waiting router banner on the Overview", () => {
   })
 })
 
+describe("waiting router banner on the other pages", () => {
+  it.each(["/logs", "/flows", "/settings", "/activity", "/sources/exporters/198.51.100.1"])("is left to the sidebar's Sources badge on %s", (at) => {
+    renderWith(<StatusBanners />, { exporters: [exporter("198.51.100.1", "pending")], at })
+    expect(screen.queryByText(/is waiting for approval/)).toBeNull()
+  })
+})
+
 describe("Ignore and Forget", () => {
   const menu = async (name: string, approval: ExporterStatus["approval"] = "approved") => {
     renderWith(<ExporterActions exporter={exporter("198.51.100.1", approval, "edge-router")} />)
