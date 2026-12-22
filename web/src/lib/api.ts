@@ -718,6 +718,38 @@ export function fetchFlows(
   return getJSON<FlowPage>(`/api/flows?${params}`, signal)
 }
 
+/** What the Flow Explorer sums Flows by. */
+export type FlowGroupBy = "host" | "peer" | "service" | "exporter"
+
+/** The sums of one group's Flows. An Internal Flow counts under both of its ends. */
+export type FlowGroup = {
+  /** The Local Host, Peer or Exporter; empty for Flows without one, and by Service. */
+  key: string
+  /** The Peer is a Local Host: the other end of Internal Flows. */
+  internal?: boolean
+  protocol: number
+  servicePort: number
+  flows: number
+  bytes: number
+  packets: number
+}
+
+export type FlowGroupPage = {
+  groups: FlowGroup[]
+  /** How many groups there are: more than `groups` when capped. */
+  total: number
+  rawFrom?: string
+  hostMatch?: FlowPage["hostMatch"]
+}
+
+/** The groups with the most bytes among the Flows the filters match. */
+export function fetchFlowGroups(range: RangeParams, filters: FlowFilters, by: FlowGroupBy, signal?: AbortSignal) {
+  const params = rangeParams(range)
+  for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v)
+  params.set("by", by)
+  return getJSON<FlowGroupPage>(`/api/flows/groups?${params}`, signal)
+}
+
 export function fetchFlow(id: string, signal?: AbortSignal) {
   return getJSON<FlowDetail>(`/api/flows/${encodeURIComponent(id)}`, signal)
 }

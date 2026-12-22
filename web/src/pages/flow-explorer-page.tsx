@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router"
 
 import { FilterSheet } from "@/components/filter-sheet"
+import { FlowGroupTable } from "@/components/flow-groups"
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
 import { Field, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Refreshing } from "@/components/refreshing"
@@ -12,15 +13,26 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { LG, SM, useMinWidth } from "@/hooks/use-min-width"
-import { fetchExporterOptions, fetchFlows, type Direction, type FlowFilters, type FlowPage, type FlowSort } from "@/lib/api"
+import {
+  fetchExporterOptions,
+  fetchFlowGroups,
+  fetchFlows,
+  type Direction,
+  type FlowFilters,
+  type FlowGroup,
+  type FlowGroupBy,
+  type FlowPage,
+  type FlowSort,
+} from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { directionInfo } from "@/lib/flows"
+import { directionInfo, groupLabels } from "@/lib/flows"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 
 const filterKeys = ["host", "device", "remote", "domain", "asn", "country", "protocol", "port", "direction"] as const satisfies (keyof FlowFilters)[]
 const sorts: FlowSort[] = ["end", "start", "bytes", "packets", "duration"]
 const pageSizes = [50, 100, 200, 500]
+const groupBys = Object.keys(groupLabels) as FlowGroupBy[]
 const directions: Direction[] = ["inbound", "outbound", "internal", "transit", "uncounted"]
 const ANY = "any"
 const protocols: [string, string][] = [
@@ -45,6 +57,7 @@ function useExplorerState() {
   const asc = params.get("order") === "asc"
   const size = pageSizes.includes(Number(params.get("size"))) ? Number(params.get("size")) : 100
   const page = Math.max(0, Number(params.get("page")) || 0)
+  const group: FlowGroupBy | "" = groupBys.find((g) => g === params.get("group")) ?? ""
   const update = (changes: Record<string, string | number | undefined>) =>
     setParams(
       (prev) => {
@@ -57,7 +70,7 @@ function useExplorerState() {
       },
       { replace: true },
     )
-  return { filters, sort, asc, size, page, update }
+  return { filters, sort, asc, size, page, group, update }
 }
 
 export function FlowExplorerPage() {
@@ -66,7 +79,7 @@ export function FlowExplorerPage() {
   const exporterOptions = useQuery({ queryKey: ["exporter-options"], queryFn: ({ signal }) => fetchExporterOptions(signal) })
   // The Exporter column says nothing when one is picked, or when there is only one.
   const exporterColumnHidden = exporter !== "" || (exporterOptions.data?.length ?? 0) <= 1
-  const { filters, sort, asc, size, page, update } = useExplorerState()
+  const { filters, sort, asc, size, page, group, update } = useExplorerState()
   const wide = useMinWidth(SM)
   const [params] = useSearchParams()
   const selected = params.get("flow")
@@ -75,12 +88,34 @@ export function FlowExplorerPage() {
     queryFn: ({ signal }) =>
       fetchFlows({ ...resolveRange(range), exporter }, filters, { sort, asc, limit: size, offset: page * size }, signal),
     placeholderData: (previous) => previous,
+    enabled: !group,
   })
+  const groups = useQuery({
+    queryKey: ["flows", "groups", range.value, exporter, filters, group],
+    queryFn: ({ signal }) => fetchFlowGroups({ ...resolveRange(range), exporter }, filters, group as FlowGroupBy, signal),
+    placeholderData: (previous) => previous,
+    enabled: !!group,
+  })
+  // A group's row shows its Flows: its filter added to the others, the grouping dropped.
+  const openGroup = (g: FlowGroup) => {
+    const open: Record<FlowGroupBy, Record<string, string>> = {
+      host: { host: g.key },
+      // An Internal Peer is a Local Host: with no Local Host or Device set, the pair of
+      // filters keeps its Internal Flows at either end, as its group counts them.
+      peer: g.internal && !filters.host && !filters.device ? { host: g.key, remote: g.key } : { remote: g.key },
+      service: { protocol: String(g.protocol), port: g.servicePort ? String(g.servicePort) : "" },
+      exporter: { exporter: g.key },
+    }
+    update({ ...open[group as FlowGroupBy], group: undefined, page: 0 })
+  }
+  const onGroup = (g: FlowGroupBy | "") => update({ group: g, page: 0 })
   const sorting: SortingState = [{ id: sort, desc: !asc }]
   const total = query.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / size))
   const rangeFrom = resolveRange(range).from
-  const truncated = query.data?.rawFrom && new Date(query.data.rawFrom) > rangeFrom
+  const rawFrom = group ? groups.data?.rawFrom : query.data?.rawFrom
+  const truncated = rawFrom && new Date(rawFrom) > rangeFrom
+  const hostMatch = group ? groups.data?.hostMatch : query.data?.hostMatch
 
   return (
     <Page className="max-w-none">
@@ -91,9 +126,15 @@ export function FlowExplorerPage() {
         className="gap-4"
       >
         {wide ? (
-          <FilterForm key={filterKeys.map((k) => filters[k]).join("|")} filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
+          <FilterForm
+            key={filterKeys.map((k) => filters[k]).join("|")}
+            filters={filters}
+            onApply={(f) => update({ ...f, page: 0 })}
+            group={group}
+            onGroup={onGroup}
+          />
         ) : (
-          <PhoneFilters filters={filters} onApply={(f) => update({ ...f, page: 0 })} />
+          <PhoneFilters filters={filters} onApply={(f) => update({ ...f, page: 0 })} group={group} onGroup={onGroup} />
         )}
         {/* On a phone the directions are a row of chips. */}
         <div role="group" aria-labelledby="direction-label" className="flex flex-wrap items-center gap-1 text-sm max-sm:gap-1.5">
@@ -122,13 +163,32 @@ export function FlowExplorerPage() {
             )
           })}
         </div>
-        {query.data?.hostMatch && <HostMatchNote match={query.data.hostMatch} />}
+        {hostMatch && <HostMatchNote match={hostMatch} />}
         {filters.device && (
           <p className="text-sm text-muted-foreground">
             Flows of the Device <span className="font-mono text-ident">{filters.device}</span>, at every address it used.
           </p>
         )}
-        {query.isPending ? (
+        {group ? (
+          groups.isPending ? (
+            <SectionSkeleton rows={10} />
+          ) : groups.isError ? (
+            <QueryError title="Couldn't load the groups" error={groups.error} />
+          ) : groups.data.groups.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {groups.data.rawFrom ? "No raw Flows match in this time range." : "No raw Flows are kept yet."}
+            </p>
+          ) : (
+            <Refreshing loading={groups.isPlaceholderData}>
+              <FlowGroupTable by={group} groups={groups.data.groups} onOpen={openGroup} />
+              {groups.data.total > groups.data.groups.length && (
+                <p className="pt-2 text-xs text-muted-foreground">
+                  The {formatNumber(groups.data.groups.length)} with the most bytes, of {formatNumber(groups.data.total)}.
+                </p>
+              )}
+            </Refreshing>
+          )
+        ) : query.isPending ? (
           <SectionSkeleton rows={10} />
         ) : query.isError ? (
           <QueryError title="Couldn't load Flows" error={query.error} />
@@ -152,7 +212,7 @@ export function FlowExplorerPage() {
             />
           </Refreshing>
         )}
-        {query.data && query.data.total > 0 && (
+        {!group && query.data && query.data.total > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <span className="text-muted-foreground tabular-nums">
               {formatNumber(page * size + 1)}–{formatNumber(Math.min(total, (page + 1) * size))} of {formatNumber(total)} Flows
@@ -190,7 +250,7 @@ export function FlowExplorerPage() {
         )}
         {truncated && (
           <p className="text-xs text-muted-foreground">
-            Raw Flows are only kept from {formatDateTime(query.data!.rawFrom!)}, so older Flows in this time range aren't
+            Raw Flows are only kept from {formatDateTime(rawFrom)}, so older Flows in this time range aren't
             available.
           </p>
         )}
@@ -201,12 +261,12 @@ export function FlowExplorerPage() {
 }
 
 /** The filters on a phone, in a sheet that closes once they are applied. */
-function PhoneFilters({ filters, onApply }: { filters: FlowFilters; onApply: (f: FlowFilters) => void }) {
+function PhoneFilters({ filters, onApply, group, onGroup }: FilterFormProps) {
   const [open, setOpen] = useState(false)
   return (
     <div>
       <FilterSheet
-        set={filterKeys.filter((k) => k !== "direction" && filters[k]).length}
+        set={filterKeys.filter((k) => k !== "direction" && filters[k]).length + (group ? 1 : 0)}
         description="Flows that match every filter set here."
         open={open}
         onOpenChange={setOpen}
@@ -217,14 +277,26 @@ function PhoneFilters({ filters, onApply }: { filters: FlowFilters; onApply: (f:
             onApply(f)
             setOpen(false)
           }}
+          group={group}
+          onGroup={(g) => {
+            onGroup(g)
+            setOpen(false)
+          }}
         />
       </FilterSheet>
     </div>
   )
 }
 
-/** The text filters, applied together when submitted. */
-function FilterForm({ filters, onApply }: { filters: FlowFilters; onApply: (f: FlowFilters) => void }) {
+type FilterFormProps = {
+  filters: FlowFilters
+  onApply: (f: FlowFilters) => void
+  group: FlowGroupBy | ""
+  onGroup: (g: FlowGroupBy | "") => void
+}
+
+/** The text filters, applied together when submitted; Group by applies at once. */
+function FilterForm({ filters, onApply, group, onGroup }: FilterFormProps) {
   const [draft, setDraft] = useState<FlowFilters>(filters)
   const set = (k: keyof FlowFilters) => (e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, [k]: e.target.value })
   const submit = (e: FormEvent) => {
@@ -233,7 +305,7 @@ function FilterForm({ filters, onApply }: { filters: FlowFilters; onApply: (f: F
   }
   const active = filterKeys.some((k) => k !== "direction" && filters[k])
   return (
-    <form noValidate onSubmit={submit} className="grid grid-cols-2 gap-3 lg:grid-cols-[repeat(7,minmax(0,1fr))_auto]">
+    <form noValidate onSubmit={submit} className="grid grid-cols-2 gap-3 lg:grid-cols-[repeat(8,minmax(0,1fr))_auto]">
       <Field id="f-host" label="Local Host">
         <Input
           id="f-host"
@@ -280,6 +352,21 @@ function FilterForm({ filters, onApply }: { filters: FlowFilters; onApply: (f: F
       </Field>
       <Field id="f-port" label="Port">
         <Input id="f-port" inputMode="numeric" value={draft.port} onChange={set("port")} placeholder="e.g. 443" />
+      </Field>
+      <Field id="f-group" label="Group by">
+        <Select value={group || ANY} onValueChange={(v) => onGroup(v === ANY ? "" : (v as FlowGroupBy))}>
+          <SelectTrigger id="f-group" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ANY}>No grouping</SelectItem>
+            {groupBys.map((g) => (
+              <SelectItem key={g} value={g}>
+                {groupLabels[g]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </Field>
       <div className="flex items-end gap-2">
         <Button type="submit" size="sm">

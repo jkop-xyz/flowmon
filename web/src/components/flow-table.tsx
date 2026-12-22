@@ -9,7 +9,7 @@ import {
   type Table,
 } from "@tanstack/react-table"
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react"
-import type { ReactNode } from "react"
+import { Fragment, type ReactNode } from "react"
 
 import { LocalHostName, NamedExporter, NamedHost, NamedRemote, PlainAddress, RemoteName } from "@/components/named"
 import { FlowLogLines } from "@/components/log-link-cards"
@@ -29,6 +29,7 @@ import { SM } from "@/hooks/use-min-width"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 const dateFormat = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" })
+const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" })
 
 function DirectionLabel({ direction }: { direction: Direction }) {
   const d = directionInfo[direction]
@@ -47,17 +48,17 @@ function formatDuration(start: string, end: string) {
   return `${Math.floor(ms / 60_000)} m ${Math.round((ms % 60_000) / 1000)} s`
 }
 
-function Endpoint({ address, port, children }: { address?: string; port: number; children?: ReactNode }) {
+/**
+ * One end of a Flow, on one line. The Service column names the port that matters; the
+ * Flow's sheet has both.
+ */
+function Endpoint({ address, children }: { address?: string; children?: ReactNode }) {
   // A width limit lets long Host Names truncate (full name on hover) instead of widening the table.
-  return (
-    <div className="flex max-w-44 min-w-0 flex-col">
-      {children ?? <span className="truncate font-mono text-ident">{address}</span>}
-      {port > 0 && <span className="font-mono text-ident text-muted-foreground">port {port}</span>}
-    </div>
-  )
+  return <div className="max-w-44 min-w-0">{children ?? <span className="block truncate font-mono text-ident">{address}</span>}</div>
 }
 
-type Lookups = { services: Record<string, ServiceName>; onSelect?: (item: FlowItem) => void }
+/** byDay: the rows are in time order, so a divider row carries each day's date and a row only its time. */
+type Lookups = { services: Record<string, ServiceName>; onSelect?: (item: FlowItem) => void; byDay: boolean }
 
 /** What the cells look up, passed as the table's meta. */
 const lookups = (table: Table<FlowItem>) => table.options.meta as Lookups
@@ -72,18 +73,11 @@ const columns: ColumnDef<FlowItem>[] = [
     id: "end",
     accessorFn: (f) => f.end,
     header: "Ended",
-    // Time over date: two short lines take half the width of one long one.
     // With onSelect the time is the button that opens the Flow, so the keyboard reaches it too.
     cell: ({ row, table }) => {
-      const { onSelect } = lookups(table)
-      const end = new Date(row.original.end)
-      const when = (
-        <>
-          <span>{timeFormat.format(end)}</span>
-          <span className="text-xs text-muted-foreground">{dateFormat.format(end)}</span>
-        </>
-      )
-      const className = "flex flex-col tabular-nums whitespace-nowrap"
+      const { onSelect, byDay } = lookups(table)
+      const when = byDay ? timeFormat.format(new Date(row.original.end)) : shortEnd(row.original.end)
+      const className = "block tabular-nums whitespace-nowrap"
       if (!onSelect) {
         return (
           <span className={className} title={formatDateTime(row.original.end)}>
@@ -114,10 +108,10 @@ const columns: ColumnDef<FlowItem>[] = [
     enableSorting: false,
     cell: ({ row }) => {
       const f = row.original
-      if (!f.localHost) return <Endpoint address={f.src} port={f.srcPort} />
+      if (!f.localHost) return <Endpoint address={f.src} />
       return (
-        <Endpoint port={f.localPort}>
-          <NamedHost address={f.localHost} exporterHost={f.localIsExporterHost} />
+        <Endpoint>
+          <NamedHost address={f.localHost} exporterHost={f.localIsExporterHost} tight />
         </Endpoint>
       )
     },
@@ -128,10 +122,10 @@ const columns: ColumnDef<FlowItem>[] = [
     enableSorting: false,
     cell: ({ row }) => {
       const f = row.original
-      if (!f.peer) return <Endpoint address={f.dst} port={f.dstPort} />
+      if (!f.peer) return <Endpoint address={f.dst} />
       return (
-        <Endpoint port={f.peerPort}>
-          {f.direction === "internal" ? <NamedHost address={f.peer} /> : <NamedRemote address={f.peer} answer={f.domain} />}
+        <Endpoint>
+          {f.direction === "internal" ? <NamedHost address={f.peer} tight /> : <NamedRemote address={f.peer} answer={f.domain} tight />}
         </Endpoint>
       )
     },
@@ -212,13 +206,14 @@ export function FlowTable({
   listBelow?: number
 }) {
   const services = useServiceNames(items.map((f) => ({ protocol: f.protocol, port: f.servicePort })))
+  const byDay = !sorting || sorting[0]?.id === "end"
   // TanStack Table's API can't be memoized by the React Compiler, which therefore leaves
   // this component alone; that is fine for one table per page.
   // oxlint-disable-next-line react/incompatible-library
   const table = useReactTable({
     data: items,
     columns,
-    meta: { services, onSelect } satisfies Lookups,
+    meta: { services, onSelect, byDay } satisfies Lookups,
     getCoreRowModel: getCoreRowModel(),
     getRowId: (f, i) => `${f.id}/${i}`,
     manualSorting: true,
@@ -284,28 +279,40 @@ export function FlowTable({
         </TableRow>
       ))}
     >
-      {table.getRowModel().rows.map((row) => (
-        <TableRow
-          key={row.id}
-          className={onSelect ? "cursor-pointer" : undefined}
-          onClick={(e) => {
-            // Links inside a row open their own page. A click elsewhere focuses the row's button
-            // first, so focus comes back to it when the sheet closes.
-            if ((e.target as HTMLElement).closest("a") || !onSelect) return
-            e.currentTarget.querySelector<HTMLElement>("[data-open-flow]")?.focus()
-            onSelect(row.original)
-          }}
-        >
-          {row.getVisibleCells().map((cell) => {
-            const numeric = (cell.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
-            return (
-              <TableCell key={cell.id} className={numeric ? "text-right tabular-nums" : undefined}>
-                {flexRender(cell.column.columnDef.cell, cell.getContext())}
-              </TableCell>
-            )
-          })}
-        </TableRow>
-      ))}
+      {table.getRowModel().rows.map((row, i, rows) => {
+        const day = dateFormat.format(new Date(row.original.end))
+        const divider = byDay && (i === 0 || dateFormat.format(new Date(rows[i - 1].original.end)) !== day)
+        return (
+          <Fragment key={row.id}>
+            {divider && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={row.getVisibleCells().length} className="bg-muted/50 py-1 text-xs font-medium text-muted-foreground">
+                  {dayFormat.format(new Date(row.original.end))}
+                </TableCell>
+              </TableRow>
+            )}
+            <TableRow
+              className={onSelect ? "cursor-pointer" : undefined}
+              onClick={(e) => {
+                // Links inside a row open their own page. A click elsewhere focuses the row's button
+                // first, so focus comes back to it when the sheet closes.
+                if ((e.target as HTMLElement).closest("a") || !onSelect) return
+                e.currentTarget.querySelector<HTMLElement>("[data-open-flow]")?.focus()
+                onSelect(row.original)
+              }}
+            >
+              {row.getVisibleCells().map((cell) => {
+                const numeric = (cell.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
+                return (
+                  <TableCell key={cell.id} className={numeric ? "text-right tabular-nums" : undefined}>
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </TableCell>
+                )
+              })}
+            </TableRow>
+          </Fragment>
+        )
+      })}
     </ResponsiveTable>
   )
 }
