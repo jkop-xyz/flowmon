@@ -409,7 +409,6 @@ func serve(stderr io.Writer) int {
 		pipelineDone.Wait()
 	}()
 
-	go maintain(pipelineCtx, component("retention"), component("rollup"), store, data, diskCap, pipeline, func() flowdata.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 	go geo.Run(pipelineCtx)
 
 	classifier.SetInterfaces(interfaceClassification{registry, ifaceRegistry})
@@ -445,6 +444,8 @@ func serve(stderr io.Writer) int {
 		assigner.Assign(f)
 		attribute(f)
 	}, component("reprocess"))
+	diskCap.Hold = func() bool { return reprocessor.Status().Running }
+	go maintain(pipelineCtx, component("retention"), component("rollup"), store, data, diskCap, pipeline, func() flowdata.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 
 	sourceEnv, err := datasource.FromEnviron(os.Environ())
 	if err != nil {
@@ -979,7 +980,8 @@ func lookupsFrom(qs []flowdata.DNSQuery) []domains.Lookup {
 }
 
 // lateDNS is how far back the late pass looks for Flows stored before their lookup was
-// collected: AdGuard Home is polled every 15 s, and a poll can fail for a while.
+// collected: AdGuard Home is polled every 15 s, and a poll can fail for a while. For Flows
+// that waited to be written, it counts from when the oldest of them was received.
 const lateDNS = 10 * time.Minute
 
 // fillDomains gives domains to Flows stored before their lookup arrived, forgets
@@ -988,22 +990,33 @@ const lateDNS = 10 * time.Minute
 func fillDomains(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor, oldestWaiting func() time.Time) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	// waited is when the oldest Flow was received that waited to be written when the late
+	// pass last ran; zero when none did. It may have been written since.
+	var waited time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		now := time.Now()
-		if n, err := store.FillDomains(ctx, now.Add(-lateDNS), a.Name); err != nil && ctx.Err() == nil {
+		now, waiting := time.Now(), oldestWaiting()
+		since := now
+		if !waited.IsZero() && waited.Before(now) {
+			since = waited
+		}
+		n, err := store.FillDomains(ctx, since.Add(-lateDNS), a.Name)
+		if err != nil && ctx.Err() == nil {
 			logger.Error("filling in domains", "err", err)
 		} else if n > 0 {
 			logger.Debug("domains filled in from late DNS", "flows", n)
 		}
+		if err == nil || waited.IsZero() {
+			waited = waiting
+		}
 		a.Prune(now)
 		// Domain Rollups count a Flow by when it was received, so they don't go past Flows
 		// that still wait to be written.
-		if waiting := oldestWaiting(); !waiting.IsZero() && waiting.Before(now) {
+		if !waiting.IsZero() && waiting.Before(now) {
 			now = waiting
 		}
 		if _, err := store.BuildDomainRollups(ctx, now); err != nil && ctx.Err() == nil {
