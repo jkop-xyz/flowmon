@@ -268,6 +268,39 @@ func TestSavingTheSettingsJustTestedKeepsTheTest(t *testing.T) {
 	}
 }
 
+func TestChangedSettingsDropTheLastTest(t *testing.T) {
+	ctx := context.Background()
+	srv, _ := receiver(t, 200, "")
+	other, _ := receiver(t, 200, "")
+	e := newEnv(t, "")
+	hook := Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "abc"}}
+	st, err := e.m.Create(ctx, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.Test(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Renamed or switched off, it sends through the same settings: still tested.
+	renamed := Input{Name: "Renamed", Settings: hook.Settings}
+	if st, err = e.m.Update(ctx, st.ID, renamed); err != nil || st.LastTest == nil || !st.LastTest.OK {
+		t.Fatalf("renamed: %v, last test = %+v", err, st.LastTest)
+	}
+	// Sent somewhere else, untested: the old test wasn't of these settings.
+	moved := Input{Name: "Renamed", Settings: map[string]string{"url": other.URL}, Secrets: hook.Secrets}
+	if st, err = e.m.Update(ctx, st.ID, moved); err != nil || st.LastTest != nil {
+		t.Fatalf("new URL: %v, last test = %+v", err, st.LastTest)
+	}
+	// Tested again, then given another secret.
+	if err := e.m.Test(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	resigned := Input{Name: "Renamed", Settings: moved.Settings, Secrets: map[string]string{"signingSecret": "xyz"}}
+	if st, err = e.m.Update(ctx, st.ID, resigned); err != nil || st.LastTest != nil {
+		t.Errorf("new secret: %v, last test = %+v", err, st.LastTest)
+	}
+}
+
 func TestTestInputUsesStoredSecretsForAnId(t *testing.T) {
 	ctx := context.Background()
 	srv, got := receiver(t, 200, "")

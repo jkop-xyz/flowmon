@@ -544,7 +544,9 @@ func (m *Manager) save(ctx context.Context, e *entry) (Status, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if old, ok := m.entries[e.id]; ok && e.lastTest == nil {
+	// The last test stays only while the Channel sends through what it tested.
+	if old, ok := m.entries[e.id]; ok && e.lastTest == nil &&
+		fingerprint(old.kind, old.settings, old.secrets) == fingerprint(e.kind, e.settings, e.secrets) {
 		e.lastTest = old.lastTest
 	}
 	m.entries[e.id] = e
