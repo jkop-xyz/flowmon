@@ -169,7 +169,6 @@ function GroupRow({ g, now, labels }: { g: EventGroup; now: number; labels: Reco
     <li>
       <Collapsible className="rounded-lg border">
         <CollapsibleTrigger className="group/group flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-4 text-left">
-          <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/group:rotate-90" />
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{groupSummary(g)}</span>
@@ -179,6 +178,7 @@ function GroupRow({ g, now, labels }: { g: EventGroup; now: number; labels: Reco
               <TimeAgo iso={oldest.time} now={now} /> to <TimeAgo iso={latest.time} now={now} />
             </span>
           </span>
+          <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/group:rotate-90" />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <ul className="flex flex-col gap-3 px-4 pb-4">

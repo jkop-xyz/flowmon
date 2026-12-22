@@ -59,6 +59,9 @@ type Store interface {
 	UsageNow(ctx context.Context, from, to time.Time, groups []netip.Prefix, limit int, devs Devices) (NowResult, error)
 	MinuteTraffic(ctx context.Context, kind TrafficKind, from, to time.Time, byPeer bool, only string, devs Devices) ([]TrafficRow, error)
 	Flows(ctx context.Context, q FlowQuery) (FlowPage, error)
+	// FlowGroups sums the Flows q matches by, and returns the q.Limit groups with the most
+	// bytes (100 when unset, at most MaxFlowGroups). q's sort and offset don't apply.
+	FlowGroups(ctx context.Context, q FlowQuery, by FlowGroupBy) (FlowGroupPage, error)
 	Flow(ctx context.Context, id string) (FlowDetail, error)
 	HostAddresses(ctx context.Context, q HostQuery) ([]string, error)
 	HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error)
@@ -84,6 +87,10 @@ type Store interface {
 	// SearchDomains returns up to limit Registrable Domains containing needle: an exact
 	// match, then those that start with it, then by bytes.
 	SearchDomains(ctx context.Context, needle string, limit int) ([]DomainHit, error)
+	// SearchDNSNames returns up to limit names looked up since since that contain needle:
+	// full names, and Registrable Domains, which count the lookups of the names under them
+	// too. An exact match first, then those that start with needle, then the most looked up.
+	SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]DNSNameHit, error)
 	// SearchASNs returns up to limit ASN Owners matching needle, ranked as MatchASNs does.
 	SearchASNs(needle string, limit int) []ASNHit
 	// BusyMACs are the MACs Flows had in [from, to), hours at a time.

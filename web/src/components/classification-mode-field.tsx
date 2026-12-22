@@ -77,9 +77,9 @@ export function ClassificationModeField({
 function ClassificationExplainer() {
   return (
     <Collapsible className="rounded-lg border bg-muted/30 text-sm">
-      <CollapsibleTrigger className="group flex w-full items-center gap-1 px-3 py-2 text-left font-medium">
-        <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" />
-        What is classification?
+      <CollapsibleTrigger className="group flex w-full items-center gap-3 px-3 py-2 text-left font-medium">
+        <span className="flex-1">What is classification?</span>
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 px-3 pb-3 text-muted-foreground">
         {classificationIntro.map((p) => (

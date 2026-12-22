@@ -182,6 +182,67 @@ LIMIT %d OFFSET %d`, listColumns, union, order, dir, q.Limit, q.Offset)
 	return page, rows.Err()
 }
 
+// groupArms are, for each grouping, the SELECTs over the matching Flows f whose rows are
+// summed: each row's key, whether the key is an Internal Peer, and its Service.
+var groupArms = map[flowdata.FlowGroupBy][]string{
+	flowdata.GroupLocalHost: {
+		`SELECT coalesce(local_host, '') AS key, false AS internal, 0 AS protocol, 0 AS port, bytes, packets FROM f`,
+		`SELECT peer, false, 0, 0, bytes, packets FROM f WHERE direction = 3`,
+	},
+	flowdata.GroupPeer: {
+		`SELECT coalesce(peer, '') AS key, direction = 3 AS internal, 0 AS protocol, 0 AS port, bytes, packets FROM f`,
+		`SELECT local_host, true, 0, 0, bytes, packets FROM f WHERE direction = 3`,
+	},
+	flowdata.GroupService: {fmt.Sprintf(`SELECT '' AS key, false AS internal, protocol,
+	CASE WHEN local_host IS NULL THEN %s ELSE %s END AS port, bytes, packets FROM f`, servicePortOf("src_port", "dst_port"), servicePortSQL)},
+	flowdata.GroupExporter: {`SELECT exporter AS key, false AS internal, 0 AS protocol, 0 AS port, bytes, packets FROM f`},
+}
+
+// FlowGroups sums the Flows q matches by, the groups with the most bytes first.
+func (s *Store) FlowGroups(ctx context.Context, q flowdata.FlowQuery, by flowdata.FlowGroupBy) (flowdata.FlowGroupPage, error) {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
+		return flowdata.FlowGroupPage{}, flowdata.ErrInvalidRange
+	}
+	arms, ok := groupArms[by]
+	if !ok {
+		return flowdata.FlowGroupPage{}, flowdata.ErrUnknownGroup
+	}
+	if q.Limit <= 0 || q.Limit > flowdata.MaxFlowGroups {
+		q.Limit = 100
+	}
+	page := flowdata.FlowGroupPage{Groups: []flowdata.FlowGroup{}}
+	if days := s.rawDays(time.Time{}); len(days) > 0 {
+		page.RawFrom = &days[0]
+	}
+	tables := s.tablesFor(q.From, q.To.Add(rollup.MaxSpread))
+	if len(tables) == 0 {
+		return page, nil
+	}
+	a := &sqlArgs{}
+	where := flowWhere(q, a)
+	parts := make([]string, len(tables))
+	for i, t := range tables {
+		parts[i] = fmt.Sprintf(`SELECT * FROM %s WHERE %s`, t, where)
+	}
+	query := fmt.Sprintf(`WITH f AS (%s)
+SELECT key, bool_or(internal), protocol, port, count(*), sum(bytes)::UBIGINT, sum(packets)::UBIGINT, count(*) OVER ()
+FROM (%s) GROUP BY key, protocol, port ORDER BY 6 DESC, key, protocol, port LIMIT %d`,
+		strings.Join(parts, "\nUNION ALL\n"), strings.Join(arms, "\nUNION ALL\n"), q.Limit)
+	rows, err := s.db.QueryContext(ctx, query, a.args...)
+	if err != nil {
+		return flowdata.FlowGroupPage{}, fmt.Errorf("flow groups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g flowdata.FlowGroup
+		if err := rows.Scan(&g.Key, &g.Internal, &g.Protocol, &g.ServicePort, &g.Flows, &g.Bytes, &g.Packets, &page.Total); err != nil {
+			return flowdata.FlowGroupPage{}, err
+		}
+		page.Groups = append(page.Groups, g)
+	}
+	return page, rows.Err()
+}
+
 // Flow returns one raw Flow by the ID a list gave it, or ErrNotFound when it is gone
 // (retention dropped its day, or reprocessing changed it).
 func (s *Store) Flow(ctx context.Context, id string) (flowdata.FlowDetail, error) {

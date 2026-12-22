@@ -577,6 +577,41 @@ type uncategorized struct{ *fakeKind }
 
 func (uncategorized) Info() datasource.KindInfo { return datasource.KindInfo{Name: "x", Title: "X"} }
 
+func TestNewRejectsAFieldEnabledByNoSwitchBeforeIt(t *testing.T) {
+	for name, fields := range map[string][]datasource.Field{
+		"no such field": {{Key: "port", Label: "Port", Type: datasource.FieldText, EnabledBy: "udp"}},
+		"not a switch": {
+			{Key: "host", Label: "Host", Type: datasource.FieldText},
+			{Key: "port", Label: "Port", Type: datasource.FieldText, EnabledBy: "host"},
+		},
+		"after it": {
+			{Key: "port", Label: "Port", Type: datasource.FieldText, EnabledBy: "udp"},
+			{Key: "udp", Label: "UDP", Type: datasource.FieldBool},
+		},
+	} {
+		_, err := datasource.New(datasource.Options{Kinds: []datasource.Kind{fieldsKind{fields: fields}}})
+		if err == nil || !strings.Contains(err.Error(), "enabled by") {
+			t.Errorf("%s: New() error = %v, want one about the switch", name, err)
+		}
+	}
+	ok := []datasource.Field{
+		{Key: "udp", Label: "UDP", Type: datasource.FieldBool},
+		{Key: "port", Label: "Port", Type: datasource.FieldText, EnabledBy: "udp"},
+	}
+	if _, err := datasource.New(datasource.Options{Kinds: []datasource.Kind{fieldsKind{fields: ok}}}); err != nil {
+		t.Errorf("a port after its switch: %v", err)
+	}
+}
+
+type fieldsKind struct {
+	*fakeKind
+	fields []datasource.Field
+}
+
+func (k fieldsKind) Info() datasource.KindInfo {
+	return datasource.KindInfo{Name: "x", Title: "X", Category: datasource.CategoryLogs, Fields: k.fields}
+}
+
 // keyedKind has a key that Flowmon makes.
 type keyedKind struct{ fakeKind }
 

@@ -3,7 +3,9 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"path/filepath"
@@ -28,7 +30,10 @@ type fakeSearchStore struct {
 	used    map[string][]string // MACs by an address fragment
 	seen    map[netip.Addr]flowdata.RemoteSighting
 	domains []flowdata.DomainHit
+	names   []flowdata.DNSNameHit
 	asns    []flowdata.ASNHit
+	// onDNS, when set, sees each search of the names looked up in DNS.
+	onDNS func(ctx context.Context, needle string)
 }
 
 func (f fakeSearchStore) SearchableDevices(context.Context) ([]flowstore.SearchableDevice, error) {
@@ -46,6 +51,18 @@ func (f fakeSearchStore) SearchDomains(_ context.Context, needle string, limit i
 	for _, d := range f.domains {
 		if strings.Contains(d.Domain, needle) && len(out) < limit {
 			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+func (f fakeSearchStore) SearchDNSNames(ctx context.Context, needle string, _ time.Time, limit int) ([]flowdata.DNSNameHit, error) {
+	if f.onDNS != nil {
+		f.onDNS(ctx, needle)
+	}
+	var out []flowdata.DNSNameHit
+	for _, n := range f.names {
+		if strings.Contains(n.Name, needle) && len(out) < limit {
+			out = append(out, n)
 		}
 	}
 	return out, nil
@@ -279,6 +296,77 @@ func TestSearchCapsEachGroupAndOffersTheList(t *testing.T) {
 	}
 	if g := searchFor(t, h, "02:00:5e:00:01:03").group("device"); g != nil && g.More != nil {
 		t.Errorf("a short group offers the list: %+v", g)
+	}
+}
+
+func TestSearchFindsDomainsInFlowsAndDNS(t *testing.T) {
+	store := fakeSearchStore{
+		domains: []flowdata.DomainHit{{Domain: "tv-smarttv.example"}, {Domain: "smarttv.example"}},
+		names: []flowdata.DNSNameHit{
+			{Name: "smarttv.example", Lookups: 3, Blocked: 2},
+			{Name: "api.smarttv.example", Lookups: 1},
+		},
+	}
+	h := New(Options{UI: builtUI, Search: store, SearchData: store})
+	g := searchFor(t, h, "smarttv").group("domain")
+	if g == nil {
+		t.Fatal("no domain group")
+	}
+	// A name in both is one result; one that starts with the text comes first.
+	var got []string
+	for _, r := range g.Results {
+		got = append(got, r.Path+" "+r.Detail)
+	}
+	want := []string{
+		"/dns/smarttv.example Registrable Domain · 3 lookups this week, 2 blocked",
+		"/dns/tv-smarttv.example Registrable Domain",
+		"/dns/api.smarttv.example Name · 1 lookup this week",
+	}
+	if !equal(got, want) {
+		t.Errorf("domains:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// The group holds up to domainGroupLimit.
+	for i := range 12 {
+		store.names = append(store.names, flowdata.DNSNameHit{Name: fmt.Sprintf("n%d.smarttv.example", i), Lookups: 1})
+	}
+	h = New(Options{UI: builtUI, Search: store, SearchData: store})
+	if g := searchFor(t, h, "smarttv").group("domain"); g == nil || len(g.Results) != domainGroupLimit {
+		t.Errorf("a long group: %+v", g)
+	}
+}
+
+func TestSearchSkipsDNSNamesForShortText(t *testing.T) {
+	var searched []string
+	store := fakeSearchStore{
+		domains: []flowdata.DomainHit{{Domain: "tv.example"}},
+		names:   []flowdata.DNSNameHit{{Name: "tv.example", Lookups: 3}},
+		onDNS:   func(_ context.Context, needle string) { searched = append(searched, needle) },
+	}
+	h := New(Options{UI: builtUI, Search: store, SearchData: store})
+	// Two characters: the DNS log isn't read, and the domains with traffic still answer.
+	if g := searchFor(t, h, "tv").group("domain"); g == nil || len(g.Results) != 1 || g.Results[0].Detail != "Registrable Domain" {
+		t.Errorf("domain group %+v", g)
+	}
+	if len(searched) != 0 {
+		t.Errorf("searched the DNS log for %q", searched)
+	}
+	searchFor(t, h, "tv.")
+	if !equal(searched, []string{"tv."}) {
+		t.Errorf("three characters searched %q", searched)
+	}
+}
+
+func TestSearchQueryStopsWithTheRequest(t *testing.T) {
+	var queryErr error
+	store := fakeSearchStore{onDNS: func(ctx context.Context, _ string) { queryErr = ctx.Err() }}
+	h := New(Options{UI: builtUI, Search: store, SearchData: store})
+	// The web aborts the search of the previous keystroke.
+	rctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/search?q=smarttv", nil).WithContext(rctx))
+	if queryErr != context.Canceled {
+		t.Errorf("the DNS query's context: %v", queryErr)
 	}
 }
 

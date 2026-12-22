@@ -93,17 +93,17 @@ func (k *Kind) Info() datasource.KindInfo {
 			{Key: FieldAllow, Label: "Allowed senders", Type: datasource.FieldText, Required: true,
 				Help: "Addresses and networks, separated by commas: 192.168.88.1, 192.0.2.0/24. Lines from anyone else are dropped."},
 			{Key: FieldUDP, Label: "Listen on UDP", Type: datasource.FieldBool, Default: "true"},
-			{Key: FieldUDPPort, Label: "UDP port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultUDPPort),
-				Help: "514 needs privileges: see the Docker notes in docs/logs.md, or use a port above 1023."},
+			{Key: FieldUDPPort, Label: "UDP port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultUDPPort), EnabledBy: FieldUDP,
+				Help: "514 needs privileges. Use a port above 1023, or have Docker publish it as 514.", Docs: "logs.md#ports-and-docker"},
 			{Key: FieldTCP, Label: "Listen on TCP", Type: datasource.FieldBool, Default: "true",
 				Help: "Octet counting and newline framing (RFC 6587)."},
-			{Key: FieldTCPPort, Label: "TCP port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultTCPPort)},
+			{Key: FieldTCPPort, Label: "TCP port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultTCPPort), EnabledBy: FieldTCP},
 			{Key: FieldTLS, Label: "Listen on TLS", Type: datasource.FieldBool, Default: "false",
 				Help: "RFC 5425. Without a certificate below, Flowmon makes a self-signed one in its data directory."},
-			{Key: FieldTLSPort, Label: "TLS port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultTLSPort)},
-			{Key: FieldTLSCert, Label: "TLS certificate file", Type: datasource.FieldText,
+			{Key: FieldTLSPort, Label: "TLS port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultTLSPort), EnabledBy: FieldTLS},
+			{Key: FieldTLSCert, Label: "TLS certificate file", Type: datasource.FieldText, EnabledBy: FieldTLS,
 				Help: "Path to a PEM certificate chain inside Flowmon's container. Empty: self-signed."},
-			{Key: FieldTLSKey, Label: "TLS key file", Type: datasource.FieldText,
+			{Key: FieldTLSKey, Label: "TLS key file", Type: datasource.FieldText, EnabledBy: FieldTLS,
 				Help: "Path to its PEM private key."},
 			{Key: FieldRate, Label: "Lines per second per sender", Type: datasource.FieldText, Default: strconv.Itoa(DefaultRate),
 				Help: "UDP lines over it are dropped and counted; TCP and TLS are read more slowly instead."},
@@ -144,23 +144,30 @@ func parseConfig(s datasource.Settings) (config, error) {
 	if c.allow, err = ParseAllowlist(s[FieldAllow]); err != nil {
 		return c, &datasource.InvalidError{Field: FieldAllow, Msg: err.Error()}
 	}
-	if c.udpPort, err = port(FieldUDPPort, DefaultUDPPort); err != nil {
-		return c, err
+	// A listener that is off keeps what was entered for it unchecked: its fields are disabled.
+	if c.udp {
+		if c.udpPort, err = port(FieldUDPPort, DefaultUDPPort); err != nil {
+			return c, err
+		}
 	}
-	if c.tcpPort, err = port(FieldTCPPort, DefaultTCPPort); err != nil {
-		return c, err
+	if c.tcp {
+		if c.tcpPort, err = port(FieldTCPPort, DefaultTCPPort); err != nil {
+			return c, err
+		}
 	}
-	if c.tlsPort, err = port(FieldTLSPort, DefaultTLSPort); err != nil {
-		return c, err
+	if c.tls {
+		if c.tlsPort, err = port(FieldTLSPort, DefaultTLSPort); err != nil {
+			return c, err
+		}
+		if (c.tlsCert == "") != (c.tlsKey == "") {
+			return c, &datasource.InvalidError{Field: FieldTLSKey, Msg: "set both the certificate file and the key file, or neither."}
+		}
 	}
 	if !c.udp && !c.tcp && !c.tls {
 		return c, &datasource.InvalidError{Msg: "switch on at least one of UDP, TCP and TLS."}
 	}
 	if c.tcp && c.tls && c.tcpPort == c.tlsPort {
 		return c, &datasource.InvalidError{Field: FieldTLSPort, Msg: "TCP and TLS can't share a port."}
-	}
-	if (c.tlsCert == "") != (c.tlsKey == "") {
-		return c, &datasource.InvalidError{Field: FieldTLSKey, Msg: "set both the certificate file and the key file, or neither."}
 	}
 	rate, err := strconv.Atoi(get(FieldRate, strconv.Itoa(DefaultRate)))
 	if err != nil || rate < 1 {

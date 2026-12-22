@@ -23,7 +23,7 @@ import {
   type SearchRow,
 } from "@/lib/search"
 
-const placeholder = "Search IP, MAC or name…"
+const placeholder = "Search IP, MAC, name or domain…"
 
 /** The shortcut hint: ⌘K on a Mac, Ctrl K elsewhere. */
 function shortcutHint(): string {
@@ -160,7 +160,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   const nothing = query !== "" && ready && rows.length === 0
   const activeId = count > 0 && active >= 0 ? `${listId}-${active}` : undefined
 
-  const message = found.isError && query !== "" ? `The search failed: ${found.error.message}` : nothing ? `Nothing matches “${query}”.` : pending && rows.length === 0 ? "Searching…" : showingRecents && recents.length === 0 ? "Type an IP address, a MAC address, a network such as 192.168.88.0/24, or a name." : ""
+  const message = found.isError && query !== "" ? `The search failed: ${found.error.message}` : nothing ? `Nothing matches “${query}”.` : pending && rows.length === 0 ? "Searching…" : showingRecents && recents.length === 0 ? "Type an IP address, a MAC address, a network such as 192.168.88.0/24, a name or a domain." : ""
 
   let index = -1
   return (
@@ -168,7 +168,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
       open
       onOpenChange={(o) => !o && onClose()}
       title="Search"
-      description="Search for an IP address, a MAC address or a name. Use the arrow keys to move and Enter to open."
+      description="Search for an IP address, a MAC address, a name or a domain. Arrow keys move, Enter opens."
     >
       <DialogPrimitive.Close asChild>
         <Button type="button" variant="ghost" size="icon-sm" className="absolute top-2.5 right-2.5 sm:hidden" aria-label="Close search">
@@ -180,7 +180,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
-        aria-label="Search IP, MAC or name"
+        aria-label="Search IP, MAC, name or domain"
         aria-expanded={count > 0}
         aria-controls={listId}
         aria-activedescendant={activeId}

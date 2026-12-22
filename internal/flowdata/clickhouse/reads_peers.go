@@ -9,10 +9,15 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-// servicePortSQL mirrors flow.ServicePort over the columns local_port and peer_port.
-const servicePortSQL = `multiIf(local_port = 0, peer_port, peer_port = 0, local_port,
-	local_port <= 1023 AND peer_port > 1023, local_port, peer_port <= 1023 AND local_port > 1023, peer_port,
-	least(local_port, peer_port))`
+// servicePortOf mirrors flow.ServicePort over the port columns a and b.
+func servicePortOf(a, b string) string {
+	return fmt.Sprintf(`multiIf(%[1]s = 0, %[2]s, %[2]s = 0, %[1]s,
+	%[1]s <= 1023 AND %[2]s > 1023, %[1]s, %[2]s <= 1023 AND %[1]s > 1023, %[2]s,
+	least(%[1]s, %[2]s))`, a, b)
+}
+
+// servicePortSQL is the Service Port of a Flow with a Local Host.
+var servicePortSQL = servicePortOf("local_port", "peer_port")
 
 // HostPeers lists a Local Host's or Device's Peers per service from raw Flows.
 func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.PeersResult, error) {

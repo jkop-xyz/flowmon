@@ -30,12 +30,12 @@ func openStore(t *testing.T) *storetest.Stores {
 func TestMappingsHaveValidityRanges(t *testing.T) {
 	s := openStore(t)
 	r, _ := Load(ctx, s)
-	if ok, err := r.SetName(ctx, exp, 3, "pppoe-out1", SourceUser, t0); !ok || err != nil {
+	if ok, err := r.SetName(ctx, exp, 3, "pppoe-out1", SourceSNMP, t0); !ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
 	// After a PPPoE reconnect the interface comes back with a new number.
-	_, _ = r.SetName(ctx, exp, 3, "ether5", SourceUser, t0.Add(time.Hour))
-	_, _ = r.SetName(ctx, exp, 7, "pppoe-out1", SourceUser, t0.Add(time.Hour))
+	_, _ = r.SetName(ctx, exp, 3, "ether5", SourceSNMP, t0.Add(time.Hour))
+	_, _ = r.SetName(ctx, exp, 7, "pppoe-out1", SourceSNMP, t0.Add(time.Hour))
 
 	for _, c := range []struct {
 		idx  uint32
@@ -74,15 +74,55 @@ func TestUserNamesWinOverReportedOnes(t *testing.T) {
 	if ok, _ := r.SetName(ctx, exp, 1, "WAN uplink", SourceUser, t0.Add(time.Minute)); !ok {
 		t.Fatal("the user can rename")
 	}
+	if ch := r.Changes(exp, t0.Add(time.Hour)); len(ch) != 0 {
+		t.Errorf("the user's own rename is a change: %+v", ch)
+	}
 	if ok, _ := r.SetName(ctx, exp, 1, "ether1", SourceSNMP, t0.Add(2*time.Minute)); ok {
 		t.Error("SNMP must not override a name the user set")
 	}
+	// SNMP's first report, and the Options Template saying what it said before the rename: no news.
+	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceOptions, t0.Add(2*time.Minute))
+	if ch := r.Changes(exp, t0.Add(time.Hour)); len(ch) != 0 {
+		t.Errorf("the Exporter's unchanged name is a change: %+v", ch)
+	}
+	// Another Interface takes the number: the Exporter's name for it changes, and that is news.
+	_, _ = r.SetName(ctx, exp, 1, "ether9", SourceSNMP, t0.Add(3*time.Minute))
 	ch := r.Changes(exp, t0.Add(time.Hour))
-	if len(ch) != 2 || !ch[1].Conflict || ch[1].NewName != "ether1" {
+	if len(ch) != 1 || !ch[0].Conflict || ch[0].NewName != "ether9" || ch[0].OldName != "WAN uplink" {
 		t.Errorf("changes %+v", ch)
 	}
 	if _, err := r.SetName(ctx, exp, 1, "", SourceUser, t0); err != ErrBadName {
 		t.Errorf("empty name: %v", err)
+	}
+}
+
+func TestRenumberingIsAConflictFromAnySourcesFirstReport(t *testing.T) {
+	// The Options Template named the Interface; SNMP has never reported it.
+	r, _ := Load(ctx, nil)
+	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceOptions, t0)
+	_, _ = r.SetName(ctx, exp, 1, "WAN uplink", SourceUser, t0.Add(time.Minute))
+	// The number now belongs to another Interface, and SNMP's first report says so.
+	_, _ = r.SetName(ctx, exp, 1, "ether9", SourceSNMP, t0.Add(2*time.Minute))
+	ch := r.Changes(exp, t0.Add(time.Hour))
+	if len(ch) != 1 || !ch[0].Conflict || ch[0].NewName != "ether9" {
+		t.Errorf("changes %+v", ch)
+	}
+}
+
+func TestRenumberingAcrossARestartIsAConflict(t *testing.T) {
+	s := openStore(t)
+	r, _ := Load(ctx, s)
+	_, _ = r.SetName(ctx, exp, 1, "WAN uplink", SourceUser, t0)
+	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceSNMP, t0.Add(time.Minute))
+	// The number was given to another Interface while flowmon was down.
+	r2, err := Load(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = r2.SetName(ctx, exp, 1, "ether9", SourceSNMP, t0.Add(time.Hour))
+	ch := r2.Changes(exp, t0.Add(2*time.Hour))
+	if len(ch) != 1 || !ch[0].Conflict || ch[0].NewName != "ether9" {
+		t.Errorf("changes %+v", ch)
 	}
 }
 

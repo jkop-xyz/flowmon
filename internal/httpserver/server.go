@@ -327,6 +327,9 @@ func queryError(w http.ResponseWriter, logger *slog.Logger, what string, err err
 		return false
 	case errors.Is(err, flowdata.ErrInvalidRange):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the time range must be positive and at most 2 years"})
+	case errors.Is(err, context.Canceled):
+		// The client went away (a new keystroke in search, a page left): nothing failed, and no one reads the answer.
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "canceled"})
 	default:
 		logger.Error(what+" query", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})

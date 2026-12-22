@@ -190,6 +190,68 @@ LIMIT %d OFFSET %d`, itemColumns, tbl, where, order, dir, q.Limit, q.Offset)
 	return page, nil
 }
 
+// groupArms are, for each grouping, the SELECTs over the matching Flows f whose rows are
+// summed: each row's key, whether the key is an Internal Peer, and its Service. The arms
+// of a UNION ALL must agree on types, hence the casts.
+var groupArms = map[flowdata.FlowGroupBy][]string{
+	flowdata.GroupLocalHost: {
+		`SELECT toString(ifNull(local_host, '')) AS key, toUInt8(0) AS internal, toUInt8(0) AS proto, toUInt16(0) AS port, bytes, packets FROM f`,
+		`SELECT toString(ifNull(peer, '')), toUInt8(0), toUInt8(0), toUInt16(0), bytes, packets FROM f WHERE direction = 3`,
+	},
+	flowdata.GroupPeer: {
+		`SELECT toString(ifNull(peer, '')) AS key, toUInt8(direction = 3) AS internal, toUInt8(0) AS proto, toUInt16(0) AS port, bytes, packets FROM f`,
+		`SELECT toString(ifNull(local_host, '')), toUInt8(1), toUInt8(0), toUInt16(0), bytes, packets FROM f WHERE direction = 3`,
+	},
+	flowdata.GroupService: {fmt.Sprintf(`SELECT '' AS key, toUInt8(0) AS internal, protocol AS proto,
+	toUInt16(if(local_host IS NULL, %s, %s)) AS port, bytes, packets FROM f`, servicePortOf("src_port", "dst_port"), servicePortSQL)},
+	flowdata.GroupExporter: {`SELECT toString(exporter) AS key, toUInt8(0) AS internal, toUInt8(0) AS proto, toUInt16(0) AS port, bytes, packets FROM f`},
+}
+
+// FlowGroups sums the Flows q matches by, the groups with the most bytes first.
+func (s *Store) FlowGroups(ctx context.Context, q flowdata.FlowQuery, by flowdata.FlowGroupBy) (flowdata.FlowGroupPage, error) {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
+		return flowdata.FlowGroupPage{}, flowdata.ErrInvalidRange
+	}
+	arms, ok := groupArms[by]
+	if !ok {
+		return flowdata.FlowGroupPage{}, flowdata.ErrUnknownGroup
+	}
+	if q.Limit <= 0 || q.Limit > flowdata.MaxFlowGroups {
+		q.Limit = 100
+	}
+	page := flowdata.FlowGroupPage{Groups: []flowdata.FlowGroup{}}
+	days, err := s.Days(ctx, flowdata.TableFlows)
+	if err != nil {
+		return flowdata.FlowGroupPage{}, err
+	}
+	if len(days) == 0 {
+		return page, nil
+	}
+	page.RawFrom = &days[0]
+	var a args
+	where := flowWhere(q, &a)
+	query := fmt.Sprintf(`WITH f AS (SELECT * FROM %s WHERE %s)
+SELECT key, max(internal), proto, port, count(), sum(bytes), sum(packets), count() OVER ()
+FROM (%s) GROUP BY key, proto, port ORDER BY 6 DESC, key, proto, port LIMIT %d`,
+		s.table(specByTable[flowdata.TableFlows]), where, strings.Join(arms, "\nUNION ALL\n"), q.Limit)
+	rows, err := s.read.Query(s.rctx(ctx), query, []any(a)...)
+	if err != nil {
+		return flowdata.FlowGroupPage{}, fmt.Errorf("flow groups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g flowdata.FlowGroup
+		var internal uint8
+		var total uint64
+		if err := rows.Scan(&g.Key, &internal, &g.Protocol, &g.ServicePort, &g.Flows, &g.Bytes, &g.Packets, &total); err != nil {
+			return flowdata.FlowGroupPage{}, fmt.Errorf("flow groups: %w", err)
+		}
+		g.Internal, page.Total = internal == 1, int(total)
+		page.Groups = append(page.Groups, g)
+	}
+	return page, rows.Err()
+}
+
 // scanItem reads a row of itemColumns, plus the destinations that follow them.
 func (s *Store) scanItem(rows driver.Rows, more ...any) (flowdata.FlowItem, error) {
 	var f flowdata.FlowItem

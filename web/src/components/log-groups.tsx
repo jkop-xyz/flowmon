@@ -55,9 +55,9 @@ function Group({ api, dimension, group, query, rangeKey, actions, hideHost }: { 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50">
-        <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
         <span className="min-w-0 flex-1 truncate font-mono">{group.value}</span>
         <span className="tabular-nums text-muted-foreground">{formatNumber(group.count)} lines</span>
+        <ChevronRight aria-hidden className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
       </CollapsibleTrigger>
       <CollapsibleContent className="border-t px-1 py-2">
         {lines.isPending ? (

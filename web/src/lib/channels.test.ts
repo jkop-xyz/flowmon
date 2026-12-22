@@ -10,7 +10,7 @@ describe("userNote", () => {
     expect(userNote(user({}))).toBe("")
   })
   it("says why a user gets nothing", () => {
-    expect(userNote(user({ problem: "the user has no notification settings" }))).toBe("has no notification settings")
+    expect(userNote(user({ problem: "the user has no notification settings" }))).toBe("can't be reached yet")
     expect(userNote(user({ disabled: true, problem: "the user is disabled" }))).toBe("is disabled")
   })
 })

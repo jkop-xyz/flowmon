@@ -11,10 +11,15 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/rollup"
 )
 
-// servicePortSQL mirrors flow.ServicePort over the columns local_port and peer_port.
-const servicePortSQL = `CASE WHEN local_port = 0 THEN peer_port WHEN peer_port = 0 THEN local_port
-	WHEN local_port <= 1023 AND peer_port > 1023 THEN local_port WHEN peer_port <= 1023 AND local_port > 1023 THEN peer_port
-	ELSE least(local_port, peer_port) END`
+// servicePortOf mirrors flow.ServicePort over the port columns a and b.
+func servicePortOf(a, b string) string {
+	return fmt.Sprintf(`CASE WHEN %[1]s = 0 THEN %[2]s WHEN %[2]s = 0 THEN %[1]s
+	WHEN %[1]s <= 1023 AND %[2]s > 1023 THEN %[1]s WHEN %[2]s <= 1023 AND %[1]s > 1023 THEN %[2]s
+	ELSE least(%[1]s, %[2]s) END`, a, b)
+}
+
+// servicePortSQL is the Service Port of a Flow with a Local Host.
+var servicePortSQL = servicePortOf("local_port", "peer_port")
 
 // HostPeers lists a Local Host's or Device's Peers per service from raw Flows.
 func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.PeersResult, error) {

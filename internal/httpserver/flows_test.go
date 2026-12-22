@@ -22,6 +22,7 @@ type fakeExplorer struct {
 	hq    flowdata.HostQuery
 	id    string
 	addrs []string
+	by    flowdata.FlowGroupBy
 }
 
 func (f *fakeExplorer) Flows(_ context.Context, q flowdata.FlowQuery) (flowdata.FlowPage, error) {
@@ -30,6 +31,14 @@ func (f *fakeExplorer) Flows(_ context.Context, q flowdata.FlowQuery) (flowdata.
 		return flowdata.FlowPage{}, flowdata.ErrUnknownSort
 	}
 	return flowdata.FlowPage{Items: []flowdata.FlowItem{{ID: "abc", Bytes: 9}}, Total: 1}, nil
+}
+
+func (f *fakeExplorer) FlowGroups(_ context.Context, q flowdata.FlowQuery, by flowdata.FlowGroupBy) (flowdata.FlowGroupPage, error) {
+	f.q, f.by = q, by
+	if by != flowdata.GroupPeer {
+		return flowdata.FlowGroupPage{}, flowdata.ErrUnknownGroup
+	}
+	return flowdata.FlowGroupPage{Groups: []flowdata.FlowGroup{{Key: "198.51.100.1", Flows: 2}}, Total: 1}, nil
 }
 
 func (f *fakeExplorer) Flow(_ context.Context, id string) (flowdata.FlowDetail, error) {
@@ -69,6 +78,15 @@ func TestFlowEndpoints(t *testing.T) {
 	}
 	for _, path := range []string{"/api/flows?host=x", "/api/flows?remote=2001:db8::/32", "/api/flows?remote=1.1.1.0/33", "/api/flows?asn=AS15169", "/api/flows?country=USA",
 		"/api/flows?direction=sideways", "/api/flows?limit=5000", "/api/flows?offset=999999", "/api/flows?port=70000", "/api/flows?sort=colour"} {
+		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := get(t, h, "/api/flows/groups?by=peer&port=53&limit=20"); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"key":"198.51.100.1"`) || f.q.Port != 53 || f.q.Limit != 20 {
+		t.Errorf("groups: %d %s %+v", rec.Code, rec.Body.String(), f.q)
+	}
+	for _, path := range []string{"/api/flows/groups?by=colour", "/api/flows/groups?by=peer&limit=501", "/api/flows/groups?by=peer&port=x"} {
 		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())
 		}
