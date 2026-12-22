@@ -90,7 +90,8 @@ const columns: ColumnDef<FlowItem>[] = [
           type="button"
           data-open-flow
           className={`${className} rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring`}
-          aria-label={`Open the Flow that ended ${formatDateTime(row.original.end)}`}
+          aria-haspopup="dialog"
+          aria-label={`Flow that ended ${formatDateTime(row.original.end)}`}
           onClick={(e) => {
             e.stopPropagation()
             onSelect(row.original)
@@ -363,7 +364,7 @@ function flowListRow(
       service
     ),
   }
-  return onSelect ? { ...row, onOpen: () => onSelect(f) } : row
+  return onSelect ? { ...row, onOpen: () => onSelect(f), opensDialog: true } : row
 }
 
 /** When a Flow ended: the time, with the date before it when that isn't today. */

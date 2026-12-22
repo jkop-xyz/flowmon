@@ -32,14 +32,14 @@ export type ListRow = {
 } & ListRowOpens
 
 /**
- * What a tap anywhere on the row does: follow `to`, call `onOpen`, or, with `expanded`, open
- * the row in place to show `panel` under it. A row with none of them opens nothing and has no
- * chevron; only such a row may hold `controls` (form fields, buttons), which the row's
- * stretched link or button would cover.
+ * What a tap anywhere on the row does: follow `to`, call `onOpen` (`opensDialog` when that opens
+ * a dialog or sheet), or, with `expanded`, open the row in place to show `panel` under it. A row
+ * with none of them opens nothing and has no chevron; only such a row may hold `controls` (form
+ * fields, buttons), which the row's stretched link or button would cover.
  */
 export type ListRowOpens =
   | { to: string; onOpen?: never; expanded?: never; panel?: never; controls?: never }
-  | { onOpen: () => void; pressed?: boolean; to?: never; expanded?: never; panel?: never; controls?: never }
+  | { onOpen: () => void; pressed?: boolean; opensDialog?: true; to?: never; expanded?: never; panel?: never; controls?: never }
   | { onOpen: () => void; expanded: boolean; panel: ReactNode; to?: never; controls?: never }
   | { to?: never; onOpen?: never; expanded?: never; panel?: never; controls?: ReactNode }
 
@@ -115,7 +115,16 @@ function ListItem({ row }: { row: ListRow }) {
         {title}
       </Link>
     ) : row.onOpen ? (
-      <button type="button" data-row-trigger aria-expanded={row.expanded} aria-pressed={"pressed" in row ? row.pressed : undefined} aria-describedby={describedBy} onClick={row.onOpen} className={stretched}>
+      <button
+        type="button"
+        data-row-trigger
+        aria-expanded={row.expanded}
+        aria-pressed={"pressed" in row ? row.pressed : undefined}
+        aria-haspopup={"opensDialog" in row && row.opensDialog ? "dialog" : undefined}
+        aria-describedby={describedBy}
+        onClick={row.onOpen}
+        className={stretched}
+      >
         {title}
       </button>
     ) : (
