@@ -17,7 +17,7 @@ export type SaveMeta = {
   /** What Undo says once it worked. */
   undone?: (variables: unknown, data: unknown) => string
   /** What failed, as a start to "Couldn't …: reason". */
-  failed: string
+  failed: (variables: unknown) => string
   /** The id of the control or card the failure belongs to; the error toast's Show goes there. */
   show?: (variables: unknown) => string
 }
@@ -35,7 +35,7 @@ export type Feedback<V, D> = {
   undo?: (variables: V, data: D) => Promise<unknown>
   /** What the toast says after Undo worked, when "Undone." is too little. */
   undone?: string | ((variables: V, data: D) => string)
-  failed?: string
+  failed?: string | ((variables: V) => string)
   show?: string | ((variables: V) => string)
 }
 
@@ -45,7 +45,7 @@ function saveMeta<V, D>(m: Feedback<V, D>): SaveMeta {
     success: (v, d) => (typeof text === "function" ? text(v as V, d as D) : text),
     undo: m.undo && ((v, d) => m.undo!(v as V, d as D)),
     undone: m.undone === undefined ? undefined : (v, d) => (typeof m.undone === "function" ? m.undone(v as V, d as D) : m.undone!),
-    failed: m.failed ?? "Couldn't save that",
+    failed: (v) => (typeof m.failed === "function" ? m.failed(v as V) : (m.failed ?? "Couldn't save that")),
     show: m.show === undefined ? undefined : (v) => (typeof m.show === "string" ? m.show : m.show!(v as V)),
   }
 }
@@ -101,7 +101,7 @@ export function createQueryClient(): QueryClient {
         const meta = mutation.meta
         if (!meta || endSession(client, error)) return
         try {
-          toast.error(`${meta.failed}: ${error.message}`, { show: meta.show?.(variables) })
+          toast.error(`${meta.failed(variables)}: ${error.message}`, { show: meta.show?.(variables) })
         } catch (e) {
           console.error("feedback for a failure failed", e)
         }

@@ -195,6 +195,19 @@ describe("an Exporter's page", () => {
     expect(puts).toEqual([{ url: expect.stringMatching(/\/interfaces\/2$/), body: { name: "ether1-wan" } }])
   })
 
+  it("keeps a half-typed name, unsaved, when a refresh of the Exporters fails", async () => {
+    renderAt("/sources/exporters/198.51.100.1", [exporter("pending")], ifaces("", true))
+    showExporters([approvedWithTemplates()])
+    await userEvent.type(screen.getByRole("textbox", { name: "Name of interface 2" }), "ether1-w")
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["exporters"] })
+      await new Promise((r) => setTimeout(r, 5))
+    })
+    expect(screen.getByText("Couldn't refresh the Exporter")).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Name of interface 2" }).value).toBe("ether1-w")
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PUT")).toEqual([])
+  })
+
   it("sets a WAN on an Interface with no name, by its number, then checks the numbers and switches to the details", async () => {
     const puts: unknown[] = []
     vi.stubGlobal(
