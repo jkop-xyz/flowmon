@@ -64,6 +64,9 @@ export type ListRowOpens =
 /** The sorted column, and what a click on a header or a pick in the phone's Sort menu does. */
 export type TableSort<K extends string> = { by: Sort<K>; onSort: (key: K) => void }
 
+/** Where a phone shows a column, whether in its own wording or not. */
+const slotOf = <T, K extends string>(c: Column<T, K>) => (typeof c.phone === "object" ? c.phone.slot : c.phone)
+
 const hasContent = (node: ReactNode) => node != null && node !== false && node !== ""
 
 /**
@@ -133,7 +136,7 @@ export function ResponsiveTable<T, K extends string = never>({
               const cell = c.cell(row, i)
               return (
                 <TableCell key={c.id} {...td} className={cn(c.numeric && "text-right tabular-nums", c.className, td?.className)}>
-                  {to !== undefined && c.phone === "title" ? <RowLinkContext value={{ to }}>{cell}</RowLinkContext> : cell}
+                  {to !== undefined && slotOf(c) === "title" ? <RowLinkContext value={{ to }}>{cell}</RowLinkContext> : cell}
                 </TableCell>
               )
             })
@@ -156,9 +159,9 @@ export function ResponsiveTable<T, K extends string = never>({
         {rows.map((row, i) => {
           const slots: Record<PhoneSlot, ReactNode[]> = { title: [], value: [], detail: [], body: [] }
           for (const c of cols) {
-            if (c.phone === "hidden") continue
-            const [slot, cell] = typeof c.phone === "object" ? [c.phone.slot, c.phone.cell] : [c.phone, c.cell]
-            const node = cell(row, i)
+            const slot = slotOf(c)
+            if (slot === "hidden") continue
+            const node = (typeof c.phone === "object" ? c.phone.cell : c.cell)(row, i)
             if (hasContent(node)) slots[slot].push(<Fragment key={c.id}>{node}</Fragment>)
           }
           return <ListItem key={rowKey(row, i)} slots={slots} opens={open?.(row, i) ?? {}} className={listClassName?.(row, i)} />

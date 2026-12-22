@@ -13,6 +13,7 @@ import { DevicePage } from "@/pages/device-page"
 import { LocalHostPage } from "@/pages/host-pages"
 import { RemoteIPPage } from "@/pages/remote-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
+import { expectPhoneRowsLinkLikeDesktop } from "@/test/row-links"
 import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
 const operator: Permission[] = ["read", "labels:write", "logs:read"]
@@ -353,5 +354,61 @@ describe("a sheet with a typed name", () => {
     await user.type(await screen.findByLabelText(field), "Kitchen")
     await user.keyboard("{Escape}")
     expect(await screen.findByText(`Discard this ${thing}?`)).toBeTruthy()
+  })
+})
+
+describe("a table's rows link to the same place on a phone and on a desktop", () => {
+  /** Answers `path` with `body` for one test, ahead of the routes above. */
+  const answer = (path: RegExp, body: unknown) => routes.unshift([path, body])
+  let added = 0
+  const with_ = (path: RegExp, body: unknown) => {
+    answer(path, body)
+    added++
+  }
+  afterEach(() => {
+    routes.splice(0, added)
+    added = 0
+  })
+
+  it("a Device's Addresses", async () => {
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/devices/aa:bb:cc:dd:ee:ff"), "Addresses")
+  })
+
+  it("a Local Host's Addresses", async () => {
+    const addresses = [
+      { address: "192.0.2.7", receivedBytes: 1, sentBytes: 2, totalBytes: 3 },
+      { address: "2001:db8::7", receivedBytes: 4, sentBytes: 5, totalBytes: 9 },
+    ]
+    with_(/^\/api\/local-hosts\/summary$/, { result: { ...summary, addresses }, incompleteFrom: iso })
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/hosts/192.0.2.0/24"), "Addresses")
+  })
+
+  it("a Remote IP's Local Hosts and the names it was looked up as", async () => {
+    with_(/^\/api\/remote-ips\/[^/]+\/names$/, { names: [{ name: "cdn.example.com", lookups: 9, clients: 2, last: iso }], days: 7 })
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/remote/203.0.113.5?tab=talked-to"), "Local Hosts")
+    cleanup()
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/remote/203.0.113.5"), "Looked up as")
+  })
+
+  it("a Domain's names, who looked it up and its answers", async () => {
+    with_(/^\/api\/dns$/, {
+      result: {
+        ...dnsSummary,
+        topClients: [{ client: "192.0.2.7", queries: 5, blocked: 1, clientName: "laptop" }],
+        answers: [{ address: "203.0.113.5", queries: 4, last: iso }],
+      },
+      dnsSources: 1,
+    })
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/dns/example.com?tab=names"), "Names")
+    cleanup()
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/dns/example.com?tab=who-looked-it-up"), "Local Hosts")
+    cleanup()
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/dns/example.com?tab=answers"), "Answers")
+  })
+
+  it("an SNMP device's Wi-Fi clients", async () => {
+    const wifi = [{ mac: "02:00:5e:00:00:31", ifIndex: 3, interface: "wlan1", signal: -52, txRate: 6e7, rxRate: 5e7, connectedSeconds: 600, seen: iso }]
+    with_(/^\/api\/snmp-devices\/[^/]+$/, { ...snmpDevice, wifi })
+    await expectPhoneRowsLinkLikeDesktop(() => renderAt("/snmp/sw1?tab=wifi"), "Wi-Fi clients")
   })
 })
