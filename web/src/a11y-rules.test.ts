@@ -63,6 +63,8 @@ function openingElements(text: string, needle: RegExp): { tag: string; body?: st
  * says what it is only when it has a name. Exempt are a tab list or a nav, and a box that holds
  * a component or a control: its fields, links and items take focus and scroll themselves into
  * view. A box that closes itself gets its children from its caller, which is checked instead.
+ * A box that scrolls sideways gets neither exemption: a wide table inside it still needs the box
+ * to take focus.
  */
 const unreachableScrollBoxes = (text: string) =>
   openingElements(text, /(?<![\w-])overflow-(?:x-|y-)?(?:auto|scroll)(?![\w-])/g)
@@ -70,8 +72,8 @@ const unreachableScrollBoxes = (text: string) =>
       ({ tag, body }) =>
         !/^<(?:Tabs\.List|TabsList|nav)\b/.test(tag) &&
         !(/\btabIndex=/.test(tag) && /\baria-label(?:ledby)?=/.test(tag)) &&
-        body !== undefined &&
-        !/<(?:[A-Z][\w.]*|a|button|input|select|textarea|summary)(?![\w.-])/.test(body),
+        (/(?<![\w-])overflow-x-(?:auto|scroll)(?![\w-])/.test(tag) ||
+          (body !== undefined && !/<(?:[A-Z][\w.]*|a|button|input|select|textarea|summary)(?![\w.-])/.test(body))),
     )
     .map((e) => e.tag)
 
@@ -115,6 +117,8 @@ describe("accessibility rules", () => {
     expect(unreachableScrollBoxes('<div className="overflow-y-auto"><div><a href="#x">x</a></div></div>')).toEqual([])
     expect(unreachableScrollBoxes('<div className="overflow-auto" {...props} />')).toEqual([])
     expect(unreachableScrollBoxes('<div className="overflow-auto"><div>a</div></div><Button />')).toHaveLength(1)
+    expect(unreachableScrollBoxes('<div className="overflow-x-auto"><Table><TableBody /></Table></div>')).toHaveLength(1)
+    expect(unreachableScrollBoxes('<div className="overflow-x-auto" {...props} />')).toHaveLength(1)
   })
 
   it("lets the keyboard scroll every box that scrolls: it takes focus and has a name", () => {

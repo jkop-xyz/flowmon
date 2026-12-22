@@ -49,7 +49,7 @@ function formatDuration(start: string, end: string) {
 }
 
 /** An address with its port, "192.0.2.5:443" or "[2001:db8::5]:443"; a Flow without ports (ICMP) has the address alone. */
-export function addressPort(address: string, port: number) {
+function addressPort(address: string, port: number) {
   if (!port) return address
   return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`
 }
