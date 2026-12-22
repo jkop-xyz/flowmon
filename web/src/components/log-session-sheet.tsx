@@ -3,16 +3,12 @@ import { useQuery } from "@tanstack/react-query"
 import { LogTable, type LineActions } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { fetchLogSession, type LogApi } from "@/lib/logs"
+import { type LogApi } from "@/lib/logs"
+import { logSessionQuery } from "@/lib/queries"
 
 /** Every line of one Session (one span ID), oldest first. */
 export function LogSessionSheet({ api, spanId, actions, onClose }: { api: LogApi; spanId: string; actions: LineActions; onClose: () => void }) {
-  const query = useQuery({
-    queryKey: [api.base, "session", spanId],
-    queryFn: ({ signal }) => fetchLogSession(api, spanId, signal),
-    enabled: !!spanId,
-    retry: false,
-  })
+  const query = useQuery(logSessionQuery(api, spanId))
   return (
     <Sheet open={!!spanId} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl data-[side=right]:sm:max-w-2xl">

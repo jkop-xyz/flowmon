@@ -11,13 +11,14 @@ import { ResponsiveTable } from "@/components/responsive-table"
 import { CoverageNote, DBIPNote } from "@/components/remote"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { fetchRemoteIPs, type RemoteSort } from "@/lib/api"
+import { type RemoteSort } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
 import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { remoteIPsQuery } from "@/lib/queries"
 
 /** Accepts an address and opens its page. */
 function OpenIPForm() {
@@ -79,12 +80,7 @@ export function RemoteIPsPage() {
   // columns sort the listed Remote IPs.
   const text = (remoteTextColumns as readonly string[]).includes(sort.key)
   const server = text ? { by: "total" as RemoteSort, asc: false } : { by: sort.key as RemoteSort, asc: sort.asc }
-  const query = useQuery({
-    queryKey: ["remote-ips", range.value, exporter, server.by, server.asc],
-    queryFn: ({ signal }) => fetchRemoteIPs({ ...resolveRange(range), exporter }, server.by, server.asc, signal),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const query = useQuery(remoteIPsQuery(range, exporter, server.by, server.asc))
   const rangeFrom = resolveRange(range).from
   const fetched = query.data?.result.items ?? []
   const items = !text

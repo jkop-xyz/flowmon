@@ -7,22 +7,20 @@ import { FormError, QueryError, Section, SectionHeading, SectionSkeleton } from 
 import { useConfirm } from "@/hooks/use-confirm"
 import { classificationHistoryId } from "@/lib/anchors"
 import { decodeHash } from "@/lib/rows"
-import { deleteClassificationChange, fetchClassificationHistory } from "@/lib/api"
+import { deleteClassificationChange } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { classificationHistoryQuery, roots } from "@/lib/queries"
 
 /** Every recorded classification change of an Exporter, each a dashed line on charts. */
 export function ClassificationHistory({ address }: { address: string }) {
   const queryClient = useQueryClient()
-  const query = useQuery({
-    queryKey: ["classification-history", address],
-    queryFn: ({ signal }) => fetchClassificationHistory(address, signal),
-  })
+  const query = useQuery(classificationHistoryQuery(address))
   const remove = useSaveMutation({
     mutationFn: (t: string) => deleteClassificationChange(address, t),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["classification-history", address] })
-      void queryClient.invalidateQueries({ queryKey: ["bandwidth"] })
+      void queryClient.invalidateQueries({ queryKey: classificationHistoryQuery(address).queryKey })
+      void queryClient.invalidateQueries({ queryKey: roots.bandwidth })
     },
   }, { success: "Classification change removed.", failed: "Couldn't remove the change", show: (t: string) => `change-${t}` })
   const confirm = useConfirm()

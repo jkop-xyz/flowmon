@@ -24,9 +24,8 @@ import { Status } from "@/components/status"
 import { UsersCard } from "@/components/users-card"
 import { useCan, useSession } from "@/hooks/use-can"
 import { ArrivalReady } from "@/hooks/use-arrival"
-import { fetchLastAuditChange } from "@/lib/audit"
-import { levelSummary, useSystemLogLevel } from "@/lib/system-logs"
-import { fetchUsers } from "@/lib/users"
+import { levelSummary } from "@/lib/system-logs"
+import { lastAuditChangeQuery, systemLogLevelQuery, usersQuery } from "@/lib/queries"
 
 /**
  * Settings: one page of rows in groups, each row closed with its current value. Users, the Audit log
@@ -86,7 +85,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function UsersLinkRow() {
-  const users = useQuery({ queryKey: ["users"], queryFn: ({ signal }) => fetchUsers(signal) }).data?.users
+  const users = useQuery(usersQuery()).data?.users
   return (
     <LinkRow
       to="/settings/users"
@@ -97,7 +96,7 @@ function UsersLinkRow() {
 }
 
 function AuditLinkRow() {
-  const query = useQuery({ queryKey: ["audit", "last-change"], queryFn: ({ signal }) => fetchLastAuditChange(signal) })
+  const query = useQuery(lastAuditChangeQuery())
   return (
     <LinkRow
       to="/settings/audit"
@@ -120,7 +119,7 @@ function AuditLinkRow() {
 }
 
 function DiagnosticsLinkRow() {
-  const state = useSystemLogLevel().data
+  const state = useQuery(systemLogLevelQuery()).data
   const level = state && levelSummary(state)
   return (
     <LinkRow

@@ -13,9 +13,10 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
-import { deleteServiceName, fetchServiceNames, setServiceName, type UserServiceName } from "@/lib/api"
+import { deleteServiceName, setServiceName, type UserServiceName } from "@/lib/api"
 import { serviceKey } from "@/lib/services"
 import { useSaveMutation } from "@/lib/query-client"
+import { roots, userServiceNamesQuery } from "@/lib/queries"
 
 /** Protocols a Service Name can be set for; 0 is every protocol. */
 const protocols: Record<string, string> = { "6": "TCP", "17": "UDP", "0": "Any protocol" }
@@ -26,15 +27,15 @@ const portLabel = (n: { protocol: number; port: number }) =>
 function useInvalidate() {
   const client = useQueryClient()
   return () => {
-    void client.invalidateQueries({ queryKey: ["service-names"] })
-    void client.invalidateQueries({ queryKey: ["user-service-names"] })
+    void client.invalidateQueries({ queryKey: roots.serviceNames })
+    void client.invalidateQueries({ queryKey: userServiceNamesQuery().queryKey })
   }
 }
 
 /** The user's own Service Names, which win over the IANA registry's. */
 export function ServiceNamesRow() {
   const canWrite = useCan("labels:write")
-  const query = useQuery({ queryKey: ["user-service-names"], queryFn: ({ signal }) => fetchServiceNames(signal) })
+  const query = useQuery(userServiceNamesQuery())
   const [editing, setEditing] = useState<UserServiceName | "new" | null>(null)
   const names = query.data?.names ?? []
   const invalidate = useInvalidate()

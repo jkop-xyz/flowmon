@@ -14,7 +14,8 @@ import { type DeviceHealthSummary, type DNSName, type InterfaceProblem } from "@
 import { dnsColors } from "@/lib/chart-colors"
 import { formatBitsPerSecond, formatNumber } from "@/lib/format"
 import { useLocalName } from "@/lib/names"
-import { dnsQuery, useUsageNow } from "@/lib/overview"
+import { dnsQuery } from "@/lib/queries"
+import { useUsageNow } from "@/lib/overview"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
 

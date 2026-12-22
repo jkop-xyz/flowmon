@@ -20,8 +20,6 @@ import {
   addStorageConnection,
   cancelStoreMove,
   deleteOldCopy,
-  fetchStatus,
-  fetchStorage,
   pauseStoreMove,
   removeStorageConnection,
   resumeStoreMove,
@@ -34,21 +32,16 @@ import {
 import { initialValues } from "@/lib/storage"
 import { builtinEngine, engineLabel, engineName, engineStores, moveEta, moveProgress } from "@/lib/stores"
 import { useSaveMutation } from "@/lib/query-client"
+import { roots, statusQuery, storageQuery } from "@/lib/queries"
 
-const storageKey = ["storage"]
 
 /**
  * Which engine each store uses, and the connections to external engines. The form is
  * built from what the server says each engine needs, so a new engine needs no code here.
  */
 export function StorageEnginesRow() {
-  const query = useQuery({
-    queryKey: storageKey,
-    queryFn: ({ signal }) => fetchStorage(signal),
-    // Progress changes by itself while a store moves.
-    refetchInterval: (q) => (q.state.data?.stores.some((m) => m.phase === "moving" || m.phase === "paused") ? 2000 : false),
-  })
-  const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal) })
+  const query = useQuery(storageQuery())
+  const status = useQuery(statusQuery())
   const [adding, setAdding] = useState(false)
   const stores = engineStores(status.data)
   const moving = !!query.data?.stores.some((m) => m.phase === "moving" || m.phase === "paused")
@@ -131,8 +124,8 @@ function StoreMovePanel({
   const [target, setTarget] = useState("")
   const chosen = targets.includes(target) ? target : (targets.find((id) => id === m.old) ?? targets[0] ?? "")
   const done = () => {
-    void queryClient.invalidateQueries({ queryKey: storageKey })
-    void queryClient.invalidateQueries({ queryKey: ["status"] })
+    void queryClient.invalidateQueries({ queryKey: storageQuery().queryKey })
+    void queryClient.invalidateQueries({ queryKey: roots.status })
   }
   const confirm = useConfirm()
   const start = useSaveMutation({
@@ -280,7 +273,7 @@ function ConnectionRow({ connection: c, engines }: { connection: StorageConnecti
   const test = useMutation({ mutationFn: () => testStorage({ id: c.id, engine: c.engine, values: {} }) })
   const remove = useSaveMutation({
     mutationFn: () => removeStorageConnection(c.id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: storageKey }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: storageQuery().queryKey }),
   }, { success: `${c.name} removed.`, failed: `Couldn't remove ${c.name}` })
   const confirm = useConfirm()
   const shown = engine?.fields.filter((f) => !f.secret && c.values[f.key] && ["host", "port", "database", "user"].includes(f.key))
@@ -381,7 +374,7 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
   const save = useSaveMutation({
     mutationFn: () => addStorageConnection({ name, engine: engine.name, values }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: storageKey })
+      void queryClient.invalidateQueries({ queryKey: storageQuery().queryKey })
       onDone()
     },
   }, { success: `${name.trim()} added.`, failed: "Couldn't add the connection" })

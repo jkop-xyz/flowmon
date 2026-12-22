@@ -1,7 +1,8 @@
 import { MutationCache, QueryCache, QueryClient, useMutation, type UseMutationOptions } from "@tanstack/react-query"
 
 import { ApiError } from "@/lib/api"
-import { healthKey, isUnreachable } from "@/lib/connection"
+import { isUnreachable } from "@/lib/connection"
+import { healthQuery, roots } from "@/lib/queries"
 import { toast } from "@/lib/toast"
 
 /**
@@ -63,8 +64,8 @@ export function useSaveMutation<V = void, D = unknown>(
 
 function endSession(client: QueryClient, error: unknown) {
   if (error instanceof ApiError && error.status === 401) {
-    void client.invalidateQueries({ queryKey: ["session"] })
-    void client.invalidateQueries({ queryKey: ["setup"] })
+    void client.invalidateQueries({ queryKey: roots.session })
+    void client.invalidateQueries({ queryKey: roots.setup })
     return true
   }
   return false
@@ -78,8 +79,8 @@ export function createQueryClient(): QueryClient {
       onError: (error, query) => {
         void endSession(client, error)
         // Whether Flowmon is out of reach is the health check's call, not this query's: ask it now.
-        if (isUnreachable(error) && query.queryKey[0] !== healthKey[0]) {
-          void client.refetchQueries({ queryKey: healthKey, type: "active" }, { cancelRefetch: false })
+        if (isUnreachable(error) && query.queryKey[0] !== healthQuery().queryKey[0]) {
+          void client.refetchQueries({ queryKey: healthQuery().queryKey, type: "active" }, { cancelRefetch: false })
         }
       },
     }),

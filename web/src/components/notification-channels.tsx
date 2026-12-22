@@ -1,3 +1,4 @@
+import { eventDigestQuery } from "@/lib/queries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, CircleCheck, Send, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
@@ -22,11 +23,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
 import {
-  fetchChannelKinds,
-  fetchNotificationRules,
-  fetchReports,
-  fetchSettings,
-  fetchUserEmailChannel,
   saveUserEmailChannel,
   sharedChannels,
   type Channel,
@@ -34,11 +30,11 @@ import {
   type ChannelInput,
   type ChannelKind,
 } from "@/lib/api"
-import { channelHealth, eventDigestQuery, latestDeliveries } from "@/lib/attention"
+import { channelHealth, latestDeliveries } from "@/lib/attention"
 import { inputOf, target } from "@/lib/channels"
 import { statusWords } from "@/lib/status"
+import { channelKindsQuery, notificationChannelsQuery, notificationReportsQuery, notificationRulesQuery, settingsQuery, userEmailChannelQuery } from "@/lib/queries"
 
-const channelsKey = ["notification-channels"]
 
 /** The element an error toast's Show goes to. */
 const channelRowId = (id: string) => `channel-${id}`
@@ -52,14 +48,14 @@ export function ChannelsTab() {
   const canChannels = useCan("channels:write")
   const canRules = useCan("rules:write")
   const full = canChannels || canRules
-  const channels = useQuery({ queryKey: channelsKey, queryFn: ({ signal }) => sharedChannels.list(signal) })
-  const kinds = useQuery({ queryKey: ["notification-kinds"], queryFn: ({ signal }) => fetchChannelKinds(signal), staleTime: Infinity })
-  const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  const channels = useQuery(notificationChannelsQuery())
+  const kinds = useQuery(channelKindsQuery())
+  const settings = useQuery(settingsQuery())
   // Who uses each Channel, and its latest message, for the rows' summaries. Either may be refused or
   // fail; the rows then say less.
-  const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal), enabled: full })
-  const reports = useQuery({ queryKey: ["notification-reports"], queryFn: ({ signal }) => fetchReports(signal), enabled: full })
-  const events = useQuery({ ...eventDigestQuery, enabled: full })
+  const rules = useQuery(notificationRulesQuery(full))
+  const reports = useQuery(notificationReportsQuery(full))
+  const events = useQuery(eventDigestQuery(full))
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   // The setting a fix opened the sheet at.
@@ -68,7 +64,7 @@ export function ChannelsTab() {
     setEditing(id)
     setFocus(at)
   }
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: channelsKey })
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: notificationChannelsQuery().queryKey })
   const toggle = useSaveMutation({
     mutationFn: (c: Channel) => sharedChannels.update(c.id, inputOf(c, !c.enabled)),
     onSuccess: refresh,
@@ -76,7 +72,7 @@ export function ChannelsTab() {
     success: (c) => `${c.name} is ${c.enabled ? "off" : "on"}.`,
     undo: async (c) => {
       // Only "on" or "off" goes back; a rename or a new address since stays.
-      const now = queryClient.getQueryData<Channel[]>(channelsKey)?.find((x) => x.id === c.id) ?? c
+      const now = queryClient.getQueryData<Channel[]>(notificationChannelsQuery().queryKey)?.find((x) => x.id === c.id) ?? c
       await sharedChannels.update(c.id, inputOf(now, c.enabled))
       refresh()
     },
@@ -526,7 +522,7 @@ const NO_CHANNEL = "__none__"
  */
 function UserEmailChannel({ channels }: { channels: Channel[] }) {
   const queryClient = useQueryClient()
-  const chosen = useQuery({ queryKey: ["user-email-channel"], queryFn: ({ signal }) => fetchUserEmailChannel(signal) })
+  const chosen = useQuery(userEmailChannelQuery())
   const save = useSaveMutation({
     mutationFn: (channel: string) => saveUserEmailChannel(channel),
     onSuccess: (r) => queryClient.setQueryData(["user-email-channel"], r),

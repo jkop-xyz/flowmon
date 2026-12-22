@@ -1,3 +1,4 @@
+import { healthQuery } from "@/lib/queries"
 import type { QueryCache } from "@tanstack/react-query"
 
 import { onlineManager } from "@tanstack/react-query"
@@ -12,7 +13,7 @@ import { ApiError, NetworkError } from "@/lib/api"
  */
 export function isUnreachable(error: unknown): boolean {
   if (error instanceof ApiError) return error.status === 502 || error.status === 504 || (error.status === 503 && !error.reported)
-  // A cancelled request is not an outage, and neither is a bug in a queryFn: only a request that got no answer.
+  // A cancelled request is not an outage, and neither is a bug in a query function: only a request that got no answer.
   return error instanceof NetworkError
 }
 
@@ -29,8 +30,6 @@ export type Connection = {
   unreachable: boolean
 }
 
-export const healthKey = ["health"] as const
-
 /**
  * Derived from the TanStack Query state, so no request is added for it. The health check is the
  * judge: one endpoint failing (a 502 on a single route) is that endpoint's problem, not Flowmon's.
@@ -41,7 +40,7 @@ export const healthKey = ["health"] as const
 export function connectionOf(cache: QueryCache): Connection {
   let lastOkAt = 0
   for (const query of cache.getAll()) lastOkAt = Math.max(lastOkAt, query.state.dataUpdatedAt)
-  const health = cache.find({ queryKey: healthKey, exact: true })?.state
+  const health = cache.find({ queryKey: healthQuery().queryKey, exact: true })?.state
   const healthDown = health?.status === "error" && isUnreachable(health.error)
   return { lastOkAt, unreachable: healthDown || !onlineManager.isOnline() }
 }

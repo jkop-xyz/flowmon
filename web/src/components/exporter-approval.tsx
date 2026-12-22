@@ -25,6 +25,7 @@ import { parseSubnets } from "@/lib/subnets"
 import { useSaveMutation } from "@/lib/query-client"
 import { approveWarning, sendsInterfaces } from "@/lib/setup"
 import { exporterPath } from "@/lib/anchors"
+import { roots } from "@/lib/queries"
 
 /**
  * Refetches the Exporters. Mutations return its promise from onSuccess, so they stay
@@ -35,8 +36,8 @@ function useInvalidate() {
   const queryClient = useQueryClient()
   return () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["exporters"] }),
-      queryClient.invalidateQueries({ queryKey: ["exporter-options"] }),
+      queryClient.invalidateQueries({ queryKey: roots.exporters }),
+      queryClient.invalidateQueries({ queryKey: roots.exporterOptions }),
     ])
 }
 

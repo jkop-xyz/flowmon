@@ -3,14 +3,11 @@ import { AlertTriangle, WifiOff } from "lucide-react"
 import { useState, type ReactNode } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { isAppStoreDown, isUnreachable } from "@/lib/connection"
 import { Skeleton } from "@/components/ui/skeleton"
 import { JustSignedInContext } from "@/hooks/use-just-signed-in"
-import { fetchSession, fetchSetupStatus } from "@/lib/auth"
-import { isAppStoreDown, isUnreachable } from "@/lib/connection"
+import { sessionQuery, setupStatusQuery } from "@/lib/queries"
 import { ChangePasswordPage, LoginPage, SetUpTwoFactorPage, SetupPage } from "@/pages/auth-pages"
-
-/** How long a failed first load waits before asking again. */
-const retryEvery = 3_000
 
 /** What a failed first load says. Only the first load: a loaded app is never replaced by one of these. */
 function LoadFailed({ error }: { error: unknown }) {
@@ -48,21 +45,9 @@ function LoadFailed({ error }: { error: unknown }) {
 
 /** Shows first-run setup, then the login page, and the app once logged in. */
 export function AuthGate({ children }: { children: ReactNode }) {
-  const setup = useQuery({
-    queryKey: ["setup"],
-    queryFn: ({ signal }) => fetchSetupStatus(signal),
-    retry: false,
-    refetchInterval: (query) => (query.state.status === "error" ? retryEvery : false),
-  })
+  const setup = useQuery(setupStatusQuery())
   const done = setup.data?.step === "done"
-  const session = useQuery({
-    queryKey: ["session"],
-    queryFn: ({ signal }) => fetchSession(signal),
-    enabled: done,
-    retry: false,
-    // A failed first load asks again quickly; once loaded, a check that fails keeps what it knew.
-    refetchInterval: (query) => (query.state.status === "error" ? retryEvery : 60_000),
-  })
+  const session = useQuery(sessionQuery(done))
 
   // Once one of the gate's screens has been shown, the app that follows comes right after a sign-in.
   const [gated, setGated] = useState(false)

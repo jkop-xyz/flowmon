@@ -1,8 +1,10 @@
+import { useQuery } from "@tanstack/react-query"
+
 import { LogBrowser } from "@/components/log-browser"
 import { SystemLogSettings } from "@/components/system-log-level"
 import { formatNumber } from "@/lib/format"
 import { systemLogsApi } from "@/lib/logs"
-import { useSystemLogLevel } from "@/lib/system-logs"
+import { systemLogLevelQuery } from "@/lib/queries"
 
 /**
  * Settings, Diagnostics: Flowmon's own logs. The level and retention rows sit above the same table,
@@ -11,7 +13,7 @@ import { useSystemLogLevel } from "@/lib/system-logs"
  * Component, and Host, Unit and Container, which are the same for every record, are left out.
  */
 export function Diagnostics() {
-  const level = useSystemLogLevel()
+  const level = useQuery(systemLogLevelQuery())
   const state = level.data
   return (
     <>

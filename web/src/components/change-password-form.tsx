@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { changePassword } from "@/lib/users"
 import { useSaveMutation } from "@/lib/query-client"
+import { roots } from "@/lib/queries"
 
 /** Asks for the current password and a new one twice. Used on the Profile and, with a one-time password, on its own. */
 export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => void; size?: "sm" | "default" }) {
@@ -20,8 +21,8 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
       setCurrent("")
       setNext("")
       setRepeat("")
-      await queryClient.invalidateQueries({ queryKey: ["session"] })
-      void queryClient.invalidateQueries({ queryKey: ["sessions"] })
+      await queryClient.invalidateQueries({ queryKey: roots.session })
+      void queryClient.invalidateQueries({ queryKey: roots.sessions })
       onDone?.()
     },
   }, { success: "Password changed.", failed: "Couldn't change the password" })

@@ -19,7 +19,6 @@ import { useSaveMutation } from "@/lib/query-client"
 import {
   createToken,
   expiries,
-  fetchTokens,
   isExpired,
   permissionLabels,
   permissionSummary,
@@ -28,14 +27,15 @@ import {
   type ApiToken,
   type TokenExpiry,
 } from "@/lib/tokens"
+import { apiTokensQuery } from "@/lib/queries"
 
 /** Profile → API tokens, as a row: how many there are, and Add token from the closed row. */
 export function ApiTokensRow({ permissions }: { permissions: Permission[] }) {
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: ["api-tokens"], queryFn: ({ signal }) => fetchTokens(signal) })
+  const query = useQuery(apiTokensQuery())
   const [creating, setCreating] = useState(false)
   const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null)
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["api-tokens"] })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: apiTokensQuery().queryKey })
   const confirm = useConfirm()
   const revoke = useSaveMutation({
     mutationFn: (t: ApiToken) => revokeToken(t.id),
@@ -140,7 +140,7 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
   const save = useMutation({
     mutationFn: () => createToken({ name: name.trim(), expiry, permissions: picked }),
     onSuccess: async (r) => {
-      await queryClient.invalidateQueries({ queryKey: ["api-tokens"] })
+      await queryClient.invalidateQueries({ queryKey: apiTokensQuery().queryKey })
       onDone({ name: r.token.name, secret: r.secret })
     },
   })

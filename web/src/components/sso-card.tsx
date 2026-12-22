@@ -5,14 +5,15 @@ import { CollapsibleRow } from "@/components/collapsible-row"
 import { FormActions, FormError } from "@/components/page"
 import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
-import { fetchMySSO, ssoErrorMessage, startLink, unlinkSSO } from "@/lib/sso"
+import { ssoErrorMessage, startLink, unlinkSSO } from "@/lib/sso"
 import { useSaveMutation } from "@/lib/query-client"
+import { mySSOQuery, roots } from "@/lib/queries"
 
 /** Profile → Single sign-on, as a row: link this account to the identity provider, or unlink it. Hidden while SSO is off. */
 export function SSORow() {
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
-  const query = useQuery({ queryKey: ["my-sso"], queryFn: ({ signal }) => fetchMySSO(signal) })
+  const query = useQuery(mySSOQuery())
   const link = useMutation({
     mutationFn: startLink,
     // The provider asks you to sign in there, then sends you back to this page.
@@ -20,7 +21,7 @@ export function SSORow() {
   })
   const unlink = useSaveMutation({
     mutationFn: unlinkSSO,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["my-sso"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.mySSO }),
   }, { success: "Single sign-on unlinked.", failed: "Couldn't unlink single sign-on" })
   const sso = query.data
   if (!sso?.enabled) return null

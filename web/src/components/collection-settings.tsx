@@ -8,13 +8,14 @@ import { Field, FieldError, FormActions, FormError, QueryError, SavedNote, Secti
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { fetchSettings, saveSettings, type Settings } from "@/lib/api"
+import { saveSettings, type Settings } from "@/lib/api"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { formatBitsPerSecond } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { settingsQuery } from "@/lib/queries"
 
 function useSettings() {
-  return useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  return useQuery(settingsQuery())
 }
 
 /** Saves one setting; `name` keys it so its form's SavedNote can follow it. The form says "Saved" itself, so there is no success toast. */

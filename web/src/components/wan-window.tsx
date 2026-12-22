@@ -5,13 +5,14 @@ import { Link, useLocation } from "react-router"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { TopList } from "@/components/top-list"
 import { Button } from "@/components/ui/button"
-import { fetchTop, type TopDimension, type WANLoad } from "@/lib/api"
+import { type TopDimension, type WANLoad } from "@/lib/api"
 import { offloadId } from "@/lib/anchors"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBitsPerSecond, formatWindow } from "@/lib/format"
 import { windowSearch } from "@/lib/time-range"
 import { flowShare, windowCoverage } from "@/lib/wan-usage"
 import type { Selection } from "@/lib/chart-selection"
+import { wanWindowTopQuery } from "@/lib/queries"
 
 /** Below this share of the counters' traffic, Flows are said to miss a lot. */
 const lowShare = 0.6
@@ -34,11 +35,7 @@ function WindowList({
   // The line's own Exporter, like the coverage, unless one is picked; with several WAN
   // Exporters the lists can't be narrowed to them, so they cover every Exporter.
   const exporter = picked || (wan.exporters.length === 1 ? wan.exporters[0] : "")
-  const query = useQuery({
-    queryKey: ["wan-window-top", dimension, window.from, window.to, exporter],
-    queryFn: ({ signal }) =>
-      fetchTop(dimension, { from: new Date(window.from), to: new Date(window.to), exporter }, signal, 5, { internet: true }),
-  })
+  const query = useQuery(wanWindowTopQuery(dimension, window, exporter))
   return (
     <section className="flex min-w-0 flex-col gap-2">
       <h3 className="text-sm font-medium">{title}</h3>

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchReverseDNS, type ReverseDNSName } from "@/lib/api"
+import { type ReverseDNSName } from "@/lib/api"
+import { reverseDNSQuery } from "@/lib/queries"
 
 /**
  * Reverse DNS names for the addresses on screen. The server answers from its cache and
@@ -8,15 +9,7 @@ import { fetchReverseDNS, type ReverseDNSName } from "@/lib/api"
  */
 export function useReverseDNS(ips: string[]): Record<string, ReverseDNSName> {
   const unique = [...new Set(ips)].sort().slice(0, 200)
-  const query = useQuery({
-    queryKey: ["reverse-dns", unique.join(",")],
-    queryFn: ({ signal }) => fetchReverseDNS(unique, signal),
-    enabled: unique.length > 0,
-    staleTime: 5 * 60_000,
-    // not dimmed: names for rows that draw themselves
-    placeholderData: (previous) => previous,
-    refetchInterval: (q) =>
-      Object.values(q.state.data?.names ?? {}).some((n) => n.status === "pending") ? 1500 : false,
-  })
+  // not dimmed: names for rows that draw themselves
+  const query = useQuery(reverseDNSQuery(unique))
   return query.data?.names ?? {}
 }

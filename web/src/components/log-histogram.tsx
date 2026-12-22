@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { useRef } from "react"
 import { Bar, BarChart, CartesianGrid, ReferenceArea, XAxis, YAxis } from "recharts"
 
@@ -11,7 +11,6 @@ import { SM, useMinWidth } from "@/hooks/use-min-width"
 import type { Extent } from "@/lib/chart-selection"
 import { formatDateTime, formatNumber, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
 import {
-  fetchLogHistogram,
   histogramPoints,
   logQuery,
   severityColors,
@@ -20,9 +19,10 @@ import {
   type SeverityName,
 } from "@/lib/logs"
 import { cn } from "@/lib/utils"
-import { pollEvery, resolveRange, type TimeRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, type TimeRange, useTimeRange } from "@/lib/time-range"
 import type { WindowSubject } from "@/lib/window-pivots"
 import { plotPlacement, useWindowSelection, windowPeaks } from "@/lib/window-selection"
+import { logHistogramQuery } from "@/lib/queries"
 
 const margin = { left: 4, right: 8, top: 8 }
 const yAxisWidth = 44
@@ -64,13 +64,7 @@ export function LogHistogram({
   const mobile = !useMinWidth(SM)
   const box = useRef<HTMLDivElement>(null)
   const filters = logQuery(view, undefined, hideOwn).toString()
-  const histogram = useQuery({
-    queryKey: ["/api/logs", "histogram", range.value, filters],
-    // The range is resolved when fetching, so a poll of a preset counts up to now.
-    queryFn: ({ signal }) => fetchLogHistogram(logQuery(view, resolveRange(range), hideOwn), signal),
-    placeholderData: keepPreviousData,
-    refetchInterval: pollEvery(range, histogramPollMs(range)),
-  })
+  const histogram = useQuery(logHistogramQuery(range, histogramPollMs(range), filters, (w) => logQuery(view, w, hideOwn)))
   const picked = useWindowSelection()
   const kept = picked.selection
 

@@ -11,8 +11,9 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useCan } from "@/hooks/use-can"
 import { muteNotifications, unmuteNotifications, type MuteLength } from "@/lib/api"
-import { muteEnds, mutesKey, useMutes } from "@/lib/mutes"
+import { muteEnds, useMutes } from "@/lib/mutes"
 import { useSaveMutation } from "@/lib/query-client"
+import { notificationMutesQuery } from "@/lib/queries"
 
 const lengths: { value: MuteLength; label: string }[] = [
   { value: "1h", label: "For 1 hour" },
@@ -29,7 +30,7 @@ export function MuteButton({ subject, name, compact = false }: { subject: string
   const can = useCan("notifications:mute")
   const mutes = useMutes()
   const queryClient = useQueryClient()
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: mutesKey })
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: notificationMutesQuery().queryKey })
   const mute = useSaveMutation({
     mutationFn: (length: MuteLength) => muteNotifications(subject, length),
     onSuccess: refresh,

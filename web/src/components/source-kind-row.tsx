@@ -39,8 +39,8 @@ import {
   pickedLocation,
   sourceEndpoint,
   sourceNote,
-  sourcesKey,
-} from "@/lib/sources"
+  } from "@/lib/sources"
+import { roots, sourcesQuery } from "@/lib/queries"
 
 const kindIcons: Record<string, typeof Database> = {
   adguard: ShieldCheck,
@@ -196,7 +196,7 @@ function SourceDetails({
   const queryClient = useQueryClient()
   const off = useSaveMutation({
     mutationFn: () => updateSource(s.id, { kind: s.kind, name: s.name, enabled: false, settings: s.settings }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: sourcesKey }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: sourcesQuery().queryKey }),
   }, { success: `${s.name} is off.`, failed: "Couldn't turn it off" })
   const diagnosis = h.diagnosis
   const fixes: DiagnosisFixes = canWrite
@@ -293,12 +293,12 @@ function SourceForm({
   const { name } = form
   // A Data Source's secrets go in its settings, where an empty one keeps what is stored.
   const input = (): SourceInput => ({ kind: kind.name, name, enabled: form.enabled, settings: form.values })
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: sourcesKey })
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: sourcesQuery().queryKey })
   const save = useSaveMutation({
     mutationFn: () => (source ? updateSource(source.id, input()) : createSource(input())),
     onSuccess: (next) => {
       refresh()
-      void queryClient.invalidateQueries({ queryKey: ["domains"] })
+      void queryClient.invalidateQueries({ queryKey: roots.domains })
       onIssued(next)
       onDone(next)
     },

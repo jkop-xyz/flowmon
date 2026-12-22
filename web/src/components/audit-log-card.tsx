@@ -16,7 +16,6 @@ import {
   auditExportURL,
   auditRanges,
   emptyAuditFilters,
-  fetchAudit,
   saveAuditRetention,
   targetLink,
   type AuditFilters,
@@ -25,6 +24,7 @@ import {
 } from "@/lib/audit"
 import { cn } from "@/lib/utils"
 import { useSaveMutation } from "@/lib/query-client"
+import { auditPagesQuery, roots } from "@/lib/queries"
 import { LG } from "@/hooks/use-min-width"
 
 /** A link to the audit log filtered to one user or one target, for admins only. */
@@ -53,12 +53,7 @@ export function AuditLogCard() {
   // Fixed per search, so loading more pages keeps counting back from the same moment.
   const [asOf, setAsOf] = useState(() => Date.now())
 
-  const query = useInfiniteQuery({
-    queryKey: ["audit", applied, asOf],
-    queryFn: ({ signal, pageParam }) => fetchAudit(applied, asOf, pageParam, signal),
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => (last.hasMore ? pages.reduce((n, p) => n + p.entries.length, 0) : undefined),
-  })
+  const query = useInfiniteQuery(auditPagesQuery(applied, asOf))
   const entries = query.data?.pages.flatMap((p) => p.entries) ?? []
   const opens = useOpenRows()
   const retentionDays = query.data?.pages[0]?.retentionDays
@@ -257,7 +252,7 @@ function RetentionLine({ days }: { days: number }) {
   const [value, setValue] = useState(String(days))
   const save = useSaveMutation({
     mutationFn: () => saveAuditRetention(Number(value)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["audit"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.audit }),
   }, { success: "Audit retention saved.", failed: "Couldn't save the retention" })
   const valid = Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 3650
   return (

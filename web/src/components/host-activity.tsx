@@ -14,7 +14,7 @@ import { EstimateNote } from "@/components/estimate"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { fetchHostTraffic, type HostItem, type HostSummary, type WithIncomplete } from "@/lib/api"
+import { type HostItem, type HostSummary, type WithIncomplete } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
@@ -22,7 +22,8 @@ import { serviceKey, useServiceNames } from "@/lib/services"
 import { hostPath } from "@/lib/hosts"
 import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
+import { hostTrafficQuery } from "@/lib/queries"
 
 const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
   { key: "receivedBps", label: "Received", color: "var(--chart-1)" },
@@ -36,12 +37,7 @@ const trafficSeries: TrafficSeries<"receivedBps" | "sentBps">[] = [
 export function HostActivity({ host, summary, identity }: { host: string; summary: UseQueryResult<WithIncomplete<HostSummary>>; identity?: ReactNode }) {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const traffic = useQuery({
-    queryKey: ["host-traffic", host, range.value, exporter],
-    queryFn: ({ signal }) => fetchHostTraffic(host, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const traffic = useQuery(hostTrafficQuery(range, host, exporter))
   const serviceNames = useServiceNames(
     (summary.data?.result.ports ?? []).map((p) => ({ protocol: p.protocol ?? 0, port: p.servicePort ?? 0 })),
   )

@@ -16,8 +16,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch"
 import { useSaveMutation } from "@/lib/query-client"
 import {
-  fetchNotificationRules,
-  fetchReports,
   myNotifications,
   notificationsOf,
   userRecipient,
@@ -26,6 +24,7 @@ import {
   type UserNotificationsApi,
 } from "@/lib/api"
 import { inputOf, target } from "@/lib/channels"
+import { notificationReportsQuery, notificationRulesQuery, userNotificationsQuery } from "@/lib/queries"
 
 /** The query that holds a user's notification settings: yours is shared with the Rules tab. */
 const keyOf = (api: UserNotificationsApi) => (api.base === myNotifications.base ? ["my-notifications"] : ["user-notifications", api.base])
@@ -45,8 +44,8 @@ function told(now: UserNotifications, rule: string, on: boolean) {
 export function UserNotificationsPanel({ api, self }: { api: UserNotificationsApi; self: boolean }) {
   const queryClient = useQueryClient()
   const key = keyOf(api)
-  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => api.fetch(signal) })
-  const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal) })
+  const query = useQuery(userNotificationsQuery(api))
+  const rules = useQuery(notificationRulesQuery())
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   // The setting a fix opened the sheet at.
@@ -249,9 +248,9 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
  * a Rule or Report names you but nothing reaches you.
  */
 export function UserNotificationsRow() {
-  const mine = useQuery({ queryKey: keyOf(myNotifications), queryFn: ({ signal }) => myNotifications.fetch(signal) })
-  const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal) })
-  const reports = useQuery({ queryKey: ["notification-reports"], queryFn: ({ signal }) => fetchReports(signal) })
+  const mine = useQuery(userNotificationsQuery(myNotifications))
+  const rules = useQuery(notificationRulesQuery())
+  const reports = useQuery(notificationReportsQuery())
   const n = mine.data
   const me = n && userRecipient(n.id)
   const named = !!me && [...(rules.data ?? []), ...(reports.data ?? [])].some((r) => r.enabled && r.recipients.includes(me))

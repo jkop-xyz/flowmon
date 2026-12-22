@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query"
 
 import { useCan } from "@/hooks/use-can"
 import { formatNumber } from "@/lib/format"
-import { fetchLogCount } from "@/lib/logs"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
+import { logCountQuery } from "@/lib/queries"
 
 /**
  * How many Log Lines an address is mentioned in, or a Device sent, in the range. Undefined where there
@@ -12,17 +12,8 @@ import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 function useLogCount(param: "mention" | "device", value: string) {
   const allowed = useCan("logs:read")
   const { range } = useTimeRange()
-  const count = useQuery({
-    queryKey: ["log-count", param, value, range.value],
-    queryFn: ({ signal }) => {
-      const w = resolveRange(range)
-      return fetchLogCount(new URLSearchParams({ [param]: value, from: w.from.toISOString(), to: w.to.toISOString() }), signal)
-    },
-    enabled: allowed,
-    refetchInterval: pollEvery(range, 60_000),
-    // dimmed by the Log lines card (its `refreshing`)
-    placeholderData: (previous) => previous,
-  })
+  // dimmed by the Log lines card (its `refreshing`)
+  const count = useQuery(logCountQuery(range, param, value, allowed))
   if (!allowed || count.isError) return undefined
   return count
 }

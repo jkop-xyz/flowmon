@@ -10,13 +10,13 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatNumber } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { systemLogLevelQuery } from "@/lib/queries"
 import {
   levelSummary,
   levelDurations,
   logLevels,
   setSystemLogLevel,
   setSystemLogRetention,
-  systemLogLevelKey,
   type LevelDuration,
   type SystemLogLevelQuery,
   type LogLevel,
@@ -70,7 +70,7 @@ function LevelForm({ state }: { state: SystemLogLevel }) {
   const [duration, setDuration] = useState<LevelDuration>("15m")
   const mutation = useSaveMutation({
     mutationFn: () => setSystemLogLevel(level, duration),
-    onSuccess: (s) => client.setQueryData(systemLogLevelKey, s),
+    onSuccess: (s) => client.setQueryData(systemLogLevelQuery().queryKey, s),
   }, { success: "Log level set.", failed: "Couldn't set the log level" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -122,7 +122,7 @@ function RetentionForm({ state }: { state: SystemLogLevel }) {
   const [days, setDays] = useState(String(state.retentionDays))
   const mutation = useSaveMutation({
     mutationFn: () => setSystemLogRetention(Number(days)),
-    onSuccess: (s) => client.setQueryData(systemLogLevelKey, s),
+    onSuccess: (s) => client.setQueryData(systemLogLevelQuery().queryKey, s),
   }, { success: "Retention saved.", failed: "Couldn't save the retention" })
   const changed = Number(days) !== state.retentionDays
   return (

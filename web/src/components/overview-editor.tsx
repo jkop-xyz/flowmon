@@ -11,11 +11,11 @@ import {
   defaultLayout,
   isDefault,
   moveSection,
-  overviewLayoutKey,
   setHidden,
   type LayoutEntry,
   type OverviewSectionId,
 } from "@/lib/overview-layout"
+import { overviewLayoutQuery } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import { useSaveMutation } from "@/lib/query-client"
 
@@ -60,7 +60,7 @@ export function OverviewEditor({
       return saveOverviewLayout(draft)
     },
     onSuccess: (layout) => {
-      queryClient.setQueryData(overviewLayoutKey, layout)
+      queryClient.setQueryData(overviewLayoutQuery().queryKey, layout)
       onClose()
     },
   }, { success: "Overview saved.", failed: "Couldn't save the Overview" })

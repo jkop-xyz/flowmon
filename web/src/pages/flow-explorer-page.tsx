@@ -13,9 +13,6 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { LG, SM, useMinWidth } from "@/hooks/use-min-width"
 import {
-  fetchExporterOptions,
-  fetchFlowGroups,
-  fetchFlows,
   type Direction,
   type FlowFilters,
   type FlowGroup,
@@ -27,6 +24,7 @@ import { useExporterFilter } from "@/lib/exporter-filter"
 import { directionInfo, groupLabels } from "@/lib/flows"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { explorerFlowsQuery, explorerGroupsQuery, exporterOptionsQuery } from "@/lib/queries"
 
 const filterKeys = ["host", "device", "remote", "domain", "asn", "country", "protocol", "port", "direction"] as const satisfies (keyof FlowFilters)[]
 const sorts: FlowSort[] = ["end", "start", "bytes", "packets", "duration"]
@@ -75,26 +73,15 @@ function useExplorerState() {
 export function FlowExplorerPage() {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const exporterOptions = useQuery({ queryKey: ["exporter-options"], queryFn: ({ signal }) => fetchExporterOptions(signal) })
+  const exporterOptions = useQuery(exporterOptionsQuery())
   // The Exporter column says nothing when one is picked, or when there is only one.
   const exporterColumnHidden = exporter !== "" || (exporterOptions.data?.length ?? 0) <= 1
   const { filters, sort, asc, size, page, group, update } = useExplorerState()
   const wide = useMinWidth(SM)
   const [params] = useSearchParams()
   const selected = params.get("flow")
-  const query = useQuery({
-    queryKey: ["flows", "explorer", range.value, exporter, filters, sort, asc, size, page],
-    queryFn: ({ signal }) =>
-      fetchFlows({ ...resolveRange(range), exporter }, filters, { sort, asc, limit: size, offset: page * size }, signal),
-    placeholderData: (previous) => previous,
-    enabled: !group,
-  })
-  const groups = useQuery({
-    queryKey: ["flows", "groups", range.value, exporter, filters, group],
-    queryFn: ({ signal }) => fetchFlowGroups({ ...resolveRange(range), exporter }, filters, group as FlowGroupBy, signal),
-    placeholderData: (previous) => previous,
-    enabled: !!group,
-  })
+  const query = useQuery(explorerFlowsQuery(range, { exporter, filters, sort, asc, size, page, enabled: !group }))
+  const groups = useQuery(explorerGroupsQuery(range, { exporter, filters, group, enabled: !!group }))
   // A group's row shows its Flows: its filter added to the others, the grouping dropped.
   const openGroup = (g: FlowGroup) => {
     const open: Record<FlowGroupBy, Record<string, string>> = {

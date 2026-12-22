@@ -1,13 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchSources, type DataSource, type ExporterStatus, type SourceKind } from "@/lib/api"
+import { type DataSource, type ExporterStatus, type SourceKind } from "@/lib/api"
 import { formatAgo } from "@/lib/format"
 import { sourceStatus, statusWords, type StatusName, type Tone } from "@/lib/status"
-
-export const sourcesKey = ["sources"]
+import { sourcesQuery } from "@/lib/queries"
 
 export function useSources() {
-  return useQuery({ queryKey: sourcesKey, queryFn: ({ signal }) => fetchSources(signal), refetchInterval: 15_000 })
+  return useQuery(sourcesQuery())
 }
 
 /** What a kind of source is called in lists: "SNMP devices" rather than "SNMP device". */

@@ -10,11 +10,12 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { ResponsiveTable, type Column, type TableSort } from "@/components/responsive-table"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { EstimateMark } from "@/components/estimate"
-import { fetchFlow, type Direction, type FlowDetail, type FlowItem, type FlowSort } from "@/lib/api"
+import { type Direction, type FlowDetail, type FlowItem, type FlowSort } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
 import { formatBytes, formatDateTime, formatNumber, protocolName } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
+import { flowQuery } from "@/lib/queries"
 import { SM } from "@/hooks/use-min-width"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -294,13 +295,7 @@ function shortEnd(iso: string) {
 
 /** Everything stored about one Flow, in a side panel. */
 export function FlowDetailSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
-  const query = useQuery({
-    queryKey: ["flow", id],
-    queryFn: ({ signal }) => fetchFlow(id!, signal),
-    enabled: !!id,
-    staleTime: Infinity,
-    retry: false,
-  })
+  const query = useQuery(flowQuery(id))
   return (
     <Sheet open={!!id} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl data-[side=right]:sm:max-w-2xl">

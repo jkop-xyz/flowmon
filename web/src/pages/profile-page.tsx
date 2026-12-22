@@ -16,15 +16,16 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
-import { endOtherSessions, endSession, fetchProfile, fetchSessions, roleLabel, saveEmail, type Profile } from "@/lib/users"
+import { endOtherSessions, endSession, roleLabel, saveEmail, type Profile } from "@/lib/users"
 import { useSaveMutation } from "@/lib/query-client"
+import { profileQuery, roots, sessionsQuery } from "@/lib/queries"
 
 /**
  * Your own account, one row per part: email address, notifications, password, two-factor sign-in,
  * API tokens and where you are signed in. Rows are closed unless one needs you.
  */
 export function ProfilePage() {
-  const query = useQuery({ queryKey: ["profile"], queryFn: ({ signal }) => fetchProfile(signal) })
+  const query = useQuery(profileQuery())
   return (
     <Page narrow className="max-w-3xl">
       {query.isPending ? (
@@ -125,8 +126,8 @@ function PasswordRow() {
 
 function SessionsRow() {
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: ["sessions"], queryFn: ({ signal }) => fetchSessions(signal) })
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["sessions"] })
+  const query = useQuery(sessionsQuery())
+  const refresh = () => queryClient.invalidateQueries({ queryKey: roots.sessions })
   const confirm = useConfirm()
   const end = useSaveMutation({
     mutationFn: endSession,

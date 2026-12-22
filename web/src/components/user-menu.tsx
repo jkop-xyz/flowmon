@@ -12,10 +12,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useLogout } from "@/hooks/use-logout"
-import { fetchSession } from "@/lib/auth"
+import { sessionQuery } from "@/lib/queries"
 
 export function UserMenu() {
-  const session = useQuery({ queryKey: ["session"], queryFn: ({ signal }) => fetchSession(signal) })
+  const session = useQuery(sessionQuery())
   const out = useLogout()
 
   return (

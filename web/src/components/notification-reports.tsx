@@ -23,12 +23,8 @@ import { useSaveMutation } from "@/lib/query-client"
 import {
   createReport,
   deleteReport,
-  fetchNotificationUsers,
-  fetchReports,
-  fetchReportSections,
   previewReport,
   sendReportNow,
-  sharedChannels,
   updateReport,
   userRecipient,
   type Channel,
@@ -40,8 +36,8 @@ import {
   type ReportSection,
 } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
+import { notificationChannelsQuery, notificationReportsQuery, notificationUsersQuery, reportSectionsQuery } from "@/lib/queries"
 
-const reportsKey = ["notification-reports"]
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
@@ -425,13 +421,13 @@ const reportRowId = (id: string) => `report-${id}`
 export function ReportsTab() {
   const queryClient = useQueryClient()
   const canWrite = useCan("rules:write")
-  const reports = useQuery({ queryKey: reportsKey, queryFn: ({ signal }) => fetchReports(signal), refetchInterval: 30_000 })
-  const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => sharedChannels.list(signal) })
-  const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) })
-  const sections = useQuery({ queryKey: ["report-sections"], queryFn: ({ signal }) => fetchReportSections(signal), staleTime: Infinity })
+  const reports = useQuery(notificationReportsQuery())
+  const channels = useQuery(notificationChannelsQuery())
+  const users = useQuery(notificationUsersQuery())
+  const sections = useQuery(reportSectionsQuery())
   // "new", a Report's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: reportsKey })
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: notificationReportsQuery().queryKey })
   const confirm = useConfirm()
   const remove = useSaveMutation({
     mutationFn: (r: Report) => deleteReport(r.id),
@@ -445,7 +441,7 @@ export function ReportsTab() {
     success: (c) => `${c.report.name} is ${c.input.enabled ? "on" : "off"}.`,
     undo: async (c) => {
       // Only "on" or "off" goes back; a rename or a new time since stays.
-      const now = queryClient.getQueryData<Report[]>(reportsKey)?.find((r) => r.id === c.report.id) ?? c.report
+      const now = queryClient.getQueryData<Report[]>(notificationReportsQuery().queryKey)?.find((r) => r.id === c.report.id) ?? c.report
       await updateReport(c.report.id, { ...inputOf(now), enabled: c.report.enabled })
       refresh()
     },

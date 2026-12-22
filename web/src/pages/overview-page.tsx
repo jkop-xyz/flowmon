@@ -1,4 +1,4 @@
-import { queryOptions, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Pencil } from "lucide-react"
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
@@ -14,9 +14,6 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Meter, meterWarnAbove, Stat } from "@/components/stat"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
-  fetchBandwidth,
-  fetchOverviewLayout,
-  fetchTop,
   type BandwidthResult,
   type TopDimension,
   type WANLoad,
@@ -28,7 +25,7 @@ import {
   UsageNowCard,
 } from "@/components/overview-network"
 import { WANLoadCard } from "@/components/wan-load-card"
-import { dnsQuery, lineShare, useNetworkOverview, useRouterOS } from "@/lib/overview"
+import { lineShare, useNetworkOverview, useRouterOS } from "@/lib/overview"
 import { RouterOSCard, SecurityNoticesCard } from "@/components/routeros-cards"
 import { DBIPAttribution } from "@/components/geoip"
 import { useGeoIP, usesDBIP } from "@/lib/geoip"
@@ -40,32 +37,13 @@ import { explorerFor } from "@/lib/explorer-link"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { formatBitsPerSecond, formatBytes, formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { resolveRange, useTimeRange, type TimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
-import { overviewLayoutKey, resolveLayout, type OverviewSectionId } from "@/lib/overview-layout"
+import { resolveLayout, type OverviewSectionId } from "@/lib/overview-layout"
+import { bandwidthQuery, dnsQuery, overviewLayoutQuery, topCountriesQuery, topQuery } from "@/lib/queries"
 
 // The map and its shapes are a separate chunk, loaded when the Overview first needs them.
 const WorldMap = lazy(() => import("@/components/world-map"))
-
-type Range = { range: TimeRange; exporter?: string }
-
-/** The chart's query; the figures row reads the same one. */
-const bandwidthQuery = ({ range, exporter }: Range) =>
-  queryOptions({
-    queryKey: ["bandwidth", range.value, exporter],
-    queryFn: ({ signal }) => fetchBandwidth({ ...resolveRange(range), exporter }, signal),
-    refetchInterval: pollEvery(range, 30_000),
-    placeholderData: (previous) => previous,
-  })
-
-/** A top list's query; the figures row reads the Local Hosts and Remote IPs ones for their counts. */
-const topQuery = (dimension: TopDimension, { range, exporter }: Range) =>
-  queryOptions({
-    queryKey: ["top", dimension, range.value, exporter],
-    queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: pollEvery(range, 30_000),
-    placeholderData: (previous) => previous,
-  })
 
 const bandwidthSeries: TrafficSeries<"inboundBps" | "outboundBps">[] = [
   { key: "inboundBps", label: "Inbound", color: "var(--chart-1)" },
@@ -227,23 +205,17 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
   },
 }
 
-/** The saved layout; an error, or a 404 from a server without the endpoint, leaves the default order. */
-const overviewLayoutQuery = queryOptions({
-  queryKey: overviewLayoutKey,
-  queryFn: ({ signal }) => fetchOverviewLayout(signal),
-  retry: false,
-  staleTime: Infinity,
-})
-
 export function OverviewPage() {
   const { search } = useLocation()
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const query = useQuery(bandwidthQuery({ range, exporter }))
+  // dimmed by the cards that draw it
+  const query = useQuery(bandwidthQuery(range, exporter))
   const network = useNetworkOverview()
   const routeros = useRouterOS()
+  // dimmed by the cards that draw it
   const dns = useQuery(dnsQuery(range))
-  const layout = useQuery(overviewLayoutQuery)
+  const layout = useQuery(overviewLayoutQuery())
   const mode = useSetupMode()
   const [editing, setEditing] = useState(false)
   const showDomains = useDomainsShown()
@@ -307,7 +279,7 @@ export function OverviewPage() {
 function BandwidthCard() {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const query = useQuery(bandwidthQuery({ range, exporter }))
+  const query = useQuery(bandwidthQuery(range, exporter))
   return (
     <Card className="min-w-0" refreshing={query.isPlaceholderData}>
       <CardHeader>
@@ -378,12 +350,7 @@ function CountriesCard({ className }: { className?: string }) {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   // One query feeds both the map (every country) and the list (the top few).
-  const countries = useQuery({
-    queryKey: ["top", "countries", range.value, exporter],
-    queryFn: ({ signal }) => fetchTop("countries", { ...resolveRange(range), exporter }, signal, 300),
-    refetchInterval: pollEvery(range, 30_000),
-    placeholderData: (previous) => previous,
-  })
+  const countries = useQuery(topCountriesQuery(range, exporter))
 
   return (
     <Card className={className} refreshing={countries.isPlaceholderData}>
@@ -454,7 +421,7 @@ function TopCard({
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const { search } = useLocation()
-  const query = useQuery(topQuery(dimension, { range, exporter }))
+  const query = useQuery(topQuery(range, dimension, exporter))
 
   return (
     <Card className={className} refreshing={query.isPlaceholderData}>
@@ -499,9 +466,9 @@ function Figures({ wan }: { wan?: WANLoad }) {
   const { search } = useLocation()
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const bandwidth = useQuery(bandwidthQuery({ range, exporter }))
-  const hosts = useQuery(topQuery("devices", { range, exporter }))
-  const remotes = useQuery(topQuery("remotes", { range, exporter }))
+  const bandwidth = useQuery(bandwidthQuery(range, exporter))
+  const hosts = useQuery(topQuery(range, "devices", exporter))
+  const remotes = useQuery(topQuery(range, "remotes", exporter))
   const dns = useQuery(dnsQuery(range))
   const bytes = (key: "inboundBps" | "outboundBps") =>
     bandwidth.data &&

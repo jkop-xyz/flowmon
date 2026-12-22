@@ -21,7 +21,6 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ResponsiveTable } from "@/components/responsive-table"
 import {
-  fetchInterfaces,
   setClassification,
   setInterfaceName,
   startReprocess,
@@ -33,6 +32,7 @@ import {
 import { roleHelp, snmpAndRoles } from "@/lib/classification-help"
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { interfacesQuery } from "@/lib/queries"
 
 const NO_ROLE = "__none__"
 
@@ -54,11 +54,7 @@ export function InterfacesSection({
   /** Leaves setup without Interfaces, when no Flows arrive. */
   onSkip?: () => void
 }) {
-  const query = useQuery({
-    queryKey: ["interfaces", address],
-    queryFn: ({ signal }) => fetchInterfaces(address, signal),
-    refetchInterval: (q) => (q.state.data?.reprocess.running ? 2_000 : setup ? 5_000 : 15_000),
-  })
+  const query = useQuery(interfacesQuery(address, { setup }))
   if (query.isPending) {
     return (
       <Section>
@@ -170,7 +166,7 @@ function InterfacesEditor({
   }, { success: setup ? "WAN saved." : "Interface classification saved.", failed: "Couldn't save the classification" })
   const reprocess = useSaveMutation({
     mutationFn: () => startReprocess(address),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["interfaces", address] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: interfacesQuery(address).queryKey }),
   }, { success: "Reprocessing started.", failed: "Couldn't start reprocessing" })
 
   const dirty = mode !== data.classificationMode || data.interfaces.some((i) => (roles[i.index] ?? "") !== i.role)

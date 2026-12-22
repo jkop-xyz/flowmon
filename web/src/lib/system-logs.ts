@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query"
+import type { UseQueryResult } from "@tanstack/react-query"
 
 import { getJSON, putJSON } from "@/lib/api"
 
@@ -31,14 +31,9 @@ export type SystemLogLevel = {
   dropped: number
 }
 
-export const systemLogLevelKey = ["system-logs", "level"]
-
 export const fetchSystemLogLevel = (signal?: AbortSignal) => getJSON<SystemLogLevel>("/api/system-logs/level", signal)
 
-export const useSystemLogLevel = () =>
-  useQuery({ queryKey: systemLogLevelKey, queryFn: ({ signal }) => fetchSystemLogLevel(signal), refetchInterval: 15_000 })
-
-export type SystemLogLevelQuery = ReturnType<typeof useSystemLogLevel>
+export type SystemLogLevelQuery = UseQueryResult<SystemLogLevel>
 
 export const setSystemLogLevel = (level: LogLevel, duration: LevelDuration) =>
   putJSON<SystemLogLevel>("/api/system-logs/level", { level, duration })

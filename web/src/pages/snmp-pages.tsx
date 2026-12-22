@@ -18,9 +18,6 @@ import { RowTitleLink } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { TableRow } from "@/components/ui/table"
 import {
-  fetchDeviceHealth,
-  fetchInterfaceSeries,
-  fetchSNMPDevice,
   type HealthMetrics,
   type SNMPDevice,
   type SNMPInterface,
@@ -28,8 +25,9 @@ import {
 import { formatBitsPerSecond, formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { sourcesLink } from "@/lib/sources"
 import { usePageSubject } from "@/hooks/use-page-subject"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
 import type { WindowSubject } from "@/lib/window-pivots"
+import { deviceHealthQuery, interfaceSeriesQuery, snmpDeviceQuery } from "@/lib/queries"
 
 const series: TrafficSeries<"inBps" | "outBps">[] = [
   { key: "inBps", label: "In", color: "var(--chart-1)" },
@@ -46,11 +44,7 @@ function utilisation(i: SNMPInterface) {
 export function SNMPDevicePage() {
   const { id = "" } = useParams()
   const { search } = useLocation()
-  const query = useQuery({
-    queryKey: ["snmp-device", id],
-    queryFn: ({ signal }) => fetchSNMPDevice(id, signal),
-    refetchInterval: 30_000,
-  })
+  const query = useQuery(snmpDeviceQuery(id))
   const [picked, setPicked] = useState<number | null>(null)
   usePageSubject(query.data?.source.name)
   if (query.isPending) {
@@ -244,12 +238,7 @@ const deviceSubject = (d: SNMPDevice): WindowSubject => ({ kind: "exporter", exp
 
 function InterfaceChart({ id, iface, subject }: { id: string; iface: SNMPInterface; subject: WindowSubject }) {
   const { range } = useTimeRange()
-  const query = useQuery({
-    queryKey: ["interface-series", id, iface.ifIndex, range.value],
-    queryFn: ({ signal }) => fetchInterfaceSeries(id, iface.ifIndex, resolveRange(range), signal),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const query = useQuery(interfaceSeriesQuery(range, id, iface.ifIndex))
   return (
     <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
@@ -326,12 +315,7 @@ const percentFormat = (v: number) => `${v.toFixed(0)} %`
 /** Device Health: the latest readings, and CPU, memory and temperatures over the range with restarts marked. */
 function HealthCard({ device }: { device: SNMPDevice }) {
   const { range } = useTimeRange()
-  const query = useQuery({
-    queryKey: ["device-health", device.source.id, range.value],
-    queryFn: ({ signal }) => fetchDeviceHealth(device.source.id, resolveRange(range), signal),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const query = useQuery(deviceHealthQuery(range, device.source.id))
   const m = device.health?.metrics
   const restarts = query.data?.restarts ?? []
   const temps = m ? sensors(m).filter((s) => s.kind === "temperature") : []

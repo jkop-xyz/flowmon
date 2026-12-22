@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { setSamplingRate, type ExporterStatus } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { roots } from "@/lib/queries"
 
 /** The error of a rate that is not a whole number in range. */
 const samplingError = "Enter a whole number up to 1,048,576, or leave it empty."
@@ -22,7 +23,7 @@ export function SamplingSection({ exporter }: { exporter: ExporterStatus }) {
   const [value, setValue] = useState(manual > 1 ? String(manual) : "")
   const save = useSaveMutation({
     mutationFn: (rate: number) => setSamplingRate(exporter.address, rate),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["exporters"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.exporters }),
   }, { success: "Sampling rate saved.", failed: "Couldn't save the sampling rate" })
   const st = exporter.sampling
   const announced = st?.announcedRate ?? 0

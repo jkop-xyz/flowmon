@@ -9,10 +9,11 @@ import { GuardedSheet } from "@/components/guarded-sheet"
 import { useDraft } from "@/hooks/use-draft"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
-import { previewMessage, updateNotificationRule, type MessageOverride, type NotificationKind, type NotificationRule } from "@/lib/api"
+import { updateNotificationRule, type MessageOverride, type NotificationKind, type NotificationRule } from "@/lib/api"
 import { useSaveMutation } from "@/lib/query-client"
 import { overrideOf } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
+import { messagePreviewQuery } from "@/lib/queries"
 
 type Drafts = Record<string, MessageOverride>
 
@@ -55,13 +56,8 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
   const id = (k: string) => `message-${rule.id}-${k}`
 
   const settled = useSettled(draft, 300)
-  const preview = useQuery({
-    queryKey: ["message-preview", rule.id, kind.kind, settled.title, settled.body],
-    queryFn: ({ signal }) => previewMessage(rule.id, { kind: kind.kind, ...overrideOf(kind, settled) }, signal),
-    // not dimmed: the preview fades itself while it loads
-    placeholderData: (previous) => previous,
-    retry: false,
-  })
+  // not dimmed: the preview fades itself while it loads
+  const preview = useQuery(messagePreviewQuery(rule, kind.kind, settled, { kind: kind.kind, ...overrideOf(kind, settled) }))
 
   type Change = { messages: Drafts; said: string }
   const save = useSaveMutation({

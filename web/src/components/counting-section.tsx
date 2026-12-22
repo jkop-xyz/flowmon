@@ -8,6 +8,7 @@ import { setCounting, type Counting, type ExporterStatus } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
 import { parseSubnets } from "@/lib/subnets"
+import { roots } from "@/lib/queries"
 
 /** How an approved Exporter's Flows are counted when several Exporters see the same traffic. */
 export function CountingSection({ exporter }: { exporter: ExporterStatus }) {
@@ -26,7 +27,7 @@ export function CountingSection({ exporter }: { exporter: ExporterStatus }) {
     next.subnets.join(",") !== (saved.role === "internal" ? saved.subnets : []).join(",")
   const save = useSaveMutation({
     mutationFn: () => setCounting(exporter.address, next),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["exporters"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.exporters }),
   }, { success: "Counting saved.", failed: "Couldn't save the counting" })
   const c = exporter.counting
 
