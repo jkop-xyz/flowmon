@@ -114,8 +114,7 @@ function PasswordPage({
                 }}
               />
             </Field>
-            <FormError error={mutation.error} />
-            {ssoError && !mutation.error && <p className="text-sm text-destructive">{ssoError}</p>}
+            <FormError error={mutation.error ?? ssoError} />
             <Button type="submit" className="w-full" disabled={mutation.isPending}>
               {mutation.isPending ? "Logging in…" : "Log in"}
             </Button>

@@ -4,7 +4,8 @@ import { useState, type FormEvent } from "react"
 import { useNavigate, useLocation } from "react-router"
 
 import { EstimateMark, EstimateNote } from "@/components/estimate"
-import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { FieldError, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { invalid } from "@/lib/field-errors"
 import { NamedRemote } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { CoverageNote, DBIPNote } from "@/components/remote"
@@ -39,6 +40,8 @@ function OpenIPForm() {
     <form noValidate onSubmit={submit} className="flex flex-col gap-1">
       <div className="flex gap-2">
         <Input
+          id="open-ip"
+          {...invalid("open-ip", error)}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Open an address, e.g. 1.1.1.1"
@@ -50,7 +53,7 @@ function OpenIPForm() {
           Open
         </Button>
       </div>
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <FieldError id="open-ip" error={error} />
     </form>
   )
 }

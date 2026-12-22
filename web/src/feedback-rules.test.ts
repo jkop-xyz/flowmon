@@ -21,6 +21,9 @@ export function setsRequired(line: string) {
   )
 }
 
+/** A red paragraph that shows an error variable, or that a validity check puts up: a form error written by hand. */
+const handWrittenError = /<p [^>]*text-destructive[^>]*>(?:\{\w*[eE]rror\}|[^<{]*(?:Enter|Fill in|Give) )/
+
 /**
  * One feedback rule: a form says what is wrong under the field (see lib/field-errors.ts), so the
  * browser's validation bubbles never show. The browser's own dialogs (alert, confirm, prompt) are
@@ -34,6 +37,24 @@ describe("feedback rule", () => {
         .map(() => f.name),
     )
     expect(wrong).toEqual([])
+  })
+
+  it("shows a form's error through FormError or FieldError, not a red paragraph of its own", () => {
+    const wrong = files
+      .filter((f) => f.name !== "components/page.tsx" && handWrittenError.test(f.text))
+      .map((f) => f.name)
+    expect(wrong).toEqual([])
+  })
+
+  it("sees a hand-written error in every shape it took", () => {
+    for (const line of [
+      '{error && <p className="text-sm text-destructive">{error}</p>}',
+      '{ssoError && !mutation.error && <p className="text-sm text-destructive">{ssoError}</p>}',
+      '{!valid && <p className="text-sm text-destructive">Enter a whole number up to 1,048,576, or leave it empty.</p>}',
+    ]) {
+      expect(handWrittenError.test(line), line).toBe(true)
+    }
+    expect(handWrittenError.test('<p className="pb-2 text-xs text-destructive">The stream dropped. Reconnecting.</p>')).toBe(false)
   })
 
   it("leaves a missing value to the form's own check, not the required attribute", () => {

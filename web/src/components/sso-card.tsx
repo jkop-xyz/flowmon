@@ -58,8 +58,7 @@ export function SSORow() {
             This account has no password, so single sign-on is the only way in and can't be unlinked.
           </p>
         ))}
-      {linkError && !sso.linked && <p className="text-sm text-destructive">{linkError}</p>}
-      <FormError error={link.error ?? unlink.error} />
+      <FormError error={link.error ?? unlink.error ?? (sso.linked ? undefined : linkError)} />
     </CollapsibleRow>
   )
 }
