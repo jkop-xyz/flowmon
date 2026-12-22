@@ -78,3 +78,7 @@ An admin's password reset doesn't end a user's tokens, because a token is a sepa
 Revoke a token on your Profile, and an admin can revoke anyone's from the **API tokens** column on Settings → Users. It stops working at once; there is no cache.
 
 Each token shows when and from which address it was last used. That is written at most once a minute per token.
+
+## API changes
+
+[API changes in 2.8](api-changes-2.8.md) lists the routes, fields and answers that change in 2.8, for scripts written against 2.7.

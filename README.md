@@ -241,6 +241,7 @@ The Flow Store holds Flows, Rollups, DNS Queries and Interface Counters, and the
 | [Single sign-on](docs/sso.md) | Sign in with Authentik, Pocket ID, Keycloak or another OpenID Connect provider, with roles from groups |
 | [Two-factor sign-in](docs/two-factor.md) | Authenticator app codes and recovery codes for password logins, and the way back in after losing both |
 | [API tokens](docs/api-tokens.md) | Personal tokens for scripts, Home Assistant and Grafana, and what they can do |
+| [API changes in 2.8](docs/api-changes-2.8.md) | Routes, fields and answers that change in 2.8, for scripts written against 2.7 |
 | [Glossary](GLOSSARY.md) | What Flow, Exporter, Local Host, Device and the other terms mean here |
 
 Flowmon receives flows over UDP only. IPFIX over SCTP may come later ([#28](https://github.com/jkop-xyz/flowmon/issues/28)). IPFIX over TCP and RFC 6313 structured lists aren't planned.
