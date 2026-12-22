@@ -90,13 +90,13 @@ What happens, with Flowmon running and Flows arriving the whole time:
 - When every day matches, with writes held for an instant, reads switch to ClickHouse in one step. The footer says "Flow Store: moving to ClickHouse" until then.
 - A restart in the middle is fine: the move picks up where it was. If ClickHouse is down the move waits and Flowmon keeps writing to DuckDB.
 
-While it copies, Domain Rollups and Top Remote IPs are not built (the copy carries what was built), so the last hours of the Domains page lag until the switch; they catch up afterwards. While the move is paused, or waits because ClickHouse is down or a copy failed, they are built on DuckDB as usual and the days they changed are copied again. Retention keeps a raw day that Domain Rollups haven't counted yet until they have. Reprocessing is refused until the move is done, and a move won't start while a reprocess runs. Before it switches, the move compares every table and day on both engines by rows and by the sums of their numbers, and copies a day again when they differ. If you move Flow Data *into* DuckDB, the DuckDB file is locked for each table-day while it is copied, so Devices' address history pauses for that long.
+While it copies, Domain Rollups and Top Remote IPs are not built (the copy carries what was built), so the last hours of the Domains page lag until the switch; they catch up afterwards. While the move is paused, or waits because ClickHouse is down or a copy failed, they are built on DuckDB as usual and the days they changed are copied again. Retention keeps a raw day that Domain Rollups haven't counted yet until they have. Reprocessing is refused until the move is done, and a move won't start while a reprocess runs. Before it switches, the move compares every table and day on both engines by rows and by the sums of their numbers, and copies a day again when they differ.
 
 A move takes as long as its data does: in a test with 30 days of 50,000 generated Flows a day (1.5 million Flows) it took 37 seconds to ClickHouse, with a restart in the middle.
 
 ## Moving back
 
-Pick **DuckDB** on the same row and press **Move to DuckDB**. It works the same way and reuses whatever the old copy left in the DuckDB file: every day is copied over it. Moving back takes longer, since DuckDB takes rows slower than ClickHouse (about 10 minutes in the same run).
+Pick **DuckDB** on the same row and press **Move to DuckDB**. It works the same way and reuses whatever the old copy left in the DuckDB file: every day is copied over it. Moving back takes longer, since DuckDB takes rows slower than ClickHouse: in a test, a day of 1.2 million Flows (4 million rows with its Rollups and DNS Queries) took 31 seconds and a day of 3.6 million Flows 80 seconds, with Flows arriving meanwhile.
 
 ## What stays in /data after a move
 

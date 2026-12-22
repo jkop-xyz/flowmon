@@ -86,8 +86,9 @@ var _ flowdata.ReprocessStore = (*Store)(nil)
 // readLimit is the server-side time limit of a read, in seconds.
 const readLimit = 300
 
-// longConns is how many statements of s.long can run at once.
-const longConns = 8
+// longConns is how many statements of s.long can run at once: the exports of a whole day,
+// which a store move starts together, and some counts and builds beside them.
+var longConns = len(flowdata.Tables) + 8
 
 // Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
 // creates the database if it is missing, claims it, and applies pending migrations. It
@@ -221,10 +222,11 @@ func (s *Store) rctx(ctx context.Context) context.Context {
 }
 
 // exportCtx is for an export, whose rows wait while what they feed is busy. By default the
-// server ends a statement whose client takes nothing for 5 minutes (send_timeout).
+// server ends a statement whose client takes nothing for 5 minutes (send_timeout). Two
+// threads keep small what each of a day's exports holds on the server meanwhile.
 func exportCtx(ctx context.Context) context.Context {
 	return ch.Context(ctx, ch.WithSettings(ch.Settings{
-		"send_timeout": int(chconn.PatientLimit.Seconds()), "max_block_size": exportBatch,
+		"send_timeout": int(chconn.PatientLimit.Seconds()), "max_block_size": exportBatch, "max_threads": 2,
 	}))
 }
 

@@ -1,8 +1,13 @@
 package clickhouse
 
 import (
+	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"net/netip"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +16,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhousetest"
+	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
 func shortReads(t *testing.T) {
@@ -148,5 +154,158 @@ func TestAnExportWaitsForItsConsumer(t *testing.T) {
 	})
 	if err != nil || got != flows {
 		t.Errorf("%d of %d rows, %v", got, flows, err)
+	}
+}
+
+// busyDuck holds every ReplaceDay of a day until release is closed.
+type busyDuck struct {
+	flowdata.Store
+	day     time.Time
+	started func()
+	release chan struct{}
+}
+
+func (b busyDuck) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
+	if day.Equal(b.day) {
+		b.started()
+		<-b.release
+	}
+	return b.Store.ReplaceDay(ctx, t, day, rows)
+}
+
+// A day whose Tables are each more than the client buffers moves from ClickHouse to DuckDB
+// while Flows arrive, and a page can read ClickHouse while every export waits.
+func TestABusyDayMovesBackToDuckDB(t *testing.T) {
+	smallExports(t)
+	s := open(t, userWith(t, clickhousetest.NewDatabase(t), "max_block_size = 100"))
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	yesterday := today.AddDate(0, 0, -1)
+	const flows = 3000
+	mk := func(i int, end time.Time) flow.Flow {
+		f := revFlows(0, end, 1)[0]
+		f.Local = netip.AddrFrom4([4]byte{192, 168, 88, byte(1 + i%250)})
+		f.Peer = netip.AddrFrom4([4]byte{198, 51, 100, byte(i / 250)})
+		f.Src, f.Dst, f.PeerPort, f.DstPort = f.Local, f.Peer, uint16(i%1000), uint16(i%1000)
+		f.LocalMAC = flow.MAC{2, 0, 0, 0, byte(i / 250), byte(i % 250)}
+		f.Domain = fmt.Sprintf("d%d.example.com", i)
+		return f
+	}
+	if _, err := s.BuildDomainRollups(ctx, yesterday); err != nil {
+		t.Fatal(err)
+	}
+	var fs []flow.Flow
+	var qs []flowdata.DNSQuery
+	for i := range flows {
+		fs = append(fs, mk(i, yesterday.Add(time.Hour)))
+		qs = append(qs, flowdata.DNSQuery{Time: yesterday.Add(time.Hour), Source: "dns", Client: fs[i].Local, Name: fs[i].Domain, Registrable: "example.com", Type: "A", Status: "NOERROR"})
+	}
+	if err := s.Write(ctx, fs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteDNS(ctx, qs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BuildTopRemote(ctx, today, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.BuildDomainRollups(ctx, yesterday.Add(2*time.Hour)); err != nil || n != flows {
+		t.Fatalf("Domain Rollups of %d Flows, %v", n, err)
+	}
+	var counters []flowdata.Row
+	for i := range flows {
+		n := uint64(1)
+		counters = append(counters, flowdata.Row{yesterday.Add(time.Hour), "snmp", uint32(i), n, n, n, n, n, n, n, n, float64(60)})
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableIfaceMinute, flowdata.TableIfaceHour} {
+		if err := s.ImportDay(ctx, tb, yesterday, stream(counters...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	big := 0
+	for _, tb := range flowdata.Tables {
+		if n, err := s.CountDay(ctx, tb, yesterday); err != nil {
+			t.Fatal(err)
+		} else if n > 1000 {
+			big++
+		}
+	}
+	if big < 9 {
+		t.Fatalf("only %d Tables have a day that outgrows the buffers", big)
+	}
+
+	duck := revDuck(t, "back.duckdb")
+	waiting, release := make(chan struct{}), make(chan struct{})
+	target := busyDuck{Store: duck, day: yesterday, started: sync.OnceFunc(func() { close(waiting) }), release: release}
+	router := flowdata.NewRouter(&flowdata.Side{Store: s}, nil)
+	mover := storemove.New("flows", storemove.Options{
+		Subject: flowdata.MoveSubject{Router: router, Opener: func(_ context.Context, id string) (*flowdata.Side, error) {
+			if id == storemove.Builtin {
+				return &flowdata.Side{Store: target}, nil
+			}
+			return nil, errors.New("no such engine")
+		}},
+		Ledger: &revLedger{st: storemove.State{Store: "flows", Active: "ch"}}, Label: "Flow Store", Retry: 20 * time.Millisecond, CloseDelay: time.Millisecond,
+	})
+	if err := mover.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mover.Close)
+	if err := mover.Start(ctx, storemove.Builtin); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waiting:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("no export of the day got going: %+v", mover.Status())
+	}
+	var written atomic.Int64
+	written.Store(flows)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			if err := router.Write(ctx, []flow.Flow{mk(i%flows, yesterday.Add(2*time.Hour))}); err != nil {
+				t.Error(err)
+				return
+			}
+			written.Add(1)
+		}
+	}()
+	for range 5 {
+		if _, err := router.Flows(ctx, flowdata.FlowQuery{From: yesterday, To: today, Limit: 10}); err != nil {
+			t.Errorf("a page's read while the day is exported: %v", err)
+		}
+	}
+	close(release)
+	for deadline := time.Now().Add(40 * time.Second); mover.Status().Phase != storemove.Switched; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("never switched: %+v", mover.Status())
+		}
+	}
+	close(stop)
+	<-stopped
+	if err := duck.Compact(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := duck.CountDay(ctx, flowdata.TableFlows, yesterday); err != nil || n != written.Load() {
+		t.Errorf("DuckDB has %d raw Flows of the day, want the %d written: %v", n, written.Load(), err)
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableFlows, flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+		sums, err := duck.SumDay(ctx, tb, yesterday)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total := sums[0]
+		if tb != flowdata.TableFlows {
+			total += sums[1] // received and sent
+		}
+		if want := float64(1000 * written.Load()); total != want {
+			t.Errorf("%s: %v bytes on DuckDB, want %v", tb, total, want)
+		}
 	}
 }
