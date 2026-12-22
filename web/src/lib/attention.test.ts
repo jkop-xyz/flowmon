@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest"
 
-import { ApiError, NetworkError, type Channel, type DataSource, type ExporterStatus, type InterfacesResponse, type NotificationEvent } from "@/lib/api"
-import { attentionItems as items, ofKind, readChecks, setupDone, setupSteps, type AttentionInputs } from "./attention"
+import {
+  ApiError,
+  NetworkError,
+  type Channel,
+  type DataSource,
+  type DeviceSoftware,
+  type ExporterStatus,
+  type InterfacesResponse,
+  type NotificationEvent,
+  type RouterOSOverview,
+  type SecurityNotice,
+} from "@/lib/api"
+import { attentionItems as items, mikrotikNotices, ofKind, readChecks, setupDone, setupSteps, type AttentionInputs } from "./attention"
 
 const now = Date.parse("2026-12-16T12:00:00Z")
 const attentionItems = (inputs: Omit<AttentionInputs, "now"> & { now?: number }) => items({ now, ...inputs })
@@ -138,6 +149,49 @@ describe("attentionItems", () => {
       ["exporter-silent", "198.51.100.2"],
       ["exporter-silent", "198.51.100.3"],
     ])
+  })
+
+  describe("RouterOS", () => {
+    const device = (name: string, over: Partial<DeviceSoftware> = {}): DeviceSoftware => ({
+      source: name,
+      name,
+      version: "7.12.1",
+      released: "2023-11-17T00:00:00Z",
+      seen: "2026-12-16T11:59:00Z",
+      channel: "stable",
+      latest: { version: "7.16.2", released: "2024-11-26T00:00:00Z", changelog: "https://mikrotik.com/download/changelogs?7.16.2" },
+      updateAvailable: true,
+      ...over,
+    })
+    const notice = (title: string, published: string): SecurityNotice => ({ title, link: `https://mikrotik.com/supportsec/${title}`, published, summary: "" })
+    const routerOS = (...devices: DeviceSoftware[]) => ({
+      devices,
+      notices: [notice("winbox", "2024-03-01T00:00:00Z"), notice("old", "2023-01-01T00:00:00Z")],
+    })
+    const rows = (routeros: RouterOSOverview) => attentionItems({ exporters: [], sources: [], interfaces: {}, routeros })
+
+    it("flags a security notice published after the installed RouterOS came out, linking to it", () => {
+      const [item, update] = rows(routerOS(device("edge-router")))
+      expect(item).toMatchObject({ kind: "routeros-notice", subject: "edge-router", version: "7.12.1", href: "https://mikrotik.com/supportsec/winbox" })
+      expect(ofKind([item], "routeros-notice")[0].notices.map((n) => n.title)).toEqual(["winbox"])
+      expect(update).toMatchObject({ kind: "routeros-update", subject: "edge-router", latest: "7.16.2", href: "https://mikrotik.com/download/changelogs?7.16.2" })
+    })
+
+    it("names every device of one version in one row, and links to MikroTik's list for several notices", () => {
+      const data = routerOS(device("edge-router"), device("garage-ap"), device("lab", { version: "7.16.2", released: "2024-11-26T00:00:00Z", updateAvailable: false }))
+      data.notices.unshift(notice("dns", "2024-12-01T00:00:00Z"))
+      expect(rows(data).map((i) => [i.kind, i.subject, i.href])).toEqual([
+        ["routeros-notice", "edge-router and garage-ap", mikrotikNotices],
+        ["routeros-notice", "lab", "https://mikrotik.com/supportsec/dns"],
+        ["routeros-update", "edge-router and garage-ap", "https://mikrotik.com/download/changelogs?7.16.2"],
+      ])
+    })
+
+    it("says nothing for an up-to-date device with no newer notice, or one whose release date is unknown", () => {
+      const current = device("edge-router", { version: "7.16.2", released: "2024-11-26T00:00:00Z", updateAvailable: false })
+      const unknown = device("garage-ap", { released: undefined, latest: undefined, updateAvailable: false })
+      expect(rows(routerOS(current, unknown))).toEqual([])
+    })
   })
 })
 

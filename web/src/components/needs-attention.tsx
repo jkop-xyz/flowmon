@@ -1,4 +1,4 @@
-import { Check, CircleDashed } from "lucide-react"
+import { Check, CircleDashed, ExternalLink } from "lucide-react"
 import type { ReactNode } from "react"
 import { Link } from "react-router"
 
@@ -107,6 +107,8 @@ const fixLabel: Record<Exclude<AttentionItem["kind"], "unreachable">, string> = 
   "source-failing": "Open",
   "channel-failing": "Open",
   "check-failed": "Open",
+  "routeros-notice": "Read",
+  "routeros-update": "Changelog",
   "events-repeated": "See Activity",
 }
 
@@ -126,6 +128,10 @@ function rowStatus(item: AttentionItem): { tone: Tone; label: string } {
     case "check-failed":
     case "unreachable":
       return { tone: "warning", label: "Unknown" }
+    case "routeros-notice":
+      return { tone: "warning", label: "Security" }
+    case "routeros-update":
+      return { tone: "idle", label: "Update" }
     case "events-repeated":
       return { tone: "idle", label: "Repeating" }
   }
@@ -208,6 +214,31 @@ function describe(item: AttentionItem, now: number): ReactNode {
           <span className="text-muted-foreground">: {item.error}. Flowmon can't say all is well until it can.</span>
         </>
       )
+    case "routeros-notice":
+      return (
+        <>
+          {item.notices.length === 1 ? (
+            <>
+              <b className="font-medium">A MikroTik security notice</b>, “{item.notices[0].title}”, came
+            </>
+          ) : (
+            <>
+              <b className="font-medium">{item.notices.length} MikroTik security notices</b> came
+            </>
+          )}{" "}
+          out after RouterOS {item.version}, installed on <b className="font-medium">{item.subject}</b>.
+          <span className="text-muted-foreground">
+            {item.notices.length === 1 ? " Read it to see whether it affects you." : " Read them to see whether they affect you."}
+          </span>
+        </>
+      )
+    case "routeros-update":
+      return (
+        <>
+          <b className="font-medium">RouterOS {item.latest}</b> is out on {item.channel}, newer than the {item.version} on{" "}
+          <b className="font-medium">{item.subject}</b>.
+        </>
+      )
     case "events-repeated":
       return (
         <>
@@ -217,6 +248,9 @@ function describe(item: AttentionItem, now: number): ReactNode {
       )
   }
 }
+
+/** A fix that is on MikroTik's site, not in Flowmon. */
+const isExternal = (href: string) => href.startsWith("https://")
 
 function Problems({ items, exporters, now }: { items: AttentionItem[]; exporters: ExporterStatus[]; now: number }) {
   if (items.length === 0) {
@@ -235,7 +269,14 @@ function Problems({ items, exporters, now }: { items: AttentionItem[]; exporters
               <div className="flex items-center gap-2">
                 {item.kind !== "unreachable" && (
                   <Button asChild size="sm" variant="outline">
-                    <Link to={item.href}>{fixLabel[item.kind]}</Link>
+                    {isExternal(item.href) ? (
+                      <a href={item.href} target="_blank" rel="noreferrer">
+                        {fixLabel[item.kind]}
+                        <ExternalLink aria-hidden />
+                      </a>
+                    ) : (
+                      <Link to={item.href}>{fixLabel[item.kind]}</Link>
+                    )}
                   </Button>
                 )}
                 {waiting && <ApproveButton exporter={waiting} />}

@@ -10,11 +10,14 @@ import {
   type Channel,
   type CollectionStatus,
   type DataSource,
+  type DeviceSoftware,
   type Diagnosis,
   type ExporterStatus,
   type InterfacesResponse,
   type ListenerStatus,
   type NotificationEvent,
+  type RouterOSOverview,
+  type SecurityNotice,
 } from "@/lib/api"
 import { exporterPath } from "@/lib/anchors"
 import { diagnosisOf } from "@/lib/diagnosis"
@@ -23,6 +26,7 @@ import { useConnection } from "@/hooks/use-connection"
 import { isUnreachable } from "@/lib/connection"
 import { byRuleAndKind, groupEvents, repeatedSummary } from "@/lib/event-groups"
 import { useSaveMutation } from "@/lib/query-client"
+import { useRouterOS } from "@/lib/overview"
 import { isReceiving, sourcesLink, useSources } from "@/lib/sources"
 
 /** Something that needs a person: what it is, what to call it, and where to deal with it. */
@@ -91,6 +95,27 @@ export type AttentionItem =
       diagnosis?: Diagnosis
     }
   | {
+      /**
+       * MikroTik published security notices after the RouterOS these devices run came out, so
+       * that release can't hold their fixes. `href` is the notice, or MikroTik's list of them.
+       */
+      kind: "routeros-notice"
+      subject: string
+      href: string
+      version: string
+      /** Newest first. */
+      notices: SecurityNotice[]
+    }
+  | {
+      /** A newer RouterOS is out on these devices' update channel. `href` is its changelog. */
+      kind: "routeros-update"
+      subject: string
+      href: string
+      version: string
+      latest: string
+      channel: string
+    }
+  | {
       /** The same Event over and over, grouped: "Phone bypassed AdGuard Home 42× to 15 addresses". */
       kind: "events-repeated"
       subject: string
@@ -124,6 +149,8 @@ export type AttentionInputs = {
   unchecked?: Unchecked[]
   /** Set while Flowmon can't be reached: when data last arrived, in ms. */
   unreachableSince?: number
+  /** What the MikroTik devices run, the newest RouterOS and MikroTik's security notices, once read. */
+  routeros?: RouterOSOverview
 }
 
 /** How many of the last day's Events one request asks for: the most the API gives. */
@@ -246,6 +273,7 @@ export function attentionItems({
   now,
   unchecked = [],
   unreachableSince,
+  routeros,
 }: AttentionInputs): AttentionItem[] {
   const named = (e: ExporterStatus) => e.name || e.address
   return [
@@ -315,6 +343,7 @@ export function attentionItems({
     ...failingChannels(channels, events).map(
       (c): AttentionItem => ({ kind: "channel-failing", subject: c.name, href: channelsLink, diagnosis: c.diagnosis }),
     ),
+    ...routerOSItems(routeros),
     // A problem is listed above as what it is; what repeats here is the notices.
     ...byRuleAndKind(groupEvents(events).filter((g) => !g.problem && g.events.length >= repeatedFrom)).map(
       (line): AttentionItem => ({
@@ -326,6 +355,49 @@ export function attentionItems({
       }),
     ),
   ]
+}
+
+/** MikroTik's list of security notices, for a row that has several. */
+export const mikrotikNotices = "https://mikrotik.com/supportsec"
+
+const names = new Intl.ListFormat("en", { type: "conjunction" })
+
+/**
+ * One row per installed RouterOS that security notices came out after, and one per update that
+ * is out, each naming the devices it is about. The Overview's RouterOS cards may be off, so a
+ * notice is never hidden.
+ */
+function routerOSItems(routeros: RouterOSOverview | undefined): AttentionItem[] {
+  const devices = routeros?.devices ?? []
+  const group = (ds: DeviceSoftware[], key: (d: DeviceSoftware) => string) => {
+    const groups = new Map<string, DeviceSoftware[]>()
+    for (const d of ds) groups.set(key(d), [...(groups.get(key(d)) ?? []), d])
+    return [...groups.values()]
+  }
+  const subject = (ds: DeviceSoftware[]) => names.format(ds.map((d) => d.name))
+  const notices = group(
+    devices.filter((d) => d.released),
+    (d) => d.version,
+  ).flatMap((ds): AttentionItem[] => {
+    const after = (routeros?.notices ?? []).filter((n) => n.published > ds[0].released!)
+    if (after.length === 0) return []
+    const href = after.length === 1 ? after[0].link : mikrotikNotices
+    return [{ kind: "routeros-notice", subject: subject(ds), href, version: ds[0].version, notices: after }]
+  })
+  const updates = group(
+    devices.filter((d) => d.updateAvailable && d.latest),
+    (d) => `${d.version} ${d.latest!.version} ${d.channel}`,
+  ).map(
+    (ds): AttentionItem => ({
+      kind: "routeros-update",
+      subject: subject(ds),
+      href: ds[0].latest!.changelog,
+      version: ds[0].version,
+      latest: ds[0].latest!.version,
+      channel: ds[0].channel,
+    }),
+  )
+  return [...notices, ...updates]
 }
 
 /** The items of one kind, typed as that kind. */
@@ -361,6 +433,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
   })
   const events = useQuery(recentEventsQuery)
   const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
+  const routeros = useRouterOS()
   const { lastOkAt, unreachable } = useConnection()
   const { ready, unchecked } = readChecks([
     { what: "the Exporters", href: "/sources", query: exportersQuery },
@@ -369,6 +442,8 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     { what: "the Notification Channels", href: channelsLink, query: channels },
     { what: "the Events of the last day", href: activityLink, query: events },
     { what: "whether Flows arrive", href: "/sources", query: status },
+    // It may wait seconds on MikroTik, so the rest doesn't wait for it; a failure still counts.
+    { what: "what RouterOS the devices run", href: sourcesLink("snmp"), query: { ...routeros, isPending: false } },
   ])
   return {
     exporters: exporters ?? [],
@@ -381,6 +456,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     now: exportersQuery.dataUpdatedAt,
     unchecked,
     unreachableSince: unreachable ? lastOkAt : undefined,
+    routeros: routeros.data,
     listeners: exportersQuery.data?.listeners ?? [],
     ready,
   }

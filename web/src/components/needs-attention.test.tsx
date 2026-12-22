@@ -7,7 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { NeedsAttention } from "@/components/needs-attention"
-import { NetworkError, type Channel, type CollectionStatus, type DataSource, type ExporterStatus, type NotificationEvent } from "@/lib/api"
+import {
+  NetworkError,
+  type Channel,
+  type CollectionStatus,
+  type DataSource,
+  type ExporterStatus,
+  type NotificationEvent,
+  type RouterOSOverview,
+} from "@/lib/api"
 import { useSetupMode } from "@/lib/attention"
 
 const exporter = (address: string, approval: ExporterStatus["approval"], over: Partial<ExporterStatus> = {}) =>
@@ -56,13 +64,25 @@ type World = {
   loading?: string[]
   /** The health check says Flowmon can't be reached. */
   unreachable?: boolean
+  routeros?: RouterOSOverview
 }
 
 function Block() {
   return <NeedsAttention mode={useSetupMode()} />
 }
 
-function renderBlock({ exporters = [], sources = [], channels = [], events = [], dismissed = false, wan = {}, collection = {}, loading = [], unreachable = false }: World) {
+function renderBlock({
+  exporters = [],
+  sources = [],
+  channels = [],
+  events = [],
+  dismissed = false,
+  wan = {},
+  collection = {},
+  loading = [],
+  unreachable = false,
+  routeros = { devices: [], notices: [] },
+}: World) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(["exporters"], { exporters, listeners: [{ address: "0.0.0.0:2055" }] })
   client.setQueryData(["sources"], { kinds: [], sources })
@@ -76,6 +96,7 @@ function renderBlock({ exporters = [], sources = [], channels = [], events = [],
       .setState({ status: "error", error: new NetworkError(new TypeError("Failed to fetch")), errorUpdatedAt: Date.now() })
   }
   client.setQueryData(["getting-started"], { dismissed })
+  client.setQueryData(["overview-routeros"], routeros)
   client.setQueryData(["session"], { username: "test", permissions: ["read", "exporters:write", "preferences:write"] })
   for (const [address, hasWan] of Object.entries(wan)) {
     if (loading.includes("interfaces")) break
@@ -250,6 +271,35 @@ describe("Needs attention", () => {
     const rows = screen.getAllByRole("listitem")
     expect(rows).toHaveLength(1)
     expect(rows[0].textContent).toContain("DNS bypasses AdGuard Home: 6× from 2 Devices")
+  })
+
+  it("lists a RouterOS security notice and update, even with the RouterOS cards off, linking out to MikroTik", () => {
+    renderBlock({
+      dismissed: true,
+      exporters: [exporter("198.51.100.1", "approved")],
+      routeros: {
+        devices: [
+          {
+            source: "s1",
+            name: "edge-router",
+            version: "7.12.1",
+            released: "2023-11-17T00:00:00Z",
+            seen: "",
+            channel: "stable",
+            latest: { version: "7.16.2", released: "2024-11-26T00:00:00Z", changelog: "https://mikrotik.com/download/changelogs?7.16.2" },
+            updateAvailable: true,
+          },
+        ],
+        notices: [{ title: "Winbox flaw", link: "https://mikrotik.com/supportsec/winbox", published: "2024-03-01T00:00:00Z", summary: "" }],
+      },
+    })
+    const [notice, update] = screen.getAllByRole("listitem")
+    expect(notice.textContent).toContain("SecurityA MikroTik security notice, “Winbox flaw”, came out after RouterOS 7.12.1, installed on edge-router.")
+    const read = within(notice).getByRole("link", { name: "Read" })
+    expect(read.getAttribute("href")).toBe("https://mikrotik.com/supportsec/winbox")
+    expect(read.getAttribute("target")).toBe("_blank")
+    expect(update.textContent).toContain("UpdateRouterOS 7.16.2 is out on stable, newer than the 7.12.1 on edge-router.")
+    expect(within(update).getByRole("link", { name: "Changelog" }).getAttribute("href")).toBe("https://mikrotik.com/download/changelogs?7.16.2")
   })
 
   it("leaves events that happened fewer than three times out", () => {
