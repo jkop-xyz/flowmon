@@ -49,6 +49,9 @@ type Router struct {
 	// unsettled is the batch the active engine may have stored without saying so, until the
 	// Queue's next try settles it.
 	unsettled atomic.Pointer[unsettledBatch]
+	// failingSince is when the active engine last gave no answer, or began to answer with
+	// errors; zero while it works. appendMu guards it.
+	failingSince time.Time
 
 	// down is when the new engine may be tried again, in nanoseconds since the Unix epoch.
 	down atomic.Int64
@@ -84,6 +87,7 @@ var ErrStaleCursor = fmt.Errorf("%w: the Log Store switched engines; start again
 var (
 	_ Engine       = (*Router)(nil)
 	_ SourcePruner = (*Router)(nil)
+	_ Settler      = (*Router)(nil)
 )
 
 // NewRouter serves from active. logger may be nil.
@@ -177,41 +181,65 @@ func (r *Router) Append(ctx context.Context, batch []LogLine) error {
 		defer done()
 	}
 	err := active.Append(ctx, batch)
-	r.settle(batch, err)
+	r.settle(batch, BatchID(ctx), err)
 	if err == nil && target != nil {
 		r.writeTarget(target, batch)
 	}
 	return err
 }
 
-// unsettledBatch is the days of a batch that may have been stored, and since when.
+// unsettledBatch is the days of a batch that may have been stored, and the failingSince of
+// its last try.
 type unsettledBatch struct {
+	id    string
 	days  []time.Time
 	since time.Time
 }
 
-// settleWait is how long an unsettled batch keeps a move from switching. The next try
-// normally settles it in seconds. An engine that is broken for longer can still be moved
-// away from; the batch may then be stored twice.
+// settleWait is how long an unsettled batch keeps a move from switching, counted from the
+// last try that got no answer: the first one after an outage normally settles it. An engine
+// that answers but stays broken can still be moved away from; the batch may then be stored
+// twice.
 var settleWait = 5 * time.Minute
 
 // settle notes whether the active engine may have stored batch although the Append failed.
-// Another ErrRetry leaves that open; a success and a final refusal both end it. appendMu is held.
-func (r *Router) settle(batch []LogLine, err error) {
-	if !errors.Is(err, ErrRetry) {
+// A later failure leaves that open. A success ends it, and so does the Queue going on with
+// other lines, which it does once it knows what was stored. appendMu is held.
+func (r *Router) settle(batch []LogLine, id string, err error) {
+	if err == nil {
 		r.unsettled.Store(nil)
+		r.failingSince = time.Time{}
 		return
 	}
-	if !errors.Is(err, ErrMaybeStored) || r.unsettled.Load() != nil {
-		return
+	if r.failingSince.IsZero() || errors.Is(err, ErrNoAnswer) {
+		r.failingSince = time.Now()
 	}
-	u := &unsettledBatch{since: time.Now()}
-	for _, l := range batch {
-		if d := Day(l.Time); !slices.Contains(u.days, d) {
-			u.days = append(u.days, d)
+	u := r.unsettled.Load()
+	if u != nil && u.id != id {
+		u = nil
+	}
+	switch {
+	case u != nil:
+		r.unsettled.Store(&unsettledBatch{id: id, days: u.days, since: r.failingSince})
+	case errors.Is(err, ErrMaybeStored):
+		u = &unsettledBatch{id: id, since: r.failingSince}
+		for _, l := range batch {
+			if d := Day(l.Time); !slices.Contains(u.days, d) {
+				u.days = append(u.days, d)
+			}
 		}
+		r.unsettled.Store(u)
+	default:
+		r.unsettled.Store(nil)
 	}
-	r.unsettled.Store(u)
+}
+
+// StoredDays asks the active engine (Settler).
+func (r *Router) StoredDays(ctx context.Context, batchID string) ([]time.Time, error) {
+	if s, ok := r.read().(Settler); ok {
+		return s.StoredDays(ctx, batchID)
+	}
+	return nil, errors.New("logstore: the engine can't tell what it stored of a batch")
 }
 
 // dayCopy is a day being copied. While it is, nothing is written to the new engine, which
@@ -381,7 +409,7 @@ func (r *Router) writeKept(ctx context.Context, to Engine, kept []keptBatch, n i
 		n += int64(k.inDay)
 	}
 	for len(lines) > 0 {
-		chunk := lines[:min(len(lines), 5000)]
+		chunk := lines[:fit(lines, 5000, 8<<20)]
 		lines = lines[len(chunk):]
 		// A write that fails leaves a gap, so the failure fails the copy.
 		wctx, cancel := context.WithTimeout(ctx, 4*targetTimeout)

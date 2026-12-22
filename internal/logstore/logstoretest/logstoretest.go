@@ -262,8 +262,8 @@ func testInvalid(t *testing.T, newEngine NewEngine) {
 		"no time":          {Message: "no time"},
 		"severity too big": {Time: base, Severity: 8, Message: "bad severity"},
 	} {
-		if err := e.Append(ctx, []logstore.LogLine{good, bad}); !errors.Is(err, logstore.ErrInvalidLine) || errors.Is(err, logstore.ErrRetry) {
-			t.Errorf("%s: err = %v, want ErrInvalidLine and no ErrRetry", name, err)
+		if err := e.Append(ctx, []logstore.LogLine{good, bad}); !errors.Is(err, logstore.ErrInvalidLine) {
+			t.Errorf("%s: err = %v, want ErrInvalidLine", name, err)
 		}
 	}
 	days, err := e.Days(ctx)

@@ -18,6 +18,20 @@ func SetMaxBuffered(n int) (restore func()) {
 	return func() { maxBuffered = old }
 }
 
+// SetSettleWait shortens how long an unsettled batch keeps a move from switching.
+func SetSettleWait(d time.Duration) (restore func()) {
+	old := settleWait
+	settleWait = d
+	return func() { settleWait = old }
+}
+
+// SetSlowTry shortens how long a try may run before Stats reports it.
+func SetSlowTry(d time.Duration) (restore func()) {
+	old := slowTry
+	slowTry = d
+	return func() { slowTry = old }
+}
+
 // SetRetryLimits shortens the waits between tries of a failing engine and how long a
 // closing Queue goes on trying, and returns what restores them.
 func SetRetryLimits(first, most, closing time.Duration) (restore func()) {

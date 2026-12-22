@@ -547,7 +547,7 @@ func TestAttachWhileLoggingSendsEachRecordOnce(t *testing.T) {
 type deadEngine struct{ logstore.Engine }
 
 func (deadEngine) Append(context.Context, []logstore.LogLine) error {
-	return fmt.Errorf("%w: connection refused", logstore.ErrRetry)
+	return fmt.Errorf("%w: connection refused", logstore.ErrNoAnswer)
 }
 
 // While the Log Store is away, its queue logs that through the same handler that feeds the

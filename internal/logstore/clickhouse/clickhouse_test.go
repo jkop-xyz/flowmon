@@ -225,6 +225,13 @@ func TestStalledOwnerStopsWriting(t *testing.T) {
 	if err := a.Append(ctx, []logstore.LogLine{{Time: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), Message: "x"}}); !errors.Is(err, ErrLostOwnership) {
 		t.Errorf("Append after losing the database: %v", err)
 	}
+	// The write queue refuses lines then, so senders keep theirs, and keeps what it has.
+	q := logstore.NewQueue(logstore.NewRouter(a, quiet()), logstore.QueueOptions{Logger: quiet()})
+	defer q.Close(ctx)
+	var full *logstore.FullError
+	if err := q.Append("ds", []logstore.LogLine{{Message: "x"}}); !errors.As(err, &full) || !errors.Is(err, logstore.ErrUnavailable) {
+		t.Errorf("the queue after losing the database: %v, want a FullError for ErrUnavailable", err)
+	}
 }
 
 // Times before 1970 with a fraction of a microsecond stay in their day.

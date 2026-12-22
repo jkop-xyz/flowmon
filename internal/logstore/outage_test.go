@@ -29,7 +29,7 @@ type awayEngine struct {
 	stored []string
 }
 
-var errAway = fmt.Errorf("%w: dial tcp 192.0.2.7:9000: connection refused", logstore.ErrRetry)
+var errAway = fmt.Errorf("%w: dial tcp 192.0.2.7:9000: connection refused", logstore.ErrNoAnswer)
 
 func (e *awayEngine) set(fail error, late bool) {
 	e.mu.Lock()
@@ -111,7 +111,7 @@ func TestQueueKeepsAcceptedLinesWhileTheEngineIsAway(t *testing.T) {
 	if len(accepted) != 50 || refused != 30 {
 		t.Errorf("accepted %d and refused %d, want 50 and 30", len(accepted), refused)
 	}
-	if st := q.Stats(); st.Queued != 50 || !errors.Is(st.Retrying, logstore.ErrRetry) {
+	if st := q.Stats(); st.Queued != 50 || !errors.Is(st.Retrying, logstore.ErrNoAnswer) {
 		t.Errorf("stats = %+v, want 50 queued and why the engine fails", st)
 	}
 	eng.set(nil, false)
@@ -127,27 +127,6 @@ func TestQueueKeepsAcceptedLinesWhileTheEngineIsAway(t *testing.T) {
 	}
 	if err := q.Close(context.Background()); err != nil {
 		t.Error(err)
-	}
-}
-
-// A batch the engine refuses for good is dropped and counted, and the next one is stored.
-func TestQueueDropsWhatARetryCannotFix(t *testing.T) {
-	fastRetries(t)
-	eng := &awayEngine{fail: errors.New("Not enough privileges")}
-	q := logstore.NewQueue(eng, logstore.QueueOptions{Logger: quiet()})
-	if err := q.Append("a", one("refused")); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the drop", func() bool { return q.Counts()["a"].Failed == 1 })
-	eng.set(nil, false)
-	if err := q.Append("a", one("stored")); err != nil {
-		t.Fatal(err)
-	}
-	if err := q.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := eng.got(); !slices.Equal(got, []string{"stored"}) || eng.tried() != 2 {
-		t.Errorf("stored %v in %d tries", got, eng.tried())
 	}
 }
 
@@ -266,10 +245,10 @@ func TestMoveDoesNotSwitchBetweenALostAnswerAndTheRetry(t *testing.T) {
 	if err := r.Append(ctx, []logstore.LogLine{line(0, 1), line(1, 2)}); err != nil {
 		t.Fatal(err)
 	}
-	old.set(fmt.Errorf("%w (%w): EOF", logstore.ErrRetry, logstore.ErrMaybeStored), true)
+	old.set(fmt.Errorf("%w (%w): EOF", logstore.ErrNoAnswer, logstore.ErrMaybeStored), true)
 	batch := []logstore.LogLine{line(0, 3), line(1, 4)}
 	id := logstore.WithBatchID(ctx, "b")
-	if err := r.Append(id, batch); !errors.Is(err, logstore.ErrRetry) {
+	if err := r.Append(id, batch); !errors.Is(err, logstore.ErrNoAnswer) {
 		t.Fatal(err)
 	}
 	m := storemove.New("logs", storemove.Options{

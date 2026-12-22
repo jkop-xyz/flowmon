@@ -2,8 +2,6 @@ package logstore
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,12 +44,14 @@ func (e *FullError) Is(t error) bool {
 // comes back with a restart, so there is no use asking again at once.
 const unavailableRetry = 30 * time.Second
 
-// How the writer goes on while the engine fails for a reason that passes (ErrRetry).
+// How the writer goes on while the engine fails.
 var (
 	// retryFirst is the wait before the first retry. Each one waits twice as long, up to
 	// retryMost.
 	retryFirst = 250 * time.Millisecond
 	retryMost  = 5 * time.Second
+	// slowTry is how long a try may run before Stats says that the engine doesn't answer.
+	slowTry = 5 * time.Second
 	// closeRetry is how long after Close a failing engine is still tried.
 	closeRetry = 3 * time.Second
 	// closeGrace is how long a Close that ran out of time waits for the writer to notice.
@@ -68,8 +68,11 @@ type QueueOptions struct {
 	// MaxBytes is about how much memory those lines may take, since an outage of the
 	// engine fills the queue and a line can be megabytes. 0 means 128 MiB.
 	MaxBytes int64
-	// BatchLines is about how many lines the writer hands the engine at once. 0 means 5,000.
+	// BatchLines is the most lines the writer hands the engine at once. 0 means 5,000.
 	BatchLines int
+	// BatchBytes is about how much memory those lines may take, since a server needs several
+	// times that to store them. A longer line goes alone. 0 means 8 MiB.
+	BatchBytes int64
 	// RetryAfter is what a *FullError tells senders. 0 means 2 seconds.
 	RetryAfter time.Duration
 	// RetentionDays is how many days of logs are kept, as the Keeper reads it. A line
@@ -83,42 +86,37 @@ type QueueOptions struct {
 // SourceCounts are the lines one Data Source has sent since Flowmon started.
 type SourceCounts struct {
 	// Accepted lines were queued; Refused were turned away because the queue was full.
+	// Lines a sender is still waiting to queue (Offer) are neither.
 	Accepted, Refused int64
-	// Failed were accepted but the engine refused them for good.
+	// Failed were accepted and then dropped, because the engine can't store them.
 	Failed int64
 }
 
 // QueueStats is the queue's state.
 type QueueStats struct {
 	Queued, Capacity int
-	// Retrying is why the engine can't store lines right now, while the writer keeps a
-	// batch and tries it again; nil otherwise.
+	// Retrying is why the engine doesn't store lines right now, while the writer keeps
+	// them and tries again; nil otherwise.
 	Retrying error
-}
-
-type entry struct {
-	source string
-	lines  []LogLine
-	bytes  int64
 }
 
 // Queue is the one way into a Log Store: a bounded queue that one writer goroutine
 // drains in batches. Append never waits for the engine.
 //
-// While the engine fails with ErrRetry the writer keeps its batch and tries again, so the
-// queue fills up and Append refuses what no longer fits: the senders then keep their lines.
-// A batch the engine refuses for any other reason is dropped, counted and logged, since it
-// would otherwise hold up every line behind it for ever.
+// While the engine fails, whatever the reason, the writer keeps its lines and tries again,
+// so the queue fills up and Append refuses what no longer fits: the senders then keep their
+// lines. Only a line that can't be stored is dropped, counted and logged (see writer).
 type Queue struct {
 	engine Engine
 	opts   QueueOptions
 
 	mu       sync.Mutex
-	pending  []entry
-	queued   int   // lines pending or being written
+	pending  [][]LogLine
+	queued   int   // lines pending or with the writer
 	bytes    int64 // what they take, about
 	counts   map[string]*SourceCounts
 	retrying error
+	trying   time.Time // when the try that is running began; zero between tries
 	closedAt time.Time // zero until Close
 
 	wake    chan struct{}
@@ -139,6 +137,9 @@ func NewQueue(engine Engine, opts QueueOptions) *Queue {
 	}
 	if opts.BatchLines <= 0 {
 		opts.BatchLines = 5_000
+	}
+	if opts.BatchBytes <= 0 {
+		opts.BatchBytes = 8 << 20
 	}
 	if opts.RetryAfter <= 0 {
 		opts.RetryAfter = 2 * time.Second
@@ -164,6 +165,16 @@ func NewQueue(engine Engine, opts QueueOptions) *Queue {
 // sender's time in the field SenderTimeField. It returns at once: nil, a *FullError (which
 // satisfies errors.Is(err, ErrFull)), ErrTooLarge, ErrClosed, or ErrInvalidLine.
 func (q *Queue) Append(source string, lines []LogLine) error {
+	return q.append(source, lines, true)
+}
+
+// Offer is Append for a sender that keeps the lines and tries again itself when there is no
+// room, so a *FullError doesn't count them as Refused. A sender that gives up ends with Append.
+func (q *Queue) Offer(source string, lines []LogLine) error {
+	return q.append(source, lines, false)
+}
+
+func (q *Queue) append(source string, lines []LogLine, final bool) error {
 	if len(lines) == 0 {
 		return nil
 	}
@@ -198,26 +209,38 @@ func (q *Queue) Append(source string, lines []LogLine) error {
 		c = &SourceCounts{}
 		q.counts[source] = c
 	}
-	if u, ok := q.engine.(interface{ Unavailable() error }); ok && u.Unavailable() != nil {
+	refused := int64(len(batch))
+	if !final {
+		refused = 0
+	}
+	if err := q.unavailable(); err != nil {
 		// Nothing can be stored, so nothing is accepted: the sender keeps the lines.
-		c.Refused += int64(len(batch))
-		return &FullError{RetryAfter: unavailableRetry, Cause: u.Unavailable()}
+		c.Refused += refused
+		return &FullError{RetryAfter: unavailableRetry, Cause: err}
 	}
 	switch {
 	case len(batch) > q.opts.Capacity:
 		c.Refused += int64(len(batch))
 		return ErrTooLarge
 	case q.queued+len(batch) > q.opts.Capacity, q.queued > 0 && q.bytes+size > q.opts.MaxBytes:
-		c.Refused += int64(len(batch))
+		c.Refused += refused
 		return &FullError{RetryAfter: q.opts.RetryAfter}
 	}
 	c.Accepted += int64(len(batch))
 	q.queued += len(batch)
 	q.bytes += size
-	q.pending = append(q.pending, entry{source, batch, size})
+	q.pending = append(q.pending, batch)
 	select {
 	case q.wake <- struct{}{}:
 	default:
+	}
+	return nil
+}
+
+// unavailable is why the engine can't be used until something changes on this side, when it can't.
+func (q *Queue) unavailable() error {
+	if u, ok := q.engine.(interface{ Unavailable() error }); ok {
+		return u.Unavailable()
 	}
 	return nil
 }
@@ -250,7 +273,13 @@ func memoryOf(l LogLine) int64 {
 func (q *Queue) Stats() QueueStats {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return QueueStats{Queued: q.queued, Capacity: q.opts.Capacity, Retrying: q.retrying}
+	st := QueueStats{Queued: q.queued, Capacity: q.opts.Capacity, Retrying: q.retrying}
+	if !q.trying.IsZero() && st.Retrying == nil {
+		if d := time.Since(q.trying); d >= slowTry {
+			st.Retrying = fmt.Errorf("%w for %s", ErrNoAnswer, d.Round(time.Second))
+		}
+	}
+	return st
 }
 
 // Counts returns what each Data Source has sent.
@@ -310,110 +339,4 @@ func (q *Queue) Flush(ctx context.Context) error {
 		case <-time.After(2 * time.Millisecond):
 		}
 	}
-}
-
-// write is the single writer. It takes whole entries up to about BatchLines, writes
-// them in one engine call, and only then frees their room in the queue.
-func (q *Queue) write() {
-	defer close(q.done)
-	var o outage
-	for {
-		q.mu.Lock()
-		if len(q.pending) == 0 {
-			closed := !q.closedAt.IsZero()
-			q.mu.Unlock()
-			if closed {
-				return
-			}
-			<-q.wake
-			continue
-		}
-		var take []entry
-		n, size := 0, int64(0)
-		for len(q.pending) > 0 && (n == 0 || n+len(q.pending[0].lines) <= q.opts.BatchLines) {
-			take = append(take, q.pending[0])
-			n += len(q.pending[0].lines)
-			size += q.pending[0].bytes
-			q.pending[0] = entry{} // let go of its lines
-			q.pending = q.pending[1:]
-		}
-		q.mu.Unlock()
-
-		batch := make([]LogLine, 0, n)
-		for _, e := range take {
-			batch = append(batch, e.lines...)
-		}
-		err := q.store(batch, &o)
-		if errors.Is(err, ErrRetry) || err != nil && q.ctx.Err() != nil {
-			return // closing, with the engine still away or the time up: Close says what is left
-		}
-		if err != nil {
-			q.opts.Logger.Error("the Log Store refused lines, which are dropped", "err", err, "lines", n)
-		}
-		q.mu.Lock()
-		q.queued -= n
-		q.bytes -= size
-		if err != nil {
-			for _, e := range take {
-				q.counts[e.source].Failed += int64(len(e.lines))
-			}
-		}
-		q.mu.Unlock()
-	}
-}
-
-// outage is what the writer remembers about the engine failing, so that its log says it
-// once and not per try or per batch.
-type outage struct {
-	since time.Time // zero while the engine works
-	said  time.Time // when the log last said so
-}
-
-// store hands batch to the engine until it takes it or refuses it for good. Every try has
-// the same batch ID, so a try that failed after the engine stored the batch doesn't store
-// it twice. It returns an ErrRetry only once the Queue is closing.
-func (q *Queue) store(batch []LogLine, o *outage) error {
-	ctx := WithBatchID(q.ctx, newBatchID())
-	closing := q.closing
-	for wait := retryFirst; ; wait = min(2*wait, retryMost) {
-		err := q.engine.Append(ctx, batch)
-		q.mu.Lock()
-		q.retrying = nil
-		if errors.Is(err, ErrRetry) {
-			q.retrying = err
-		}
-		queued, closedAt := q.queued, q.closedAt
-		q.mu.Unlock()
-		if !errors.Is(err, ErrRetry) {
-			if !o.since.IsZero() && !o.said.Before(o.since) {
-				q.opts.Logger.Info("the Log Store takes lines again", "after", time.Since(o.since).Round(time.Second), "queued", queued)
-			}
-			o.since = time.Time{}
-			return err
-		}
-		now := time.Now()
-		if o.since.IsZero() {
-			o.since = now
-		}
-		if now.Sub(o.said) >= sayEvery {
-			o.said = now
-			q.opts.Logger.Error("the Log Store can't take lines right now; they wait in the queue and are written once it can", "err", err, "queued", queued)
-		}
-		if q.ctx.Err() != nil || !closedAt.IsZero() && now.Sub(closedAt) >= closeRetry {
-			return err
-		}
-		select {
-		case <-time.After(wait):
-		case <-q.ctx.Done():
-		case <-closing: // try at once, then go on from the shortest wait
-			closing, wait = nil, retryFirst/2
-		}
-	}
-}
-
-// newBatchID names one batch for WithBatchID.
-func newBatchID() string {
-	var b [12]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }

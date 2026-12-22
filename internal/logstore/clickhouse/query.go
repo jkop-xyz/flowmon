@@ -501,6 +501,7 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		return 0, err
 	}
 	defer drop()
+	e.last.mixed = true
 	n, top, err := e.fill(ctx, staging, day, lines)
 	if err != nil {
 		return 0, err

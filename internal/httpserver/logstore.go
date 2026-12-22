@@ -96,12 +96,18 @@ type logStoreStatusJSON struct {
 	MovingTo string `json:"movingTo,omitempty"`
 }
 
+// statusDiskLimit is how long /api/status waits for the Log Store's size.
+const statusDiskLimit = 2 * time.Second
+
 func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
 	lo := opts.LogStore
 	if lo == nil || lo.Engine == nil {
 		return nil
 	}
-	d, _ := lo.Engine.Disk(ctx)
+	// The banners wait for this answer, so a server that hangs must not hold it up.
+	dctx, cancel := context.WithTimeout(ctx, statusDiskLimit)
+	defer cancel()
+	d, _ := lo.Engine.Disk(dctx)
 	st := lo.Keeper.Status()
 	out := &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over,
 		Retrying: lo.Queue.Stats().Retrying != nil}

@@ -10,9 +10,12 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	ch "github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
@@ -233,8 +236,9 @@ func TestLostAnswerStoresTheBatchOnce(t *testing.T) {
 	}
 }
 
-// Which failures of a real server a retry can fix.
-func TestWhichFailuresPass(t *testing.T) {
+// Whatever a real server answers, the batch can be sent again and is stored once the server is
+// mended. The error says whether the server answered and whether the batch may be stored.
+func TestEveryFailureCanBeTriedAgain(t *testing.T) {
 	admin := clickhousetest.NewDatabase(t)
 	conn := clickhousetest.Open(t, admin)
 	ctx := context.Background()
@@ -250,36 +254,168 @@ func TestWhichFailuresPass(t *testing.T) {
 	exec("GRANT SELECT ON system.* TO " + name)
 	p, v := newProxy(t, user)
 	e := open(t, v)
+	var want []string
+	// A session keeps the settings and the login it began with.
+	reconnect := func() { p.down(); p.up() }
 	// Each step breaks something, and undo mends it.
 	for _, s := range []struct {
 		name            string
 		do, undo        func()
-		retry, unstored bool
+		answered, maybe bool
 	}{
-		{"server away", p.down, p.up, true, true},
-		{"over the memory limit", func() { exec("ALTER USER " + name + " SETTINGS max_memory_usage = 1") },
-			func() { exec("ALTER USER " + name + " SETTINGS NONE") }, true, false},
-		{"answer lost", func() { p.lose("answer lost", 1) }, func() {}, true, false},
+		{"server away", p.down, p.up, false, false},
+		{"over the memory limit", func() { exec("ALTER USER " + name + " SETTINGS max_memory_usage = 1"); reconnect() },
+			func() { exec("ALTER USER " + name + " SETTINGS NONE"); reconnect() }, true, true},
+		{"answer lost", func() { p.lose("answer lost", 1) }, func() {}, false, true},
 		{"right taken away", func() { exec("REVOKE INSERT ON " + db + ".log_lines FROM " + name) },
-			func() { exec("GRANT INSERT ON " + db + ".log_lines TO " + name) }, false, true},
-		{"column gone", func() { exec("ALTER TABLE " + db + ".log_lines DROP COLUMN sender") },
-			func() { exec("ALTER TABLE " + db + ".log_lines ADD COLUMN sender String") }, false, true},
+			func() { exec("GRANT INSERT ON " + db + ".log_lines TO " + name) }, true, false},
+		{"quota used up", func() {
+			exec("CREATE QUOTA q_" + db + " FOR INTERVAL 1 hour MAX queries = 1 TO " + name)
+			_, _ = e.CountDay(ctx, time.Now())
+		},
+			func() { exec("DROP QUOTA q_" + db) }, true, false},
 		{"password changed", func() {
 			exec("ALTER USER " + name + " IDENTIFIED BY 'other'")
-			p.down()
-			p.up()
-		}, func() { exec("ALTER USER " + name + " IDENTIFIED BY 'pw'") }, false, true},
-		{"table gone", func() { exec("DROP TABLE " + db + ".log_lines SYNC") }, func() {}, false, true},
+			reconnect()
+		}, func() { exec("ALTER USER " + name + " IDENTIFIED BY 'pw'") }, true, false},
+		{"too many parts", func() {
+			exec("ALTER TABLE " + db + ".log_lines MODIFY SETTING parts_to_throw_insert = 1, parts_to_delay_insert = 1")
+		}, func() {
+			exec("ALTER TABLE " + db + ".log_lines RESET SETTING parts_to_throw_insert, parts_to_delay_insert")
+		}, true, false},
+		{"table detached", func() { exec("DETACH TABLE " + db + ".log_lines") }, func() { exec("ATTACH TABLE " + db + ".log_lines") }, true, false},
 	} {
 		s.do()
-		err := e.Append(ctx, []logstore.LogLine{{Time: time.Now(), Message: s.name}})
+		id := logstore.WithBatchID(ctx, strings.ReplaceAll(s.name, " ", "-"))
+		batch := []logstore.LogLine{{Time: time.Now(), Message: s.name}}
+		err := e.Append(id, batch)
 		t.Logf("%s: %v", s.name, err)
-		if err == nil || errors.Is(err, logstore.ErrRetry) != s.retry {
-			t.Errorf("%s: err = %v, want an ErrRetry: %v", s.name, err, s.retry)
+		if err == nil || errors.Is(err, logstore.ErrInvalidLine) || errors.Is(err, logstore.ErrNoAnswer) == s.answered {
+			t.Errorf("%s: err = %v, want one that came from the server: %v", s.name, err, s.answered)
 		}
-		if s.unstored && errors.Is(err, logstore.ErrMaybeStored) {
-			t.Errorf("%s: %v, but nothing was stored", s.name, err)
+		if s.maybe != errors.Is(err, logstore.ErrMaybeStored) {
+			t.Errorf("%s: err = %v, want an ErrMaybeStored: %v", s.name, err, s.maybe)
 		}
 		s.undo()
+		if err := e.Append(id, batch); err != nil {
+			t.Errorf("%s: %v after it was mended", s.name, err)
+		}
+		want = append(want, s.name)
+	}
+	slices.Sort(want)
+	if got := messages(t, e); !slices.Equal(got, want) {
+		t.Errorf("stored %q, want %q", got, want)
+	}
+}
+
+// StoredDays finds which days of a batch are there, whatever the client was told.
+func TestStoredDays(t *testing.T) {
+	p, v := newProxy(t, clickhousetest.NewDatabase(t))
+	e := open(t, v)
+	ctx := context.Background()
+	today := time.Now().UTC()
+	if err := e.Append(logstore.WithBatchID(ctx, "before"), []logstore.LogLine{{Time: today.AddDate(0, 0, -5), Message: "before"}}); err != nil {
+		t.Fatal(err)
+	}
+	batch := []logstore.LogLine{{Time: today, Message: "mark-1"}, {Time: today.AddDate(0, 0, -1), Message: "mark-2"}}
+	id := logstore.WithBatchID(ctx, "b")
+	p.down()
+	if err := e.Append(id, batch); !errors.Is(err, logstore.ErrNoAnswer) {
+		t.Fatal(err)
+	}
+	p.up()
+	if days, err := e.StoredDays(ctx, "b"); err != nil || len(days) != 0 {
+		t.Errorf("stored days %v, %v; want none", days, err)
+	}
+	p.lose("mark-1", 1)
+	if err := e.Append(id, batch); !errors.Is(err, logstore.ErrMaybeStored) {
+		t.Fatal(err)
+	}
+	// The server may still be at it, which is an error too.
+	days, err := e.StoredDays(ctx, "b")
+	for i := 0; err != nil && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+		days, err = e.StoredDays(ctx, "b")
+	}
+	if err != nil || len(days) != 2 {
+		t.Errorf("stored days %v, %v; want both", days, err)
+	}
+	if _, err := e.StoredDays(ctx, "before"); err == nil {
+		t.Error("an answer for a batch that isn't the last one")
+	}
+}
+
+// The token works for a user whose profile turns deduplication off.
+func TestDeduplicationIsOnWhateverTheProfileSays(t *testing.T) {
+	admin := clickhousetest.NewDatabase(t)
+	conn := clickhousetest.Open(t, admin)
+	user := clickhousetest.NewUser(t, admin, "pw")
+	for _, q := range []string{"GRANT ALL ON " + admin[chconn.Database] + ".* TO " + user[chconn.User], "GRANT SELECT ON system.* TO " + user[chconn.User],
+		"ALTER USER " + user[chconn.User] + " SETTINGS insert_deduplicate = 0"} {
+		if err := conn.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := open(t, user)
+	id := logstore.WithBatchID(context.Background(), "b")
+	for range 2 {
+		if err := e.Append(id, []logstore.LogLine{{Time: time.Now(), Message: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := messages(t, e); len(got) != 1 {
+		t.Errorf("stored %d lines, want 1", len(got))
+	}
+}
+
+// After an outage the queue holds far more than the server can take in one insert. It drains
+// all the same, and each line is stored once.
+func TestAFullQueueDrainsIntoASmallServer(t *testing.T) {
+	admin := clickhousetest.NewDatabase(t)
+	conn := clickhousetest.Open(t, admin)
+	user := clickhousetest.NewUser(t, admin, "pw")
+	name := user[chconn.User]
+	for _, q := range []string{"GRANT ALL ON " + admin[chconn.Database] + ".* TO " + name, "GRANT SELECT ON system.* TO " + name,
+		"ALTER USER " + name + " SETTINGS max_memory_usage = 45000000"} {
+		if err := conn.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, v := newProxy(t, user)
+	e := open(t, v)
+	q := logstore.NewQueue(logstore.NewRouter(e, quiet()), logstore.QueueOptions{Logger: quiet()})
+	p.down()
+	var want []string
+	for i := range 1200 {
+		var b bytes.Buffer
+		fmt.Fprintf(&b, "%06d ", i)
+		for j := 0; b.Len() < 24<<10; j++ {
+			fmt.Fprintf(&b, "at com.example.Handler%d.run(Handler.java:%d) ", i*j%977, j)
+		}
+		if err := q.Append("ds", []logstore.LogLine{{Time: time.Now().Add(-time.Duration(i%2) * 24 * time.Hour), Message: b.String()}}); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, b.String())
+	}
+	p.up()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	tooBig := false
+	for q.Stats().Queued > 0 && ctx.Err() == nil {
+		var answer *ch.Exception
+		tooBig = tooBig || errors.As(q.Stats().Retrying, &answer) && answer.Code == 241
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !tooBig {
+		t.Error("the server took everything at once, so nothing was tested")
+	}
+	if err := q.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := messages(t, e); !slices.Equal(got, want) {
+		t.Errorf("stored %d lines, want each of the %d once", len(got), len(want))
+	}
+	if c := q.Counts()["ds"]; c.Failed != 0 {
+		t.Errorf("counts %+v", c)
 	}
 }
