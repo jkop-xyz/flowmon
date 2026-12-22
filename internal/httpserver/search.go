@@ -65,10 +65,12 @@ var groupLabels = map[string]string{
 const searchGroupLimit = 5
 
 // The domain group holds more, as domains are what most text searches are for. Names looked up
-// in DNS count from the last week.
+// in DNS count from the last week, and are searched from minDNSNeedle characters on: the search
+// reads the raw DNS log, and a shorter needle matches most of it.
 const (
 	domainGroupLimit   = 8
 	domainSearchWindow = 7 * 24 * time.Hour
+	minDNSNeedle       = 3
 )
 
 // maxSearchLength bounds a query: no name or address is longer.
@@ -422,7 +424,8 @@ func (s searcher) text(ctx context.Context, text string) ([]searchGroup, error) 
 }
 
 // domainMatches finds Registrable Domains that Local Hosts exchanged traffic with, and names
-// DNS Data Sources logged lookups of in the last week. A name found in both is one result.
+// DNS Data Sources logged lookups of in the last week, for a needle of minDNSNeedle characters
+// or more. A name found in both is one result.
 // An exact match comes first, then those that start with the needle, then the rest; within
 // each, Registrable Domains with traffic come before names only looked up.
 func (s searcher) domainMatches(ctx context.Context, needle string) ([]searchResult, error) {
@@ -430,9 +433,11 @@ func (s searcher) domainMatches(ctx context.Context, needle string) ([]searchRes
 	if err != nil {
 		return nil, err
 	}
-	looked, err := s.data.SearchDNSNames(ctx, needle, s.opts.Now().Add(-domainSearchWindow), domainGroupLimit)
-	if err != nil {
-		return nil, err
+	var looked []flowdata.DNSNameHit
+	if len([]rune(needle)) >= minDNSNeedle {
+		if looked, err = s.data.SearchDNSNames(ctx, needle, s.opts.Now().Add(-domainSearchWindow), domainGroupLimit); err != nil {
+			return nil, err
+		}
 	}
 	type hit struct {
 		name             string
