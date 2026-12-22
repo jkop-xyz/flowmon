@@ -46,13 +46,15 @@ function ratio(a: RGB, b: RGB) {
 
 /**
  * Small red text, in each place it is drawn: on a card and the page (a ghost Delete button, a
- * Status), on a row that is hovered, in a destructive badge's tint and in a destructive alert's
- * description, which is 90 % red. Each must reach 4.5:1 (WCAG AA for small text).
+ * Status), on a row that is hovered, in a destructive badge's tint, in the strongest tint red
+ * text sits on (a severe log line's badge, a hovered destructive button or badge), and in a
+ * destructive alert's description, which is 90 % red. Each must reach 4.5:1 (WCAG AA for small
+ * text). A tint above strongTint fails: 0.2 in the light theme is 4.38:1, 0.25 in the dark 4.36:1.
  */
 describe.each([
-  { theme: "light", t: tokens(":root"), tint: 0.1 },
-  { theme: "dark", t: { ...tokens(":root"), ...tokens(".dark") }, tint: 0.2 },
-])("red text in the $theme theme", ({ t, tint }) => {
+  { theme: "light", t: tokens(":root"), tint: 0.1, strongTint: 0.15 },
+  { theme: "dark", t: { ...tokens(":root"), ...tokens(".dark") }, tint: 0.2, strongTint: 0.2 },
+])("red text in the $theme theme", ({ t, tint, strongTint }) => {
   const red = rgb(t.destructive)
   const card = rgb(t.card)
   const cases: [string, RGB, RGB][] = [
@@ -60,6 +62,7 @@ describe.each([
     ["on the page", red, rgb(t.background)],
     ["on a hovered row", red, over(rgb(t.muted), 0.6, card)],
     ["in a destructive badge", red, over(red, tint, card)],
+    ["in a severe badge or a hovered destructive button", red, over(red, strongTint, card)],
     ["in a destructive alert's description", over(red, 0.9, card), card],
   ]
   it.each(cases)("reaches 4.5:1 %s", (_, fg, bg) => {

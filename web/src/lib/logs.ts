@@ -257,7 +257,7 @@ export function lineOrigin(line: LogLine): string {
   return line.unit || line.app
 }
 
-const severeBadge = "border-destructive/50 bg-destructive/20 font-semibold text-destructive"
+const severeBadge = "border-destructive/50 bg-destructive/15 font-semibold text-destructive"
 
 /**
  * How each severity is drawn: its badge and the stripe at the start of its row. The scale runs
