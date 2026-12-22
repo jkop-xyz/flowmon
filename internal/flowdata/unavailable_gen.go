@@ -99,6 +99,10 @@ func (u Unavailable) FlowBytesByInterface(_ context.Context, _ netip.Addr, _ uin
 	return
 }
 
+func (u Unavailable) FlowGroups(_ context.Context, _ FlowQuery, _ FlowGroupBy) (r0 FlowGroupPage, err error) {
+	return
+}
+
 func (u Unavailable) Flows(_ context.Context, _ FlowQuery) (r0 FlowPage, err error) {
 	return
 }

@@ -59,6 +59,9 @@ type Store interface {
 	UsageNow(ctx context.Context, from, to time.Time, groups []netip.Prefix, limit int, devs Devices) (NowResult, error)
 	MinuteTraffic(ctx context.Context, kind TrafficKind, from, to time.Time, byPeer bool, only string, devs Devices) ([]TrafficRow, error)
 	Flows(ctx context.Context, q FlowQuery) (FlowPage, error)
+	// FlowGroups sums the Flows q matches by, and returns the q.Limit groups with the most
+	// bytes (100 when unset, at most MaxFlowGroups). q's sort and offset don't apply.
+	FlowGroups(ctx context.Context, q FlowQuery, by FlowGroupBy) (FlowGroupPage, error)
 	Flow(ctx context.Context, id string) (FlowDetail, error)
 	HostAddresses(ctx context.Context, q HostQuery) ([]string, error)
 	HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error)

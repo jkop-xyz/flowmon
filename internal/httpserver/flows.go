@@ -20,6 +20,7 @@ import (
 // FlowStore answers the Flow Explorer.
 type FlowStore interface {
 	Flows(ctx context.Context, q flowdata.FlowQuery) (flowdata.FlowPage, error)
+	FlowGroups(ctx context.Context, q flowdata.FlowQuery, by flowdata.FlowGroupBy) (flowdata.FlowGroupPage, error)
 	Flow(ctx context.Context, id string) (flowdata.FlowDetail, error)
 	HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
 }
@@ -248,6 +249,37 @@ func registerFlows(rt *router, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, struct {
 			flowdata.FlowPage
+			Host *hostMatch `json:"hostMatch,omitempty"`
+		}{page, match})
+	})
+	// The same filters as the list, summed by=host, peer, service or exporter.
+	rt.handle(auth.Read, "GET /api/flows/groups", func(w http.ResponseWriter, r *http.Request) {
+		if !available(w) {
+			return
+		}
+		q, match, err := flowQuery(r.Context(), r, opts)
+		var bad badRequest
+		if errors.As(err, &bad) {
+			errorJSON(w, http.StatusBadRequest, bad.Error())
+			return
+		}
+		if queryError(w, opts.Logger, "flow groups", err) {
+			return
+		}
+		if q.Limit > flowdata.MaxFlowGroups {
+			errorJSON(w, http.StatusBadRequest, fmt.Sprintf("limit must be at most %d", flowdata.MaxFlowGroups))
+			return
+		}
+		page, err := opts.Explorer.FlowGroups(r.Context(), q, flowdata.FlowGroupBy(r.URL.Query().Get("by")))
+		if errors.Is(err, flowdata.ErrUnknownGroup) {
+			errorJSON(w, http.StatusBadRequest, "by must be host, peer, service or exporter")
+			return
+		}
+		if queryError(w, opts.Logger, "flow groups", err) {
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			flowdata.FlowGroupPage
 			Host *hostMatch `json:"hostMatch,omitempty"`
 		}{page, match})
 	})

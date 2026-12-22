@@ -72,6 +72,10 @@ func (r *Router) FlowBytesByInterface(ctx context.Context, exporter netip.Addr, 
 	return r.read().FlowBytesByInterface(ctx, exporter, index, from, to)
 }
 
+func (r *Router) FlowGroups(ctx context.Context, q FlowQuery, by FlowGroupBy) (FlowGroupPage, error) {
+	return r.read().FlowGroups(ctx, q, by)
+}
+
 func (r *Router) Flows(ctx context.Context, q FlowQuery) (FlowPage, error) {
 	return r.read().Flows(ctx, q)
 }
