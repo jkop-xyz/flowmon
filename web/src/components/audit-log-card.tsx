@@ -73,8 +73,9 @@ export function AuditLogCard() {
   const set = <K extends keyof AuditFilters>(key: K, value: AuditFilters[K]) => setDraft((d) => ({ ...d, [key]: value }))
 
   return (
+    // The page's own title says Audit log, so the section has none.
     <Section
-      title="Audit log"
+      hintLabel="the audit log"
       description="Every change made through Flowmon, each sign-in and each failed one."
       hint="It shows who did it, from where, and what changed. Secret values are never recorded."
       className="gap-4"
