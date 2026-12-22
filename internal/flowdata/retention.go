@@ -58,11 +58,10 @@ func monthly(t Table) bool {
 }
 
 // ApplyRetention drops every day older than its Table's retention, using only the day
-// operations. Rollups are written by the same Write call as raw Flows, so a raw day holds
-// Flows that haven't been rolled up only if the process died between the inserts of one
-// batch. Neither engine wraps a batch in one transaction (DuckDB's Write appends the raw
-// Flows and then each Rollup table with separate appenders; ClickHouse has none), so the
-// gap exists on both. Reprocess repairs it, and retention does not wait for it. A raw day
+// operations. Rollups are written by the same Write call as raw Flows. On DuckDB that is
+// one transaction. ClickHouse has none, so there a raw day holds Flows that haven't been
+// rolled up if the process died, or the batch was given up, between the inserts of one
+// batch. Reprocess repairs it, and retention does not wait for it. A raw day
 // is kept until its day is more than safeAfter in the past (the largest Watermark), so
 // late Flows aren't dropped with it.
 //

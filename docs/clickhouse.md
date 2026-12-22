@@ -7,7 +7,7 @@ Flowmon keeps raw Flows, Rollups and logs in the built-in DuckDB unless you conn
 Stay on DuckDB unless one of these is true:
 
 - Flows arrive faster than about 1,000 a second for long stretches, or you keep weeks of raw Flows at that rate. A 100 Flows a second network is 8.6 million Flows a day and DuckDB copes.
-- Reprocessing an Exporter's days takes too long. Measured on one generated day of 8.6 million Flows, reprocessing took about 40 minutes on DuckDB and 3 minutes on ClickHouse.
+- Reprocessing an Exporter's days takes too long. One generated day of 8.6 million Flows took 3 minutes on ClickHouse. DuckDB needed about 40 minutes in an older version; it is much faster since, but was not measured again at that size.
 - You want the data on a separate machine or disk from Flowmon, or already run ClickHouse.
 
 ClickHouse adds a server to run, upgrade and back up. Flowmon needs ClickHouse 24.8 or newer.
