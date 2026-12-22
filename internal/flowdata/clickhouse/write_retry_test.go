@@ -191,3 +191,38 @@ func TestAWaitingBatchIsNotWrittenAfterATakeover(t *testing.T) {
 		t.Errorf("%d rows were written to a database another Flowmon owns", n)
 	}
 }
+
+// A batch is given up after its raw insert, when Reprocess has already rewritten its raw day.
+// Reprocess still counts its Flows in the Rollups.
+func TestReprocessCountsABatchGivenUpAfterItsRawInsert(t *testing.T) {
+	quickRetries(t)
+	s := open(t, clickhousetest.NewDatabase(t))
+	if err := s.Write(ctx, []flow.Flow{outbound(t0)}); err != nil {
+		t.Fatal(err)
+	}
+	// progress runs after the raw day is swapped in and before its Rollup days are.
+	progress := func(time.Time, int) {
+		s.beforeInsert = func(table string) error {
+			if table == string(flowdata.TableRollupHour) {
+				return errBadRow{errors.New("given up")}
+			}
+			return nil
+		}
+		defer func() { s.beforeInsert = nil }()
+		if err := s.Write(ctx, []flow.Flow{outbound(t0.Add(time.Minute))}); err == nil {
+			t.Error("the failing insert went unreported")
+		}
+	}
+	if _, _, err := flowdata.Reprocess(ctx, s, exp, day, func(*flow.Flow) {}, progress, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+		var bytes uint64
+		if err := s.write.QueryRow(ctx, `SELECT toUInt64(sum(bytes_rx + bytes_tx)) FROM `+s.table(specByTable[tb])).Scan(&bytes); err != nil {
+			t.Fatal(err)
+		}
+		if bytes != 200 {
+			t.Errorf("%s has %d bytes, want the 200 of both Flows", tb, bytes)
+		}
+	}
+}

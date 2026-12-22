@@ -77,6 +77,11 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	for i := range rows {
 		s.arrivals.Wrote(dayKey{raw.name, partitionID(flows[i].End)}, rows[i])
 	}
+	// The raw Flows are stored, whatever becomes of their Rollups. A Reprocess that has done
+	// their raw day adds them to the Rollup days it hasn't swapped in; those days are held
+	// until this returns, so it can't swap one that has half of the batch.
+	s.arrivals.Landed(flows)
+	s.markTopDirty(remoteSpans(flows))
 	for _, r := range rolled {
 		err := s.keepTrying(ctx, func(ctx context.Context) error {
 			return s.insertRollups(ctx, r.sp, r.rows, r.days, batch+"/"+r.sp.name)
@@ -88,8 +93,6 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 			s.arrivals.Wrote(dayKey{r.sp.name, partitionID(row[0].(time.Time))}, row)
 		}
 	}
-	s.arrivals.Landed(flows)
-	s.markTopDirty(remoteSpans(flows))
 	// The Flows are stored. A name that isn't is saved with the next Flow of its ASN.
 	nctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
 	defer cancel()
