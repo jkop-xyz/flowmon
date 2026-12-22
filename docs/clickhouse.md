@@ -32,6 +32,7 @@ services:
     image: ghcr.io/jkop-xyz/flowmon:latest
     network_mode: host
     restart: unless-stopped
+    stop_grace_period: 45s
     depends_on: [clickhouse]
     volumes:
       - flowmon-data:/data

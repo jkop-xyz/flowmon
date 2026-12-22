@@ -13,6 +13,8 @@ services:
     # (see docs/deploy.md). Optional.
     # cap_add: [NET_ADMIN]
     restart: unless-stopped
+    # A stop waits up to 30 s for the last Flows to be written while the Flow Store doesn't answer.
+    stop_grace_period: 45s
     volumes:
       - flowmon-data:/data
     environment:
