@@ -290,13 +290,15 @@ func serve(stderr io.Writer) int {
 	// Receivers write through the queue. It drains before the engine closes.
 	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
 	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: logRetentionDays})
-	defer func() {
+	closeLogs := sync.OnceFunc(func() {
+		logHandler.Detach()
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := logQueue.Close(closeCtx); err != nil {
 			logger.Warn("writing the last logs", "err", err)
 		}
-	}()
+	})
+	defer closeLogs()
 	// Flowmon's own records go to the Log Store too, from the ones logged on the way up.
 	if logStoreOK {
 		logHandler.Attach(logQueue)
@@ -306,7 +308,6 @@ func serve(stderr io.Writer) int {
 		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) },
 			func() { logHandler.Attach(logQueue) })
 	}
-	defer logHandler.Detach() // before the queue drains and closes
 	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
 			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
@@ -841,7 +842,13 @@ func serve(stderr io.Writer) int {
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = srv.Shutdown(shutdownCtx)
+	// The senders have stopped: ctx ended the syslog receivers, and the queue refuses whatever
+	// still comes. It closes while the last Flows are written, because with both stores on a
+	// server that is down that takes longer than some service managers wait, and the log
+	// would not say how many lines were lost. Flowmon's own last records go to stdout only.
+	go closeLogs()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("shutdown", "err", err)
 		return 1
 	}
