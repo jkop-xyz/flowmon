@@ -15,6 +15,7 @@ import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { DataSource, ExporterStatus } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
+import { stubViewport } from "@/test/viewport"
 
 const exporter = (address: string, approval: ExporterStatus["approval"], name = "") =>
   ({ address, approval, name, role: "edge", classificationMode: "address", pendingDroppedRecords: 0, seen: true, lastSeen: new Date().toISOString() }) as ExporterStatus
@@ -40,7 +41,8 @@ beforeEach(() => {
   fetchMock.mockReset().mockResolvedValue(new Response("{}", { status: 200 }))
   vi.stubGlobal("fetch", fetchMock)
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
+  // A desktop under 1280 px: the sidebar is the icon rail.
+  stubViewport(1024)
 })
 afterEach(() => {
   cleanup()

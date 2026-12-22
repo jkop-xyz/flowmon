@@ -249,7 +249,7 @@ function ListItem({ slots, opens: row, className }: { slots: Record<PhoneSlot, R
  * link or button of its own: the stretched one would cover it, and a screen reader would hear
  * a control inside a control. Checked as the row renders, in development and tests.
  */
-export function assertNoControls(title: HTMLElement | null) {
+function assertNoControls(title: HTMLElement | null) {
   const control = title?.querySelector("a[href], button, input, select, textarea, [role=button], [role=link]")
   if (control) throw new Error(`A list row that opens something holds <${control.tagName.toLowerCase()}> in its title: "${title?.textContent}"`)
 }

@@ -336,3 +336,20 @@ export function LocalHostName({
 export function RemoteName({ address, answer }: { address: string; answer?: string }) {
   return <PlainName address={address} found={useRemoteName(address, answer)} />
 }
+
+/** A title cell's text that links to its row's `to` on a desktop, and is text in a phone's row. */
+export function RowTitleLink({ className, title, children }: { className?: string; title?: string; children: ReactNode }) {
+  const link = useRowLink()
+  if (typeof link !== "object") {
+    return (
+      <span className={className} title={title}>
+        {children}
+      </span>
+    )
+  }
+  return (
+    <Link to={link.to} className={`underline-offset-4 hover:underline ${className ?? ""}`} title={title}>
+      {children}
+    </Link>
+  )
+}

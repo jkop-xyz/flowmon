@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query"
-import type { SortingState } from "@tanstack/react-table"
 import { ChevronLeft, ChevronRight, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router"
@@ -109,7 +108,6 @@ export function FlowExplorerPage() {
     update({ ...open[group as FlowGroupBy], group: undefined, page: 0 })
   }
   const onGroup = (g: FlowGroupBy | "") => update({ group: g, page: 0 })
-  const sorting: SortingState = [{ id: sort, desc: !asc }]
   const total = query.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / size))
   const rangeFrom = resolveRange(range).from
@@ -201,11 +199,10 @@ export function FlowExplorerPage() {
             <FlowTable
               listBelow={LG}
               items={query.data.items}
-              sorting={sorting}
-              onSortingChange={(updater) => {
-                const next = typeof updater === "function" ? updater(sorting) : updater
-                const s = next[0]
-                if (s) update({ sort: s.id, order: s.desc ? undefined : "asc", page: 0 })
+              sort={{
+                by: { key: sort, asc },
+                // The sorted column again flips it; another starts with its largest.
+                onSort: (key) => update({ sort: key, order: key === sort && !asc ? "asc" : undefined, page: 0 }),
               }}
               onSelect={(f) => update({ flow: f.id })}
               hidden={exporterColumnHidden ? ["exporter"] : []}

@@ -1,15 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-  type ColumnDef,
-  type OnChangeFn,
-  type SortingState,
-  type Table,
-} from "@tanstack/react-table"
-import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react"
-import { Fragment, type ReactNode } from "react"
+import type { ReactNode } from "react"
 
 import { LocalHostName, NamedExporter, NamedHost, NamedRemote, PlainAddress, RemoteName } from "@/components/named"
 import { FlowLogLines } from "@/components/log-link-cards"
@@ -17,10 +7,10 @@ import { QueryError, SectionSkeleton } from "@/components/page"
 import { ServicePort } from "@/components/service-port"
 import { Badge } from "@/components/ui/badge"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { ResponsiveTable, type ListRow, type ListSort } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { ResponsiveTable, type Column, type TableSort } from "@/components/responsive-table"
+import { TableCell, TableRow } from "@/components/ui/table"
 import { EstimateMark } from "@/components/estimate"
-import { fetchFlow, type Direction, type FlowDetail, type FlowItem, type ServiceName } from "@/lib/api"
+import { fetchFlow, type Direction, type FlowDetail, type FlowItem, type FlowSort } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
 import { formatBytes, formatDateTime, formatNumber, protocolName } from "@/lib/format"
@@ -67,153 +57,21 @@ function Endpoint({ address, port = 0, children }: { address?: string; port?: nu
   )
 }
 
-/** byDay: the rows are in time order, so a divider row carries each day's date and a row only its time. */
-type Lookups = { services: Record<string, ServiceName>; onSelect?: (item: FlowItem) => void; byDay: boolean }
-
-/** What the cells look up, passed as the table's meta. */
-const lookups = (table: Table<FlowItem>) => table.options.meta as Lookups
-
 /**
- * The table's columns; ids double as the API's sort names where they sort. They are built once:
- * a cell function made on every render would be a new component each time, and React would
- * remount the cell, losing focus on its button.
- */
-const columns: ColumnDef<FlowItem>[] = [
-  {
-    id: "end",
-    accessorFn: (f) => f.end,
-    header: "Ended",
-    // With onSelect the time is the button that opens the Flow, so the keyboard reaches it too.
-    cell: ({ row, table }) => {
-      const { onSelect, byDay } = lookups(table)
-      const when = byDay ? timeFormat.format(new Date(row.original.end)) : shortEnd(row.original.end)
-      const className = "block tabular-nums whitespace-nowrap"
-      if (!onSelect) {
-        return (
-          <span className={className} title={formatDateTime(row.original.end)}>
-            {when}
-          </span>
-        )
-      }
-      return (
-        <button
-          type="button"
-          data-open-flow
-          className={`${className} rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring`}
-          aria-haspopup="dialog"
-          aria-label={`Flow that ended ${formatDateTime(row.original.end)}`}
-          onClick={(e) => {
-            e.stopPropagation()
-            onSelect(row.original)
-          }}
-        >
-          {when}
-        </button>
-      )
-    },
-  },
-  { id: "direction", header: "Direction", enableSorting: false, cell: ({ row }) => <DirectionLabel direction={row.original.direction} /> },
-  {
-    id: "local",
-    header: "Local Host",
-    enableSorting: false,
-    cell: ({ row }) => {
-      const f = row.original
-      if (!f.localHost) return <Endpoint address={f.src} port={f.srcPort} />
-      return (
-        <Endpoint>
-          <NamedHost address={f.localHost} port={f.localPort} exporterHost={f.localIsExporterHost} />
-        </Endpoint>
-      )
-    },
-  },
-  {
-    id: "peer",
-    header: "Peer",
-    enableSorting: false,
-    cell: ({ row }) => {
-      const f = row.original
-      if (!f.peer) return <Endpoint address={f.dst} port={f.dstPort} />
-      return (
-        <Endpoint>
-          {f.direction === "internal" ? (
-            <NamedHost address={f.peer} port={f.peerPort} />
-          ) : (
-            <NamedRemote address={f.peer} port={f.peerPort} answer={f.domain} />
-          )}
-        </Endpoint>
-      )
-    },
-  },
-  {
-    id: "service",
-    header: "Service",
-    enableSorting: false,
-    cell: ({ row, table }) => {
-      const f = row.original
-      const name = lookups(table).services[serviceKey(f.protocol, f.servicePort)]
-      return <ServicePort protocol={f.protocol} port={f.servicePort} name={name} />
-    },
-  },
-  {
-    id: "bytes",
-    accessorFn: (f) => f.bytes,
-    header: "Bytes",
-    meta: { numeric: true },
-    cell: ({ row }) => <Sampled rate={row.original.samplingRate}>{formatBytes(row.original.bytes)}</Sampled>,
-  },
-  {
-    id: "packets",
-    accessorFn: (f) => f.packets,
-    header: "Packets",
-    meta: { numeric: true },
-    cell: ({ row }) => <Sampled rate={row.original.samplingRate}>{formatNumber(row.original.packets)}</Sampled>,
-  },
-  {
-    id: "duration",
-    accessorFn: (f) => new Date(f.end).getTime() - new Date(f.start).getTime(),
-    header: "Duration",
-    meta: { numeric: true },
-    cell: ({ row }) => formatDuration(row.original.start, row.original.end),
-  },
-  {
-    id: "network",
-    header: "Remote network",
-    enableSorting: false,
-    cell: ({ row }) => {
-      const f = row.original
-      if (f.direction !== "inbound" && f.direction !== "outbound") return null
-      const label = [f.country, f.asn ? `AS${f.asn}${f.asnOrg ? ` ${f.asnOrg}` : ""}` : ""].filter(Boolean).join(" · ")
-      return (
-        <span className="block max-w-40 truncate" title={f.country ? `${countryName(f.country)}${label ? ` · ${label}` : ""}` : label}>
-          {label || "Unknown"}
-        </span>
-      )
-    },
-  },
-  {
-    id: "exporter",
-    header: "Exporter",
-    enableSorting: false,
-    cell: ({ row }) => <NamedExporter address={row.original.exporter} className="block max-w-40 truncate" />,
-  },
-]
-
-/**
- * Raw Flows as a table. With sorting and onSortingChange the sortable headers sort on the
- * server; clicking a row calls onSelect.
+ * Raw Flows as a table. With `sort` the sortable headers sort on the server; clicking a row
+ * calls onSelect. A phone shows the peer and the bytes on line one, the Local Host and the
+ * service on line two, with when it ended under the bytes, and both ends' addresses and ports
+ * under that. Without the peer (on the peer's own page) the Local Host leads.
  */
 export function FlowTable({
   items,
-  sorting,
-  onSortingChange,
+  sort,
   onSelect,
   hidden = [],
   listBelow = SM,
 }: {
   items: FlowItem[]
-  sorting?: SortingState
-  onSortingChange?: OnChangeFn<SortingState>
+  sort?: TableSort<FlowSort>
   onSelect?: (item: FlowItem) => void
   /** Column ids to leave out, e.g. "peer" on a Remote IP's page. */
   hidden?: string[]
@@ -221,37 +79,154 @@ export function FlowTable({
   listBelow?: number
 }) {
   const services = useServiceNames(items.map((f) => ({ protocol: f.protocol, port: f.servicePort })))
-  const byDay = !sorting || sorting[0]?.id === "end"
-  // TanStack Table's API can't be memoized by the React Compiler, which therefore leaves
-  // this component alone; that is fine for one table per page.
-  // oxlint-disable-next-line react/incompatible-library
-  const table = useReactTable({
-    data: items,
-    columns,
-    meta: { services, onSelect, byDay } satisfies Lookups,
-    getCoreRowModel: getCoreRowModel(),
-    getRowId: (f, i) => `${f.id}/${i}`,
-    manualSorting: true,
-    enableSorting: !!onSortingChange,
-    enableSortingRemoval: false,
-    sortDescFirst: true,
-    state: { sorting: sorting ?? [], columnVisibility: Object.fromEntries(hidden.map((id) => [id, false])) },
-    onSortingChange,
-  })
-
-  const first = sorting?.[0]
-  const sort: ListSort<string> | undefined =
-    onSortingChange && first
-      ? {
-          columns: table
-            .getVisibleLeafColumns()
-            .filter((c) => c.getCanSort())
-            .map((c) => ({ id: c.id, label: String(c.columnDef.header) })),
-          active: first.id,
-          desc: first.desc,
-          onSort: (id) => table.getColumn(id)?.toggleSorting(),
+  // Rows in time order: a divider row carries each day's date and a row only its time.
+  const byDay = !sort || sort.by.key === "end"
+  const peer = !hidden.includes("peer")
+  const service = (f: FlowItem) => <ServicePort protocol={f.protocol} port={f.servicePort} name={services[serviceKey(f.protocol, f.servicePort)]} />
+  const day = (f: FlowItem) => dateFormat.format(new Date(f.end))
+  const columns: Column<FlowItem, FlowSort>[] = [
+    {
+      id: "flow",
+      header: "Flow",
+      desktop: false,
+      cell: (f) => {
+        const d = directionInfo[f.direction]
+        return (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <d.icon aria-hidden className={`size-3.5 shrink-0 ${d.className}`} />
+            <span className="sr-only">{`${d.label}: `}</span>
+            <span className="min-w-0 truncate">{peer ? phoneRemote(f) : phoneLocal(f)}</span>
+          </span>
+        )
+      },
+      phone: "title",
+    },
+    {
+      id: "about",
+      header: "Local Host and service",
+      desktop: false,
+      cell: (f) =>
+        peer ? (
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="min-w-0 truncate">{phoneLocal(f)}</span>
+            <span aria-hidden>·</span>
+            {service(f)}
+          </span>
+        ) : (
+          service(f)
+        ),
+      phone: "detail",
+    },
+    {
+      id: "end",
+      header: "Ended",
+      sort: "end",
+      // With onSelect the time is the button that opens the Flow, so the keyboard reaches it too.
+      cell: (f) => {
+        const when = byDay ? timeFormat.format(new Date(f.end)) : shortEnd(f.end)
+        const className = "block tabular-nums whitespace-nowrap"
+        if (!onSelect) {
+          return (
+            <span className={className} title={formatDateTime(f.end)}>
+              {when}
+            </span>
+          )
         }
-      : undefined
+        return (
+          <button
+            type="button"
+            data-open-flow
+            className={`${className} rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring`}
+            aria-haspopup="dialog"
+            aria-label={`Flow that ended ${formatDateTime(f.end)}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onSelect(f)
+            }}
+          >
+            {when}
+          </button>
+        )
+      },
+      phone: "hidden",
+    },
+    { id: "direction", header: "Direction", cell: (f) => <DirectionLabel direction={f.direction} />, phone: "hidden" },
+    {
+      id: "local",
+      header: "Local Host",
+      cell: (f) =>
+        f.localHost ? (
+          <Endpoint>
+            <NamedHost address={f.localHost} port={f.localPort} exporterHost={f.localIsExporterHost} />
+          </Endpoint>
+        ) : (
+          <Endpoint address={f.src} port={f.srcPort} />
+        ),
+      phone: "hidden",
+    },
+    {
+      id: "peer",
+      header: "Peer",
+      cell: (f) =>
+        !f.peer ? (
+          <Endpoint address={f.dst} port={f.dstPort} />
+        ) : (
+          <Endpoint>
+            {f.direction === "internal" ? (
+              <NamedHost address={f.peer} port={f.peerPort} />
+            ) : (
+              <NamedRemote address={f.peer} port={f.peerPort} answer={f.domain} />
+            )}
+          </Endpoint>
+        ),
+      phone: "hidden",
+    },
+    { id: "service", header: "Service", cell: service, phone: "hidden" },
+    {
+      id: "bytes",
+      header: "Bytes",
+      sort: "bytes",
+      numeric: true,
+      cell: (f) => <Sampled rate={f.samplingRate}>{formatBytes(f.bytes)}</Sampled>,
+      phone: "value",
+    },
+    {
+      id: "ended",
+      header: "Ended",
+      desktop: false,
+      cell: (f) => (
+        <span className="text-xs text-muted-foreground" title={formatDateTime(f.end)}>
+          {shortEnd(f.end)}
+        </span>
+      ),
+      phone: "value",
+    },
+    {
+      id: "packets",
+      header: "Packets",
+      sort: "packets",
+      numeric: true,
+      cell: (f) => <Sampled rate={f.samplingRate}>{formatNumber(f.packets)}</Sampled>,
+      phone: "hidden",
+    },
+    { id: "duration", header: "Duration", sort: "duration", numeric: true, cell: (f) => formatDuration(f.start, f.end), phone: "hidden" },
+    {
+      id: "network",
+      header: "Remote network",
+      cell: (f) => {
+        if (f.direction !== "inbound" && f.direction !== "outbound") return null
+        const label = [f.country, f.asn ? `AS${f.asn}${f.asnOrg ? ` ${f.asnOrg}` : ""}` : ""].filter(Boolean).join(" · ")
+        return (
+          <span className="block max-w-40 truncate" title={f.country ? `${countryName(f.country)}${label ? ` · ${label}` : ""}` : label}>
+            {label || "Unknown"}
+          </span>
+        )
+      },
+      phone: "hidden",
+    },
+    { id: "exporter", header: "Exporter", cell: (f) => <NamedExporter address={f.exporter} className="block max-w-40 truncate" />, phone: "hidden" },
+    { id: "ends", header: "Ends", desktop: false, cell: (f) => <span className="font-mono text-xs text-muted-foreground">{endsLine(f)}</span>, phone: "body" },
+  ]
 
   return (
     <ResponsiveTable
@@ -259,130 +234,49 @@ export function FlowTable({
       label="Flows"
       rows={items}
       rowKey={(f, i) => `${f.id}/${i}`}
-      listRow={(f) => flowListRow(f, services, { peer: !hidden.includes("peer"), onSelect })}
+      columns={columns.filter((c) => !hidden.includes(c.id))}
       sort={sort}
-      head={table.getHeaderGroups().map((group) => (
-        <TableRow key={group.id}>
-          {group.headers.map((header) => {
-            const numeric = (header.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
-            const sorted = header.column.getIsSorted()
-            const label = flexRender(header.column.columnDef.header, header.getContext())
-            return (
-              <TableHead key={header.id} className={numeric ? "text-right" : undefined}>
-                {header.column.getCanSort() ? (
-                  <button
-                    type="button"
-                    onClick={header.column.getToggleSortingHandler()}
-                    className={`inline-flex items-center gap-1 hover:text-foreground ${numeric ? "flex-row-reverse" : ""}`}
-                    aria-label={`Sort by ${String(header.column.columnDef.header)}`}
-                  >
-                    {label}
-                    {sorted === "asc" ? (
-                      <ArrowUp className="size-3.5" />
-                    ) : sorted === "desc" ? (
-                      <ArrowDown className="size-3.5" />
-                    ) : (
-                      <ChevronsUpDown className="size-3.5 text-muted-foreground" />
-                    )}
-                  </button>
-                ) : (
-                  label
-                )}
-              </TableHead>
-            )
-          })}
-        </TableRow>
-      ))}
-    >
-      {table.getRowModel().rows.map((row, i, rows) => {
-        const day = dateFormat.format(new Date(row.original.end))
-        const divider = byDay && (i === 0 || dateFormat.format(new Date(rows[i - 1].original.end)) !== day)
-        return (
-          <Fragment key={row.id}>
-            {divider && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={row.getVisibleCells().length} className="bg-muted/50 py-1 text-xs font-medium text-muted-foreground">
-                  {dayFormat.format(new Date(row.original.end))}
-                </TableCell>
-              </TableRow>
-            )}
-            <TableRow
-              className={onSelect ? "cursor-pointer" : undefined}
-              onClick={(e) => {
-                // Links inside a row open their own page. A click elsewhere focuses the row's button
-                // first, so focus comes back to it when the sheet closes.
-                if ((e.target as HTMLElement).closest("a") || !onSelect) return
-                e.currentTarget.querySelector<HTMLElement>("[data-open-flow]")?.focus()
-                onSelect(row.original)
-              }}
-            >
-              {row.getVisibleCells().map((cell) => {
-                const numeric = (cell.column.columnDef.meta as { numeric?: boolean } | undefined)?.numeric
-                return (
-                  <TableCell key={cell.id} className={numeric ? "text-right tabular-nums" : undefined}>
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                  </TableCell>
-                )
-              })}
+      // A tap on a phone's row opens the Flow, like a click on its table row.
+      open={(f) => (onSelect ? { onOpen: () => onSelect(f), opensDialog: true } : {})}
+      desktopRow={(f, cells, i) => (
+        <>
+          {byDay && (i === 0 || day(items[i - 1]) !== day(f)) && (
+            <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={cells.length} className="bg-muted/50 py-1 text-xs font-medium text-muted-foreground">
+                {dayFormat.format(new Date(f.end))}
+              </TableCell>
             </TableRow>
-          </Fragment>
-        )
-      })}
-    </ResponsiveTable>
+          )}
+          <TableRow
+            className={onSelect ? "cursor-pointer" : undefined}
+            onClick={(e) => {
+              // Links inside a row open their own page. A click elsewhere focuses the row's button
+              // first, so focus comes back to it when the sheet closes.
+              if ((e.target as HTMLElement).closest("a") || !onSelect) return
+              e.currentTarget.querySelector<HTMLElement>("[data-open-flow]")?.focus()
+              onSelect(f)
+            }}
+          >
+            {cells}
+          </TableRow>
+        </>
+      )}
+    />
   )
 }
 
-/**
- * A Flow on a phone: the peer and the bytes on line one, the Local Host and the service on
- * line two, with when it ended under the bytes, and both ends' addresses and ports under that.
- * Without the peer (on the peer's own page) the Local Host leads. A tap opens it like a click
- * on its table row.
- */
-function flowListRow(
-  f: FlowItem,
-  services: Record<string, ServiceName>,
-  { peer, onSelect }: { peer: boolean; onSelect?: (f: FlowItem) => void },
-): ListRow {
-  const d = directionInfo[f.direction]
-  const local = f.localHost ? <LocalHostName address={f.localHost} /> : <PlainAddress value={f.src} />
-  const remote = !f.peer ? (
+/** A Flow's Local Host on a phone, or its source address when it has none. */
+const phoneLocal = (f: FlowItem) => (f.localHost ? <LocalHostName address={f.localHost} /> : <PlainAddress value={f.src} />)
+
+/** A Flow's peer on a phone, or its destination address when it has none. */
+const phoneRemote = (f: FlowItem) =>
+  !f.peer ? (
     <PlainAddress value={f.dst} />
   ) : f.direction === "internal" ? (
     <LocalHostName address={f.peer} />
   ) : (
     <RemoteName address={f.peer} answer={f.domain} />
   )
-  const service = <ServicePort protocol={f.protocol} port={f.servicePort} name={services[serviceKey(f.protocol, f.servicePort)]} />
-  const row = {
-    title: (
-      <span className="flex min-w-0 items-center gap-1.5">
-        <d.icon aria-hidden className={`size-3.5 shrink-0 ${d.className}`} />
-        <span className="sr-only">{`${d.label}: `}</span>
-        <span className="min-w-0 truncate">{peer ? remote : local}</span>
-      </span>
-    ),
-    value: (
-      <>
-        <Sampled rate={f.samplingRate}>{formatBytes(f.bytes)}</Sampled>
-        <span className="text-xs text-muted-foreground" title={formatDateTime(f.end)}>
-          {shortEnd(f.end)}
-        </span>
-      </>
-    ),
-    detail: peer ? (
-      <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="min-w-0 truncate">{local}</span>
-        <span aria-hidden>·</span>
-        {service}
-      </span>
-    ) : (
-      service
-    ),
-    body: <span className="font-mono text-xs text-muted-foreground">{endsLine(f)}</span>,
-  }
-  return onSelect ? { ...row, onOpen: () => onSelect(f), opensDialog: true } : row
-}
-
 /** Both ends of a Flow with their ports, the way the traffic went: the Local Host's own address, not one NAT gave it. */
 function endsLine(f: FlowItem) {
   if (!f.localHost || !f.peer) return `${addressPort(f.src, f.srcPort)} → ${addressPort(f.dst, f.dstPort)}`
@@ -502,41 +396,31 @@ function FlowDetailView({ d }: { d: FlowDetail }) {
             label="Fields"
             rows={d.fields}
             rowKey={(f, i) => `${f.enterprise ?? 0}/${f.id}/${i}`}
-            listRow={(f) => ({
-              title: <span className="font-mono text-ident">{f.name}</span>,
-              detail: <FieldID f={f} />,
-              body: (
-                <>
-                  <FieldValue f={f} />
-                  <span className="mt-1 block font-mono text-ident break-all text-muted-foreground">raw {f.raw}</span>
-                </>
-              ),
-            })}
-            head={
-              <TableRow>
-                <TableHead>Element</TableHead>
-                <TableHead>Value</TableHead>
-                <TableHead>Raw</TableHead>
-              </TableRow>
-            }
-          >
-            {d.fields.map((f, i) => (
-              <TableRow key={`${f.enterprise ?? 0}/${f.id}/${i}`}>
-                <TableCell>
+            columns={[
+              {
+                id: "element",
+                header: "Element",
+                cell: (f) => (
                   <div className="flex flex-col">
                     <span className="font-mono text-ident">{f.name}</span>
                     <span className="text-xs text-muted-foreground">
                       <FieldID f={f} />
                     </span>
                   </div>
-                </TableCell>
-                <TableCell className="max-w-56 whitespace-normal">
-                  <FieldValue f={f} />
-                </TableCell>
-                <TableCell className="max-w-40 font-mono text-ident break-all whitespace-normal text-muted-foreground">{f.raw}</TableCell>
-              </TableRow>
-            ))}
-          </ResponsiveTable>
+                ),
+                phone: { slot: "title", cell: (f) => <span className="font-mono text-ident">{f.name}</span> },
+              },
+              { id: "id", header: "Element ID", desktop: false, cell: (f) => <FieldID f={f} />, phone: "detail" },
+              { id: "value", header: "Value", className: "max-w-56 whitespace-normal", cell: (f) => <FieldValue f={f} />, phone: "body" },
+              {
+                id: "raw",
+                header: "Raw",
+                className: "max-w-40 font-mono text-ident break-all whitespace-normal text-muted-foreground",
+                cell: (f) => f.raw,
+                phone: { slot: "body", cell: (f) => <span className="mt-1 block font-mono text-ident break-all text-muted-foreground">raw {f.raw}</span> },
+              },
+            ]}
+          />
         )}
       </div>
     </>

@@ -1,4 +1,5 @@
 import type { Column } from "@/components/responsive-table"
+import { BytesInOut } from "@/components/bytes-in-out"
 import { formatBytes } from "@/lib/format"
 
 /**
@@ -46,18 +47,4 @@ export function bytesColumns<T>(bytes: (row: T) => Bytes | undefined) {
     total: column("total", "Total", (b) => b.totalBytes, "value"),
     inOut,
   }
-}
-
-/** Received and sent for a list row's line two: "↓ 1.2 MB ↑ 30 kB". */
-export function BytesInOut({ item }: { item: { receivedBytes: number; sentBytes: number } }) {
-  return (
-    <span className="tabular-nums">
-      <span aria-hidden>↓ </span>
-      <span className="sr-only">received </span>
-      {formatBytes(item.receivedBytes)}
-      <span aria-hidden> ↑ </span>
-      <span className="sr-only">, sent </span>
-      {formatBytes(item.sentBytes)}
-    </span>
-  )
 }

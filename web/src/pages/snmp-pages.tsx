@@ -15,8 +15,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { RowTitleLink } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { RowTitleLink } from "@/components/row-link"
 import { TableRow } from "@/components/ui/table"
 import {
   fetchDeviceHealth,

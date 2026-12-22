@@ -13,6 +13,7 @@ import { useSidebarOpen } from "@/hooks/use-sidebar-open"
 import type { ExporterStatus } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
 import { redirects } from "@/lib/redirects"
+import { DESKTOP, stubViewport } from "@/test/viewport"
 
 const viewer: Permission[] = ["read", "preferences:write"]
 const operator: Permission[] = [...viewer, "labels:write", "notifications:mute", "rules:write", "logs:read"]
@@ -49,9 +50,8 @@ function renderShell({ permissions = admin, exporters = [] as ExporterStatus[], 
   )
 }
 
-/** Stubs the window: wide is 1280 px or more. */
-const windowIs = (wide: boolean) =>
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: wide, media: query, addEventListener() {}, removeEventListener() {} }))
+/** Stubs the window: wide is 1280 px or more; narrow is a desktop under that, where the sidebar is the icon rail. */
+const windowIs = (wide: boolean) => stubViewport(wide ? DESKTOP : 1024)
 
 const sidebar = () => document.querySelector<HTMLElement>("[data-slot=sidebar]")!
 

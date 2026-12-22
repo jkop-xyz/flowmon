@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ResponsiveTable, type Column } from "@/components/responsive-table"
-import { RowTitleLink } from "@/components/row-link"
+import { RowTitleLink } from "@/components/named"
 import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
 type Row = { name: string; kind: string; size: number }

@@ -1,7 +1,8 @@
 import type { UseQueryResult } from "@tanstack/react-query"
 import { Link, useLocation, useSearchParams } from "react-router"
 
-import { BytesInOut, bytesColumns, type BytesColumn } from "@/components/bytes-table"
+import { BytesInOut } from "@/components/bytes-in-out"
+import { bytesColumns, type BytesColumn } from "@/components/bytes-table"
 import { LocalHostName, NamedHost, NamedRemote, RemoteName } from "@/components/named"
 import { ResponsiveTable, type Column as TableColumn } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
