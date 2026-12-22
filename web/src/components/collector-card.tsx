@@ -166,7 +166,7 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
                 label="Failed writes"
                 value={formatNumber(pipeline.writeErrors)}
                 bad={pipeline.writeErrors > 0}
-                title="Batches of Flows given up because the Flow Store refused them. While it is only busy or away, Flows wait. The log says why."
+                title="Batches of Flows given up because the Flow Store refused them or failed for 10 minutes. While it doesn't answer, Flows wait. The log says why."
               />
               <Stat
                 label="Waiting to be written"

@@ -14,8 +14,6 @@ import (
 	"sync"
 	"time"
 
-	ch "github.com/ClickHouse/clickhouse-go/v2"
-
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/rollup"
@@ -34,9 +32,6 @@ import (
 func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	if len(flows) == 0 {
 		return nil
-	}
-	if err := s.owned(); err != nil {
-		return err
 	}
 	raw := specByTable[flowdata.TableFlows]
 	// The Rollup rows are worked out while the raw rows are encoded: the client side of a
@@ -104,15 +99,14 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	return nil
 }
 
-// keepTrying is flowdata.KeepTrying with a time limit on each try.
+// keepTrying is flowdata.KeepTrying with a time limit on each try. Rows that can't be encoded
+// are refused before anything is sent. An answer of the server is never taken as its final
+// word on the rows: most of its errors pass, and those that don't, such as a missing table,
+// fail the next batches as well. Another Flowmon that owns the database now is final.
 func (s *Store) keepTrying(ctx context.Context, try func(context.Context) error) error {
 	trouble := func(err error) flowdata.Trouble {
 		var bad errBadRow
-		if errors.As(err, &bad) {
-			return flowdata.Refused
-		}
-		var ex *ch.Exception
-		if errors.As(err, &ex) && !passing[ex.Code] {
+		if errors.As(err, &bad) || errors.Is(err, ErrLostOwnership) {
 			return flowdata.Refused
 		}
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -123,24 +117,13 @@ func (s *Store) keepTrying(ctx context.Context, try func(context.Context) error)
 		return flowdata.Busy
 	}
 	return flowdata.KeepTrying(ctx, trouble, func() error {
+		if err := s.owned(); err != nil {
+			return err
+		}
 		tctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
 		defer cancel()
 		return try(tctx)
 	})
-}
-
-// passing are the errors of a server that may take the same insert later.
-var passing = map[int32]bool{
-	159: true, // TIMEOUT_EXCEEDED
-	202: true, // TOO_MANY_SIMULTANEOUS_QUERIES
-	209: true, // SOCKET_TIMEOUT
-	210: true, // NETWORK_ERROR
-	236: true, // ABORTED, as when it shuts down
-	241: true, // MEMORY_LIMIT_EXCEEDED
-	242: true, // TABLE_IS_READ_ONLY
-	243: true, // NOT_ENOUGH_SPACE
-	252: true, // TOO_MANY_PARTS
-	516: true, // AUTHENTICATION_FAILED, as while its password is being changed
 }
 
 // newBatchID names one Write call, for the deduplication tokens of its inserts.

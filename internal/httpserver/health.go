@@ -198,7 +198,7 @@ func writeMetrics(ctx context.Context, m *metrics.Writer, opts Options) {
 		}
 		m.Counter("flowmon_ingest_options_records_total", "Options Template records (metadata, not Flows).", float64(ps.Options))
 		m.Counter("flowmon_ingest_nat_events_total", "NAT session event records (not traffic, not Flows).", float64(ps.NATEvents))
-		m.Counter("flowmon_ingest_write_errors_total", "Batches of Flows given up because the Flow Store refused them, or a shutdown left no time to write them.", float64(ps.WriteErrors))
+		m.Counter("flowmon_ingest_write_errors_total", "Batches of Flows given up because the Flow Store refused them or failed for 10 minutes, or a shutdown left no time to write them.", float64(ps.WriteErrors))
 		m.Counter("flowmon_ingest_discarded_flows_total", "Flows in the batches given up.", float64(ps.Discarded))
 		m.Gauge("flowmon_ingest_queue_length", "Flows waiting to be written.", float64(ps.Queued))
 		m.Gauge("flowmon_ingest_queue_capacity", "Flows the write queue holds before dropping.", float64(ps.QueueCapacity))

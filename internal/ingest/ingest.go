@@ -291,7 +291,8 @@ type Stats struct {
 	Late    uint64 `json:"late"`
 	// Future Flows were dated more than FutureLimit ahead of their arrival.
 	Future uint64 `json:"future"`
-	// WriteErrors are batches the Flow Store refused, or that a shutdown left no time for.
+	// WriteErrors are batches the Flow Store refused or failed on for flowdata.BusyFor, or
+	// that a shutdown left no time for.
 	// Their Flows are Discarded.
 	WriteErrors uint64 `json:"writeErrors"`
 	Discarded   uint64 `json:"discarded"`

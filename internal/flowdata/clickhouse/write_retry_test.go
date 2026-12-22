@@ -11,6 +11,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/series"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhousetest"
 )
 
@@ -94,45 +95,62 @@ func TestSamplesSentAgainAreNotCountedTwice(t *testing.T) {
 	}
 }
 
-// Flows wait for a server that is busy or away between the inserts of their batch, and the
-// inserts that did land are not repeated.
-func TestFlowsWaitForAServerThatIsBusy(t *testing.T) {
-	old := flowdata.RetryWait
-	flowdata.RetryWait = time.Millisecond
-	t.Cleanup(func() { flowdata.RetryWait = old })
-	s := open(t, clickhousetest.NewDatabase(t))
-	failing(t, s, "")
-	f := flow.Flow{Exporter: netip.MustParseAddr("192.0.2.1"), Received: t0, ExportTime: t0, Start: t0, End: t0,
+func outbound(at time.Time) flow.Flow {
+	f := flow.Flow{Exporter: exp, Received: at, ExportTime: at, Start: at, End: at,
 		Src: netip.MustParseAddr("192.168.88.2"), Dst: netip.MustParseAddr("198.51.100.2"), Bytes: 100, Packets: 1, Direction: flow.DirectionOutbound}
 	f.Local, f.Peer = f.Src, f.Dst
-	landed := 0
-	stop := s.Follow(func(fs []flow.Flow) { landed += len(fs) })
-	defer stop()
+	return f
+}
 
-	left := 3 * insertTries
-	s.beforeInsert = func(name string) error {
-		if name == string(flowdata.TableRollupMinute) && left > 0 {
-			left--
-			return &ch.Exception{Code: 252, Message: "too many parts"}
-		}
-		return nil
-	}
-	if err := s.Write(ctx, []flow.Flow{f}); err != nil {
-		t.Fatal(err)
-	}
-	for _, tb := range []flowdata.Table{flowdata.TableFlows, flowdata.TableRollupMinute, flowdata.TableRollupHour} {
-		if n := count(t, s, tb); n != 1 {
-			t.Errorf("%d rows in %s, want 1", n, tb)
-		}
-	}
-	if landed != 1 {
-		t.Errorf("%d Flows passed to those that follow, want 1", landed)
-	}
+// quickRetries shortens the waits between the tries of a write.
+func quickRetries(t *testing.T) {
+	t.Helper()
+	old, oldInsert := flowdata.RetryWait, retryWait
+	flowdata.RetryWait, retryWait = time.Millisecond, time.Millisecond
+	t.Cleanup(func() { flowdata.RetryWait, retryWait = old, oldInsert })
+}
 
-	s.beforeInsert = func(string) error { return &ch.Exception{Code: 47, Message: "unknown identifier"} }
-	var ex *ch.Exception
-	if err := s.Write(ctx, []flow.Flow{f}); !errors.As(err, &ex) {
-		t.Errorf("a refused write: %v", err)
+// Flows wait for a server that answers with an error, whichever it is, and the inserts of
+// their batch that did land are not repeated.
+func TestFlowsWaitForAServerThatFails(t *testing.T) {
+	quickRetries(t)
+	for name, code := range map[string]int32{"too many parts": 252, "query was cancelled": 394, "access denied": 497, "quota exceeded": 201, "unknown identifier": 47} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t, clickhousetest.NewDatabase(t))
+			landed := 0
+			stop := s.Follow(func(fs []flow.Flow) { landed += len(fs) })
+			defer stop()
+			left := 3 * insertTries
+			s.beforeInsert = func(table string) error {
+				if table == string(flowdata.TableRollupMinute) && left > 0 {
+					left--
+					return &ch.Exception{Code: code, Message: name}
+				}
+				return nil
+			}
+			if err := s.Write(ctx, []flow.Flow{outbound(t0)}); err != nil {
+				t.Fatal(err)
+			}
+			for _, tb := range []flowdata.Table{flowdata.TableFlows, flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+				if n := count(t, s, tb); n != 1 {
+					t.Errorf("%d rows in %s, want 1", n, tb)
+				}
+			}
+			if landed != 1 {
+				t.Errorf("%d Flows passed to those that follow, want 1", landed)
+			}
+		})
+	}
+}
+
+func TestABatchThatCannotBeEncodedIsGivenUpAtOnce(t *testing.T) {
+	quickRetries(t)
+	s := open(t, clickhousetest.NewDatabase(t))
+	tries := 0
+	s.beforeInsert = func(string) error { tries++; return errBadRow{errors.New("not a time")} }
+	var bad errBadRow
+	if err := s.Write(ctx, []flow.Flow{outbound(t0)}); !errors.As(err, &bad) || tries != 1 {
+		t.Errorf("%v after %d tries, want the bad row after 1", err, tries)
 	}
 	// It let go of its days.
 	unlock, err := s.lockDays(ctx, dayKey{string(flowdata.TableFlows), partitionID(t0)})
@@ -140,4 +158,36 @@ func TestFlowsWaitForAServerThatIsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	unlock()
+}
+
+// Another Flowmon takes the database over while a batch waits for the server: the batch
+// isn't written to it any more.
+func TestAWaitingBatchIsNotWrittenAfterATakeover(t *testing.T) {
+	quickRetries(t)
+	beat, stale := chconn.Beat, chconn.Stale
+	chconn.Beat, chconn.Stale = 50*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { chconn.Beat, chconn.Stale = beat, stale })
+	s := open(t, clickhousetest.NewDatabase(t))
+	inserts := 0
+	s.beforeInsert = func(string) error {
+		if inserts++; inserts > insertTries {
+			return nil // the server is back
+		}
+		if inserts == 1 {
+			// An earlier claim owns the database.
+			if err := s.write.Exec(ctx, `INSERT INTO `+s.own.Table()+` (instance, claimed, beat, released) SELECT 'other', now64(6, 'UTC') - 3600, now64(6, 'UTC'), 0`); err != nil {
+				t.Error(err)
+			}
+			for deadline := time.Now().Add(10 * time.Second); !s.own.Lost() && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		return errors.New("connection refused")
+	}
+	if err := s.Write(ctx, []flow.Flow{outbound(t0)}); !errors.Is(err, ErrLostOwnership) {
+		t.Errorf("a batch that waited through a takeover: %v, want %v", err, ErrLostOwnership)
+	}
+	if n := count(t, s, flowdata.TableFlows); n != 0 {
+		t.Errorf("%d rows were written to a database another Flowmon owns", n)
+	}
 }
