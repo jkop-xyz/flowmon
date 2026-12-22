@@ -12,7 +12,11 @@ import { closeFocus } from "@/lib/focus-return"
 import { useDraft } from "@/hooks/use-draft"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  // closeFocus's tests write the DOM by hand, which cleanup doesn't remove.
+  document.body.innerHTML = ""
+})
 
 type Kind = "dialog" | "sheet"
 
