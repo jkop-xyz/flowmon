@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -49,6 +50,8 @@ type Store struct {
 
 	// beforeStateApply, set by tests, runs between writing Top Remote IPs state and applying it.
 	beforeStateApply func()
+	// beforeCommit, set by tests, fails a Write whose rows are appended.
+	beforeCommit func() error
 
 	capMu sync.Mutex
 
@@ -206,8 +209,8 @@ func (s *Store) ensureDay(ctx context.Context, day time.Time) (string, error) {
 	return name, nil
 }
 
-// Write appends Flows and their Rollup contributions in one transaction: when it fails,
-// nothing of the batch is stored, so the caller can write it again. Each Flow goes into the
+// Write appends Flows and their Rollup contributions in one transaction, so a try that fails
+// leaves nothing behind and is made again (flowdata.KeepTrying). Each Flow goes into the
 // table of the UTC day its End falls on. Rollup rows are pre-aggregated per batch; the same
 // key can appear in many batches, so queries always sum, and Compact merges rows later.
 // Because Rollups only add, late Flows are simply added too.
@@ -228,6 +231,27 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 		}
 	}
 
+	return flowdata.KeepTrying(ctx, trouble, func() error { return s.writeRows(ctx, flows, parts) })
+}
+
+// trouble says whether a failed write is worth another try: when it ran out of time, or the
+// disk or the memory is full.
+func trouble(err error) flowdata.Trouble {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return flowdata.Busy
+	}
+	var de *duckdb.Error
+	if errors.As(err, &de) {
+		switch de.Type {
+		case duckdb.ErrorTypeIO, duckdb.ErrorTypeOutOfMemory, duckdb.ErrorTypeInterrupt, duckdb.ErrorTypeTransaction:
+			return flowdata.Busy
+		}
+	}
+	return flowdata.Refused
+}
+
+// writeRows stores flows, whose rows are parts, or nothing.
+func (s *Store) writeRows(ctx context.Context, flows []flow.Flow, parts map[dayKey][]flowdata.Row) error {
 	if err := s.file.LockContext(ctx); err != nil {
 		return err
 	}
@@ -246,6 +270,11 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	err := s.inTx(ctx, func(conn *sql.Conn) error {
 		for k, rows := range parts {
 			if err := appendTo(conn, names[k], rows); err != nil {
+				return err
+			}
+		}
+		if s.beforeCommit != nil {
+			if err := s.beforeCommit(); err != nil {
 				return err
 			}
 		}

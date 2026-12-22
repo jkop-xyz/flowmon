@@ -546,9 +546,13 @@ func (g *staging) write(ctx context.Context, rows []flowdata.Row) error {
 		return err
 	}
 	defer g.s.file.Unlock()
-	// The day's own table is made first: it commits on another connection.
-	if _, err := g.s.create(ctx, g.key.t, g.key.day); err != nil {
-		return err
+	// The day's own table, which the first chunk copies the columns of, is made before the
+	// transaction: it commits on another connection. Later chunks don't touch it, so a day
+	// that retention drops meanwhile isn't made again.
+	if g.table == "" {
+		if _, err := g.s.create(ctx, g.key.t, g.key.day); err != nil {
+			return err
+		}
 	}
 	return g.s.inTx(ctx, func(conn *sql.Conn) error {
 		if err := g.create(ctx, conn); err != nil {

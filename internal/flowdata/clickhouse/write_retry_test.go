@@ -2,9 +2,13 @@ package clickhouse
 
 import (
 	"errors"
+	"net/netip"
 	"testing"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/series"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhousetest"
@@ -88,4 +92,52 @@ func TestSamplesSentAgainAreNotCountedTwice(t *testing.T) {
 	if err != nil || len(mins) != 1 || mins[0].InOctets != 1000 {
 		t.Errorf("minutes %+v %v, want the 1000 octets once", mins, err)
 	}
+}
+
+// Flows wait for a server that is busy or away between the inserts of their batch, and the
+// inserts that did land are not repeated.
+func TestFlowsWaitForAServerThatIsBusy(t *testing.T) {
+	old := flowdata.RetryWait
+	flowdata.RetryWait = time.Millisecond
+	t.Cleanup(func() { flowdata.RetryWait = old })
+	s := open(t, clickhousetest.NewDatabase(t))
+	failing(t, s, "")
+	f := flow.Flow{Exporter: netip.MustParseAddr("192.0.2.1"), Received: t0, ExportTime: t0, Start: t0, End: t0,
+		Src: netip.MustParseAddr("192.168.88.2"), Dst: netip.MustParseAddr("198.51.100.2"), Bytes: 100, Packets: 1, Direction: flow.DirectionOutbound}
+	f.Local, f.Peer = f.Src, f.Dst
+	landed := 0
+	stop := s.Follow(func(fs []flow.Flow) { landed += len(fs) })
+	defer stop()
+
+	left := 3 * insertTries
+	s.beforeInsert = func(name string) error {
+		if name == string(flowdata.TableRollupMinute) && left > 0 {
+			left--
+			return &ch.Exception{Code: 252, Message: "too many parts"}
+		}
+		return nil
+	}
+	if err := s.Write(ctx, []flow.Flow{f}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableFlows, flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+		if n := count(t, s, tb); n != 1 {
+			t.Errorf("%d rows in %s, want 1", n, tb)
+		}
+	}
+	if landed != 1 {
+		t.Errorf("%d Flows passed to those that follow, want 1", landed)
+	}
+
+	s.beforeInsert = func(string) error { return &ch.Exception{Code: 47, Message: "unknown identifier"} }
+	var ex *ch.Exception
+	if err := s.Write(ctx, []flow.Flow{f}); !errors.As(err, &ex) {
+		t.Errorf("a refused write: %v", err)
+	}
+	// It let go of its days.
+	unlock, err := s.lockDays(ctx, dayKey{string(flowdata.TableFlows), partitionID(t0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
 }

@@ -202,6 +202,8 @@ export type PipelineStats = {
   /** Flows dated more than 14 hours ahead of when they arrived. */
   future: number
   writeErrors: number
+  /** Flows in the batches counted by writeErrors. */
+  discarded: number
   noAddresses: number
   optionsRecords: number
   /** NAT session events (RouterOS sends them): not traffic, not Flows. */

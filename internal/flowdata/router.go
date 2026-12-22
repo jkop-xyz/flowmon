@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/series"
@@ -52,8 +53,9 @@ type Router struct {
 	// being copied from the atomic copy, not from opMu.
 	//
 	// opMu lets one write at a time run, and guards the contents of the copy. The mover
-	// takes it for the moment it cuts a day.
-	opMu sync.Mutex
+	// takes it for the moment it cuts a day. A Write holds it until its batch is stored or
+	// given up, tries included, so no day is cut and no engine switched with half a batch in.
+	opMu *semaphore.Weighted
 	// copy is the day being copied, if one is. Set and cleared by the mover; read by anyone.
 	copy atomic.Pointer[dayCopy]
 
@@ -118,7 +120,7 @@ func NewRouter(active *Side, logger *slog.Logger) *Router {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Router{active: active, logger: logger}
+	return &Router{active: active, logger: logger, opMu: semaphore.NewWeighted(1)}
 }
 
 func (r *Router) read() Store {
@@ -262,8 +264,10 @@ func flowDays(flows []flow.Flow) []time.Time {
 // mk makes apply; own says it may be kept for later, so what it holds must not belong to
 // the caller, whose buffers are reused when the call returns.
 func (r *Router) write(ctx context.Context, rows int, days []time.Time, mk func(own bool) func(context.Context, Store) error) error {
-	r.opMu.Lock()
-	defer r.opMu.Unlock()
+	if err := r.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer r.opMu.Release(1)
 	active, target, gate := r.targets()
 	if target == nil {
 		return mk(false)(ctx, active.Store)
@@ -283,7 +287,21 @@ func (r *Router) write(ctx context.Context, rows int, days []time.Time, mk func(
 	return nil
 }
 
+// lockOps takes opMu for the mover, which waits for a write under way to end.
+func (r *Router) lockOps() { _ = r.opMu.Acquire(context.Background(), 1) }
+
+// Write stores flows. While the engine that has the Flow Data could not be opened yet
+// (Unavailable), it waits for it.
 func (r *Router) Write(ctx context.Context, flows []flow.Flow) error {
+	return KeepTrying(ctx, func(err error) Trouble {
+		if errors.Is(err, ErrUnavailable) {
+			return Away
+		}
+		return Refused // the engine did its own trying
+	}, func() error { return r.writeFlows(ctx, flows) })
+}
+
+func (r *Router) writeFlows(ctx context.Context, flows []flow.Flow) error {
 	return r.write(ctx, len(flows), flowDays(flows), func(own bool) func(context.Context, Store) error {
 		if own {
 			flows = slices.Clone(flows)
@@ -671,9 +689,9 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n 
 		// Writes kept for the new engine and dropped with a failed copy, or half applied by
 		// it, are on the old engine only: every day they touch is copied again.
 		if err != nil {
-			r.opMu.Lock()
+			r.lockOps()
 			r.taint(slices.Collect(maps.Keys(c.days))...)
-			r.opMu.Unlock()
+			r.opMu.Release(1)
 		}
 	}()
 	feeds, err := r.cut(cctx, from, day, c)
@@ -753,8 +771,8 @@ func (r *Router) cut(ctx context.Context, from *Side, day time.Time, c *dayCopy)
 			tables = append(tables, t)
 		}
 	}
-	r.opMu.Lock()
-	defer r.opMu.Unlock()
+	r.lockOps()
+	defer r.opMu.Release(1)
 	r.copy.Store(c)
 	var feeds []*feed
 	var begun []chan struct{}
@@ -837,9 +855,9 @@ func (r *Router) emptyTargetOnly(ctx context.Context, from, to *Side, day time.T
 // after it. Each round empties the buffer, so what waits is only what arrived during it.
 func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 	for {
-		r.opMu.Lock()
+		r.lockOps()
 		if c.overflow {
-			r.opMu.Unlock()
+			r.opMu.Release(1)
 			return ErrCopyBuffer
 		}
 		ops, rows := c.ops, c.rows
@@ -847,10 +865,10 @@ func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 		if rows <= tailRows {
 			r.copy.Store(nil)
 			err := applyAll(ctx, to, ops)
-			r.opMu.Unlock()
+			r.opMu.Release(1)
 			return err
 		}
-		r.opMu.Unlock()
+		r.opMu.Release(1)
 		if err := applyAll(ctx, to, ops); err != nil {
 			return err
 		}

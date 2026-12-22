@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+
 	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
@@ -122,7 +124,7 @@ func hourRows(t *testing.T, s flowdata.Store, day time.Time) []string {
 }
 
 // A replayed Write whose hour Rollup insert fails after its raw Flows and minute Rollups
-// landed (code 241, a timeout) leaves the counts equal, and the move switches.
+// landed, and is given up, leaves the counts equal, and the move switches.
 func TestAHalfWrittenReplayIsCopiedAgainBeforeTheSwitch(t *testing.T) {
 	old := retryWait
 	retryWait = time.Millisecond
@@ -151,7 +153,7 @@ func TestAHalfWrittenReplayIsCopiedAgainBeforeTheSwitch(t *testing.T) {
 			if failures.Add(1) >= insertTries {
 				failing.Store(false)
 			}
-			return fmt.Errorf("code: 241, injected")
+			return &clickhouse.Exception{Code: 47, Message: "injected"}
 		}
 		return nil
 	}
@@ -231,7 +233,9 @@ func TestADayWithAHalfWrittenWriteDiffersBySums(t *testing.T) {
 		t.Fatal(err)
 	}
 	failing.Store(true)
-	if err := ch.Write(ctx, late); err == nil {
+	wctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := ch.Write(wctx, late); err == nil {
 		t.Fatal("the write was meant to fail")
 	}
 	failing.Store(false)

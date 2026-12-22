@@ -432,8 +432,6 @@ func serve(stderr io.Writer) int {
 		}
 		logger.Info("local networks changed", "networks", v.LocalNetworks)
 	})
-	// The DuckDB engine calls observe inside the rewrite of a day, which holds the file's
-	// write lock.
 	reprocessor := reprocess.New(data, store.SaveDeviceAddresses, func(f *flow.Flow) {
 		peer := f.Peer
 		classifier.Classify(f, f.End)
@@ -464,7 +462,7 @@ func serve(stderr io.Writer) int {
 	pipelineDone.Add(1)
 	go func() {
 		defer pipelineDone.Done()
-		fillDomains(pipelineCtx, component("domains"), data, attributor)
+		fillDomains(pipelineCtx, component("domains"), data, attributor, pipeline.OldestWaiting)
 	}()
 	// SNMP Data Sources feed an Exporter's interface names, as its own polling did.
 	snmpKind := snmp.NewSourceKind(snmp.SourceOptions{Writer: data, Interfaces: store, Health: data, HealthState: store, Logger: component("datasource.snmp"),
@@ -987,7 +985,7 @@ const lateDNS = 10 * time.Minute
 // fillDomains gives domains to Flows stored before their lookup arrived, forgets
 // lookups too old to matter, then counts the Flows received DomainRollupDelay ago in
 // Domain Rollups, every minute.
-func fillDomains(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor) {
+func fillDomains(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor, oldestWaiting func() time.Time) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
@@ -1003,6 +1001,11 @@ func fillDomains(ctx context.Context, logger *slog.Logger, store flowdata.Store,
 			logger.Debug("domains filled in from late DNS", "flows", n)
 		}
 		a.Prune(now)
+		// Domain Rollups count a Flow by when it was received, so they don't go past Flows
+		// that still wait to be written.
+		if waiting := oldestWaiting(); !waiting.IsZero() && waiting.Before(now) {
+			now = waiting
+		}
 		if _, err := store.BuildDomainRollups(ctx, now); err != nil && ctx.Err() == nil {
 			logger.Error("building Domain Rollups", "err", err)
 		}

@@ -25,7 +25,10 @@ type Store interface {
 
 	// Collection.
 
-	// Write appends Flows and their Rollup contributions.
+	// Write appends Flows and their Rollup contributions. While the engine is busy or away it
+	// goes on trying, without counting anything twice, until ctx ends (KeepTrying). An error
+	// means that it gave the Flows up, and the caller must not write them again: an engine
+	// without transactions may have stored some of their rows.
 	Write(ctx context.Context, flows []flow.Flow) error
 	WriteDNS(ctx context.Context, qs []DNSQuery) error
 	WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error
@@ -114,7 +117,7 @@ type Store interface {
 	SeenOf(ctx context.Context, mac string, merged []string, limit int) ([]Seen, error)
 }
 
-// WriteTimeout is how long an engine lets one Write take once it has its turn. Waiting for
-// the turn (a lock another job holds) is bounded by the caller's context alone, so a batch
-// doesn't run out of time before it is tried.
+// WriteTimeout is how long an engine lets one try of a Write take once it has its turn.
+// Waiting for the turn (a lock another job holds) is bounded by the caller's context alone,
+// so a batch doesn't run out of time before it is tried.
 const WriteTimeout = 30 * time.Second
