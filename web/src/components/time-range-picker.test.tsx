@@ -269,6 +269,15 @@ describe("the connection pill", () => {
     expect(screen.getByTitle("Fixed window")).toBeTruthy()
   })
 
+  it("is a bare dot where its words are hidden: the frame shows from the width its words do", () => {
+    pill("?range=1h")
+    const frame = screen.getByTitle(/^Live/).firstElementChild as HTMLElement
+    const drawsFrame = frame.className.split(" ").filter((c) => /^(rounded|border|px-|py-)/.test(c.replace(/^\w+:/, "")))
+    expect(drawsFrame.length).toBeGreaterThan(0)
+    expect(drawsFrame.filter((c) => !c.startsWith("xl:"))).toEqual([])
+    expect(screen.getByText(/^Live/).className).toContain("xl:not-sr-only")
+  })
+
   it("stays live on a page with no time range, whatever the address says", () => {
     pill("?from=2026-12-16T08:00:00Z&to=2026-12-16T09:00:00Z", "/settings/users")
     expect(screen.getByTitle(/^Live/)).toBeTruthy()
