@@ -17,6 +17,7 @@ import {
   type RouterOSOverview,
 } from "@/lib/api"
 import { useSetupMode } from "@/lib/attention"
+import { digestOf } from "@/test/event-digest"
 
 const exporter = (address: string, approval: ExporterStatus["approval"], over: Partial<ExporterStatus> = {}) =>
   ({
@@ -90,7 +91,7 @@ function renderBlock({
   client.setQueryData(["sources"], { kinds: [], sources })
   client.setQueryData(["status"], { collection: { approvedExporters: 1, quiet: false, warnAfterSeconds: 300, ...collection } })
   if (!loading.includes("channels")) client.setQueryData(["notification-channels"], channels)
-  if (!loading.includes("events")) client.setQueryData(["notification-events", "attention"], { events, total: events.length })
+  if (!loading.includes("events")) client.setQueryData(["notification-events", "attention"], digestOf(events))
   if (unreachable) {
     client
       .getQueryCache()
@@ -332,7 +333,7 @@ describe("Needs attention", () => {
 
   it("says what it couldn't check, and why, instead of all is well", async () => {
     fetchMock.mockImplementation(async (url: string) =>
-      String(url).includes("/api/notifications/events") ? new Response('{"error":"notifications are not available"}', { status: 503 }) : new Response("{}", { status: 200 }),
+      String(url).includes("/api/notifications/attention") ? new Response('{"error":"notifications are not available"}', { status: 503 }) : new Response("{}", { status: 200 }),
     )
     renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "approved")], loading: ["events"] })
     expect(await screen.findByText(/Couldn't check the Events of the last day/)).toBeTruthy()

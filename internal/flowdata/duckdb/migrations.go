@@ -178,6 +178,19 @@ var migrations = []duckfile.Migration{
 		_, err := tx.ExecContext(ctx, `INSERT INTO flowdata_markers SELECT key, value FROM settings WHERE key = ? ON CONFLICT DO NOTHING`, keyDomainsBuilt)
 		return err
 	},
+	// 31: DNS Names beside every DNS day (see dnsnames.go), built from its raw rows.
+	func(ctx context.Context, tx *sql.Tx) error {
+		days, err := duckfile.Strings(ctx, tx, `SELECT table_name FROM dns_days`)
+		if err != nil {
+			return err
+		}
+		for _, t := range days {
+			if err := rebuildDNSNames(ctx, tx, t); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }
 
 // nothing is a migration that has no Flow Data half.

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jkop-xyz/flowmon/internal/diagnosis"
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
 // A far end that refuses the token is diagnosed as rejected credentials, through each
@@ -81,5 +82,55 @@ func TestPersonalChannelDiagnosisSaysNoMore(t *testing.T) {
 	err = ch.Send(context.Background(), Message{Title: "x"})
 	if d := diagnosis.Classify(err); d.Code != diagnosis.CredentialsRejected {
 		t.Errorf("diagnosis = %+v, want credentials_rejected (%v)", d, err)
+	}
+}
+
+// The Activity keeps what a failure was when it happened: a delivery's error and a Data
+// Source failing Event's error keep their diagnosis after a restart and after the Source
+// is healthy again.
+func TestStoredErrorsKeepTheirDiagnosis(t *testing.T) {
+	ctx := context.Background()
+	gone := newSink(t, 200)
+	gone.srv.Close()
+	dir := t.TempDir()
+	r := newRig(t, dir, gone)
+	failing := diagnosis.Diagnosis{Code: diagnosis.Timeout, Params: map[string]string{"host": "192.0.2.7"}, Raw: "dial tcp 192.0.2.7:80: i/o timeout"}
+	if err := r.eng.Emit(ctx, Event{Rule: string(TemplateSourceUnhealthy), Kind: KindSourceUnhealthy, Subject: "s1",
+		Data: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Error: failing.Raw}, Diagnosis: &failing}); err != nil {
+		t.Fatal(err)
+	}
+	r.eng.Deliver(ctx)
+	r.store.Close()
+
+	r = newRig(t, dir)
+	evs := r.events(t)
+	if len(evs) != 1 || len(evs[0].Deliveries) != 1 {
+		t.Fatalf("events = %+v", evs)
+	}
+	if d := evs[0].Diagnosis; d == nil || d.Code != diagnosis.Timeout || d.Params["host"] != "192.0.2.7" || d.Raw != failing.Raw {
+		t.Errorf("event diagnosis = %+v, want the timeout it was born with", d)
+	}
+	dv := evs[0].Deliveries[0]
+	if d := dv.Diagnosis; d == nil || d.Code != diagnosis.ConnectionRefused || d.Params["host"] != "127.0.0.1" || d.Raw != dv.Error {
+		t.Errorf("delivery diagnosis = %+v, want connection_refused with the error's text (%q)", d, dv.Error)
+	}
+}
+
+// Rows logged before diagnoses were kept have only their text, and read as it says.
+func TestOldRowsAreClassifiedFromTheirText(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, "", newSink(t, 200))
+	ch := r.channelIDs()[0]
+	if err := r.store.AddNotificationEvent(ctx, flowstore.NotificationEvent{ID: "old", At: r.clock.Now(), Rule: string(TemplateSourceUnhealthy),
+		Kind: KindSourceUnhealthy, Subject: "s1", Title: "t", Body: "b", Payload: `{"Error":"refused"}`},
+		[]flowstore.NotificationDelivery{{Event: "old", Channel: ch, State: flowstore.DeliveryFailed, Attempts: 4, Error: "sink says no", Batch: "old"}}); err != nil {
+		t.Fatal(err)
+	}
+	evs := r.events(t)
+	if evs[0].Diagnosis != nil {
+		t.Errorf("event diagnosis = %+v, want none", evs[0].Diagnosis)
+	}
+	if d := evs[0].Deliveries[0].Diagnosis; d == nil || d.Code != diagnosis.Unknown || d.Raw != "sink says no" {
+		t.Errorf("delivery diagnosis = %+v, want unknown with its text", d)
 	}
 }

@@ -23,7 +23,7 @@ import { StorageEnginesRow } from "@/components/storage-engines-card"
 import { Status } from "@/components/status"
 import { UsersCard } from "@/components/users-card"
 import { useCan, useSession } from "@/hooks/use-can"
-import { fetchLastAuditEntry } from "@/lib/audit"
+import { fetchLastAuditChange } from "@/lib/audit"
 import { levelSummary, useSystemLogLevel } from "@/lib/system-logs"
 import { fetchUsers } from "@/lib/users"
 
@@ -113,7 +113,7 @@ function UsersLinkRow() {
 }
 
 function AuditLinkRow() {
-  const query = useQuery({ queryKey: ["audit", "last"], queryFn: ({ signal }) => fetchLastAuditEntry(signal) })
+  const query = useQuery({ queryKey: ["audit", "last-change"], queryFn: ({ signal }) => fetchLastAuditChange(signal) })
   return (
     <LinkRow
       to="/settings/audit"
@@ -123,7 +123,7 @@ function AuditLinkRow() {
           <SettingValue>
             {query.data ? (
               <>
-                Last entry <TimeAgo iso={query.data.at} now={query.dataUpdatedAt} />
+                Last change <TimeAgo iso={query.data.at} now={query.dataUpdatedAt} />
               </>
             ) : (
               "Nothing recorded yet"

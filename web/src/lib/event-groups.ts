@@ -1,4 +1,4 @@
-import type { NotificationEvent } from "@/lib/api"
+import type { EventRun, NotificationEvent } from "@/lib/api"
 
 /** Events of one Rule, kind and subject that follow each other within this gap are one group. */
 export const groupWindowMs = 6 * 60 * 60 * 1000
@@ -55,38 +55,50 @@ export function groupEvents(events: NotificationEvent[], windowMs = groupWindowM
   return groups
 }
 
-/** The kinds whose notice for several Devices reads as one line ("DNS bypasses AdGuard Home: 55× from 4 Devices"). The other kinds name different things, so each group keeps its own line. */
+/** What a line about repeats reads of a run of Events: from the Events, or from the server's digest. */
+export type Run = { key: string; rule: string; kind: string; kindLabel: string; title: string; count: number; addresses: number }
+
+/** A group of Events as a run. */
+export function runOf(g: EventGroup): Run {
+  const [latest] = g.events
+  const { rule, kind, kindLabel, title } = latest
+  return { key: g.key, rule, kind, kindLabel, title, count: g.events.length, addresses: g.addresses.length }
+}
+
+/** A run the server counted. */
+export const digestRun = (r: EventRun): Run => ({ ...r, key: `${r.rule}\u0000${r.kind}\u0000${r.subject}` })
+
+/** The kinds whose notice for several Devices reads as one line ("DNS bypasses AdGuard Home: 55× from 4 Devices"). The other kinds name different things, so each run keeps its own line. */
 const mergedKinds = new Set(["bypass"])
 
-/** The groups that belong together in one line: the same Rule and a merged kind, for different Devices. Any other group is a line of its own. */
-export function byRuleAndKind(groups: EventGroup[]) {
-  const lines = new Map<string, EventGroup[]>()
-  for (const g of groups) {
-    const { rule, kind } = g.events[0]
-    const line = mergedKinds.has(kind) ? `${rule}\u0000${kind}` : g.key
-    lines.set(line, [...(lines.get(line) ?? []), g])
+/** The runs that belong together in one line: the same Rule and a merged kind, for different Devices. Any other run is a line of its own. */
+export function byRuleAndKind(runs: Run[]) {
+  const lines = new Map<string, Run[]>()
+  for (const r of runs) {
+    const line = mergedKinds.has(r.kind) ? `${r.rule}\u0000${r.kind}` : r.key
+    lines.set(line, [...(lines.get(line) ?? []), r])
   }
   return [...lines.values()]
 }
 
 /**
- * One line for groups of one Rule and kind. Several of them (the same notice for several Devices)
+ * One line for runs of one Rule and kind. Several of them (the same notice for several Devices)
  * read as one: "DNS bypasses AdGuard Home: 55× from 4 Devices".
  */
-export function repeatedSummary(groups: EventGroup[]) {
-  if (groups.length === 1) return groupSummary(groups[0])
-  const total = groups.reduce((n, g) => n + g.events.length, 0)
-  return `${groups[0].events[0].kindLabel}: ${total}× from ${groups.length} Devices`
+export function repeatedSummary(runs: Run[]) {
+  if (runs.length === 1) return runSummary(runs[0])
+  const total = runs.reduce((n, r) => n + r.count, 0)
+  return `${runs[0].kindLabel}: ${total}× from ${runs.length} Devices`
 }
 
 /** A group in a line: "Phone bypassed AdGuard Home 42× to 15 addresses", or the title and the count. */
-export function groupSummary(g: EventGroup) {
-  const [latest] = g.events
-  const n = g.events.length
-  if (latest.kind === "bypass") {
-    const title = latest.title.replace(/ bypasses /, " bypassed ")
-    const to = g.addresses.length > 0 ? ` to ${g.addresses.length} ${g.addresses.length === 1 ? "address" : "addresses"}` : ""
-    return `${title} ${n}×${to}`
+export const groupSummary = (g: EventGroup) => runSummary(runOf(g))
+
+function runSummary(r: Run) {
+  if (r.kind === "bypass") {
+    const title = r.title.replace(/ bypasses /, " bypassed ")
+    const to = r.addresses > 0 ? ` to ${r.addresses} ${r.addresses === 1 ? "address" : "addresses"}` : ""
+    return `${title} ${r.count}×${to}`
   }
-  return n === 1 ? latest.title : `${latest.title} ${n}×`
+  return r.count === 1 ? r.title : `${r.title} ${r.count}×`
 }

@@ -108,6 +108,10 @@ type FlowPage struct {
 	Total int `json:"total"`
 	// RawFrom is the start of the oldest raw Flows still kept; nil when there are none.
 	RawFrom *time.Time `json:"rawFrom,omitempty"`
+	// CappedFrom is set when the groups were counted from here and not from the start of
+	// the range, because by=peer covers at most MaxPeerGroupRange and raw Flows older
+	// than this are kept.
+	CappedFrom *time.Time `json:"cappedFrom,omitempty"`
 }
 
 // FlowGroupBy is what FlowGroups sums the Flows by.
@@ -124,6 +128,13 @@ const (
 
 // MaxFlowGroups is the most groups FlowGroups returns.
 const MaxFlowGroups = 500
+
+// MaxPeerGroupRange is the most of a range that Flows summed by Peer cover: the groups are
+// counted from MaxPeerGroupRange before its end. Their cost grows with the number of
+// distinct Peers, which grows with the range: over 3.5M Flows with a Peer each, 7 days
+// took about 95 ms and 30 days 455 ms. It matches the default raw retention, but retention
+// keeps whole days, so any longer range is cut by up to a day even at the default.
+const MaxPeerGroupRange = 7 * 24 * time.Hour
 
 // ErrUnknownGroup is returned for an unsupported FlowGroupBy.
 var ErrUnknownGroup = errors.New("flowdata: unknown grouping")
@@ -150,6 +161,10 @@ type FlowGroupPage struct {
 	Total int `json:"total"`
 	// RawFrom is the start of the oldest raw Flows still kept; nil when there are none.
 	RawFrom *time.Time `json:"rawFrom,omitempty"`
+	// CappedFrom is set when the groups were counted from here and not from the start of
+	// the range, because by=peer covers at most MaxPeerGroupRange and raw Flows older
+	// than this are kept.
+	CappedFrom *time.Time `json:"cappedFrom,omitempty"`
 }
 
 // ErrNotFound is returned for a Flow that doesn't exist (any more).

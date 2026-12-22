@@ -15,6 +15,7 @@ import (
 // NotificationLog answers about Events, Rules and mutes. *notify.Engine implements it.
 type NotificationLog interface {
 	Events(ctx context.Context, q notify.EventQuery, who notify.LinkAccess) (notify.EventPage, error)
+	Digest(ctx context.Context, from time.Time, exclude []string) (notify.EventDigest, error)
 	Rules(ctx context.Context) ([]notify.RuleView, error)
 	UpdateRule(ctx context.Context, id string, u notify.RuleUpdate) (notify.RuleView, error)
 	CreateRule(ctx context.Context, c notify.RuleCreate) (notify.RuleView, error)
@@ -29,6 +30,9 @@ type NotificationLog interface {
 
 // maxEventPage is the most Events one request returns.
 const maxEventPage = 200
+
+// attentionWindow is how far back Needs attention reads Events.
+const attentionWindow = 24 * time.Hour
 
 // registerNotificationLog adds the Activity, Rules and mute endpoints.
 func registerNotificationLog(rt *router, opts Options) {
@@ -125,11 +129,32 @@ func registerNotificationLog(rt *router, opts Options) {
 		if !seesChannelDetails(r) {
 			for i := range page.Events {
 				for j := range page.Events[i].Deliveries {
-					page.Events[i].Deliveries[j].Error = ""
+					page.Events[i].Deliveries[j].Error, page.Events[i].Deliveries[j].Diagnosis = "", nil
 				}
 			}
 		}
 		writeJSON(w, http.StatusOK, page)
+	})
+	// What Needs attention reads of the last day's Events, counted over all of them: the
+	// runs of one Rule, kind and subject, and each Channel's newest delivery.
+	rt.handle(auth.Read, "GET /api/notifications/attention", func(w http.ResponseWriter, r *http.Request) {
+		if !available(w) {
+			return
+		}
+		var exclude []string
+		if !readsLogs(r) {
+			exclude = notify.LogKinds
+		}
+		d, err := opts.NotificationLog.Digest(r.Context(), opts.Now().Add(-attentionWindow), exclude)
+		if fail(w, "reading notification events", err) {
+			return
+		}
+		if !seesChannelDetails(r) {
+			for i := range d.Channels {
+				d.Channels[i].Error, d.Channels[i].Diagnosis = "", nil
+			}
+		}
+		writeJSON(w, http.StatusOK, d)
 	})
 	rt.handle(auth.Read, "GET /api/notifications/rules", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {

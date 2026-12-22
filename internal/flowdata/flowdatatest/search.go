@@ -1,6 +1,7 @@
 package flowdatatest
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ var searchCases = []testCase{
 	{"SeenRemoteFromTheTopRemoteIPs", testSeenRemote},
 	{"SearchDomainsAndASNOwners", testSearchDomainsAndASNs},
 	{"SearchDNSNames", testSearchDNSNames},
+	{"SearchDNSNamesFollowsTheDNSDays", testSearchDNSNamesFollowsDays},
 }
 
 // A Remote IP is seen once a Top Remote IPs list holds it, with what its Flows were stored with.
@@ -80,7 +82,8 @@ func testSearchDomainsAndASNs(t *testing.T, newEngine NewEngine) {
 	eq(t, "limit", len(s.SearchASNs("e", 1)), 1)
 }
 
-// DNS names: full names, and Registrable Domains counting the names under them, since a time.
+// DNS names: full names, and Registrable Domains counting the names under them, since the
+// start of a day.
 func testSearchDNSNames(t *testing.T, newEngine NewEngine) {
 	s := newEngine(t)
 	under := func(at time.Time, name, registrable string, blocked bool) flowdata.DNSQuery {
@@ -93,11 +96,12 @@ func testSearchDNSNames(t *testing.T, newEngine NewEngine) {
 		under(t0.Add(time.Minute), "api.smarttv.example", "smarttv.example", true),
 		under(t0.Add(2*time.Minute), "smarttv.example", "smarttv.example", false),
 		under(t0.Add(3*time.Minute), "www.example.net", "example.net", false),
-		// Before the time searched from: on the same day, and on the day before.
-		under(t0.Add(-2*time.Hour), "early.smarttv.example", "smarttv.example", false),
+		// Before the day searched from: the evening before, and two days before.
+		under(t0.Add(-13*time.Hour), "early.smarttv.example", "smarttv.example", false),
 		under(t0.Add(-48*time.Hour), "old.smarttv.example", "smarttv.example", false),
 	}))
-	since := t0.Add(-time.Hour)
+	// Names count by the UTC day: a time counts from the start of its day.
+	since := t0.Add(time.Hour)
 
 	got, err := s.SearchDNSNames(ctx, "SmartTV", since, 10)
 	must(t, err)
@@ -117,4 +121,43 @@ func testSearchDNSNames(t *testing.T, newEngine NewEngine) {
 	got, err = s.SearchDNSNames(ctx, "nothing", since, 10)
 	must(t, err)
 	eq(t, "no match", len(got), 0)
+}
+
+// The names search counts what the DNS days hold: after a day is imported (as a storage
+// move does), replaced, or dropped by retention.
+func testSearchDNSNamesFollowsDays(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	day := t0.Truncate(24 * time.Hour)
+	since := day.Add(-48 * time.Hour)
+	search := func(want int) {
+		t.Helper()
+		got, err := s.SearchDNSNames(ctx, "moved.example", since, 10)
+		must(t, err)
+		lookups := 0
+		for _, h := range got {
+			lookups += h.Lookups
+		}
+		eq(t, "lookups of moved.example", lookups, want)
+	}
+	must(t, s.WriteDNS(ctx, []flowdata.DNSQuery{query(t0, "192.168.88.44", "moved.example"), query(t0.Add(time.Minute), "192.168.88.44", "moved.example")}))
+	rs := rows(t, s, flowdata.TableDNS, day)
+	search(2)
+
+	// A day imported onto the day before, the way a storage move copies one.
+	before := slices.Clone(rs)
+	for i := range before {
+		before[i] = slices.Clone(before[i])
+		before[i][0] = before[i][0].(time.Time).Add(-24 * time.Hour)
+	}
+	must(t, s.ImportDay(ctx, flowdata.TableDNS, day.Add(-24*time.Hour), stream(before)))
+	search(4)
+
+	// A day replaced with one row of it.
+	must(t, s.ReplaceDay(ctx, flowdata.TableDNS, day, stream(rs[:1])))
+	search(3)
+
+	// A day dropped.
+	_, err := s.DropDay(ctx, flowdata.TableDNS, day.Add(-24*time.Hour))
+	must(t, err)
+	search(1)
 }

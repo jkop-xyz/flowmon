@@ -257,4 +257,18 @@ var migrations = []duckfile.Migration{
 	// role can be set before a name exists (#310). Roles by name stay in interface_roles
 	// untouched; a role moves there when its Interface gets a name.
 	duckfile.Stmt(`CREATE TABLE IF NOT EXISTS interface_index_roles (exporter VARCHAR NOT NULL, if_index UINTEGER NOT NULL, role VARCHAR NOT NULL, PRIMARY KEY (exporter, if_index))`),
+	// 35: the diagnosis of a stored error, as JSON {code, params}, beside its text: a delivery's
+	// last error, and the error a Data Source failing Event reports (#348). '' for none, and
+	// for rows from before, which are classified from their text.
+	func(ctx context.Context, tx *sql.Tx) error {
+		for _, q := range []string{
+			`ALTER TABLE notification_deliveries ADD COLUMN IF NOT EXISTS diagnosis VARCHAR DEFAULT ''`,
+			`ALTER TABLE notification_events ADD COLUMN IF NOT EXISTS diagnosis VARCHAR DEFAULT ''`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
 }

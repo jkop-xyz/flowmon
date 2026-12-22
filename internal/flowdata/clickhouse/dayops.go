@@ -328,6 +328,11 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 	if err := s.swapPartition(ctx, sp, id, stg); err != nil {
 		return err
 	}
+	if t == flowdata.TableDNS {
+		if err := s.rebuildDNSNames(ctx, id); err != nil {
+			return err
+		}
+	}
 	s.afterImport(t, day)
 	s.markDirty(sp, id)
 	return nil
@@ -446,6 +451,11 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 	if !has(partitionID(day)) {
 		return false, nil
 	}
+	if t == flowdata.TableDNS {
+		if err := s.dropPartition(ctx, &spec{name: tblDNSNames}, partitionID(day)); err != nil {
+			return false, err
+		}
+	}
 	return true, s.dropPartition(ctx, sp, partitionID(day))
 }
 
@@ -466,7 +476,7 @@ func (s *Store) NewestReceived(ctx context.Context) (time.Time, error) {
 // Size is the bytes the Flow Data's active parts take. Parts of a dropped day leave the
 // count at once.
 func (s *Store) Size(ctx context.Context) (int64, error) {
-	names := []string{"'" + tblASN + "'", "'" + tblSeen + "'", "'" + tblMarker + "'", "'" + tblBuilt + "'"}
+	names := []string{"'" + tblASN + "'", "'" + tblSeen + "'", "'" + tblMarker + "'", "'" + tblBuilt + "'", "'" + tblDNSNames + "'"}
 	for _, sp := range specs {
 		names = append(names, "'"+sp.name+"'")
 	}

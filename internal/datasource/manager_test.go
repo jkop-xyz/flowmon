@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/ownlog/ownlogtest"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
@@ -275,6 +276,9 @@ func TestLostSecretKeyTurnsTheSourceOff(t *testing.T) {
 	}
 	if got.Enabled || got.Health.State != datasource.StateFailing || !strings.Contains(got.Health.Error, "Enter them again") {
 		t.Errorf("source with undecryptable secrets: enabled %v, health %+v", got.Enabled, got.Health)
+	}
+	if d := got.Health.Diagnosis; d == nil || d.Code != diagnosis.SecretsUnreadable {
+		t.Errorf("diagnosis = %+v, want secrets_unreadable, so the UI offers to enter them again", d)
 	}
 	time.Sleep(20 * time.Millisecond)
 	if n := k.runCount(); n != 0 {

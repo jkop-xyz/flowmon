@@ -240,12 +240,7 @@ function describe(item: AttentionItem, now: number): ReactNode {
         </>
       )
     case "events-repeated":
-      return (
-        <>
-          {item.subject}
-          {item.partial && <span className="text-muted-foreground"> (of the newest Events of the last day)</span>}
-        </>
-      )
+      return item.subject
   }
 }
 

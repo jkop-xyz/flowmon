@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -113,9 +114,9 @@ func (e *Engine) send(ctx context.Context, g *group, now time.Time) {
 		case err == nil:
 			u.State, u.SentAt = flowstore.DeliverySent, now
 		case permanent(err) || attempts > len(e.backoff):
-			u.State, u.Error = flowstore.DeliveryFailed, truncate(err.Error())
+			u.State, u.Error, u.Diagnosis = flowstore.DeliveryFailed, truncate(err.Error()), diagnosis.Classify(err).Stored()
 		default:
-			u.State, u.Error = flowstore.DeliveryPending, truncate(err.Error())
+			u.State, u.Error, u.Diagnosis = flowstore.DeliveryPending, truncate(err.Error()), diagnosis.Classify(err).Stored()
 			u.Next = now.Add(e.backoff[attempts-1])
 		}
 		update[i] = u

@@ -21,6 +21,7 @@ import {
   type NotificationEvent,
 } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
+import { diagnosisOf } from "@/lib/diagnosis"
 import { groupEvents, groupSummary, type EventGroup } from "@/lib/event-groups"
 import { muteEnds, useMutes } from "@/lib/mutes"
 import { useSources } from "@/lib/sources"
@@ -51,16 +52,17 @@ function DeviceName({ mac }: { mac: string }) {
 }
 
 /**
- * The diagnosis of a Data Source failing Event, from the sources list, while that source still
- * fails with the error the Event names. The message then says it in words, with the raw error
- * behind Technical details, instead of ending on the raw error.
+ * The diagnosis of a Data Source failing Event: the one logged with it, or for an Event logged
+ * before 2.8.0, the sources list's while that source still fails with the error the Event names.
+ * The message then says it in words, with the raw error behind Technical details, instead of
+ * ending on the raw error.
  */
 function useSourceDiagnosis(e: NotificationEvent): { lead: string; diagnosis: DiagnosisData } | undefined {
   const sources = useSources()
   if (e.rule !== "source_unhealthy" || e.kind !== "unhealthy") return undefined
   const health = sources.data?.sources.find((s) => s.id === e.subject)?.health
   // Only the raw error the Event ends on is compared; the diagnosis is what shows.
-  const failing = health?.state === "failing" ? health.diagnosis : undefined
+  const failing = e.diagnosis ?? (health?.state === "failing" ? health.diagnosis : undefined)
   if (!failing || !e.body.includes(failing.raw)) return undefined
   // The built-in message ends ": <error>"; a message of the Rule's own keeps its words.
   const tail = `: ${failing.raw}`
@@ -71,6 +73,11 @@ const reasons: Record<string, string> = {
   muted: "muted",
   cooldown: "repeated within the Rule's cooldown",
   learning: "still learning what is normal",
+}
+
+/** Why a delivery failed: its diagnosis's headline, or the error's own text when it has none. */
+function DeliveryError({ d }: { d: NotificationDelivery }) {
+  return <Diagnosis diagnosis={diagnosisOf(d)!} compact className="break-words text-destructive" />
 }
 
 /** One Channel's outcome for an Event, in a line. */
@@ -87,7 +94,11 @@ function Delivery({ d, now }: { d: NotificationDelivery; now: number }) {
       text = (
         <>
           failed after {d.attempts} {d.attempts === 1 ? "try" : "tries"}
-          {d.error ? <span className="break-words text-destructive">: {d.error}</span> : null}
+          {d.error ? (
+            <>
+              : <DeliveryError d={d} />
+            </>
+          ) : null}
         </>
       )
       break
@@ -100,7 +111,11 @@ function Delivery({ d, now }: { d: NotificationDelivery; now: number }) {
         <>
           waiting
           {d.next ? <>, next try <TimeUntil iso={d.next} now={now} /></> : null}
-          {d.error ? <span className="break-words text-destructive">; last try failed: {d.error}</span> : null}
+          {d.error ? (
+            <>
+              ; last try failed: <DeliveryError d={d} />
+            </>
+          ) : null}
         </>
       )
   }

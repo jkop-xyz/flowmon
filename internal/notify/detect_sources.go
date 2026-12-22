@@ -50,7 +50,7 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 		case src.Enabled && h.State == datasource.StateFailing && now.Sub(h.Since) >= wait && word != "unhealthy":
 			data.Error = h.Error
 			if err := d.Emit.Emit(ctx, Event{ID: "source:" + src.ID + ":unhealthy:" + unixString(h.Since), Rule: string(TemplateSourceUnhealthy),
-				Kind: KindSourceUnhealthy, Subject: src.ID, Time: now, Data: data}); err != nil {
+				Kind: KindSourceUnhealthy, Subject: src.ID, Time: now, Data: data, Diagnosis: h.Diagnosis}); err != nil {
 				return err
 			}
 			if err := d.State.SetNotificationState(ctx, map[string]string{key: "unhealthy:" + unixString(h.Since)}); err != nil {

@@ -61,22 +61,24 @@ func (s *Store) SearchDomains(ctx context.Context, needle string, limit int) ([]
 }
 
 // SearchDNSNames returns up to limit names looked up since since that contain needle, from
-// the DNS day tables that reach since.
+// the DNS Names of the days that reach since. They count by the UTC day: since counts from
+// the start of its day.
 func (s *Store) SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]flowdata.DNSNameHit, error) {
 	var parts []string
 	for _, t := range s.dnsTablesNewestFirst() {
 		if day, _ := dnsDay(t); day.Add(24 * time.Hour).After(since) {
-			// A row counts for its name, and for its Registrable Domain when that is another name.
-			parts = append(parts, `SELECT name AS v, blocked FROM `+t+` WHERE time >= $2 AND contains(name, $1)
-				UNION ALL SELECT registrable, blocked FROM `+t+` WHERE time >= $2 AND registrable <> name AND contains(registrable, $1)`)
+			// A name counts for itself, and for its Registrable Domain when that is another name.
+			n := dnsNamesOf(t)
+			parts = append(parts, `SELECT name AS v, lookups, blocked FROM `+n+` WHERE contains(name, $1)
+				UNION ALL SELECT registrable, lookups, blocked FROM `+n+` WHERE registrable <> name AND contains(registrable, $1)`)
 		}
 	}
 	if len(parts) == 0 {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT v, count(*), count(*) FILTER (WHERE blocked) FROM (%s) WHERE v <> '' GROUP BY v
-		ORDER BY (v = $1) DESC, starts_with(v, $1) DESC, count(*) DESC, v LIMIT %d`,
-		strings.Join(parts, " UNION ALL "), max(limit, 0)), strings.ToLower(needle), since.UTC())
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT v, sum(lookups)::BIGINT, sum(blocked)::BIGINT FROM (%s) WHERE v <> '' GROUP BY v
+		ORDER BY (v = $1) DESC, starts_with(v, $1) DESC, sum(lookups) DESC, v LIMIT %d`,
+		strings.Join(parts, " UNION ALL "), max(limit, 0)), strings.ToLower(needle))
 	if err != nil {
 		return nil, err
 	}

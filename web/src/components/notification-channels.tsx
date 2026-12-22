@@ -36,7 +36,7 @@ import {
   type ChannelInput,
   type ChannelKind,
 } from "@/lib/api"
-import { channelHealth, latestDeliveries, recentEventsQuery } from "@/lib/attention"
+import { channelHealth, eventDigestQuery, latestDeliveries } from "@/lib/attention"
 import { inputOf, target } from "@/lib/channels"
 import { statusWords } from "@/lib/status"
 
@@ -61,7 +61,7 @@ export function ChannelsTab() {
   // fail; the rows then say less.
   const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal), enabled: full })
   const reports = useQuery({ queryKey: ["notification-reports"], queryFn: ({ signal }) => fetchReports(signal), enabled: full })
-  const events = useQuery({ ...recentEventsQuery, enabled: full })
+  const events = useQuery({ ...eventDigestQuery, enabled: full })
   // "new", a Channel's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   // The setting a fix opened the sheet at.
@@ -93,7 +93,7 @@ export function ChannelsTab() {
   const now = channels.dataUpdatedAt
   const editChannel = channels.data.find((c) => c.id === editing)
   const publicUrlMissing = settings.data && !settings.data.publicUrl.value
-  const deliveries = latestDeliveries(events.data?.events ?? [])
+  const deliveries = latestDeliveries(events.data)
   const usedBy = (id: string) => {
     if (!rules.data && !reports.data) return undefined
     const n = (rules.data ?? []).filter((r) => r.recipients.includes(id)).length

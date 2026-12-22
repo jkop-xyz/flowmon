@@ -369,3 +369,36 @@ func TestAuditRecordsSingleSignOnAndRoleSync(t *testing.T) {
 		t.Errorf("the refused sign-in left no entry: %+v", all)
 	}
 }
+
+// kind=change leaves out signing in and out and failed requests, so "Last change" in
+// Settings is the last thing someone changed.
+func TestAuditChangesLeaveOutSignIns(t *testing.T) {
+	s := newUsersServer(t)
+	s.now = s.now.Add(time.Second)
+	s.addUser("pat", "viewer", "one-time password")
+	s.now = s.now.Add(time.Second)
+	if _, code := s.login("mallory", "wrong-password-xyz"); code != http.StatusUnauthorized {
+		t.Fatalf("login: %d", code)
+	}
+	if w := s.admin.do("POST", "/api/auth/logout", ""); w.Code != http.StatusOK {
+		t.Fatalf("logout: %d", w.Code)
+	}
+	s.now = s.now.Add(time.Second)
+	s.admin, _ = s.login("admin", goodPassword)
+
+	if all := auditEntries(t, s.admin, ""); all[0].Action != "auth login" {
+		t.Fatalf("newest entry = %+v, want the sign-in", all[0])
+	}
+	changes := auditEntries(t, s.admin, "&kind=change")
+	if len(changes) == 0 || changes[0].Action != "users:admin create" || changes[0].Target != "pat" {
+		t.Errorf("newest change = %+v, want pat being added", changes)
+	}
+	for _, e := range changes {
+		if slices.Contains(appstore.SessionActions, e.Action) || e.Outcome != appstore.AuditOK {
+			t.Errorf("a change list holds %+v", e)
+		}
+	}
+	if w := s.admin.do("GET", "/api/audit?kind=everything", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("kind=everything: %d, want 400", w.Code)
+	}
+}

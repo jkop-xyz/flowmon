@@ -739,6 +739,8 @@ export type FlowGroupPage = {
   /** How many groups there are: more than `groups` when capped. */
   total: number
   rawFrom?: string
+  /** Set when by=peer counted only the last 7 days of a longer range: from here. */
+  cappedFrom?: string
   hostMatch?: FlowPage["hostMatch"]
 }
 
@@ -1163,6 +1165,8 @@ export type DiagnosisCode =
   | "tls"
   | "unreachable"
   | "no_lines"
+  | "secrets_unreadable"
+  | "unknown_kind"
   | "unknown"
 
 export type Diagnosis = {
@@ -1372,6 +1376,8 @@ export type NotificationDelivery = {
   next?: string
   sentAt?: string
   error?: string
+  /** The error classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
+  diagnosis?: Diagnosis
   /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
   reason?: string
   /** The id of the Event whose message carried this one, when it was batched. */
@@ -1397,6 +1403,8 @@ export type NotificationEvent = {
   moreLinks?: { label: string; path: string }[]
   /** Set when the message isn't the usual one, such as when the Rule's own template failed. */
   note?: string
+  /** The error a Data Source failing Event reports, as it was classified when it happened. */
+  diagnosis?: Diagnosis
   deliveries: NotificationDelivery[]
 }
 
@@ -1415,6 +1423,33 @@ export function fetchNotificationEvents(q: NotificationEventQuery, signal?: Abor
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) params.set(k, v === true ? "1" : String(v))
   return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
+}
+
+/** A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. */
+export type EventRun = {
+  rule: string
+  ruleName: string
+  kind: string
+  kindLabel: string
+  subject: string
+  /** The newest Event's. */
+  title: string
+  count: number
+  newest: string
+  /** How many distinct servers its DNS bypass Events name. */
+  addresses: number
+  /** An Event of it is a problem: Flows stopped, a Data Source unhealthy, or a message that failed. */
+  problem: boolean
+}
+
+/** A Channel's newest delivery that was sent or failed, at the time of its Event. */
+export type ChannelLatestDelivery = { channel: string; failed: boolean; at: string; error?: string; diagnosis?: Diagnosis }
+
+/** What Needs attention reads of the last day's Events, counted over all of them. */
+export type EventDigest = { events: number; runs: EventRun[]; channels: ChannelLatestDelivery[] }
+
+export function fetchEventDigest(signal?: AbortSignal) {
+  return getJSON<EventDigest>("/api/notifications/attention", signal)
 }
 
 /** A thing a Message Template can use, such as `.Device.Name`, with its value in the example. */

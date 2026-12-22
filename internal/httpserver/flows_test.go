@@ -23,6 +23,8 @@ type fakeExplorer struct {
 	id    string
 	addrs []string
 	by    flowdata.FlowGroupBy
+	// rawFrom is what FlowGroups says the oldest raw Flows are.
+	rawFrom *time.Time
 }
 
 func (f *fakeExplorer) Flows(_ context.Context, q flowdata.FlowQuery) (flowdata.FlowPage, error) {
@@ -38,7 +40,7 @@ func (f *fakeExplorer) FlowGroups(_ context.Context, q flowdata.FlowQuery, by fl
 	if by != flowdata.GroupPeer {
 		return flowdata.FlowGroupPage{}, flowdata.ErrUnknownGroup
 	}
-	return flowdata.FlowGroupPage{Groups: []flowdata.FlowGroup{{Key: "198.51.100.1", Flows: 2}}, Total: 1}, nil
+	return flowdata.FlowGroupPage{Groups: []flowdata.FlowGroup{{Key: "198.51.100.1", Flows: 2}}, Total: 1, RawFrom: f.rawFrom}, nil
 }
 
 func (f *fakeExplorer) Flow(_ context.Context, id string) (flowdata.FlowDetail, error) {
@@ -86,6 +88,26 @@ func TestFlowEndpoints(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"key":"198.51.100.1"`) || f.q.Port != 53 || f.q.Limit != 20 {
 		t.Errorf("groups: %d %s %+v", rec.Code, rec.Body.String(), f.q)
 	}
+	// by=peer counts at most the last 7 days of a range, and says so when older raw Flows are kept.
+	kept := now.Add(-30 * 24 * time.Hour)
+	f.rawFrom = &kept
+	from := func(d time.Duration) string {
+		return "/api/flows/groups?by=peer&from=" + now.Add(-d).Format(time.RFC3339)
+	}
+	rec = get(t, h, from(30*24*time.Hour))
+	if want := now.Add(-flowdata.MaxPeerGroupRange); rec.Code != http.StatusOK || !f.q.From.Equal(want) ||
+		!strings.Contains(rec.Body.String(), `"cappedFrom":"`+want.Format(time.RFC3339)+`"`) {
+		t.Errorf("a long range by peer: %d %s %v", rec.Code, rec.Body.String(), f.q.From)
+	}
+	week := now.Add(-flowdata.MaxPeerGroupRange)
+	f.rawFrom = &week
+	if rec := get(t, h, from(30*24*time.Hour)); strings.Contains(rec.Body.String(), "cappedFrom") {
+		t.Errorf("a cap that left nothing out: %s", rec.Body.String())
+	}
+	if rec := get(t, h, from(24*time.Hour)); !f.q.From.Equal(now.Add(-24*time.Hour)) || strings.Contains(rec.Body.String(), "cappedFrom") {
+		t.Errorf("a short range by peer: %s %v", rec.Body.String(), f.q.From)
+	}
+	f.rawFrom = nil
 	for _, path := range []string{"/api/flows/groups?by=colour", "/api/flows/groups?by=peer&limit=501", "/api/flows/groups?by=peer&port=x"} {
 		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())

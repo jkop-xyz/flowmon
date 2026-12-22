@@ -14,7 +14,7 @@ func TestDeliveriesKeepTheirRowsWhenTheyGainAUser(t *testing.T) {
 		`CREATE TABLE notification_deliveries (event VARCHAR NOT NULL, channel VARCHAR NOT NULL, state VARCHAR NOT NULL,
 			attempts INTEGER NOT NULL, next_attempt TIMESTAMP, sent_at TIMESTAMP, error VARCHAR NOT NULL, reason VARCHAR NOT NULL,
 			batch VARCHAR NOT NULL, PRIMARY KEY (event, channel))`,
-		`INSERT INTO notification_events VALUES ('e1', now(), 'r', 'k', 's', 't', 'b', '', '{}', true, '')`,
+		`INSERT INTO notification_events (id, occurred, rule, kind, subject, title, body, link, payload, counted, note) VALUES ('e1', now(), 'r', 'k', 's', 't', 'b', '', '{}', true, '')`,
 		`INSERT INTO notification_deliveries VALUES ('e1', 'c1', 'sent', 1, NULL, now(), '', '', 'e1')`,
 		`DROP TABLE notification_users`,
 		`ALTER TABLE notification_channels DROP COLUMN owner`,

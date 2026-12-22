@@ -32,6 +32,7 @@ const flow: FlowItem = {
 }
 const other: FlowItem = { ...flow, id: "f2", peer: "198.51.100.30", dst: "198.51.100.30", bytes: 1024, domain: undefined }
 let inbound: FlowItem | undefined
+let cappedFrom: string | undefined
 
 const grouped: FlowGroupPage = {
   groups: [
@@ -54,7 +55,7 @@ const query = () => new URLSearchParams(screen.getByTestId("where").textContent 
 function renderExplorer(at = "/flows") {
   fetchMock.mockImplementation((url: string) => {
     if (url.startsWith("/api/flows/groups?"))
-      return Promise.resolve(new Response(JSON.stringify(grouped), { status: 200, headers: { "Content-Type": "application/json" } }))
+      return Promise.resolve(new Response(JSON.stringify({ ...grouped, cappedFrom }), { status: 200, headers: { "Content-Type": "application/json" } }))
     // A Flow's detail isn't what is checked here.
     if (url.startsWith("/api/flows/")) return Promise.resolve(new Response(JSON.stringify({ error: "not in this test" }), { status: 404 }))
     const body = url.startsWith("/api/flows?")
@@ -80,6 +81,7 @@ function renderExplorer(at = "/flows") {
 
 beforeEach(() => {
   inbound = undefined
+  cappedFrom = undefined
   vi.stubGlobal("fetch", fetchMock.mockReset())
   Element.prototype.scrollIntoView = () => {}
   Element.prototype.hasPointerCapture = () => false
@@ -232,6 +234,16 @@ describe("the Flow Explorer on a desktop", () => {
     expect(query().get("host")).toBe("192.0.2.50")
     expect(query().get("remote")).toBe("192.0.2.50")
     expect(query().get("group")).toBeNull()
+  })
+
+  it("says when Peers were summed over only the last 7 days of a longer range", async () => {
+    renderExplorer("/flows?group=peer")
+    await screen.findByRole("table")
+    expect(screen.queryByText(/Peers are summed over the last 7 days/)).toBeNull()
+    cleanup()
+    cappedFrom = "2026-11-11T12:00:00Z"
+    renderExplorer("/flows?group=peer")
+    expect(await screen.findByText(/Peers are summed over the last 7 days of this time range, from .*2026/)).toBeTruthy()
   })
 
   it("opens a Flow from the keyboard, and gives focus back to its row when the sheet closes", async () => {

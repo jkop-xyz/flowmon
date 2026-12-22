@@ -381,8 +381,26 @@ func (s *Store) ImportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 	if err := s.appendRows(ctx, name, rows); err != nil {
 		return err
 	}
+	if t == flowdata.TableDNS {
+		if err := s.rebuildDNSNamesTx(ctx, name); err != nil {
+			return err
+		}
+	}
 	s.afterImport(t, name, day)
 	return nil
+}
+
+// rebuildDNSNamesTx rebuilds the DNS Names of raw DNS day table raw in a transaction of its own.
+func (s *Store) rebuildDNSNamesTx(ctx context.Context, raw string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := rebuildDNSNames(ctx, tx, raw); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ReplaceDay makes day exactly rows. A whole-table day is built beside the old one and
@@ -417,6 +435,11 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 		for _, q := range []string{`DROP TABLE ` + name, `ALTER TABLE ` + tmp + ` RENAME TO ` + name} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return fmt.Errorf("swapping %s: %w", name, err)
+			}
+		}
+		if t == flowdata.TableDNS {
+			if err := rebuildDNSNames(ctx, tx, name); err != nil {
+				return err
 			}
 		}
 		if err := tx.Commit(); err != nil {
@@ -484,6 +507,8 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 		if err := s.buildDayTopBeforeDrop(ctx, day); err != nil {
 			return false, err
 		}
+	case t == flowdata.TableDNS:
+		return true, s.dropTable(ctx, p.name, p.catalog, dnsNamesOf(p.name))
 	}
 	return true, s.dropTable(ctx, p.name, p.catalog)
 }

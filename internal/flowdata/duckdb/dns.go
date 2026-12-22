@@ -63,6 +63,9 @@ func (s *Store) ensureDNSDay(ctx context.Context, t time.Time) (string, error) {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+name+` `+dnsColumns); err != nil {
 		return "", fmt.Errorf("creating %s: %w", name, err)
 	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+dnsNamesOf(name)+` `+dnsNamesColumns); err != nil {
+		return "", fmt.Errorf("creating %s: %w", dnsNamesOf(name), err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO dns_days VALUES (?, ?) ON CONFLICT DO NOTHING`, t.UTC().Truncate(24*time.Hour), name); err != nil {
 		return "", fmt.Errorf("registering %s: %w", name, err)
 	}
@@ -95,7 +98,11 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 		return err
 	}
 	defer conn.Close()
-	return conn.Raw(func(dc any) error {
+	// The raw rows and their DNS Names are written in one transaction.
+	if _, err := conn.ExecContext(ctx, `BEGIN TRANSACTION`); err != nil {
+		return err
+	}
+	err = conn.Raw(func(dc any) error {
 		for name, rows := range byDay {
 			app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
 			if err != nil {
@@ -123,6 +130,19 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 		}
 		return nil
 	})
+	for name, rows := range byDay {
+		if err != nil {
+			break
+		}
+		err = addDNSNames(ctx, conn, name, rows)
+	}
+	if err == nil {
+		_, err = conn.ExecContext(ctx, `COMMIT`)
+	}
+	if err != nil {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+	}
+	return err
 }
 
 // dnsTablesNewestFirst lists the DNS day tables, newest first.
