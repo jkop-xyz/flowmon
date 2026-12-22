@@ -18,7 +18,7 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_LOG_STORE_MEMORY_LIMIT` | `512MB` | DuckDB memory limit for the Log Store |
 | `FLOWMON_LOG_STORE_THREADS` | `2` | DuckDB threads for the Log Store. Kept low so a log search leaves CPU for collection |
 | `FLOWMON_LOG_STORE_MAX_GB` | no budget | Keep the Log Store under this many GiB, e.g. `10`, by dropping the oldest days of logs before their retention ends (see the [deploy guide](deploy.md)) |
-| `FLOWMON_RETENTION_RAW` | `7d` | How long raw Flows are kept (whole days are dropped) |
+| `FLOWMON_RETENTION_RAW` | `7d` | How long raw Flows are kept (whole days are dropped). Charts of an older window use minute Rollups, then hour Rollups |
 | `FLOWMON_RETENTION_MINUTE` | `90d` | How long minute Rollups are kept |
 | `FLOWMON_RETENTION_HOUR` | `730d` | How long hour Rollups are kept |
 | `FLOWMON_RETENTION_DNS` | `7d` | How long DNS Queries from DNS Data Sources (such as AdGuard Home) are kept (whole days are dropped) |

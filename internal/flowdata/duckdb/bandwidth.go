@@ -14,10 +14,10 @@ import (
 // Bandwidth returns Network Totals per time bucket: inbound (received from Remote IPs),
 // outbound (sent to Remote IPs) and internal (sent to Local Hosts). Each Flow's bytes are
 // spread evenly over its duration, so a long download doesn't show up as a single spike
-// when its record arrives. Short steps are answered from raw Flows, longer ones from
-// minute or hour Rollups.
+// when its record arrives. Short steps are answered from raw Flows while those still hold
+// the range, others from minute or hour Rollups.
 func (s *Store) Bandwidth(ctx context.Context, q flowdata.BandwidthQuery) (flowdata.BandwidthResult, error) {
-	res, err := flowdata.NewBandwidth(q)
+	res, err := flowdata.NewBandwidth(ctx, s, q)
 	if err != nil {
 		return flowdata.BandwidthResult{}, err
 	}

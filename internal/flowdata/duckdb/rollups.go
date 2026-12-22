@@ -190,12 +190,18 @@ func (s *Store) dropTable(ctx context.Context, name, catalog string, also ...str
 
 // rollupTablesFor returns the existing tables of granularity g covering [from, to).
 func (s *Store) rollupTablesFor(g flowdata.Granularity, from, to time.Time) []string {
+	return s.tablesOf(s.rollups, rollupTable, g, from, to)
+}
+
+// tablesOf returns the tables of granularity g covering [from, to) that are in set, which
+// s.mu guards. name names the table of a period.
+func (s *Store) tablesOf(set map[string]bool, name func(flowdata.Granularity, time.Time) string, g flowdata.Granularity, from, to time.Time) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
 	for p := g.Period(from); p.Before(to); p = g.PeriodEnd(p) {
-		if name := rollupTable(g, p); s.rollups[name] {
-			out = append(out, name)
+		if n := name(g, p); set[n] {
+			out = append(out, n)
 		}
 	}
 	return out

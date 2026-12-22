@@ -1,6 +1,7 @@
 package flowdata
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
@@ -117,14 +118,11 @@ func (q *TopQuery) Normalize() error {
 }
 
 // Rollups is where a normalized query reads: ranges of a day or more come from hour
-// Rollups, shorter ones from minute Rollups, and the first bucket is the one that holds
-// From. The result starts empty.
-func (q TopQuery) Rollups() (Granularity, TopResult) {
-	g, source := Minute, SourceMinute
-	if q.To.Sub(q.From) >= 24*time.Hour {
-		g, source = Hour, SourceHour
-	}
-	return g, TopResult{From: q.From.UTC().Truncate(g.Bucket()), To: q.To.UTC(), Source: source, Items: []TopItem{}}
+// Rollups, shorter ones from minute Rollups while those still hold the range, and the first
+// bucket is the one that holds From. The result starts empty. An engine passes itself as h.
+func (q TopQuery) Rollups(ctx context.Context, h Holder) (Granularity, TopResult, error) {
+	g, to, err := finestRollups(ctx, h, listGranularity(q.From, q.To), TableRollupMinute, TableRollupHour, q.From, q.To)
+	return g, TopResult{From: q.From.UTC().Truncate(g.Bucket()), To: to, Source: Source(g), Items: []TopItem{}}, err
 }
 
 // AsTop is the Top Remote IPs list as a TopResult.

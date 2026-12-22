@@ -92,6 +92,22 @@ func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
 	return out, nil
 }
 
+// CountsFlows says whether t counts a Flow in a bucket in [from, to).
+func (s *Store) CountsFlows(ctx context.Context, t flowdata.Table, from, to time.Time) (bool, error) {
+	switch t {
+	case flowdata.TableRollupMinute, flowdata.TableRollupHour, flowdata.TableDomainMinute, flowdata.TableDomainHour:
+	default:
+		return false, fmt.Errorf("%s doesn't count Flows", t)
+	}
+	sp, err := s.spec(t)
+	if err != nil {
+		return false, err
+	}
+	var n uint64
+	err = s.read.QueryRow(s.rctx(ctx), `SELECT count() FROM (SELECT 1 FROM `+s.table(sp)+` WHERE `+rollupRange(from, to)+` AND flows > 0 LIMIT 1)`).Scan(&n)
+	return n > 0, err
+}
+
 func sortTimes(ts []time.Time) {
 	for i := 1; i < len(ts); i++ {
 		for j := i; j > 0 && ts[j].Before(ts[j-1]); j-- {

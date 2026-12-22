@@ -70,7 +70,7 @@ func (s *Store) bucketRange(g flowdata.Granularity, from, to time.Time) (table, 
 // are answered from raw Flows, with every Flow's bytes spread over the buckets it spans,
 // longer ones from the minute or hour Rollups.
 func (s *Store) Bandwidth(ctx context.Context, q flowdata.BandwidthQuery) (flowdata.BandwidthResult, error) {
-	res, err := flowdata.NewBandwidth(q)
+	res, err := flowdata.NewBandwidth(ctx, s, q)
 	if err != nil {
 		return flowdata.BandwidthResult{}, err
 	}
@@ -212,7 +212,7 @@ func (d topDim) estimates() string {
 // Top ranks Local Hosts, protocols, Service Ports, countries, ASN Owners or Devices by
 // bytes. Equal totals come in the order of the value ranked, so a Limit keeps the same
 // ones every time. Ranges of a day or more are answered from hour Rollups, shorter ones
-// from minute Rollups.
+// from minute Rollups while those still hold the range.
 func (s *Store) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {
 	if err := q.Normalize(); err != nil {
 		return flowdata.TopResult{}, err
@@ -224,7 +224,10 @@ func (s *Store) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResul
 		}
 		return r.AsTop(), nil
 	}
-	g, res := q.Rollups()
+	g, res, err := q.Rollups(ctx, s)
+	if err != nil {
+		return flowdata.TopResult{}, err
+	}
 	if q.Dimension == flowdata.TopDevices {
 		return s.topDevices(ctx, q, g, res)
 	}

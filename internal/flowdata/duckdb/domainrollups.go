@@ -363,21 +363,13 @@ func (s *Store) compactDomainTable(ctx context.Context, name string) error {
 }
 
 // TopDomains ranks Registrable Domains by bytes. Ranges of a day or more are answered
-// from hour Domain Rollups, shorter ones from minute ones.
+// from hour Domain Rollups, shorter ones from minute ones while those still hold the range.
 func (s *Store) TopDomains(ctx context.Context, q flowdata.DomainQuery) (flowdata.DomainResult, error) {
-	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
-		return flowdata.DomainResult{}, flowdata.ErrInvalidRange
+	g, res, err := q.Rollups(ctx, s)
+	if err != nil {
+		return flowdata.DomainResult{}, err
 	}
-	if q.Limit <= 0 {
-		q.Limit = 10
-	}
-	q.Limit = min(q.Limit, flowdata.MaxTopLimit)
-	g, source := flowdata.Minute, flowdata.SourceMinute
-	if q.To.Sub(q.From) >= 24*time.Hour {
-		g, source = flowdata.Hour, flowdata.SourceHour
-	}
-	from, to := q.From.UTC().Truncate(g.Bucket()), q.To.UTC()
-	res := flowdata.DomainResult{From: from, To: to, Source: source, Items: []flowdata.DomainItem{}}
+	from, to := res.From, res.To
 	if built, err := s.DomainRollupsBuilt(ctx); err != nil {
 		return res, err
 	} else if !built.IsZero() {

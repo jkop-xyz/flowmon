@@ -1,6 +1,7 @@
 package flowdata
 
 import (
+	"context"
 	"net/netip"
 	"time"
 )
@@ -25,6 +26,52 @@ type HostQuery struct {
 	Limit int
 }
 
+// Validate fails for a range a query about a Local Host doesn't accept.
+func (q HostQuery) Validate() error {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > MaxRange {
+		return ErrInvalidRange
+	}
+	return nil
+}
+
+// Rollups validates q and says where its lists, totals and addresses are read: from the
+// Rollups of a granularity with a bucket in [from, to), chosen as for Top. An engine passes
+// itself as h.
+func (q HostQuery) Rollups(ctx context.Context, h Holder) (g Granularity, from, to time.Time, err error) {
+	if err := q.Validate(); err != nil {
+		return "", from, to, err
+	}
+	g, to, err = finestRollups(ctx, h, listGranularity(q.From, q.To), TableRollupMinute, TableRollupHour, q.From, q.To)
+	return g, q.From.UTC().Truncate(g.Bucket()), to, err
+}
+
+// NewHostTraffic validates q and lays out the answer of HostTraffic: the Rollups it is read
+// from, the step, which is never finer than they are, and one empty point per bucket. An
+// engine passes itself as h, and adds what it reads with Add.
+func NewHostTraffic(ctx context.Context, h Holder, q HostQuery) (Granularity, HostTrafficResult, error) {
+	if err := q.Validate(); err != nil {
+		return "", HostTrafficResult{}, err
+	}
+	if q.MaxPoints <= 0 {
+		q.MaxPoints = 300
+	}
+	step := StepFor(q.To.Sub(q.From), q.MaxPoints)
+	want := Minute
+	if step >= time.Hour {
+		want = Hour
+	}
+	g, to, err := finestRollups(ctx, h, want, TableRollupMinute, TableRollupHour, q.From, q.To)
+	if err != nil {
+		return "", HostTrafficResult{}, err
+	}
+	step = max(step, g.Bucket())
+	res := HostTrafficResult{From: q.From.UTC().Truncate(step), To: to, Step: step, StepS: step.Seconds(), Source: Source(g), Points: []HostPoint{}}
+	for t := res.From; t.Before(to); t = t.Add(step) {
+		res.Points = append(res.Points, HostPoint{Time: t})
+	}
+	return g, res, nil
+}
+
 // HostPoint is one time bucket of a Local Host's traffic, in bits per second.
 type HostPoint struct {
 	Time        time.Time `json:"t"`
@@ -36,13 +83,28 @@ type HostPoint struct {
 
 // HostTrafficResult is a Local Host's traffic over time.
 type HostTrafficResult struct {
-	From   time.Time   `json:"from"`
-	To     time.Time   `json:"to"`
-	StepS  float64     `json:"stepSeconds"`
-	Source Source      `json:"source"`
-	Points []HostPoint `json:"points"`
+	From   time.Time     `json:"from"`
+	To     time.Time     `json:"to"`
+	Step   time.Duration `json:"-"`
+	StepS  float64       `json:"stepSeconds"`
+	Source Source        `json:"source"`
+	Points []HostPoint   `json:"points"`
 	// EstimatedBytes is how many of the bytes shown were scaled up from sampled Flows.
 	EstimatedBytes float64 `json:"estimatedBytes"`
+}
+
+// Add counts bytes into the bucket that starts at bucket. Those of a bucket outside the
+// range are dropped.
+func (r *HostTrafficResult) Add(bucket time.Time, received, sent, estimated float64) {
+	d := bucket.Sub(r.From)
+	if d < 0 || d%r.Step != 0 || int(d/r.Step) >= len(r.Points) {
+		return
+	}
+	p, perSecond := &r.Points[d/r.Step], 8/r.Step.Seconds()
+	p.ReceivedBps += received * perSecond
+	p.SentBps += sent * perSecond
+	p.EstimatedBps += estimated * perSecond
+	r.EstimatedBytes += estimated
 }
 
 // HostSummary is a Local Host's traffic over a range, broken down by Peer and port.
