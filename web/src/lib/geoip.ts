@@ -1,16 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchGeoIP, type GeoInfo, type GeoIPSource, type GeoIPStatus } from "@/lib/api"
+import { type GeoInfo, type GeoIPSource, type GeoIPStatus } from "@/lib/api"
 import { countryName } from "@/lib/countries"
+import { geoIPQuery } from "@/lib/queries"
 
 export function useGeoIP() {
-  return useQuery({
-    queryKey: ["geoip"],
-    queryFn: ({ signal }) => fetchGeoIP(signal),
-    staleTime: 5 * 60_000,
-    // Follow a download while it runs.
-    refetchInterval: (q) => (q.state.data?.downloading ? 2_000 : false),
-  })
+  return useQuery(geoIPQuery())
 }
 
 export const sourceLabels: Record<GeoIPSource, string> = {

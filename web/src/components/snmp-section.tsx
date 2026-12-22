@@ -3,17 +3,17 @@ import { AlertTriangle } from "lucide-react"
 import { Link } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
-import { diagnosisOf } from "@/lib/diagnosis"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { fetchReconciliation, fetchSNMP, type ReconDirection, type SNMPView } from "@/lib/api"
+import { type ReconDirection, type SNMPView } from "@/lib/api"
 import { sourcesLink } from "@/lib/sources"
 import { formatBytes, formatHour } from "@/lib/format"
+import { reconciliationQuery, snmpQuery } from "@/lib/queries"
 
 /** Which SNMP Data Source polls an approved Exporter, and Reconciliation on its counters. */
 export function SNMPSection({ address }: { address: string }) {
-  const query = useQuery({ queryKey: ["snmp", address], queryFn: ({ signal }) => fetchSNMP(address, signal) })
+  const query = useQuery(snmpQuery(address))
   const src = query.data?.source
   return (
     <Section>
@@ -48,7 +48,7 @@ export function SNMPSection({ address }: { address: string }) {
 function SourceState({ source, now }: { source: NonNullable<SNMPView["source"]>; now: number }) {
   const h = source.health
   if (!source.enabled) return <>Off</>
-  const diagnosis = diagnosisOf(h)
+  const diagnosis = h.diagnosis
   if (h.state === "failing") return <>Polling fails{diagnosis && <>: <Diagnosis compact diagnosis={diagnosis} /></>}</>
   if (!h.lastSuccess) return <>Waiting for the first poll</>
   return (
@@ -77,11 +77,7 @@ function Cell({ d, threshold }: { d: ReconDirection; threshold: number }) {
 }
 
 function ReconciliationTable({ address }: { address: string }) {
-  const query = useQuery({
-    queryKey: ["reconciliation", address],
-    queryFn: ({ signal }) => fetchReconciliation(address, signal),
-    refetchInterval: 5 * 60_000,
-  })
+  const query = useQuery(reconciliationQuery(address))
   const heading = <SectionHeading title="Reconciliation" />
   if (query.isPending) {
     return (

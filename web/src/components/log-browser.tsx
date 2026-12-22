@@ -17,8 +17,6 @@ import { pendingCount } from "@/lib/log-tail"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import {
   facetsOf,
-  fetchLogFacets,
-  fetchLogs,
   isFiltered,
   logQuery,
   parseLogView,
@@ -30,7 +28,8 @@ import {
   type LogLine,
   type LogView,
 } from "@/lib/logs"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
+import { logFacetsQuery, logLinesQuery } from "@/lib/queries"
 
 /** The view, kept in the URL next to the time range, so a filtered view can be linked to and survives a reload. */
 function useLogView() {
@@ -73,20 +72,8 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
   // The time range is resolved when fetching; a preset's key stays put so polling doesn't refetch.
   const window = resolveRange(range)
   const filterQuery = logQuery(view, window, ownLines)
-  const searchKey = [range.value, tailQuery]
-  const lines = useInfiniteQuery({
-    queryKey: [api.base, "lines", ...searchKey],
-    queryFn: ({ pageParam, signal }) => fetchLogs(api, filterQuery, pageParam, signal),
-    initialPageParam: "",
-    getNextPageParam: (last) => last.next || undefined,
-    placeholderData: (previous) => previous,
-    enabled: !tailing && !view.group,
-  })
-  const facets = useQuery({
-    queryKey: [api.base, "facets", range.value, tailQuery],
-    queryFn: ({ signal }) => fetchLogFacets(api, filterQuery, signal),
-    placeholderData: (previous) => previous,
-  })
+  const lines = useInfiniteQuery(logLinesQuery(range, api, { tailQuery, filterQuery, enabled: !tailing && !view.group }))
+  const facets = useQuery(logFacetsQuery(range, api, tailQuery, filterQuery))
 
   const apply = (next: LogView) => setView({ ...next, session: "" })
   const actions: LineActions = {
@@ -161,7 +148,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
           />
         ) : view.group ? (
           <Refreshing loading={facets.isPlaceholderData}>
-            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} hideHost={hideHost} />
+            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} range={range} actions={actions} hideHost={hideHost} />
           </Refreshing>
         ) : lines.isPending ? (
           <SectionSkeleton rows={10} />
@@ -217,7 +204,7 @@ function GroupedView({
   error,
   pending,
   query,
-  rangeKey,
+  range,
   actions,
 }: {
   hideHost?: boolean
@@ -227,7 +214,7 @@ function GroupedView({
   error: Error | null
   pending: boolean
   query: URLSearchParams
-  rangeKey: string
+  range: TimeRange
   actions: LineActions
 }) {
   if (pending) return <SectionSkeleton rows={6} />
@@ -235,7 +222,7 @@ function GroupedView({
   const dimension = view.group as Dimension
   const q = new URLSearchParams(query)
   q.delete(dimension)
-  return <LogGroups hideHost={hideHost} api={api} dimension={dimension} groups={facets} query={q} rangeKey={rangeKey} actions={actions} />
+  return <LogGroups hideHost={hideHost} api={api} dimension={dimension} groups={facets} query={q} range={range} actions={actions} />
 }
 
 function TailView({

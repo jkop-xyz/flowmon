@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { fetchDNSServers, type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
+import { type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
 import { dnsColors } from "@/lib/chart-colors"
 import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
@@ -23,8 +23,9 @@ import { useLocalNames } from "@/lib/names"
 import { pivotSearch } from "@/lib/tabs"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { useDNS } from "@/lib/dns"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
 import type { WindowSubject } from "@/lib/window-pivots"
+import { dnsServersQuery } from "@/lib/queries"
 
 const series: TrafficSeries<"queries" | "blocked">[] = [
   { key: "queries", label: "Lookups", color: dnsColors.lookups },
@@ -429,11 +430,7 @@ const serverKinds: Record<DNSServer["kind"], string> = { source: "AdGuard Home",
 /** The DNS servers a Local Host or Device sent to, from raw Flows; "other" ones bypass AdGuard Home. */
 function DNSServers({ host }: { host: string }) {
   const { range } = useTimeRange()
-  const query = useQuery({
-    queryKey: ["dns-servers", host, range.value],
-    queryFn: ({ signal }) => fetchDNSServers(host, resolveRange(range), signal),
-    refetchInterval: pollEvery(range, 60_000),
-  })
+  const query = useQuery(dnsServersQuery(range, host))
   const servers = query.data?.servers ?? []
   if (servers.length === 0) return null
   const others = servers.filter((s) => s.kind === "other")

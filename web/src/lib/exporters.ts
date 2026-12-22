@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchExporters } from "@/lib/api"
+import { exportersQuery } from "@/lib/queries"
 
 export function useExporters() {
-  return useQuery({ queryKey: ["exporters"], queryFn: ({ signal }) => fetchExporters(signal), refetchInterval: 15_000 })
+  return useQuery(exportersQuery())
 }

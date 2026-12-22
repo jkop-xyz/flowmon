@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
-import { useEffect, type ReactNode } from "react"
-import { Navigate, useLocation } from "react-router"
+import type { ReactNode } from "react"
+import { Navigate } from "react-router"
 
 import { AppStoreRow } from "@/components/app-store-card"
 import { AuditLogCard } from "@/components/audit-log-card"
@@ -23,9 +23,9 @@ import { StorageEnginesRow } from "@/components/storage-engines-card"
 import { Status } from "@/components/status"
 import { UsersCard } from "@/components/users-card"
 import { useCan, useSession } from "@/hooks/use-can"
-import { fetchLastAuditChange } from "@/lib/audit"
-import { levelSummary, useSystemLogLevel } from "@/lib/system-logs"
-import { fetchUsers } from "@/lib/users"
+import { ArrivalReady } from "@/hooks/use-arrival"
+import { levelSummary } from "@/lib/system-logs"
+import { lastAuditChangeQuery, systemLogLevelQuery, usersQuery } from "@/lib/queries"
 
 /**
  * Settings: one page of rows in groups, each row closed with its current value. Users, the Audit log
@@ -37,8 +37,9 @@ export function SettingsPage() {
   const canConnect = useCan("settings:write")
   const canAdminUsers = useCan("users:admin")
   const canSeeSystemLogs = useCan("system:logs")
-  useArrival(session !== undefined)
   return (
+    // The rows a user may see are drawn once their session is in.
+    <ArrivalReady value={session !== undefined}>
     <Page narrow className="max-w-4xl">
       <Group title="Network">
         <LocalNetworksRow />
@@ -71,6 +72,7 @@ export function SettingsPage() {
         </Group>
       )}
     </Page>
+    </ArrivalReady>
   )
 }
 
@@ -82,27 +84,8 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-/**
- * Once the rows a user may see are drawn, the row the address points at comes into view with focus
- * on its heading. The row opens itself from the anchor. A frame later, so it has opened.
- */
-function useArrival(ready: boolean) {
-  const { hash, key } = useLocation()
-  useEffect(() => {
-    if (!ready || !hash) return
-    // Held here: the frame can outlive the page it was set on (a test's teardown removes the global).
-    const doc = document
-    const frame = requestAnimationFrame(() => {
-      const row = doc.getElementById(decodeURIComponent(hash.slice(1)))
-      row?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.focus({ preventScroll: true })
-      row?.scrollIntoView?.({ block: "start" })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [hash, key, ready])
-}
-
 function UsersLinkRow() {
-  const users = useQuery({ queryKey: ["users"], queryFn: ({ signal }) => fetchUsers(signal) }).data?.users
+  const users = useQuery(usersQuery()).data?.users
   return (
     <LinkRow
       to="/settings/users"
@@ -113,7 +96,7 @@ function UsersLinkRow() {
 }
 
 function AuditLinkRow() {
-  const query = useQuery({ queryKey: ["audit", "last-change"], queryFn: ({ signal }) => fetchLastAuditChange(signal) })
+  const query = useQuery(lastAuditChangeQuery())
   return (
     <LinkRow
       to="/settings/audit"
@@ -136,7 +119,7 @@ function AuditLinkRow() {
 }
 
 function DiagnosticsLinkRow() {
-  const state = useSystemLogLevel().data
+  const state = useQuery(systemLogLevelQuery()).data
   const level = state && levelSummary(state)
   return (
     <LinkRow

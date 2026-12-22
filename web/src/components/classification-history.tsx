@@ -1,38 +1,33 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Trash2 } from "lucide-react"
-import { useEffect } from "react"
+import { useArrival } from "@/hooks/use-arrival"
 import { useLocation } from "react-router"
 import { Button } from "@/components/ui/button"
 import { FormError, QueryError, Section, SectionHeading, SectionSkeleton } from "@/components/page"
 import { useConfirm } from "@/hooks/use-confirm"
 import { classificationHistoryId } from "@/lib/anchors"
-import { deleteClassificationChange, fetchClassificationHistory } from "@/lib/api"
+import { decodeHash } from "@/lib/rows"
+import { deleteClassificationChange } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { classificationHistoryQuery, roots } from "@/lib/queries"
 
 /** Every recorded classification change of an Exporter, each a dashed line on charts. */
 export function ClassificationHistory({ address }: { address: string }) {
   const queryClient = useQueryClient()
-  const query = useQuery({
-    queryKey: ["classification-history", address],
-    queryFn: ({ signal }) => fetchClassificationHistory(address, signal),
-  })
+  const query = useQuery(classificationHistoryQuery(address))
   const remove = useSaveMutation({
     mutationFn: (t: string) => deleteClassificationChange(address, t),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["classification-history", address] })
-      void queryClient.invalidateQueries({ queryKey: ["bandwidth"] })
+      void queryClient.invalidateQueries({ queryKey: classificationHistoryQuery(address).queryKey })
+      void queryClient.invalidateQueries({ queryKey: roots.bandwidth })
     },
   }, { success: "Classification change removed.", failed: "Couldn't remove the change", show: (t: string) => `change-${t}` })
   const confirm = useConfirm()
-  // Opened from a chart's link: scroll here once the list is in.
-  const { hash } = useLocation()
-  const loaded = query.isSuccess
-  useEffect(() => {
-    if (loaded && hash === `#${classificationHistoryId(address)}`) {
-      document.getElementById(classificationHistoryId(address))?.scrollIntoView({ block: "start" })
-    }
-  }, [loaded, hash, address])
+  // Opened from a chart's link: here comes into view once the list is in.
+  const { hash, key } = useLocation()
+  const anchor = classificationHistoryId(address)
+  useArrival(anchor, query.isSuccess && decodeHash(hash) === `#${anchor}`, key)
   const heading = (
     <SectionHeading
       title="Classification history"
@@ -57,7 +52,7 @@ export function ClassificationHistory({ address }: { address: string }) {
   }
   const changes = query.data.changes
   return (
-    <div id={classificationHistoryId(address)} className="scroll-mt-4">
+    <div id={anchor} tabIndex={-1} className="scroll-mt-4 outline-none">
       <Section>
         {heading}
         {changes.length === 0 ? (

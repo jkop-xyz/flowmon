@@ -16,11 +16,11 @@ import {
   beginTwoFactor,
   disableTwoFactor,
   enableTwoFactor,
-  fetchTwoFactor,
   groupSecret,
   newRecoveryCodes,
   type TwoFactorSetup as Setup,
 } from "@/lib/two-factor"
+import { roots, twoFactorQuery } from "@/lib/queries"
 
 /** The QR code of an otpauth:// address, black on white so every camera reads it in either theme. */
 function QrImage({ text }: { text: string }) {
@@ -182,15 +182,15 @@ type Panel = "disable" | "codes" | "setup" | null
  */
 export function TwoFactorRow() {
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: ["two-factor"], queryFn: ({ signal }) => fetchTwoFactor(signal) })
+  const query = useQuery(twoFactorQuery())
   const mustSetUp = useSession()?.mustSetUpTwoFactor ?? false
   const [panel, setPanel] = useState<Panel>(null)
   const status = query.data
   if (!status?.password) return null
   const refresh = () => {
     setPanel(null)
-    void queryClient.invalidateQueries({ queryKey: ["two-factor"] })
-    void queryClient.invalidateQueries({ queryKey: ["session"] })
+    void queryClient.invalidateQueries({ queryKey: roots.twoFactor })
+    void queryClient.invalidateQueries({ queryKey: roots.session })
   }
   const low = status.enabled && status.recoveryCodesLeft <= 3
 

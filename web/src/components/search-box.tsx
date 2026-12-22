@@ -11,7 +11,6 @@ import {
   browserStorage,
   extraGroups,
   enterAction,
-  fetchSearch,
   flatRows,
   iconOfKind,
   keepRange,
@@ -22,6 +21,7 @@ import {
   searchView,
   type SearchRow,
 } from "@/lib/search"
+import { searchQuery } from "@/lib/queries"
 
 const placeholder = "Search IP, MAC, name or domain…"
 
@@ -97,14 +97,8 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
 
   const query = text.trim()
   const debounced = useDebounced(query, 120)
-  const found = useQuery({
-    queryKey: ["search", debounced],
-    queryFn: ({ signal }) => fetchSearch(debounced, signal),
-    enabled: debounced !== "",
-    staleTime: 10_000,
-    // not dimmed: the list under the search box is replaced as you type
-    placeholderData: (previous) => previous,
-  })
+  // not dimmed: the list under the search box is replaced as you type
+  const found = useQuery(searchQuery(debounced))
   const extras = useMemo(() => extraGroups(query, permissions), [query, permissions])
   const { ready, groups } = useMemo(() => searchView(query, found.data, extras), [query, found.data, extras])
   const rows = useMemo(() => flatRows(groups), [groups])

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ListChecks, MessageSquareText, Pencil, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Link } from "react-router"
+import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
@@ -19,11 +19,7 @@ import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import {
   deleteNotificationRule,
-  fetchNotificationUsers,
-  fetchNotificationRules,
-  fetchRuleTemplates,
   myNotifications,
-  sharedChannels,
   updateNotificationRule,
   userRecipient,
   type Channel,
@@ -35,8 +31,8 @@ import {
 import { userNote } from "@/lib/channels"
 import { useSaveMutation } from "@/lib/query-client"
 import { statusWords, type Tone } from "@/lib/status"
+import { notificationChannelsQuery, notificationRulesQuery, notificationUsersQuery, ruleTemplatesQuery, userNotificationsQuery } from "@/lib/queries"
 
-const rulesKey = ["notification-rules"]
 
 /**
  * One change to a Rule, as the one thing that changed: Undo and the save itself apply it to the
@@ -267,10 +263,10 @@ function RuleRow({
  */
 export function RulesTab() {
   const queryClient = useQueryClient()
-  const rules = useQuery({ queryKey: rulesKey, queryFn: ({ signal }) => fetchNotificationRules(signal) })
-  const channels = useQuery({ queryKey: ["notification-channels"], queryFn: ({ signal }) => sharedChannels.list(signal) })
-  const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) })
-  const mine = useQuery({ queryKey: ["my-notifications"], queryFn: ({ signal }) => myNotifications.fetch(signal) })
+  const rules = useQuery(notificationRulesQuery())
+  const channels = useQuery(notificationChannelsQuery())
+  const users = useQuery(notificationUsersQuery())
+  const mine = useQuery(userNotificationsQuery(myNotifications))
   const setMine = async (mutedRules: string[]) => {
     const m = await myNotifications.save({ mutedRules })
     queryClient.setQueryData(["my-notifications"], m)
@@ -291,34 +287,27 @@ export function RulesTab() {
     undo: (v) => withTold(v.rule, !v.told),
     failed: "Couldn't change that",
   })
-  const templates = useQuery({ queryKey: ["notification-templates"], queryFn: ({ signal }) => fetchRuleTemplates(signal), staleTime: Infinity })
+  const templates = useQuery(ruleTemplatesQuery())
   // "new", a Rule's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
   // A Rule's id while its message is edited.
   const [editingMessage, setEditingMessage] = useState<string | null>(null)
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: rulesKey })
-  // The Rule just added: its row opens, comes into view with focus on it, and is marked for a moment.
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: notificationRulesQuery().queryKey })
+  // The Rule just added: the address points at its row, which opens, comes into view with focus on
+  // it, and is marked for a moment.
+  const navigate = useNavigate()
+  const { search } = useLocation()
   const [arrived, setArrived] = useState<string | null>(null)
   const added = (rule: NotificationRule) => {
-    queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => (old?.some((r) => r.id === rule.id) ? old : [...(old ?? []), rule]))
+    queryClient.setQueryData<NotificationRule[]>(notificationRulesQuery().queryKey, (old) => (old?.some((r) => r.id === rule.id) ? old : [...(old ?? []), rule]))
     setArrived(rule.id)
+    navigate({ search, hash: `#${ruleRowId(rule.id)}` }, { replace: true })
     refresh()
   }
   useEffect(() => {
     if (!arrived) return
-    // Held here: the timers can outlive the page they were set on (a test's teardown removes the global).
-    const doc = document
-    // A frame later, so the closing sheet has let go of focus and finds it moved on purpose.
-    const frame = requestAnimationFrame(() => {
-      const row = doc.getElementById(ruleRowId(arrived))
-      row?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.focus({ preventScroll: true })
-      row?.scrollIntoView?.({ block: "start", behavior: "smooth" })
-    })
     const timer = setTimeout(() => setArrived(null), 2500)
-    return () => {
-      cancelAnimationFrame(frame)
-      clearTimeout(timer)
-    }
+    return () => clearTimeout(timer)
   }, [arrived])
   const canWrite = useCan("rules:write")
   const confirm = useConfirm()
@@ -328,11 +317,11 @@ export function RulesTab() {
   }, { success: "Rule deleted.", failed: "Couldn't delete the Rule" })
   const put = async (id: string, update: NotificationRuleUpdate) => {
     const rule = await updateNotificationRule(id, update)
-    queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => old?.map((r) => (r.id === rule.id ? rule : r)))
+    queryClient.setQueryData<NotificationRule[]>(notificationRulesQuery().queryKey, (old) => old?.map((r) => (r.id === rule.id ? rule : r)))
     return rule
   }
   const apply = async (id: string, e: RuleEdit) => {
-    const now = queryClient.getQueryData<NotificationRule[]>(rulesKey)?.find((r) => r.id === id)
+    const now = queryClient.getQueryData<NotificationRule[]>(notificationRulesQuery().queryKey)?.find((r) => r.id === id)
     if (!now) throw new Error("the Rule is gone")
     return put(id, updateOf(now, e))
   }

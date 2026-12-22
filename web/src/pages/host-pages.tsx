@@ -15,12 +15,13 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
-import { fetchDevicesAt, createHostLabel, deleteHostLabel, type HostName } from "@/lib/api"
+import { createHostLabel, deleteHostLabel, type HostName } from "@/lib/api"
 import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
 import { useHostName } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { useSaveMutation } from "@/lib/query-client"
 import { pivotSearch } from "@/lib/tabs"
+import { devicesAtQuery } from "@/lib/queries"
 
 export function LocalHostPage() {
   const host = useParams()["*"] ?? ""
@@ -143,7 +144,7 @@ function LocalHostActions({ host, name }: { host: string; name?: HostName }) {
 /** On a single address's page: the Device that uses it, if Flowmon knows one. */
 function DeviceOfAddress({ address }: { address: string }) {
   const { search } = useLocation()
-  const query = useQuery({ queryKey: ["devices-at", address], queryFn: ({ signal }) => fetchDevicesAt(address, signal) })
+  const query = useQuery(devicesAtQuery(address))
   const d = query.data?.devices[0]
   if (!d) return null
   return (

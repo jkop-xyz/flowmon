@@ -5,8 +5,9 @@ import { FormError, QueryError, SectionSkeleton } from "@/components/page"
 import { useConfirm } from "@/hooks/use-confirm"
 import { useSaveMutation } from "@/lib/query-client"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { fetchUserTokens, revokeUserToken, type ApiToken } from "@/lib/tokens"
+import { revokeUserToken, type ApiToken } from "@/lib/tokens"
 import type { Account } from "@/lib/users"
+import { roots, userTokensQuery } from "@/lib/queries"
 
 /** Users → one user's API tokens, for an admin to see and revoke. */
 export function UserTokensSheet({ user, onClose }: { user: Account | null; onClose: () => void }) {
@@ -28,13 +29,13 @@ export function UserTokensSheet({ user, onClose }: { user: Account | null; onClo
 function UserTokens({ user }: { user: Account }) {
   const queryClient = useQueryClient()
   const key = ["user-tokens", user.id]
-  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchUserTokens(user.id, signal) })
+  const query = useQuery(userTokensQuery(user.id))
   const confirm = useConfirm()
   const revoke = useSaveMutation({
     mutationFn: (t: ApiToken) => revokeUserToken(user.id, t.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: key })
-      queryClient.invalidateQueries({ queryKey: ["users"] })
+      queryClient.invalidateQueries({ queryKey: roots.users })
     },
   }, { success: (t) => `Revoked "${t.name}" of ${user.username}.`, failed: "Couldn't revoke the token" })
   return (

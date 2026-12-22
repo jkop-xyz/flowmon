@@ -13,7 +13,6 @@ import { useDraft } from "@/hooks/use-draft"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import {
   createNotificationRule,
-  fetchTop,
   previewNotificationRule,
   updateNotificationRule,
   type Channel,
@@ -27,6 +26,7 @@ import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { useSaveMutation } from "@/lib/query-client"
 import { fieldShown } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
+import { ruleFormDevicesQuery } from "@/lib/queries"
 
 function defaults(t: RuleTemplate, given?: Record<string, string>) {
   const out: Record<string, string> = {}
@@ -40,11 +40,7 @@ type DeviceOption = { mac: string; label: string; detail: string }
 function DevicePicker({ id, value, onChange }: { id: string; value: string; onChange: (mac: string) => void }) {
   const labels = useDeviceLabels()
   const [query, setQuery] = useState("")
-  const top = useQuery({
-    queryKey: ["rule-form-devices"],
-    queryFn: ({ signal }) => fetchTop("devices", { from: new Date(Date.now() - 30 * 24 * 3600_000), to: new Date() }, signal, 200),
-    staleTime: 60_000,
-  })
+  const top = useQuery(ruleFormDevicesQuery())
   const options: DeviceOption[] = (top.data?.result.items ?? [])
     .filter((i) => i.mac)
     .map((i) => ({

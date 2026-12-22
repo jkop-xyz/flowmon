@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { X } from "lucide-react"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react"
 import { Link, useLocation } from "react-router"
@@ -7,18 +7,17 @@ import { NamedHost, NamedRemote } from "@/components/named"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
 import { useDebounced } from "@/hooks/use-debounced"
-import { fetchHostPeers, fetchLogStore, fetchSources, fetchTop } from "@/lib/api"
 import type { Selection } from "@/lib/chart-selection"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatWindow } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { sourcesKey } from "@/lib/sources"
 import { pivotSearch } from "@/lib/tabs"
 import { groupPeers } from "@/lib/talked-to"
 import { useTimeRange, windowKey, windowSearch } from "@/lib/time-range"
 import { windowPivots, type WindowSubject } from "@/lib/window-pivots"
 import type { SeriesPeak } from "@/lib/window-selection"
 import { peakSentence } from "@/lib/window-selection"
+import { logStoreQuery, sourcesQuery, windowHostPeersQuery, windowTopQuery } from "@/lib/queries"
 
 const pivotClass = "text-sm underline-offset-4 hover:underline"
 
@@ -38,29 +37,11 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
   const range = { from: from!, to: to!, exporter }
   const search = windowSearch(pivotSearch(location.search), range.from, range.to)
   const network = subject.kind === "network"
-  const hosts = useQuery({
-    queryKey: ["window-top", "hosts", key, exporter],
-    queryFn: ({ signal }) => fetchTop("hosts", range, signal, 1, { internet: true }),
-    enabled: network,
-    staleTime: 60_000,
-    placeholderData: keepPreviousData,
-  })
-  const remotes = useQuery({
-    queryKey: ["window-top", "remotes", key, exporter],
-    queryFn: ({ signal }) => fetchTop("remotes", range, signal, 1, { internet: true }),
-    enabled: network,
-    staleTime: 60_000,
-    placeholderData: keepPreviousData,
-  })
+  const hosts = useQuery(windowTopQuery("hosts", key, exporter, range, network))
+  const remotes = useQuery(windowTopQuery("remotes", key, exporter, range, network))
   const host = subject.kind === "host" ? subject.host : ""
   // The same query as the Talked to table, so zooming to this window finds it loaded.
-  const peers = useQuery({
-    queryKey: ["host-peers", host, key, exporter],
-    queryFn: ({ signal }) => fetchHostPeers(host, range, signal),
-    enabled: host !== "",
-    staleTime: 60_000,
-    placeholderData: keepPreviousData,
-  })
+  const peers = useQuery(windowHostPeersQuery(host, key, exporter, range))
   // An answer for the window before stays up, dimmed, until this one's arrives.
   const line = cn(
     "flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground",
@@ -132,20 +113,9 @@ export function WindowPopover({
   const to = new Date(w.to)
   const pivots = windowPivots(subject, from, to, search, pathname)
   const canLogs = useCan("logs:read")
-  const logStore = useQuery({
-    queryKey: ["log-store"],
-    queryFn: ({ signal }) => fetchLogStore(signal),
-    enabled: canLogs && pivots.logs !== undefined,
-    staleTime: 60_000,
-    retry: false,
-  })
+  const logStore = useQuery(logStoreQuery(canLogs && pivots.logs !== undefined))
   // The Sources page's own query, which most pages have loaded already.
-  const sources = useQuery({
-    queryKey: sourcesKey,
-    queryFn: ({ signal }) => fetchSources(signal),
-    enabled: pivots.dns !== undefined,
-    staleTime: 60_000,
-  })
+  const sources = useQuery({ ...sourcesQuery(), enabled: pivots.dns !== undefined })
   const showLogs = canLogs && logStore.isSuccess
   const showDNS = !!sources.data?.sources.some((s) => s.kind === "adguard")
   const [now] = useState(() => new Date())

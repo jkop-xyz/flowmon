@@ -6,22 +6,17 @@ import { TalkedToCard } from "@/components/talked-to"
 import { HostDNSCard } from "@/pages/dns-pages"
 import { useDNS } from "@/lib/dns"
 import type { DetailTab } from "@/components/detail-tabs"
-import { fetchHostSummary } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatNumber } from "@/lib/format"
 import { talkedToCount, useHostPeers } from "@/lib/talked-to"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
+import { hostSummaryQuery } from "@/lib/queries"
 
 function useHostSummary(host: string) {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  return useQuery({
-    queryKey: ["host-summary", host, range.value, exporter],
-    queryFn: ({ signal }) => fetchHostSummary(host, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: pollEvery(range, 60_000),
-    // dimmed by the Activity tab's cards (their `refreshing`)
-    placeholderData: (previous) => previous,
-  })
+  // dimmed by the Activity tab's cards (their `refreshing`)
+  return useQuery(hostSummaryQuery(range, host, exporter))
 }
 
 /**

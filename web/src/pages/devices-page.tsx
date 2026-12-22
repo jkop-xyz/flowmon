@@ -15,7 +15,7 @@ import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { Input } from "@/components/ui/input"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { fetchQuietDevices, createHostLabel, deleteHostLabel, fetchTop, type HostLabel } from "@/lib/api"
+import { createHostLabel, deleteHostLabel, type HostLabel } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf } from "@/lib/format"
 import { hostPath, useHostLabels, useLabelInvalidation, localHostPath } from "@/lib/hosts"
@@ -23,8 +23,9 @@ import { useLocalNames } from "@/lib/names"
 import { macMatches, useDeviceLabels } from "@/lib/devices"
 import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
 import { useSaveMutation } from "@/lib/query-client"
+import { quietDevicesQuery, topAllQuery } from "@/lib/queries"
 
 export function LocalHostsPage() {
   const { range } = useTimeRange()
@@ -51,19 +52,8 @@ export function LocalHostsPage() {
       },
       { replace: true },
     )
-  const query = useQuery({
-    queryKey: ["top", dimension, range.value, exporter, "all"],
-    queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal, 300),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
-  const quiet = useQuery({
-    queryKey: ["quiet-devices", range.value],
-    queryFn: ({ signal }) => fetchQuietDevices(resolveRange(range), signal),
-    enabled: dimension === "devices" && !exporter,
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const query = useQuery(topAllQuery(range, dimension, exporter))
+  const quiet = useQuery(quietDevicesQuery(range, dimension === "devices" && !exporter))
   const items = query.data?.result.items ?? []
   const names = useLocalNames([...items.map((i) => i.host ?? ""), ...(quiet.data?.devices ?? []).map((d) => d.address)])
   const deviceLabels = useDeviceLabels()

@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 
-import { fetchHostLabels } from "@/lib/api"
+import { hostLabelsQuery, roots } from "@/lib/queries"
 
 export function useHostLabels() {
-  return useQuery({ queryKey: ["host-labels"], queryFn: ({ signal }) => fetchHostLabels(signal) })
+  return useQuery(hostLabelsQuery())
 }
 
 /** The Local Host page of an address or Host Label prefix. */
@@ -16,8 +16,8 @@ export const localHostPath = (address: string, mac?: string) => (mac ? `/devices
 export function useLabelInvalidation() {
   const client = useQueryClient()
   return () => {
-    for (const key of ["host-labels", "host-names", "top", "host-summary", "host-traffic", "host-remote-ips"]) {
-      void client.invalidateQueries({ queryKey: [key] })
+    for (const key of [roots.hostLabels, roots.hostNames, roots.top, roots.hostSummary, roots.hostTraffic, roots.hostRemoteIPs]) {
+      void client.invalidateQueries({ queryKey: key })
     }
   }
 }

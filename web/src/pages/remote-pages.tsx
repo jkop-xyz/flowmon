@@ -19,7 +19,7 @@ import { ReverseDNS } from "@/components/reverse-dns"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { fetchRDAP, fetchRemoteNames, fetchFlows, fetchRemoteIP, type Registration, type RemoteDetail } from "@/lib/api"
+import { type Registration, type RemoteDetail } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
@@ -28,19 +28,15 @@ import { localHostPath } from "@/lib/hosts"
 import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
 import { usePageSubject } from "@/hooks/use-page-subject"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { rdapQuery, remoteFlowsQuery, remoteIPQuery, remoteNamesQuery } from "@/lib/queries"
 
 export function RemoteIPPage() {
   const { ip = "" } = useParams()
   usePageSubject(ip)
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const detail = useQuery({
-    queryKey: ["remote-ip", ip, range.value, exporter],
-    queryFn: ({ signal }) => fetchRemoteIP(ip, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const detail = useQuery(remoteIPQuery(range, ip, exporter))
   const flows = useRemoteFlows(ip)
   const logs = useMentionLogCount(ip)
   const rangeFrom = resolveRange(range).from
@@ -196,13 +192,8 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
 function useRemoteFlows(ip: string) {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  return useQuery({
-    queryKey: ["flows", "remote", ip, range.value, exporter],
-    queryFn: ({ signal }) =>
-      fetchFlows({ ...resolveRange(range), exporter }, { remote: ip }, { sort: "end", asc: false, limit: 100, offset: 0 }, signal),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  // dimmed by the Flows card (its `refreshing`)
+  return useQuery(remoteFlowsQuery(range, ip, exporter))
 }
 
 function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemoteFlows> }) {
@@ -253,11 +244,7 @@ function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemo
 /** The names Local Hosts looked this address up as, from the DNS Data Sources. Shown only when there are any. */
 function LookedUpAsCard({ ip }: { ip: string }) {
   const { search } = useLocation()
-  const query = useQuery({
-    queryKey: ["remote-names", ip],
-    queryFn: ({ signal }) => fetchRemoteNames(ip, signal),
-    refetchInterval: 60_000,
-  })
+  const query = useQuery(remoteNamesQuery(ip))
   if (!query.data || query.data.names.length === 0) return null
   return (
     <Card>
@@ -309,12 +296,7 @@ function LookedUpAsCard({ ip }: { ip: string }) {
 
 /** Registration details from the address's registry (RDAP), fetched when the page opens. */
 function RegistrationCard({ ip }: { ip: string }) {
-  const query = useQuery({
-    queryKey: ["rdap", ip],
-    queryFn: ({ signal }) => fetchRDAP(ip, signal),
-    staleTime: 60 * 60_000,
-    retry: false,
-  })
+  const query = useQuery(rdapQuery(ip))
   return (
     <Card>
       <CardHeader>

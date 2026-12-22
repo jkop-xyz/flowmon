@@ -17,8 +17,9 @@ import { TwoFactorSetup } from "@/components/two-factor-card"
 import { ApiError } from "@/lib/api"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { completeLogin } from "@/lib/two-factor"
-import { fetchSignInMethods, ssoErrorMessage, ssoStartPath } from "@/lib/sso"
+import { ssoErrorMessage, ssoStartPath } from "@/lib/sso"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
+import { roots, signInMethodsQuery } from "@/lib/queries"
 
 /** A screen outside the app: its card's heading is the page's h1 and names the browser tab. */
 function Screen({ children }: { children: ReactNode }) {
@@ -74,7 +75,7 @@ function PasswordPage({
     const found = { username: missing(username, "Enter your username."), password: missing(password, "Enter your password.") }
     if (check(found)) mutation.mutate()
   }
-  const methods = useQuery({ queryKey: ["sign-in-methods"], queryFn: ({ signal }) => fetchSignInMethods(signal), retry: false })
+  const methods = useQuery(signInMethodsQuery())
   const sso = methods.data?.sso
   // Single sign-on sends the browser back here with the code of what went wrong.
   const ssoError = ssoErrorMessage(new URLSearchParams(window.location.search).get("sso_error"))
@@ -114,8 +115,7 @@ function PasswordPage({
                 }}
               />
             </Field>
-            <FormError error={mutation.error} />
-            {ssoError && !mutation.error && <p className="text-sm text-destructive">{ssoError}</p>}
+            <FormError error={mutation.error ?? ssoError} />
             <Button type="submit" className="w-full" disabled={mutation.isPending}>
               {mutation.isPending ? "Logging in…" : "Log in"}
             </Button>
@@ -304,7 +304,7 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
   const test = useMutation({ mutationFn: () => testDatabase(token, choice) })
   const save = useMutation({
     mutationFn: () => configureDatabase(token, choice),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["setup"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.setup }),
   })
   const { errors, check, clear } = useFieldErrors({ host: "pg-host", port: "pg-port", database: "pg-database", user: "pg-user" })
   const set = (field: keyof PostgresFields) => (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 
 import type { DataSource, SourceKind } from "@/lib/api"
-import { batcher, bestName, sourceName } from "@/lib/names"
+import { batcher } from "@/lib/batcher"
+import { bestName, sourceName } from "@/lib/names"
 
 describe("bestName", () => {
   const found = { status: "resolved" as const, device: { mac: "02:00:5e:00:00:20", label: "Old name", vendor: "Acme" } }

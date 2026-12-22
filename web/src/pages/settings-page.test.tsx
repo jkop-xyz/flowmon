@@ -177,6 +177,18 @@ describe("the Settings page", () => {
     for (const input of inputs) expect(input.matches(":disabled")).toBe(true)
   })
 
+  it("writes an opened row's anchor, which reopens it after a reload, and clears it as it closes", async () => {
+    renderAt("/settings")
+    await userEvent.click(row("Retention"))
+    expect(screen.getByLabelText("where").textContent).toBe("/settings#retention")
+    cleanup()
+    renderAt("/settings#retention")
+    await waitFor(() => expect(document.activeElement).toBe(row("Retention")))
+    expect(row("Retention").getAttribute("aria-expanded")).toBe("true")
+    await userEvent.click(row("Retention"))
+    expect(screen.getByLabelText("where").textContent).toBe("/settings")
+  })
+
   it.each(oldPaths)("opens %s's row, scrolls to it and focuses its heading", async (from) => {
     renderAt(from)
     const id = redirects

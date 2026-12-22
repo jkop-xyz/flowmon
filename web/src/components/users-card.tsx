@@ -16,15 +16,14 @@ import { ResponsiveTable } from "@/components/responsive-table"
 import { LG } from "@/hooks/use-min-width"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { useConfirm } from "@/hooks/use-confirm"
-import { fetchSession, type Role } from "@/lib/auth"
+import { type Role } from "@/lib/auth"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { useSaveMutation } from "@/lib/query-client"
 import { signInLabel } from "@/lib/sso"
-import { fetchTwoFactorPolicy, requirements, resetTwoFactor, saveTwoFactorPolicy, type TwoFactorRequirement } from "@/lib/two-factor"
+import { requirements, resetTwoFactor, saveTwoFactorPolicy, type TwoFactorRequirement } from "@/lib/two-factor"
 import {
   addUser,
   deleteUser,
-  fetchUsers,
   generatePassword,
   resetPassword,
   roleLabel,
@@ -32,6 +31,7 @@ import {
   updateUser,
   type Account,
 } from "@/lib/users"
+import { roots, sessionQuery, twoFactorPolicyQuery, usersQuery } from "@/lib/queries"
 
 /** A one-time password the admin has just set, shown once so they can pass it on. */
 type Issued = { username: string; password: string }
@@ -40,13 +40,13 @@ type Issued = { username: string; password: string }
 export function UsersCard() {
   const opens = useOpenRows()
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: ["users"], queryFn: ({ signal }) => fetchUsers(signal) })
-  const me = useQuery({ queryKey: ["session"], queryFn: ({ signal }) => fetchSession(signal) }).data?.username
+  const query = useQuery(usersQuery())
+  const me = useQuery(sessionQuery()).data?.username
   const [form, setForm] = useState<"add" | Account | null>(null)
   const [issued, setIssued] = useState<Issued | null>(null)
   const [tokensOf, setTokensOf] = useState<Account | null>(null)
   const [notificationsOf, setNotificationsOf] = useState<Account | null>(null)
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: roots.users })
 
   const change = useSaveMutation({
     mutationFn: ({ user, ...c }: { user: Account; role?: Role; disabled?: boolean }) => updateUser(user.id, c),
@@ -345,12 +345,12 @@ export function UsersCard() {
 /** Who must sign in with a second factor. Accounts that sign in only through single sign-on are never asked. */
 function TwoFactorPolicy() {
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: ["two-factor-policy"], queryFn: ({ signal }) => fetchTwoFactorPolicy(signal) })
+  const query = useQuery(twoFactorPolicyQuery())
   const save = useSaveMutation({
     mutationFn: (value: TwoFactorRequirement) => saveTwoFactorPolicy(value),
     onSuccess: (r) => {
       queryClient.setQueryData(["two-factor-policy"], r)
-      void queryClient.invalidateQueries({ queryKey: ["session"] })
+      void queryClient.invalidateQueries({ queryKey: roots.session })
     },
   }, { success: "Two-factor requirement saved.", failed: "Couldn't save the two-factor requirement", show: "two-factor-policy" })
   if (!query.data) return null
@@ -388,7 +388,7 @@ function AddUserForm({ onDone }: { onDone: (issued?: Issued) => void }) {
   const save = useSaveMutation({
     mutationFn: () => addUser({ username: username.trim(), role, password }),
     onSuccess: async (r) => {
-      await queryClient.invalidateQueries({ queryKey: ["users"] })
+      await queryClient.invalidateQueries({ queryKey: roots.users })
       onDone({ username: r.user.username, password })
     },
   }, { success: "User added.", failed: "Couldn't add the user" })
@@ -461,7 +461,7 @@ function ResetPasswordForm({ user, onDone }: { user: Account; onDone: (issued?: 
   const save = useSaveMutation({
     mutationFn: () => resetPassword(user.id, password),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["users"] })
+      await queryClient.invalidateQueries({ queryKey: roots.users })
       onDone({ username: user.username, password })
     },
   }, { success: `Password of ${user.username} reset.`, failed: "Couldn't reset the password" })

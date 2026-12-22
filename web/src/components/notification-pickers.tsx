@@ -5,10 +5,11 @@ import { Link } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useSession } from "@/hooks/use-can"
-import { fetchNotificationUsers, userRecipient, type Channel, type NotificationUser } from "@/lib/api"
+import { userRecipient, type Channel, type NotificationUser } from "@/lib/api"
 import { userNote } from "@/lib/channels"
 import { cooldownLabel, cooldowns } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
+import { notificationUsersQuery } from "@/lib/queries"
 
 /**
  * Picks the Recipients of a Rule or Report: the Channels, one toggle each with a shortcut for
@@ -32,7 +33,7 @@ export function ChannelPicker({
   /** Off where the page says once which users can't be reached (UnreachableUsers), as the Rules list does. */
   noteUnreachable?: boolean
 }) {
-  const users = useQuery({ queryKey: ["notification-users"], queryFn: ({ signal }) => fetchNotificationUsers(signal) }).data ?? []
+  const users = useQuery(notificationUsersQuery()).data ?? []
   const set = new Set(chosen)
   const everyone = [...channels.map((c) => c.id), ...users.map((u) => userRecipient(u.id))]
   // The order is the order shown, so a toggle never reorders what was chosen.

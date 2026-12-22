@@ -8,14 +8,15 @@ import { Status } from "@/components/status"
 import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { fetchFlowStore, fetchSettings, flowStoreBackupURL, type FlowStoreInfo } from "@/lib/api"
+import { flowStoreBackupURL, type FlowStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
 import type { Tone } from "@/lib/status"
 import { engineName } from "@/lib/stores"
+import { flowStoreQuery, settingsQuery } from "@/lib/queries"
 
 /** How big the Flow Store is and what the size cap did, as a row: size and days on its summary. It opens by itself while the cap is in the way. */
 export function FlowStoreRow() {
-  const query = useQuery({ queryKey: ["flow-store"], queryFn: ({ signal }) => fetchFlowStore(signal), refetchInterval: 60_000 })
+  const query = useQuery(flowStoreQuery())
   const info = query.data
   const external = !!info?.location
   const state = info && flowStoreState(info, query.dataUpdatedAt)
@@ -71,7 +72,7 @@ function flowStoreState(info: FlowStoreInfo, now: number): { tone: Tone; word?: 
 
 /** The Flow Store's backup as a row of its own, with Download a backup on the closed row. */
 export function BackupRow() {
-  const query = useQuery({ queryKey: ["flow-store"], queryFn: ({ signal }) => fetchFlowStore(signal), refetchInterval: 60_000 })
+  const query = useQuery(flowStoreQuery())
   const canBackup = useCan("backup")
   const info = query.data
   const external = !!info?.location
@@ -169,7 +170,7 @@ function tableLabel(name: string): string {
 const day = 86_400_000
 
 function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
-  const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  const settings = useQuery(settingsQuery())
   const rawRetentionDays = settings.data ? Math.round(settings.data.retention.raw.seconds / 86400) : undefined
   const cap = info.cap
   const { capLimiting } = flowStoreState(info, now)

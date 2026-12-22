@@ -4,8 +4,9 @@ import { useState } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { fetchSettings, type SourceKind } from "@/lib/api"
+import { type SourceKind } from "@/lib/api"
 import { receiveAddress } from "@/lib/receive-address"
+import { settingsQuery } from "@/lib/queries"
 
 export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
@@ -27,7 +28,7 @@ export function CopyButton({ text }: { text: string }) {
 
 /** The address senders of a kind that receives pushes (OTLP logs, Journal) post to: the Public URL, else the address this page was opened at. */
 function useReceiveBase(receivePath?: string, keyInPath?: boolean) {
-  const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  const settings = useQuery(settingsQuery())
   const publicUrl = settings.data?.publicUrl.value.replace(/\/+$/, "")
   return {
     address: receivePath ? receiveAddress(publicUrl || window.location.origin, receivePath, !!keyInPath) : "",

@@ -13,25 +13,16 @@ import { ApiError } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { flowLogQuery, logsWith } from "@/lib/log-links"
 import { useMentionLogCount } from "@/lib/log-counts"
-import { fetchLogCount, fetchLogs, formatLogTime, lineOrigin, logsApi } from "@/lib/logs"
-import { resolveRange, useTimeRange, windowSearch, pollEvery } from "@/lib/time-range"
+import { formatLogTime, lineOrigin, logsApi } from "@/lib/logs"
+import { useTimeRange, windowSearch } from "@/lib/time-range"
+import { deviceLogsQuery, flowLogCountQuery } from "@/lib/queries"
 
 /** The newest Log Lines from a Device, with a way into the Logs page filtered to it. Shown only to people who can read logs. */
 export function DeviceLogsCard({ mac }: { mac: string }) {
   const allowed = useCan("logs:read")
   const { range } = useTimeRange()
   const { search } = useLocation()
-  const query = useQuery({
-    queryKey: ["device-logs", mac, range.value],
-    queryFn: ({ signal }) => {
-      const w = resolveRange(range)
-      const q = new URLSearchParams({ device: mac, from: w.from.toISOString(), to: w.to.toISOString() })
-      return fetchLogs(logsApi, q, "", signal, 5)
-    },
-    enabled: allowed,
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const query = useQuery(deviceLogsQuery(range, logsApi, mac, allowed))
   if (!allowed) return null
   // The Log Store being off is not this page's problem.
   if (query.error instanceof ApiError && query.error.status === 503) return null
@@ -117,13 +108,7 @@ export function RemoteIPLogsCard({ ip }: { ip: string }) {
 export function FlowLogLines({ localHost, start, end }: { localHost?: string; start: string; end: string }) {
   const allowed = useCan("logs:read")
   const query = localHost ? flowLogQuery(localHost, start, end) : undefined
-  const count = useQuery({
-    queryKey: ["log-count", "flow", localHost, start, end],
-    queryFn: ({ signal }) => fetchLogCount(query!, signal),
-    enabled: allowed && !!query,
-    staleTime: 60_000,
-    retry: false,
-  })
+  const count = useQuery(flowLogCountQuery(localHost, start, end, query, allowed))
   if (!allowed || !localHost || !count.data || count.data.count === 0) return null
   const n = count.data.count
   const atLeast = count.data.cutShort.includes("timeout") ? "at least " : ""

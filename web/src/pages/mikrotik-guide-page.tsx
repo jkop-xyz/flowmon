@@ -1,11 +1,13 @@
 import { AlertTriangle, ExternalLink } from "lucide-react"
-import { useEffect, type ReactNode } from "react"
-import { Link } from "react-router"
+import type { ReactNode } from "react"
+import { Link, useLocation } from "react-router"
 
 import { Page, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useArrival } from "@/hooks/use-arrival"
 import { offloadId } from "@/lib/anchors"
+import { decodeHash } from "@/lib/rows"
 import { classificationGuidePath } from "@/lib/classification-help"
 
 // Keep in step with docs/mikrotik-setup.md.
@@ -100,9 +102,8 @@ const ipfixFields: [string, string][] = [
 
 export function MikroTikGuidePage() {
   // Links such as /guide/mikrotik#offload land on their section; the router doesn't scroll to a hash.
-  useEffect(() => {
-    document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" })
-  }, [])
+  const { hash, key } = useLocation()
+  useArrival(offloadId, decodeHash(hash) === `#${offloadId}`, key)
   return (
     <Page narrow>
       <p className="text-sm text-muted-foreground">
@@ -207,7 +208,7 @@ export function MikroTikGuidePage() {
         </ol>
       </Step>
 
-      <Alert variant="warning" id={offloadId}>
+      <Alert variant="warning" id={offloadId} tabIndex={-1} className="outline-none">
         <AlertTriangle />
         <AlertTitle>Traffic the router can't show</AlertTitle>
         <AlertDescription className="flex flex-col gap-2">

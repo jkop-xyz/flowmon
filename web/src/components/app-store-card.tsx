@@ -3,11 +3,12 @@ import { useQuery } from "@tanstack/react-query"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { NamedStatus, Status } from "@/components/status"
-import { appStoreNames, fetchStatus } from "@/lib/api"
+import { appStoreNames } from "@/lib/api"
+import { statusQuery } from "@/lib/queries"
 
 /** Which database the App Store is in, and whether it answers. */
 export function AppStoreRow() {
-  const query = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
+  const query = useQuery(statusQuery())
   const s = query.data?.appStore
   return (
     <CollapsibleRow

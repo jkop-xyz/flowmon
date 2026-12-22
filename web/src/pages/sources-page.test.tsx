@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Link, MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
-import type { CollectorStatus, DataSource, InterfacesResponse, ExporterStatus, SourceKind } from "@/lib/api"
+import type { CollectorStatus, DataSourceWire as DataSource, InterfacesResponse, ExporterStatus, SourceKind } from "@/lib/api"
 import { sourcesLink } from "@/lib/sources"
 import { SourcesPage } from "./sources-page"
 
@@ -162,11 +162,13 @@ describe("Sources page rows", () => {
     expect(isOpen(/^Syslog/)).toBe(false)
   })
 
-  it("opens the row a #kind link points at, and scrolls to it", () => {
+  it("opens the row a #kind link points at, scrolls to it and focuses it", async () => {
     renderPage("/sources#kind-adguard", healthy)
     expect(isOpen(/^AdGuard Home/)).toBe(true)
     expect(isOpen(/^Syslog/)).toBe(false)
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled())
+    // As Needs attention's "Open" lands here: the focus is on the row, not left on the page.
+    expect(document.activeElement?.closest("#kind-adguard")).toBeTruthy()
   })
 
   it("opens the source a ?kind=id link picks, with its form", () => {
@@ -244,7 +246,7 @@ describe("Sources page rows", () => {
     vi.mocked(Element.prototype.scrollIntoView).mockClear()
     await userEvent.click(screen.getByRole("link", { name: "again" }))
     expect(isOpen(/^AdGuard Home/)).toBe(true)
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled())
   })
 
   it("keeps what was typed in the add form while the row is closed", async () => {
@@ -294,7 +296,7 @@ describe("Exporters row", () => {
     expect(screen.getByRole("link", { name: "1 failing" }).getAttribute("href")).toBe("/sources?syslog=s1#kind-syslog")
     await userEvent.click(screen.getByRole("link", { name: "1 failing" }))
     expect(isOpen(/^Syslog/)).toBe(true)
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled())
   })
 
   it("shows the Collector as a plain sub-section: its health beside the heading, its details behind a button", async () => {
@@ -368,6 +370,8 @@ describe("Exporters row", () => {
     vi.stubGlobal("navigator", { clipboard: { writeText } })
     const [listener] = collector([]).listeners
     renderPage("/sources#exporters", healthy, [], undefined, { listeners: [{ ...listener, address: "192.0.2.5:2055" }] })
+    // The row the link points at takes the focus a frame after it opens.
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled())
     await userEvent.click(screen.getByRole("button", { name: "Set up a router" }))
     expect(screen.getByText("192.0.2.5:2055")).toBeTruthy()
     await userEvent.click(screen.getByRole("button", { name: "Copy" }))

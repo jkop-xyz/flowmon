@@ -4,18 +4,14 @@ import { Cable, Info } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { fetchExporterOptions } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
+import { exporterOptionsQuery } from "@/lib/queries"
 
 const ALL = "__all__"
 
 export function ExporterPicker() {
   const { exporter, setExporter } = useExporterFilter()
-  const options = useQuery({
-    queryKey: ["exporter-options"],
-    queryFn: ({ signal }) => fetchExporterOptions(signal),
-    refetchInterval: 60_000,
-  })
+  const options = useQuery(exporterOptionsQuery())
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1 sm:flex-none">

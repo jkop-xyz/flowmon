@@ -62,4 +62,3 @@ export function isDefault(layout: LayoutEntry[]): boolean {
 }
 
 /** The query key of the signed-in user's saved layout. */
-export const overviewLayoutKey = ["overview-layout"]

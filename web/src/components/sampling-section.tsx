@@ -1,12 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
-import { FormError, Section, SectionHeading } from "@/components/page"
+import { FieldError, FormError, Section, SectionHeading } from "@/components/page"
+import { invalid } from "@/lib/field-errors"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { setSamplingRate, type ExporterStatus } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { roots } from "@/lib/queries"
+
+/** The error of a rate that is not a whole number in range. */
+const samplingError = "Enter a whole number up to 1,048,576, or leave it empty."
 
 /**
  * Whether an Exporter samples packets, and the rate to assume when it samples without
@@ -18,7 +23,7 @@ export function SamplingSection({ exporter }: { exporter: ExporterStatus }) {
   const [value, setValue] = useState(manual > 1 ? String(manual) : "")
   const save = useSaveMutation({
     mutationFn: (rate: number) => setSamplingRate(exporter.address, rate),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["exporters"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.exporters }),
   }, { success: "Sampling rate saved.", failed: "Couldn't save the sampling rate" })
   const st = exporter.sampling
   const announced = st?.announcedRate ?? 0
@@ -58,6 +63,7 @@ export function SamplingSection({ exporter }: { exporter: ExporterStatus }) {
             placeholder="none"
             value={value}
             onChange={(e) => setValue(e.target.value)}
+            {...invalid(`sampling-${exporter.address}`, valid ? undefined : samplingError)}
             className="h-8 w-28 tabular-nums"
           />
           <span>packets</span>
@@ -65,7 +71,7 @@ export function SamplingSection({ exporter }: { exporter: ExporterStatus }) {
             Save
           </Button>
         </div>
-        {!valid && <p className="text-sm text-destructive">Enter a whole number up to 1,048,576, or leave it empty.</p>}
+        <FieldError id={`sampling-${exporter.address}`} error={valid ? undefined : samplingError} />
         <p className="text-xs text-muted-foreground">
           {announced > 1
             ? "Ignored while the Exporter announces its own rate. "

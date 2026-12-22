@@ -1,17 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchNotificationMutes, type NotificationMute } from "@/lib/api"
+import { type NotificationMute } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
-
-export const mutesKey = ["notification-mutes"]
+import { notificationMutesQuery } from "@/lib/queries"
 
 /** The mutes in effect, by subject. */
 export function useMutes(): Record<string, NotificationMute> {
-  const query = useQuery({
-    queryKey: mutesKey,
-    queryFn: ({ signal }) => fetchNotificationMutes(signal),
-    refetchInterval: 60_000,
-  })
+  const query = useQuery(notificationMutesQuery())
   return Object.fromEntries((query.data ?? []).map((m) => [m.subject, m]))
 }
 

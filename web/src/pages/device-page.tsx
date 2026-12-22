@@ -23,20 +23,21 @@ import { useCan } from "@/hooks/use-can"
 import { useHostTabs } from "@/pages/host-tabs"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { fetchDevice, fetchFirstSeen, setDeviceLabel, mergeDevice, splitDevice, type Device, type FirstSeen } from "@/lib/api"
+import { setDeviceLabel, mergeDevice, splitDevice, type Device, type FirstSeen } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { formatNumber } from "@/lib/format"
 import { hostPath } from "@/lib/hosts"
-import { deviceLabelsKey, useDeviceLabels } from "@/lib/devices"
+import { useDeviceLabels } from "@/lib/devices"
 import { useLocalName } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { pivotSearch } from "@/lib/tabs"
 import { useSaveMutation } from "@/lib/query-client"
+import { deviceLabelsQuery, deviceQuery, firstSeenQuery, roots } from "@/lib/queries"
 
 /** A Device: everything its addresses did, together. Rare forms (Merge MAC) open from its ⋯ menu. */
 export function DevicePage() {
   const mac = (useParams().mac ?? "").toLowerCase()
-  const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), refetchInterval: 60_000 })
+  const device = useQuery(deviceQuery(mac))
   const label = useDeviceLabels()[mac]
   const current = device.data?.addresses[0]?.address
   const name = useLocalName(current ?? "", { device: null }).name
@@ -44,7 +45,7 @@ export function DevicePage() {
   usePageSubject(title)
   const canLabel = useCan("labels:write")
   const [sheet, setSheet] = useState<"name" | "merge">()
-  const firstSeen = useQuery({ queryKey: ["device-first-seen", mac], queryFn: ({ signal }) => fetchFirstSeen(mac, signal), refetchInterval: 60_000 })
+  const firstSeen = useQuery(firstSeenQuery(mac))
   const logs = useDeviceLogCount(mac)
   const deviceTabs: DetailTab[] = []
   if (logs) {
@@ -362,14 +363,14 @@ function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; 
   const save = useSaveMutation({
     mutationFn: (next: string) => setDeviceLabel(mac, next),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
+      void queryClient.invalidateQueries({ queryKey: deviceLabelsQuery().queryKey })
       onDone()
     },
   }, {
     success: (next) => (next ? "Device name saved." : "Device name removed."),
     undo: async () => {
       await setDeviceLabel(mac, label ?? "")
-      void queryClient.invalidateQueries({ queryKey: deviceLabelsKey })
+      void queryClient.invalidateQueries({ queryKey: deviceLabelsQuery().queryKey })
     },
     failed: "Couldn't save the Device name",
   })
@@ -418,8 +419,8 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
   const [other, setOther] = useState("")
   useDraft({ other })
   const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ["device"] })
-    void queryClient.invalidateQueries({ queryKey: ["top"] })
+    void queryClient.invalidateQueries({ queryKey: roots.device })
+    void queryClient.invalidateQueries({ queryKey: roots.top })
   }
   const merge = useSaveMutation({
     mutationFn: () => mergeDevice(other.trim().toLowerCase(), mac),

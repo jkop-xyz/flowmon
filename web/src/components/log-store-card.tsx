@@ -8,15 +8,16 @@ import { CollapsibleRow } from "@/components/collapsible-row"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { fetchLogStore, type LogStoreInfo } from "@/lib/api"
+import { type LogStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
 import type { Tone } from "@/lib/status"
 import { engineName } from "@/lib/stores"
+import { logStoreQuery } from "@/lib/queries"
 import { ResponsiveTable } from "@/components/responsive-table"
 
 /** How big the Log Store is, what its disk budget did, and what each Data Source sent, as a row. It opens by itself when it needs a look. */
 export function LogStoreRow() {
-  const query = useQuery({ queryKey: ["log-store"], queryFn: ({ signal }) => fetchLogStore(signal), refetchInterval: 30_000 })
+  const query = useQuery(logStoreQuery())
   const info = query.data
   const state = info && logStoreState(info)
   return (

@@ -4,17 +4,18 @@ import { useState, type FormEvent, type ReactNode } from "react"
 import { Link } from "react-router"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
-import { Field, FormActions, FormError, QueryError, SavedNote, SectionSkeleton, WriteGate } from "@/components/page"
+import { Field, FieldError, FormActions, FormError, QueryError, SavedNote, SectionSkeleton, WriteGate } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { fetchSettings, saveSettings, type Settings } from "@/lib/api"
+import { saveSettings, type Settings } from "@/lib/api"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { formatBitsPerSecond } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
+import { settingsQuery } from "@/lib/queries"
 
 function useSettings() {
-  return useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  return useQuery(settingsQuery())
 }
 
 /** Saves one setting; `name` keys it so its form's SavedNote can follow it. The form says "Saved" itself, so there is no success toast. */
@@ -144,6 +145,7 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
             <div className="flex gap-2">
               <Input
                 id="local-network-add"
+                {...invalid("local-network-add", addError)}
                 value={adding}
                 onChange={(e) => setAdding(e.target.value)}
                 placeholder="Add a prefix, e.g. 100.64.0.0/10"
@@ -155,7 +157,7 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
                 Add
               </Button>
             </div>
-            {addError && <p className="text-sm text-destructive">{addError}</p>}
+            <FieldError id="local-network-add" error={addError} />
           </form>
           <FormError error={save.error} />
           <FormActions>

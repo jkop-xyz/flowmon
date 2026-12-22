@@ -1,3 +1,5 @@
+import { diagnosisOf } from "@/lib/diagnosis"
+
 export type Health = {
   status: "ok"
   version: string
@@ -491,8 +493,10 @@ export type SNMPView = {
   source: { id: string; name: string; enabled: boolean; health: SourceHealth } | null
 }
 
-export const fetchSNMP = (address: string, signal?: AbortSignal) =>
-  getJSON<SNMPView>(`${exporterPath(address)}/snmp`, signal)
+export async function fetchSNMP(address: string, signal?: AbortSignal): Promise<SNMPView> {
+  const view = await getJSON<{ source: WithHealthWire<NonNullable<SNMPView["source"]>> | null }>(`${exporterPath(address)}/snmp`, signal)
+  return { source: view.source && withHealth(view.source) }
+}
 
 export type ReconDirection = { interfaceBytes: number; flowBytes: number; gap: number | null }
 
@@ -1176,8 +1180,17 @@ export type Diagnosis = {
   raw: string
 }
 
-/** The answer to a Test: what it found, or why it failed. */
-export type TestAnswer = { ok: boolean; message: string; diagnosis?: Diagnosis }
+/**
+ * The answer to a Test: what it found, or why it failed. A failure is only a diagnosis, so the raw
+ * error text reaches the page only through <Diagnosis>. `cause` is the producer's own words for it.
+ */
+export type TestAnswer = { ok: true; message: string } | { ok: false; diagnosis: Diagnosis; cause?: string }
+
+/** A Test's answer as the server sends it. */
+type TestAnswerWire = { ok: boolean; message: string; diagnosis?: Diagnosis }
+
+const testAnswer = ({ ok, message, diagnosis }: TestAnswerWire): TestAnswer =>
+  ok ? { ok, message } : { ok, diagnosis: diagnosisOf({ diagnosis, message }) ?? { code: "unknown", raw: "" } }
 
 export type SourceHealth = {
   state: SourceState
@@ -1185,10 +1198,19 @@ export type SourceHealth = {
   lastSuccess?: string
   detail?: string
   lastError?: string
-  error?: string
-  /** `error` classified; set whenever it is. */
+  /** What went wrong, set while it fails. Its raw text is the diagnosis's `raw`. */
   diagnosis?: Diagnosis
   warnings?: string[]
+}
+
+/** A health as the server sends it: the raw `error` beside its diagnosis. */
+type SourceHealthWire = SourceHealth & { error?: string }
+
+type WithHealthWire<T extends { health: SourceHealth }> = Omit<T, "health"> & { health: SourceHealthWire }
+
+/** Something with a Source health, its error parsed into a diagnosis. */
+function withHealth<T extends { health: SourceHealth }>({ health: { error, ...health }, ...rest }: WithHealthWire<T>): T {
+  return { ...rest, health: { ...health, diagnosis: diagnosisOf({ diagnosis: health.diagnosis, error }) } } as T
 }
 
 /** A configured Data Source: settings without their secrets, which secretsSet lists. */
@@ -1209,16 +1231,22 @@ export type DataSource = {
 
 export type SourceInput = { kind: string; name: string; enabled: boolean; settings: Record<string, string> }
 
-export function fetchSources(signal?: AbortSignal) {
-  return getJSON<{ kinds: SourceKind[]; sources: DataSource[] }>("/api/sources", signal)
+/** A Data Source as the server sends it, for test fixtures. */
+export type DataSourceWire = WithHealthWire<DataSource>
+
+export async function fetchSources(signal?: AbortSignal): Promise<{ kinds: SourceKind[]; sources: DataSource[] }> {
+  const { kinds, sources } = await getJSON<{ kinds: SourceKind[]; sources: DataSourceWire[] }>("/api/sources", signal)
+  return { kinds, sources: sources.map(withHealth<DataSource>) }
 }
 
-export const createSource = (s: SourceInput) => postJSON<DataSource>("/api/sources", s)
+export const createSource = async (s: SourceInput) => withHealth<DataSource>(await postJSON<DataSourceWire>("/api/sources", s))
 
-export const updateSource = (id: string, s: SourceInput) => putJSON<DataSource>(`/api/sources/${encodeURIComponent(id)}`, s)
+export const updateSource = async (id: string, s: SourceInput) =>
+  withHealth<DataSource>(await putJSON<DataSourceWire>(`/api/sources/${encodeURIComponent(id)}`, s))
 
 /** Makes a new key for a source; the answer shows it once. */
-export const rotateSource = (id: string) => postJSON<DataSource>(`/api/sources/${encodeURIComponent(id)}/rotate`, {})
+export const rotateSource = async (id: string) =>
+  withHealth<DataSource>(await postJSON<DataSourceWire>(`/api/sources/${encodeURIComponent(id)}/rotate`, {}))
 
 export async function deleteSource(id: string) {
   const path = `/api/sources/${encodeURIComponent(id)}`
@@ -1227,8 +1255,8 @@ export async function deleteSource(id: string) {
 }
 
 /** Connects once with these settings; with an id, empty secrets mean the stored ones. */
-export const testSource = (s: SourceInput & { id?: string }) =>
-  postJSON<TestAnswer>("/api/sources/test", s)
+export const testSource = async (s: SourceInput & { id?: string }) =>
+  testAnswer(await postJSON<TestAnswerWire>("/api/sources/test", s))
 
 export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device" | "logfilter"
 
@@ -1249,7 +1277,7 @@ export type ChannelField = {
 
 export type ChannelKind = { kind: string; name: string; fields: ChannelField[] }
 
-export type ChannelTestResult = { at: string; ok: boolean; message: string; diagnosis?: Diagnosis }
+export type ChannelTestResult = { at: string } & TestAnswer
 
 /**
  * A configured Notification Channel: settings without their secrets, which secretsSet lists.
@@ -1265,7 +1293,7 @@ export type Channel = {
   settings: Record<string, string>
   secretsSet: string[]
   /** Why it can't be used, such as secrets that can't be decrypted. */
-  problem?: string
+  problem?: Diagnosis
   lastTest?: ChannelTestResult
   /** What a viewer gets instead of `problem` and `lastTest`: that it fails, without why, and when it was last tested. */
   failing?: boolean
@@ -1273,6 +1301,15 @@ export type Channel = {
   created: string
   updated: string
 }
+
+/** A Channel as the server sends it: `problem` and the last test's error as raw text. */
+export type ChannelWire = Omit<Channel, "problem" | "lastTest"> & { problem?: string; lastTest?: { at: string } & TestAnswerWire }
+
+const parseChannel = ({ problem, lastTest, ...c }: ChannelWire): Channel => ({
+  ...c,
+  problem: diagnosisOf({ error: problem }),
+  lastTest: lastTest && { at: lastTest.at, ...testAnswer(lastTest) },
+})
 
 /**
  * A Channel as it is saved. A secret that is absent keeps its stored value; an empty one
@@ -1305,20 +1342,21 @@ export function channelApi(base: string, list: (signal?: AbortSignal) => Promise
   const one = (id: string) => `${base}/channels/${encodeURIComponent(id)}`
   return {
     list,
-    create: (c) => postJSON<Channel>(`${base}/channels`, c),
-    update: (id, c) => putJSON<Channel>(one(id), c),
+    create: async (c) => parseChannel(await postJSON<ChannelWire>(`${base}/channels`, c)),
+    update: async (id, c) => parseChannel(await putJSON<ChannelWire>(one(id), c)),
     remove: async (id) => {
       const response = await request(one(id), { method: "DELETE" })
       if (!response.ok) await parse(one(id), response)
     },
-    test: (id) => postJSON<TestAnswer>(`${one(id)}/test`, {}),
-    testInput: (c) => postJSON<TestAnswer>(`${base}/channels/test`, c),
+    test: async (id) => testAnswer(await postJSON<TestAnswerWire>(`${one(id)}/test`, {})),
+    testInput: async (c) => testAnswer(await postJSON<TestAnswerWire>(`${base}/channels/test`, c)),
   }
 }
 
 export const fetchChannelKinds = (signal?: AbortSignal) => getJSON<ChannelKind[]>("/api/notifications/kinds", signal)
 
-export const fetchChannels = (signal?: AbortSignal) => getJSON<Channel[]>("/api/notifications/channels", signal)
+export const fetchChannels = async (signal?: AbortSignal) =>
+  (await getJSON<ChannelWire[]>("/api/notifications/channels", signal)).map(parseChannel)
 
 /** The shared Channels: what a Rule or Report can name. Testing sends a message; a failing far end is ok: false, with its answer. */
 export const sharedChannels = channelApi("/api/notifications", fetchChannels)
@@ -1352,13 +1390,18 @@ export type UserNotifications = {
 
 export type UserNotificationsUpdate = { useEmail?: boolean; mutedRules?: string[] }
 
+type UserNotificationsWire = Omit<UserNotifications, "channels"> & { channels: ChannelWire[] }
+
+const parseUserNotifications = (u: UserNotificationsWire): UserNotifications => ({ ...u, channels: u.channels.map(parseChannel) })
+
 /** The notification settings of one user: `/api/me/notifications` for your own, `/api/users/<id>/notifications` for an admin. */
 export function userNotificationsApi(base: string) {
+  const fetch = async (signal?: AbortSignal) => parseUserNotifications(await getJSON<UserNotificationsWire>(base, signal))
   return {
     base,
-    fetch: (signal?: AbortSignal) => getJSON<UserNotifications>(base, signal),
-    save: (u: UserNotificationsUpdate) => putJSON<UserNotifications>(base, u),
-    channels: channelApi(base, async (signal) => (await getJSON<UserNotifications>(base, signal)).channels),
+    fetch,
+    save: async (u: UserNotificationsUpdate) => parseUserNotifications(await putJSON<UserNotificationsWire>(base, u)),
+    channels: channelApi(base, async (signal) => (await fetch(signal)).channels),
   }
 }
 
@@ -1741,8 +1784,12 @@ export type SNMPDevice = {
   wifi: WifiClient[]
 }
 
-export function fetchSNMPDevice(id: string, signal?: AbortSignal) {
-  return getJSON<SNMPDevice>(`/api/snmp-devices/${encodeURIComponent(id)}`, signal)
+export async function fetchSNMPDevice(id: string, signal?: AbortSignal): Promise<SNMPDevice> {
+  const d = await getJSON<Omit<SNMPDevice, "source"> & { source: WithHealthWire<SNMPDevice["source"]> }>(
+    `/api/snmp-devices/${encodeURIComponent(id)}`,
+    signal,
+  )
+  return { ...d, source: withHealth(d.source) }
 }
 
 export type InterfacePoint = { t: string; inBps: number; outBps: number; errors: number; discards: number; coverage: number }
@@ -1979,12 +2026,17 @@ export type StorageConnection = {
   secretsSet: string[]
   /** Set by FLOWMON_<ENGINE>_* variables, so it can't be changed here. */
   fromEnv: boolean
-  problem?: string
+  /** Why it can't be used now. */
+  problem?: Diagnosis
 }
 
-export type StorageTestResult = {
+type StorageConnectionWire = Omit<StorageConnection, "problem"> & { problem?: string }
+
+const parseConnection = ({ problem, ...c }: StorageConnectionWire): StorageConnection => ({ ...c, problem: diagnosisOf({ error: problem }) })
+
+/** A storage test's answer as the server sends it. `message` is in plain words. */
+type StorageTestWire = {
   outcome: "ok" | "unreachable" | "wrong-login" | "missing-right" | "too-old" | "failed"
-  /** In plain words. */
   message: string
   version?: string
   /** The error behind a failure, classified; absent when `message` is all there is. */
@@ -2011,22 +2063,28 @@ export type StoreMove = {
   recordsTotal: number
   recordsCopied: number
   etaSeconds?: number
-  waiting?: string
+  waiting?: Diagnosis
 }
 
-export function fetchStorage(signal?: AbortSignal) {
-  return getJSON<{ engines: StorageEngine[]; connections: StorageConnection[]; stores: StoreMove[] }>("/api/storage", signal)
+type StoreMoveWire = Omit<StoreMove, "waiting"> & { waiting?: string }
+
+const parseMove = ({ waiting, ...m }: StoreMoveWire): StoreMove => ({ ...m, waiting: diagnosisOf({ error: waiting }) })
+
+export async function fetchStorage(signal?: AbortSignal) {
+  const s = await getJSON<{ engines: StorageEngine[]; connections: StorageConnectionWire[]; stores: StoreMoveWire[] }>("/api/storage", signal)
+  return { engines: s.engines, connections: s.connections.map(parseConnection), stores: s.stores.map(parseMove) }
 }
 
 const movePath = (store: string) => `/api/storage/moves/${encodeURIComponent(store)}`
 
-export const startStoreMove = (store: string, target: string) => postJSON<StoreMove>(movePath(store), { target })
-export const pauseStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/pause`, {})
-export const cancelStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/cancel`, {})
-export const resumeStoreMove = (store: string) => postJSON<StoreMove>(`${movePath(store)}/resume`, {})
-export const deleteOldCopy = (store: string) => deleteJSON<StoreMove>(`${movePath(store)}/old-copy`)
+export const startStoreMove = async (store: string, target: string) => parseMove(await postJSON<StoreMoveWire>(movePath(store), { target }))
+export const pauseStoreMove = async (store: string) => parseMove(await postJSON<StoreMoveWire>(`${movePath(store)}/pause`, {}))
+export const cancelStoreMove = async (store: string) => parseMove(await postJSON<StoreMoveWire>(`${movePath(store)}/cancel`, {}))
+export const resumeStoreMove = async (store: string) => parseMove(await postJSON<StoreMoveWire>(`${movePath(store)}/resume`, {}))
+export const deleteOldCopy = async (store: string) => parseMove(await deleteJSON<StoreMoveWire>(`${movePath(store)}/old-copy`))
 
-export const addStorageConnection = (c: StorageInput) => postJSON<StorageConnection>("/api/storage/connections", c)
+export const addStorageConnection = async (c: StorageInput) =>
+  parseConnection(await postJSON<StorageConnectionWire>("/api/storage/connections", c))
 
 export async function removeStorageConnection(id: string) {
   const path = `/api/storage/connections/${encodeURIComponent(id)}`
@@ -2035,5 +2093,8 @@ export async function removeStorageConnection(id: string) {
 }
 
 /** Pings a server. With an id, empty secrets mean the stored ones. */
-export const testStorage = (c: { id?: string; engine: string; values: Record<string, string> }) =>
-  postJSON<StorageTestResult>("/api/storage/test", c)
+export async function testStorage(c: { id?: string; engine: string; values: Record<string, string> }): Promise<TestAnswer> {
+  const { outcome, message, diagnosis } = await postJSON<StorageTestWire>("/api/storage/test", c)
+  if (outcome === "ok") return { ok: true, message }
+  return { ok: false, diagnosis: diagnosisOf({ diagnosis, message })!, cause: message }
+}

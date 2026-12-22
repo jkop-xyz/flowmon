@@ -8,8 +8,9 @@ import { choiceNaming } from "@/lib/choice"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { fetchSSOSettings, saveSSOSettings, type SSOSettings } from "@/lib/sso"
+import { saveSSOSettings, type SSOSettings } from "@/lib/sso"
 import { useSaveMutation } from "@/lib/query-client"
+import { roots, ssoSettingsQuery } from "@/lib/queries"
 
 /** The provider's host name, as the row's summary shows it. */
 function hostOf(issuer: string) {
@@ -22,7 +23,7 @@ function hostOf(issuer: string) {
 
 /** Settings, Access, Single sign-on as a row: the OpenID Connect provider people can sign in with. */
 export function SSOSettingsRow() {
-  const query = useQuery({ queryKey: ["sso-settings"], queryFn: ({ signal }) => fetchSSOSettings(signal) })
+  const query = useQuery(ssoSettingsQuery())
   return (
     <CollapsibleRow
       id="sso"
@@ -65,8 +66,8 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
     mutationFn: () => saveSSOSettings({ ...form, scopes: form.scopes.split(/[\s,]+/).filter(Boolean) }),
     onSuccess: (next) => {
       queryClient.setQueryData(["sso-settings"], next)
-      queryClient.invalidateQueries({ queryKey: ["sign-in-methods"] })
-      queryClient.invalidateQueries({ queryKey: ["my-sso"] })
+      queryClient.invalidateQueries({ queryKey: roots.signInMethods })
+      queryClient.invalidateQueries({ queryKey: roots.mySSO })
       setForm((f) => ({ ...f, clientSecret: "" }))
     },
   }, { success: "Single sign-on settings saved.", failed: "Couldn't save the single sign-on settings" })

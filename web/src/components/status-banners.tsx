@@ -9,17 +9,14 @@ import { useCan } from "@/hooks/use-can"
 import { useConnection } from "@/hooks/use-connection"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { fetchStatus, type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
+import { type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
 import { ofKind, useAttention, type AttentionItem } from "@/lib/attention"
 import { clockTime, formatBytes, formatSeconds } from "@/lib/format"
+import { statusQuery } from "@/lib/queries"
 
 /** Warnings above every page: the App Store is down, Flows stopped arriving, or the Flow Store outgrew its cap. */
 export function StatusBanners() {
-  const query = useQuery({
-    queryKey: ["status"],
-    queryFn: ({ signal }) => fetchStatus(signal),
-    refetchInterval: 15_000,
-  })
+  const query = useQuery(statusQuery())
   const { appStore, collection, flowStore } = query.data ?? {}
   const now = query.dataUpdatedAt
   const waiting = ofKind(useAttention(), "exporter-waiting")

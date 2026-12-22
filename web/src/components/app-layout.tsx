@@ -15,12 +15,12 @@ import { StatusBanners } from "@/components/status-banners"
 import { useConnection } from "@/hooks/use-connection"
 import { useJustSignedIn } from "@/hooks/use-just-signed-in"
 import { PageSubjectContext } from "@/hooks/use-page-subject"
-import { healthKey } from "@/lib/connection"
 import { useSidebarOpen } from "@/hooks/use-sidebar-open"
-import { appStoreNames, fetchHealth, fetchStatus } from "@/lib/api"
+import { appStoreNames } from "@/lib/api"
 import { engineStores } from "@/lib/stores"
 import { documentTitle, routeMeta } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
+import { healthQuery, statusQuery } from "@/lib/queries"
 
 /**
  * The version, and the one place that watches Flowmon come back. While it can't be reached the
@@ -30,11 +30,7 @@ import { cn } from "@/lib/utils"
 function ServerStatus() {
   const client = useQueryClient()
   const { unreachable } = useConnection()
-  const health = useQuery({
-    queryKey: healthKey,
-    queryFn: ({ signal }) => fetchHealth(signal),
-    refetchInterval: unreachable ? 3_000 : 30_000,
-  })
+  const health = useQuery(healthQuery(unreachable))
   const was = useRef(unreachable)
   useEffect(() => {
     if (was.current && !unreachable) void client.refetchQueries({ predicate: (q) => q.state.status === "error" })
@@ -52,8 +48,8 @@ function ServerStatus() {
 
 /** The version and which databases are in use, on every page. */
 function AppFooter() {
-  const health = useQuery({ queryKey: healthKey, queryFn: ({ signal }) => fetchHealth(signal), refetchInterval: 30_000 })
-  const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
+  const health = useQuery(healthQuery())
+  const status = useQuery(statusQuery())
   const version = health.data?.version
   const driver = status.data?.appStore?.driver
   return (

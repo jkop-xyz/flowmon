@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CircleCheck, CircleX, Lock, Trash2 } from "lucide-react"
+import { Lock, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
-import { Diagnosis } from "@/components/diagnosis"
+import { Diagnosis, TestOutcome } from "@/components/diagnosis"
 import { Status } from "@/components/status"
-import { focusField, type DiagnosisFixes } from "@/lib/diagnosis"
+import { focusField } from "@/lib/diagnosis"
 import { AddButton } from "@/components/add-button"
 import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { choiceNaming } from "@/lib/choice"
@@ -20,8 +20,6 @@ import {
   addStorageConnection,
   cancelStoreMove,
   deleteOldCopy,
-  fetchStatus,
-  fetchStorage,
   pauseStoreMove,
   removeStorageConnection,
   resumeStoreMove,
@@ -29,27 +27,21 @@ import {
   testStorage,
   type StorageConnection,
   type StorageEngine,
-  type StorageTestResult,
   type StoreMove,
 } from "@/lib/api"
 import { initialValues } from "@/lib/storage"
 import { builtinEngine, engineLabel, engineName, engineStores, moveEta, moveProgress } from "@/lib/stores"
 import { useSaveMutation } from "@/lib/query-client"
+import { roots, statusQuery, storageQuery } from "@/lib/queries"
 
-const storageKey = ["storage"]
 
 /**
  * Which engine each store uses, and the connections to external engines. The form is
  * built from what the server says each engine needs, so a new engine needs no code here.
  */
 export function StorageEnginesRow() {
-  const query = useQuery({
-    queryKey: storageKey,
-    queryFn: ({ signal }) => fetchStorage(signal),
-    // Progress changes by itself while a store moves.
-    refetchInterval: (q) => (q.state.data?.stores.some((m) => m.phase === "moving" || m.phase === "paused") ? 2000 : false),
-  })
-  const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal) })
+  const query = useQuery(storageQuery())
+  const status = useQuery(statusQuery())
   const [adding, setAdding] = useState(false)
   const stores = engineStores(status.data)
   const moving = !!query.data?.stores.some((m) => m.phase === "moving" || m.phase === "paused")
@@ -132,8 +124,8 @@ function StoreMovePanel({
   const [target, setTarget] = useState("")
   const chosen = targets.includes(target) ? target : (targets.find((id) => id === m.old) ?? targets[0] ?? "")
   const done = () => {
-    void queryClient.invalidateQueries({ queryKey: storageKey })
-    void queryClient.invalidateQueries({ queryKey: ["status"] })
+    void queryClient.invalidateQueries({ queryKey: storageQuery().queryKey })
+    void queryClient.invalidateQueries({ queryKey: roots.status })
   }
   const confirm = useConfirm()
   const start = useSaveMutation({
@@ -185,7 +177,11 @@ function StoreMovePanel({
             New data is written to both engines while this goes on, and reads switch to {m.target ? name(m.target) : "the new engine"}{" "}
             once every day matches.
           </p>
-          {m.waiting && <p className="text-sm text-destructive">Waiting: {m.waiting}</p>}
+          {m.waiting && (
+            <p className="text-sm text-destructive">
+              Waiting: <Diagnosis compact diagnosis={m.waiting} />
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             {m.phase === "paused" ? (
               <Button size="sm" variant="outline" disabled={resume.isPending} onClick={() => resume.mutate()}>
@@ -271,25 +267,13 @@ function StoreMovePanel({
   )
 }
 
-/** A storage test's answer. A failure with an error behind it is a diagnosis; `fixes` point at the form's fields. */
-function Outcome({ result, fixes }: { result: StorageTestResult; fixes?: DiagnosisFixes }) {
-  const ok = result.outcome === "ok"
-  if (result.diagnosis) return <Diagnosis diagnosis={result.diagnosis} cause={result.message} fixes={fixes} />
-  return (
-    <p className={ok ? "flex items-center gap-2 text-sm" : "flex items-center gap-2 text-sm text-destructive"}>
-      {ok ? <CircleCheck className="size-4 shrink-0 text-success" /> : <CircleX className="size-4 shrink-0" />}
-      {result.message}
-    </p>
-  )
-}
-
 function ConnectionRow({ connection: c, engines }: { connection: StorageConnection; engines: StorageEngine[] }) {
   const queryClient = useQueryClient()
   const engine = engines.find((e) => e.name === c.engine)
   const test = useMutation({ mutationFn: () => testStorage({ id: c.id, engine: c.engine, values: {} }) })
   const remove = useSaveMutation({
     mutationFn: () => removeStorageConnection(c.id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: storageKey }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: storageQuery().queryKey }),
   }, { success: `${c.name} removed.`, failed: `Couldn't remove ${c.name}` })
   const confirm = useConfirm()
   const shown = engine?.fields.filter((f) => !f.secret && c.values[f.key] && ["host", "port", "database", "user"].includes(f.key))
@@ -333,8 +317,8 @@ function ConnectionRow({ connection: c, engines }: { connection: StorageConnecti
       <p className="font-mono text-xs text-muted-foreground">
         {shown?.map((f) => `${f.label.toLowerCase()} ${c.values[f.key]}`).join(" · ")}
       </p>
-      {c.problem && <p className="text-sm text-destructive">{c.problem}</p>}
-      {test.data && <Outcome result={test.data} />}
+      {c.problem && <Diagnosis compact diagnosis={c.problem} className="text-sm text-destructive" />}
+      {test.data && <TestOutcome answer={test.data} />}
       <FormError error={test.error ?? remove.error} />
     </div>
   )
@@ -390,7 +374,7 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
   const save = useSaveMutation({
     mutationFn: () => addStorageConnection({ name, engine: engine.name, values }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: storageKey })
+      void queryClient.invalidateQueries({ queryKey: storageQuery().queryKey })
       onDone()
     },
   }, { success: `${name.trim()} added.`, failed: "Couldn't add the connection" })
@@ -455,8 +439,8 @@ function AddForm({ engine, onDone }: { engine: StorageEngine; onDone: () => void
         )}
       </div>
       {test.data && (
-        <Outcome
-          result={test.data}
+        <TestOutcome
+          answer={test.data}
           fixes={{
             focus: (setting) => {
               // ClickHouse names where it connects "host"; any engine's first secret is its password.

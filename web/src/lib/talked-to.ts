@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchHostPeers, type HostPeers, type PeerRow } from "@/lib/api"
+import { type HostPeers, type PeerRow } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { logsWith } from "@/lib/log-links"
 import { pivotSearch } from "@/lib/tabs"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
+import { hostPeersQuery } from "@/lib/queries"
 
 /**
  * What a Local Host or Device talked to, for its Talked to table (issue 311). The window comes from
@@ -15,13 +16,8 @@ import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 export function useHostPeers(host: string) {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  return useQuery({
-    queryKey: ["host-peers", host, range.value, exporter],
-    queryFn: ({ signal }) => fetchHostPeers(host, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: pollEvery(range, 60_000),
-    // dimmed by the Talked to card (its `refreshing`)
-    placeholderData: (previous) => previous,
-  })
+  // dimmed by the Talked to card (its `refreshing`)
+  return useQuery(hostPeersQuery(range, host, exporter))
 }
 
 export type GroupBy = "peer" | "service"

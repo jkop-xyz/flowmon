@@ -1,4 +1,3 @@
-import { useEffect } from "react"
 import { Link, Navigate, useLocation } from "react-router"
 
 import { RowList } from "@/components/collapsible-row"
@@ -8,9 +7,9 @@ import { SourceKindRow } from "@/components/source-kind-row"
 import { ExportersRow } from "@/pages/exporters-page"
 import { ofKind, useAttention } from "@/lib/attention"
 import { useExporters } from "@/lib/exporters"
-import { decodeHash } from "@/lib/rows"
-import { exportersAnchor, legacyExporterPath } from "@/lib/anchors"
-import { kindAnchor, sections, sourceTotals, useSources } from "@/lib/sources"
+import { ArrivalReady } from "@/hooks/use-arrival"
+import { legacyExporterPath } from "@/lib/anchors"
+import { sections, sourceTotals, useSources } from "@/lib/sources"
 import { cn } from "@/lib/utils"
 
 /**
@@ -21,15 +20,7 @@ export function SourcesPage() {
   const query = useSources()
   const exporters = useExporters()
   const attention = useAttention()
-  // Rows move as the Exporters and the list load, so a link to a row scrolls once both have.
-  const { hash, key, search } = useLocation()
-  const loaded = query.isSuccess && !exporters.isPending
-  useEffect(() => {
-    const anchored = [kindAnchor(""), exportersAnchor].some((prefix) =>
-      hash.startsWith(`#${prefix}`),
-    )
-    if (loaded && anchored) document.getElementById(decodeHash(hash).slice(1))?.scrollIntoView()
-  }, [hash, key, loaded])
+  const { hash, search } = useLocation()
 
   // An Exporter's link from before it had a page ("/sources#exporter-192.0.2.1") goes to the page.
   const legacy = legacyExporterPath(hash)
@@ -97,6 +88,8 @@ export function SourcesPage() {
           {noWan > 0 && <span className="font-medium text-warning-foreground">{noWan} without a WAN Interface</span>}
         </p>
       )}
+      {/* Rows move as the Exporters load, so a link to a row brings it in once they have. */}
+      <ArrivalReady value={!exporters.isPending}>
       {sections(kinds).map((section) => (
         <Section key={section.title} title={section.title}>
           <RowList>
@@ -113,6 +106,7 @@ export function SourcesPage() {
           </RowList>
         </Section>
       ))}
+      </ArrivalReady>
     </Page>
   )
 }

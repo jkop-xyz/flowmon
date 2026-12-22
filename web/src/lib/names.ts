@@ -1,7 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query"
 import { useEffect, useSyncExternalStore } from "react"
 
-import { fetchHostNames, fetchReverseDNS, type DataSource, type DeviceRef, type HostName, type SourceKind } from "@/lib/api"
+import { type DataSource, type DeviceRef, type HostName, type SourceKind } from "@/lib/api"
+import { hostNameQuery } from "@/lib/queries"
 import { useDeviceLabelState } from "@/lib/devices"
 import { useExporters } from "@/lib/exporters"
 import { flowmonSource } from "@/lib/logs"
@@ -93,50 +94,9 @@ export function useSharedName(name: string | undefined, address: string): boolea
   return useSyncExternalStore(watch, () => !!name && (onScreen.get(name)?.size ?? 0) > 1)
 }
 
-/**
- * Gathers the keys asked for within a few milliseconds into one call of `fetchMany`, `max`
- * keys at a time. A key the answer lacks, or a failed call, gives `missing`: a name is
- * never worth an error, the address shows instead.
- */
-export function batcher<V>(fetchMany: (keys: string[]) => Promise<Record<string, V>>, missing: V, max = 200) {
-  let waiting = new Map<string, ((v: V) => void)[]>()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const flush = () => {
-    const batch = waiting
-    waiting = new Map()
-    timer = undefined
-    const keys = [...batch.keys()]
-    for (let i = 0; i < keys.length; i += max) {
-      const chunk = keys.slice(i, i + max)
-      fetchMany(chunk).then(
-        (found) => chunk.forEach((k) => batch.get(k)!.forEach((resolve) => resolve(found[k] ?? missing))),
-        () => chunk.forEach((k) => batch.get(k)!.forEach((resolve) => resolve(missing))),
-      )
-    }
-  }
-  return (key: string) =>
-    new Promise<V>((resolve) => {
-      waiting.set(key, [...(waiting.get(key) ?? []), resolve])
-      timer ??= setTimeout(flush, 10)
-    })
-}
-
-const none: HostName = { status: "none" }
-const loadHost = batcher((keys) => fetchHostNames(keys).then((r) => r.names), none)
-const loadRemote = batcher((keys) => fetchReverseDNS(keys).then((r) => r.names as Record<string, HostName>), none)
-
-// "host-names" first, so a Host Label change refreshes these too (useLabelInvalidation).
-const nameQuery = (kind: "local" | "remote", address: string) => ({
-  queryKey: ["host-names", kind, address],
-  queryFn: () => (kind === "local" ? loadHost : loadRemote)(address),
-  enabled: address !== "",
-  staleTime: 60_000,
-  refetchInterval: (q: { state: { data?: HostName } }) => (q.state.data?.status === "pending" ? 1500 : false),
-})
-
 /** What the server says of a Local Host, for a page that explains where its name came from. */
 export function useHostName(address: string): HostName | undefined {
-  return useQuery(nameQuery("local", address)).data
+  return useQuery(hostNameQuery("local", address)).data
 }
 
 /**
@@ -158,14 +118,14 @@ export function useLocalName(
 
 /** The name of a Remote IP: reverse DNS, else the name it was looked up as. */
 export function useRemoteName(address: string, answer?: string): AddressName {
-  return bestName(useQuery(nameQuery("remote", address)).data, undefined, answer)
+  return bestName(useQuery(hostNameQuery("remote", address)).data, undefined, answer)
 }
 
 /** The names of many Local Hosts, for a table that sorts by name. They share the queries of useLocalName. */
 export function useLocalNames(addresses: string[]): Record<string, AddressName> {
   const { labels, loaded } = useDeviceLabelState()
   const unique = [...new Set(addresses)].filter(Boolean)
-  const found = useQueries({ queries: unique.map((a) => nameQuery("local", a)) })
+  const found = useQueries({ queries: unique.map((a) => hostNameQuery("local", a)) })
   return Object.fromEntries(unique.map((a, i) => [a, bestName(found[i].data, loaded ? labels : undefined)]))
 }
 

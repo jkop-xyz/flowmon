@@ -13,9 +13,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
-  fetchDevice,
-  fetchNotificationEvents,
-  fetchNotificationRules,
   type Diagnosis as DiagnosisData,
   type NotificationDelivery,
   type NotificationEvent,
@@ -25,7 +22,8 @@ import { diagnosisOf } from "@/lib/diagnosis"
 import { groupEvents, groupSummary, type EventGroup } from "@/lib/event-groups"
 import { muteEnds, useMutes } from "@/lib/mutes"
 import { useSources } from "@/lib/sources"
-import { pollEvery, resolveRange, useTimeRange } from "@/lib/time-range"
+import { useTimeRange } from "@/lib/time-range"
+import { activityEventsQuery, deviceQuery, notificationRulesQuery } from "@/lib/queries"
 
 const pageSize = 200
 const macPattern = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/
@@ -42,7 +40,7 @@ function subjectName(subject: string, labels: Record<string, string>) {
  * else its MAC with the guess after it.
  */
 function DeviceName({ mac }: { mac: string }) {
-  const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), staleTime: 60_000 })
+  const device = useQuery(deviceQuery(mac))
   const labels = useDeviceLabels()
   const address = device.data?.addresses[0]?.address
   const ref = { mac, vendor: device.data?.vendor, privateMac: device.data?.privateMac }
@@ -253,27 +251,11 @@ export function ActivityFeed() {
   const kind = params.get("kind") ?? ""
   const device = params.get("device") ?? ""
   const labels = useDeviceLabels()
-  const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal), staleTime: 60_000 })
+  const rules = useQuery(notificationRulesQuery())
   const problemsOnly = params.get("problems") === "1"
   // The filter runs on the server, so it covers every Event of the range, not the newest page.
   // Show more asks for the next page by offset: one request never returns more than the API's page.
-  const events = useInfiniteQuery({
-    queryKey: ["notification-events", "activity", range.value, kind, device, problemsOnly],
-    initialPageParam: 0,
-    queryFn: ({ signal, pageParam }) => {
-      const { from, to } = resolveRange(range)
-      return fetchNotificationEvents(
-        { kind, subject: device, problems: problemsOnly, from: from.toISOString(), to: new Date(to.getTime() + 60_000).toISOString(), limit: pageSize, offset: pageParam },
-        signal,
-      )
-    },
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((n, p) => n + p.events.length, 0)
-      return last.events.length > 0 && loaded < last.total ? loaded : undefined
-    },
-    refetchInterval: pollEvery(range, 30_000),
-    placeholderData: (previous) => previous,
-  })
+  const events = useInfiniteQuery(activityEventsQuery(range, { kind, device, problemsOnly, pageSize }))
   const setParam = (key: string, value: string) =>
     setParams(
       (prev) => {

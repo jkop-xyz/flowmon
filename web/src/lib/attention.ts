@@ -1,13 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import {
-  fetchGettingStarted,
-  fetchInterfaces,
-  fetchEventDigest,
-  fetchSettings,
-  fetchStatus,
   saveGettingStarted,
-  sharedChannels,
   type Channel,
   type CollectionStatus,
   type DataSource,
@@ -30,6 +24,7 @@ import { useSaveMutation } from "@/lib/query-client"
 import { useRouterOS } from "@/lib/overview"
 import { flowDestination } from "@/lib/receive-address"
 import { isReceiving, sourcesLink, useSources } from "@/lib/sources"
+import { eventDigestQuery, gettingStartedQuery, interfacesQuery, notificationChannelsQuery, settingsQuery, statusQuery } from "@/lib/queries"
 
 /** Something that needs a person: what it is, what to call it, and where to deal with it. */
 export type AttentionItem =
@@ -227,11 +222,12 @@ export function channelHealth(c: Channel, delivery?: ChannelDelivery) {
   const by: "problem" | "send" | "test" | undefined = unusable ? "problem" : deliveryDecides ? "send" : testedAt ? "test" : undefined
   const diagnosis = !failed
     ? undefined
-    : c.problem
-      ? diagnosisOf({ error: c.problem })
-      : deliveryDecides
+    : (c.problem ??
+      (deliveryDecides
         ? diagnosisOf({ diagnosis: delivery.diagnosis, error: delivery.error || undefined })
-        : c.lastTest && diagnosisOf(c.lastTest)
+        : c.lastTest && !c.lastTest.ok
+          ? c.lastTest.diagnosis
+          : undefined))
   return { failed, by, delivery: deliveryDecides ? delivery : undefined, diagnosis }
 }
 
@@ -243,13 +239,6 @@ function failingChannels(channels: Channel[], digest?: EventDigest) {
     const h = channelHealth(c, latest.get(c.id))
     return h.failed ? [{ name: c.name, diagnosis: h.diagnosis }] : []
   })
-}
-
-/** The last day's Events, counted by the server: what repeats, and each Channel's latest message. */
-export const eventDigestQuery = {
-  queryKey: ["notification-events", "attention"],
-  queryFn: ({ signal }: { signal: AbortSignal }) => fetchEventDigest(signal),
-  refetchInterval: 30_000,
 }
 
 /** Every problem that needs a person, most urgent first: Flows dropped, Flows misclassified, a source or Channel failing, repeats. */
@@ -327,7 +316,7 @@ export function attentionItems({
           subject: s.name,
           href: sourcesLink(s.kind, s.id),
           sourceKind: s.kind,
-          diagnosis: diagnosisOf(s.health),
+          diagnosis: s.health.diagnosis,
         }),
       ),
     ...failingChannels(channels, digest).map(
@@ -409,19 +398,11 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
   const exporters = exportersQuery.data?.exporters
   const sortedByInterface = (exporters ?? []).filter(sortsByInterface)
   const loaded = useQueries({
-    queries: sortedByInterface.map((e) => ({
-      queryKey: ["interfaces", e.address],
-      queryFn: ({ signal }: { signal: AbortSignal }) => fetchInterfaces(e.address, signal),
-      refetchInterval: 30_000,
-    })),
+    queries: sortedByInterface.map((e) => interfacesQuery(e.address)),
   })
-  const channels = useQuery({
-    queryKey: ["notification-channels"],
-    queryFn: ({ signal }) => sharedChannels.list(signal),
-    refetchInterval: 60_000,
-  })
-  const digest = useQuery(eventDigestQuery)
-  const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
+  const channels = useQuery(notificationChannelsQuery())
+  const digest = useQuery(eventDigestQuery())
+  const status = useQuery(statusQuery())
   const routeros = useRouterOS()
   const { lastOkAt, unreachable } = useConnection()
   const { ready, unchecked } = readChecks([
@@ -551,8 +532,6 @@ export function setupSteps({
  */
 export const setupDone = (steps: SetupStep[]) => steps.some((s) => s.id === "approve" && s.state === "done")
 
-export const gettingStartedKey = ["getting-started"]
-
 /**
  * Hides or shows the Getting started list. Hiding says so with an Undo; the Overview's Edit layout
  * brings it back.
@@ -561,7 +540,7 @@ export function useGettingStartedHidden() {
   const queryClient = useQueryClient()
   const save = (hidden: boolean) =>
     saveGettingStarted(hidden).then((saved) => {
-      queryClient.setQueryData(gettingStartedKey, saved)
+      queryClient.setQueryData(gettingStartedQuery().queryKey, saved)
       return saved
     })
   return useSaveMutation({
@@ -575,12 +554,7 @@ export function useGettingStartedHidden() {
 
 /** Whether this user hid the Getting started list. */
 export function useGettingStarted() {
-  return useQuery({
-    queryKey: gettingStartedKey,
-    queryFn: ({ signal }) => fetchGettingStarted(signal),
-    retry: false,
-    staleTime: Infinity,
-  })
+  return useQuery(gettingStartedQuery())
 }
 
 /**
@@ -591,7 +565,7 @@ export function useGettingStarted() {
 export function useSetupMode() {
   const inputs = useAttentionInputs()
   const dismissal = useGettingStarted()
-  const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  const settings = useQuery(settingsQuery())
   const steps = setupSteps({ ...inputs, publicUrl: settings.data?.publicUrl.value })
   const loading = !inputs.ready || dismissal.isPending
   return { inputs, steps, loading, starting: !loading && !dismissal.data?.dismissed && !setupDone(steps) }

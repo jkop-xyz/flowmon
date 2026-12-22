@@ -238,9 +238,9 @@ export function SectionSkeleton({ rows = 3 }: { rows?: number }) {
   )
 }
 
-export function FormError({ error }: { error: Error | null | undefined }) {
+export function FormError({ error }: { error: Error | string | null | undefined }) {
   if (!error) return null
-  return <p className="text-sm text-destructive">{error.message}</p>
+  return <p className="text-sm text-destructive">{typeof error === "string" ? error : error.message}</p>
 }
 
 /**
@@ -288,13 +288,19 @@ export function Field({
     <div className="flex min-w-0 flex-col gap-2">
       <Label htmlFor={id}>{label}</Label>
       {children}
-      {error && (
-        <p id={id && `${id}-error`} className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      <FieldError id={id} error={error} />
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
+  )
+}
+
+/** What is wrong with one field, under it, for a field laid out without Field. Put `invalid(id, error)` on its input. */
+export function FieldError({ id, error }: { id?: string; error?: string }) {
+  if (!error) return null
+  return (
+    <p id={id && `${id}-error`} className="text-xs text-destructive">
+      {error}
+    </p>
   )
 }
 

@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { fetchInterfaces, type ExporterStatus, type InterfacesResponse } from "@/lib/api"
+import { type ExporterStatus, type InterfacesResponse } from "@/lib/api"
 import { sortsByInterface } from "@/lib/attention"
+import { interfacesQuery } from "@/lib/queries"
 
 /** Classification by interface needs interface numbers in the Exporter's Templates. */
 export const sendsInterfaces = (exporter: ExporterStatus) =>
@@ -44,11 +45,7 @@ export const flowsSinceApproval = (exporter: Pick<ExporterStatus, "records" | "p
 /** The Interfaces of an Exporter that sorts by them; null until loaded, and for one that doesn't. */
 export function useSetupInterfaces(exporter: ExporterStatus | undefined) {
   const wanted = !!exporter && sortsByInterface(exporter)
-  const query = useQuery({
-    queryKey: ["interfaces", exporter?.address],
-    queryFn: ({ signal }) => fetchInterfaces(exporter!.address, signal),
-    enabled: wanted,
-  })
+  const query = useQuery(interfacesQuery(exporter?.address, { enabled: wanted }))
   return wanted ? (query.data ?? null) : null
 }
 

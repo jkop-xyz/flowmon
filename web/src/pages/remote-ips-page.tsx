@@ -4,19 +4,21 @@ import { useState, type FormEvent } from "react"
 import { useNavigate, useLocation } from "react-router"
 
 import { EstimateMark, EstimateNote } from "@/components/estimate"
-import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { FieldError, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { invalid } from "@/lib/field-errors"
 import { NamedRemote } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { CoverageNote, DBIPNote } from "@/components/remote"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { fetchRemoteIPs, type RemoteSort } from "@/lib/api"
+import { type RemoteSort } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
 import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
-import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { remoteIPsQuery } from "@/lib/queries"
 
 /** Accepts an address and opens its page. */
 function OpenIPForm() {
@@ -39,6 +41,8 @@ function OpenIPForm() {
     <form noValidate onSubmit={submit} className="flex flex-col gap-1">
       <div className="flex gap-2">
         <Input
+          id="open-ip"
+          {...invalid("open-ip", error)}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Open an address, e.g. 1.1.1.1"
@@ -50,7 +54,7 @@ function OpenIPForm() {
           Open
         </Button>
       </div>
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      <FieldError id="open-ip" error={error} />
     </form>
   )
 }
@@ -76,12 +80,7 @@ export function RemoteIPsPage() {
   // columns sort the listed Remote IPs.
   const text = (remoteTextColumns as readonly string[]).includes(sort.key)
   const server = text ? { by: "total" as RemoteSort, asc: false } : { by: sort.key as RemoteSort, asc: sort.asc }
-  const query = useQuery({
-    queryKey: ["remote-ips", range.value, exporter, server.by, server.asc],
-    queryFn: ({ signal }) => fetchRemoteIPs({ ...resolveRange(range), exporter }, server.by, server.asc, signal),
-    refetchInterval: pollEvery(range, 60_000),
-    placeholderData: (previous) => previous,
-  })
+  const query = useQuery(remoteIPsQuery(range, exporter, server.by, server.asc))
   const rangeFrom = resolveRange(range).from
   const fetched = query.data?.result.items ?? []
   const items = !text

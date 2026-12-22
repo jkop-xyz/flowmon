@@ -7,8 +7,10 @@ import { QueryError, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { formatNumber } from "@/lib/format"
-import { fetchLogs, type Dimension, type LogApi, type LogFacet } from "@/lib/logs"
+import { type Dimension, type LogApi, type LogFacet } from "@/lib/logs"
 import { cn } from "@/lib/utils"
+import type { TimeRange } from "@/lib/time-range"
+import { logGroupLinesQuery } from "@/lib/queries"
 
 /** The groups of a grouping, each with its count; opening one lists its lines. */
 export function LogGroups({
@@ -16,7 +18,7 @@ export function LogGroups({
   dimension,
   groups,
   query,
-  rangeKey,
+  range,
   actions,
   hideHost,
 }: {
@@ -26,7 +28,7 @@ export function LogGroups({
   groups: LogFacet[]
   /** The filters and time range, without the grouped field. */
   query: URLSearchParams
-  rangeKey: string
+  range: TimeRange
   actions: LineActions
 }) {
   const shown = groups.filter((g) => g.value !== "")
@@ -34,23 +36,17 @@ export function LogGroups({
   return (
     <div className="flex flex-col divide-y rounded-lg border">
       {shown.map((g) => (
-        <Group key={g.value} api={api} dimension={dimension} group={g} query={query} rangeKey={rangeKey} actions={actions} hideHost={hideHost} />
+        <Group key={g.value} api={api} dimension={dimension} group={g} query={query} range={range} actions={actions} hideHost={hideHost} />
       ))}
     </div>
   )
 }
 
-function Group({ api, dimension, group, query, rangeKey, actions, hideHost }: { hideHost?: boolean; api: LogApi; dimension: Dimension; group: LogFacet; query: URLSearchParams; rangeKey: string; actions: LineActions }) {
+function Group({ api, dimension, group, query, range, actions, hideHost }: { hideHost?: boolean; api: LogApi; dimension: Dimension; group: LogFacet; query: URLSearchParams; range: TimeRange; actions: LineActions }) {
   const [open, setOpen] = useState(false)
   const q = new URLSearchParams(query)
   q.set(dimension, group.value)
-  const lines = useInfiniteQuery({
-    queryKey: [api.base, "group", dimension, group.value, rangeKey, q.toString()],
-    queryFn: ({ pageParam, signal }) => fetchLogs(api, q, pageParam, signal),
-    initialPageParam: "",
-    getNextPageParam: (last) => last.next || undefined,
-    enabled: open,
-  })
+  const lines = useInfiniteQuery(logGroupLinesQuery(range, api, dimension, group.value, q, open))
   const all = lines.data?.pages.flatMap((p) => p.lines) ?? []
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
