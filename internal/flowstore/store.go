@@ -253,4 +253,8 @@ var migrations = []duckfile.Migration{
 		}
 		return nil
 	},
+	// 34: Interface Roles of Interfaces that have no name yet, by interface number, so a
+	// role can be set before a name exists (#310). Roles by name stay in interface_roles
+	// untouched; a role moves there when its Interface gets a name.
+	duckfile.Stmt(`CREATE TABLE IF NOT EXISTS interface_index_roles (exporter VARCHAR NOT NULL, if_index UINTEGER NOT NULL, role VARCHAR NOT NULL, PRIMARY KEY (exporter, if_index))`),
 }

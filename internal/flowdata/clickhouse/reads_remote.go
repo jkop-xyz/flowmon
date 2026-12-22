@@ -46,11 +46,7 @@ func (f remoteFilter) where(a *args, host, peer string) string {
 // if it ended in the window, as the Top Remote IPs build does. Columns are those of
 // remoteListSQL.
 func (s *Store) remoteRawSQL(a *args, w0, w1 time.Time, f remoteFilter) string {
-	dur := `(toUnixTimestamp64Micro(end_ts) - toUnixTimestamp64Micro(start_ts))`
-	inWin := fmt.Sprintf(`(end_ts >= %s AND end_ts < %s)`, micro(w0), micro(w1))
-	share := fmt.Sprintf(`if(%[1]s <= 0 OR %[1]s > %[2]d, if(%[3]s, 1.0, 0.0),
-		toFloat64(least(toUnixTimestamp64Micro(end_ts), %[4]d) - greatest(toUnixTimestamp64Micro(start_ts), %[5]d)) / %[1]s)`,
-		dur, rollup.MaxSpread.Microseconds(), inWin, w1.UnixMicro(), w0.UnixMicro())
+	inWin, share := windowShare(w0, w1)
 	// Flows are filed by end time and spread over at most rollup.MaxSpread, so a Flow
 	// that overlaps the window ends before w1 plus that.
 	return fmt.Sprintf(`SELECT exporter, lh, leh, pr AS peer, pc, pa, sh * if(direction = 1, b, 0) AS rx, sh * if(direction = 2, b, 0) AS tx, fl AS flows,
@@ -60,6 +56,17 @@ FROM (SELECT exporter, ifNull(local_host, '') AS lh, local_is_exporter_host AS l
 	FROM %[3]s
 	WHERE direction IN (1, 2) AND end_ts >= %[4]s AND start_ts < %[5]s AND end_ts < %[6]s%[7]s)
 WHERE sh > 0 OR fl > 0`, share, inWin, s.qual("flows"), micro(w0), micro(w1), micro(w1.Add(rollup.MaxSpread)), f.where(a, "local_host", "peer"))
+}
+
+// windowShare returns SQL for whether a raw Flow ended in [w0, w1) and for its share of
+// bytes inside it, spread over its duration like Rollups are.
+func windowShare(w0, w1 time.Time) (inWin, share string) {
+	dur := `(toUnixTimestamp64Micro(end_ts) - toUnixTimestamp64Micro(start_ts))`
+	inWin = fmt.Sprintf(`(end_ts >= %s AND end_ts < %s)`, micro(w0), micro(w1))
+	share = fmt.Sprintf(`if(%[1]s <= 0 OR %[1]s > %[2]d, if(%[3]s, 1.0, 0.0),
+		toFloat64(least(toUnixTimestamp64Micro(end_ts), %[4]d) - greatest(toUnixTimestamp64Micro(start_ts), %[5]d)) / %[1]s)`,
+		dur, rollup.MaxSpread.Microseconds(), inWin, w1.UnixMicro(), w0.UnixMicro())
+	return inWin, share
 }
 
 // remoteListSQL selects the lists' rows of the periods in [from, to), in the columns of

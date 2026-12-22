@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { fetchSources, type DataSource, type ExporterStatus, type SourceKind } from "@/lib/api"
 import { formatAgo } from "@/lib/format"
+import { sourceStatus, statusWords, type StatusName, type Tone } from "@/lib/status"
 
 export const sourcesKey = ["sources"]
 
@@ -18,45 +19,50 @@ export function kindPlural(k: SourceKind) {
 export const kindAnchor = (kind: string) => `kind-${kind}`
 
 /** Where a kind's sources are on the Sources page: with one picked, or "new" for its add form. */
-export function sourcesLink(kind: string, source?: string) {
-  const query = source ? `?${new URLSearchParams({ [kind]: source })}` : ""
-  return `/sources${query}#${kindAnchor(kind)}`
+export function sourcesLink(kind: string, source?: string, fill: Record<string, string> = {}) {
+  const params = new URLSearchParams(source ? { [kind]: source } : {})
+  for (const [key, value] of Object.entries(fill)) params.set(fillPrefix + key, value)
+  const query = params.toString()
+  return `/sources${query && `?${query}`}#${kindAnchor(kind)}`
+}
+
+/** A param that fills a field of the add form ("new"): fill.address=192.0.2.1. */
+const fillPrefix = "fill."
+
+/** The fields a link fills in the add form. */
+export function fillsOf(search: URLSearchParams): Record<string, string> {
+  return Object.fromEntries([...search].filter(([k]) => k.startsWith(fillPrefix)).map(([k, v]) => [k.slice(fillPrefix.length), v]))
 }
 
 /**
  * The URL that points at one source of a kind (or "new" for its add form), or at none: one
- * pointer, so the picks of the other kinds go. Other params stay. A pick comes with the
+ * pointer, so the picks of the other kinds go, and so do the fields a link filled. Other params stay. A pick comes with the
  * kind's `#kind-…` hash, so it opens the row; clearing one doesn't.
  */
 export function pickedLocation(search: URLSearchParams, kinds: string[], kind: string, id: string | null) {
   const next = new URLSearchParams(search)
   for (const k of kinds) next.delete(k)
+  // What a link filled in belongs to the form it opened.
+  for (const k of Object.keys(fillsOf(search))) next.delete(fillPrefix + k)
   if (id) next.set(kind, id)
   const query = next.toString()
   return { search: query && `?${query}`, hash: id ? `#${kindAnchor(kind)}` : "" }
 }
 
-/** How a row's state reads: the dot, and the colour of its text. */
-export type Tone = "ok" | "warning" | "failing" | "idle"
-
 export type RowSummary = { text: string; tone: Tone }
 
-/** The health of one kind in a few words: "2 collecting", "1 failing · 1 collecting", "None yet". */
+/** The health of one kind in a few words: "2 healthy", "1 failing · 1 healthy", "None yet". */
 export function kindSummary(sources: DataSource[]): RowSummary {
   const count = (state: DataSource["health"]["state"]) => sources.filter((s) => s.health.state === state).length
   const failing = count("failing")
-  const collecting = count("ok")
-  const parts = [
-    { n: failing, label: "failing" },
-    { n: collecting, label: "collecting" },
-    { n: count("starting"), label: "starting" },
-    { n: count("disabled"), label: "off" },
-  ]
+  const healthy = count("ok")
+  const parts = (["failing", "ok", "starting", "disabled"] as const)
+    .map((state) => ({ n: count(state), word: statusWords[sourceStatus[state]].word.toLowerCase() }))
     .filter(({ n }) => n > 0)
-    .map(({ n, label }) => `${n} ${label}`)
+    .map(({ n, word }) => `${n} ${word}`)
   return {
     text: parts.length > 0 ? parts.join(" · ") : "None yet",
-    tone: failing > 0 ? "failing" : collecting > 0 ? "ok" : "idle",
+    tone: failing > 0 ? "failing" : healthy > 0 ? "ok" : "idle",
   }
 }
 
@@ -67,28 +73,26 @@ export function isReceiving(e: Pick<ExporterStatus, "lastSeen">, now: number) {
   return now - new Date(e.lastSeen).getTime() < RECEIVING_WINDOW_MS
 }
 
-/** The Exporters row in a few words: how many are approved and how many wait for a decision. */
-export function exportersSummary(exporters: ExporterStatus[], now: number): RowSummary {
+/** The Exporters row in a few words: how many are approved, how many wait for a decision, and how many have no WAN Interface marked. */
+export function exportersSummary(exporters: ExporterStatus[], now: number, noWan = 0): RowSummary {
   const approved = exporters.filter((e) => e.approval === "approved")
   const waiting = exporters.filter((e) => e.approval === "pending").length
   const parts = [
     approved.length > 0 && `${approved.length} approved`,
     waiting > 0 && `${waiting} waiting for approval`,
+    noWan > 0 && `${noWan} without a WAN Interface`,
   ].filter(Boolean)
   return {
     text: parts.length > 0 ? parts.join(" · ") : "None yet",
-    tone: waiting > 0 ? "warning" : approved.some((e) => isReceiving(e, now)) ? "ok" : "idle",
+    tone: waiting > 0 || noWan > 0 ? "warning" : approved.some((e) => isReceiving(e, now)) ? "ok" : "idle",
   }
 }
 
-/** The page summary: everything Flowmon takes data from (Data Sources and approved Exporters), and what is working. */
-export function sourceTotals(sources: DataSource[], exporters: ExporterStatus[], now: number) {
-  const approved = exporters.filter((e) => e.approval === "approved")
+/** The page summary: how many approved Exporters and Data Sources there are. An Exporter is not a Data Source, so they are counted apart. */
+export function sourceTotals(sources: DataSource[], exporters: ExporterStatus[]) {
   return {
-    sources: sources.length + approved.length,
-    collecting:
-      sources.filter((s) => s.health.state === "ok").length + approved.filter((e) => isReceiving(e, now)).length,
-    failing: sources.filter((s) => s.health.state === "failing").length,
+    exporters: exporters.filter((e) => e.approval === "approved").length,
+    dataSources: sources.length,
   }
 }
 
@@ -106,26 +110,25 @@ function formatQuiet(seconds: number) {
   return seconds < 7200 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h`
 }
 
-/** When a source last got something, on its row: "9 s ago · 20 new", "No lines for 42 min". */
-export function sourceNote(s: DataSource, now: number): RowSummary {
+/** A source's state on its row: a shared status word and, after it, when it last got something ("9 s ago · 20 new", "No lines for 42 min"). */
+export function sourceNote(s: DataSource, now: number): { status: StatusName; detail?: string } {
   const h = s.health
+  const status = sourceStatus[h.state]
   switch (h.state) {
     case "failing":
       return {
-        text: h.lastSuccess
+        status,
+        detail: h.lastSuccess
           ? `No ${idleNouns[s.kind] ?? "data"} for ${formatQuiet(Math.max(0, now - new Date(h.lastSuccess).getTime()) / 1000)}`
-          : "Failing",
-        tone: "failing",
+          : undefined,
       }
     case "ok":
       return {
-        text: [h.lastSuccess ? formatAgo(h.lastSuccess, now) : "Collecting", h.detail].filter(Boolean).join(" · "),
-        tone: "ok",
+        status,
+        detail: [h.lastSuccess && formatAgo(h.lastSuccess, now), h.detail].filter(Boolean).join(" · ") || undefined,
       }
-    case "starting":
-      return { text: "Starting", tone: "idle" }
-    case "disabled":
-      return { text: "Off", tone: "idle" }
+    default:
+      return { status }
   }
 }
 
@@ -163,15 +166,16 @@ export function sections(kinds: SourceKind[]): SourceSection[] {
     .filter((s) => s.exporters || s.kinds.length > 0)
 }
 
-const docs = (file: string) => `https://github.com/jkop-xyz/flowmon/blob/main/docs/${file}`
+/** A page of the repository's docs, by its path under docs/: "logs.md#ports-and-docker". */
+export const docsLink = (file: string) => `https://github.com/jkop-xyz/flowmon/blob/main/docs/${file}`
 
 /** The page in the repository's docs that explains a kind. */
 export const kindDocs: Record<string, string> = {
-  adguard: docs("deploy.md#dns-from-adguard-home"),
-  snmp: docs("mikrotik-setup.md#5-snmp-optional-recommended"),
-  syslog: docs("logs.md#syslog-routers-nas-boxes-and-other-devices"),
-  journal: docs("logs.md#journal-podman-servers-and-systemd-hosts"),
-  otlp: docs("logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps"),
+  adguard: docsLink("deploy.md#dns-from-adguard-home"),
+  snmp: docsLink("mikrotik-setup.md#5-snmp-optional-recommended"),
+  syslog: docsLink("logs.md#syslog-routers-nas-boxes-and-other-devices"),
+  journal: docsLink("logs.md#journal-podman-servers-and-systemd-hosts"),
+  otlp: docsLink("logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps"),
 }
 
 const subtitles: Record<string, string> = {

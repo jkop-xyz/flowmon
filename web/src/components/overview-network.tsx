@@ -1,39 +1,38 @@
 import { useQuery } from "@tanstack/react-query"
-import { AlertTriangle, Cpu, Signpost, Users } from "lucide-react"
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
 import { BarList, BarRow } from "@/components/bar-list"
-import { HostLink } from "@/components/host"
+import { NamedHost } from "@/components/named"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart } from "@/components/traffic-chart"
+import { NamedStatus, Status } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DeviceHealthSummary, type DNSName, type InterfaceProblem } from "@/lib/api"
-import { useDeviceLabels } from "@/lib/devices"
+import { dnsColors } from "@/lib/chart-colors"
 import { formatBitsPerSecond, formatNumber } from "@/lib/format"
-import { useHostNames } from "@/lib/hosts"
+import { useLocalName } from "@/lib/names"
 import { dnsQuery, useUsageNow } from "@/lib/overview"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
+
+/** Who is behind a domain's traffic: the Device's name, else the host's. */
+function Who({ mac, host }: { mac?: string; host: string }) {
+  const found = useLocalName(host, { device: mac ? { mac } : undefined })
+  return <span className="truncate text-xs text-muted-foreground">{found.name ?? host}</span>
+}
 
 /** The Devices and domains behind the last few minutes' traffic with the internet. */
 export function UsageNowCard() {
   const query = useUsageNow()
   const devices = query.data?.devices ?? []
   const domains = query.data?.domains ?? []
-  const names = useHostNames([...devices.map((d) => d.host), ...domains.map((d) => d.topHost)])
-  const labels = useDeviceLabels()
-  const who = (mac: string | undefined, host: string) => (mac && labels[mac]) || names[host]?.name || host
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="hosts" icon={Users} />
-          Who is using it now
-        </CardTitle>
+        <CardTitle>Who is using it now</CardTitle>
         <CardDescription>The Devices and domains behind the last 5 minutes' traffic with the internet.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -45,19 +44,14 @@ export function UsageNowCard() {
           <p className="text-sm text-muted-foreground">No traffic with the internet in the last 5 minutes.</p>
         ) : (
           <>
-            <BarList>
+            <BarList updatedAt={query.dataUpdatedAt}>
               {devices.map((d) => (
                 <BarRow
                   key={d.mac ?? d.host}
                   label={
-                    <HostLink
-                      host={d.host}
-                      name={names[d.host]}
-                      device={
-                        d.mac
-                          ? { mac: d.mac, vendor: d.vendor, privateMac: d.privateMac, label: labels[d.mac] }
-                          : undefined
-                      }
+                    <NamedHost
+                      address={d.host}
+                      device={d.mac ? { mac: d.mac, vendor: d.vendor, privateMac: d.privateMac } : undefined}
                     />
                   }
                   total={d.inBps + d.outBps}
@@ -82,7 +76,7 @@ export function UsageNowCard() {
                           >
                             {d.domain}
                           </Link>
-                          <span className="truncate text-xs text-muted-foreground">{who(d.topMac, d.topHost)}</span>
+                          <Who mac={d.topMac} host={d.topHost} />
                         </span>
                       }
                       total={d.inBps + d.outBps}
@@ -125,10 +119,7 @@ export function DeviceHealthCard({ devices, fetched }: { devices: DeviceHealthSu
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="exporters" icon={Cpu} />
-          Device health
-        </CardTitle>
+        <CardTitle>Device health</CardTitle>
         <CardDescription>What each SNMP device reports about itself, each minute.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-2 text-sm">
@@ -164,7 +155,7 @@ function DeviceLine({ d, fetched }: { d: DeviceHealthSummary; fetched: number })
   if (m.wifi_clients !== undefined) parts.push({ value: `${formatNumber(m.wifi_clients)} Wi-Fi clients` })
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
-      {d.state === "failing" && <Badge variant="destructive">Not answering</Badge>}
+      {d.state === "failing" && <NamedStatus status="failing" />}
       {d.restarts.length > 0 && (
         <Badge variant="warning">
           Restarted <TimeAgo iso={d.restarts[0]} now={fetched} />
@@ -188,10 +179,7 @@ export function InterfaceProblemsCard({ problems }: { problems: InterfaceProblem
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="exporters" icon={AlertTriangle} />
-          Interface problems
-        </CardTitle>
+        <CardTitle>Interface problems</CardTitle>
         <CardDescription>Down interfaces, and errors or discards in the last hour.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -212,7 +200,7 @@ export function InterfaceProblemsCard({ problems }: { problems: InterfaceProblem
                   {p.alias && <span className="block truncate text-xs text-muted-foreground">{p.alias}</span>}
                 </span>
                 <span className="flex shrink-0 flex-wrap justify-end gap-1">
-                  {p.down && <Badge variant="destructive">Down</Badge>}
+                  {p.down && <Status tone="failing" label="Down" />}
                   {p.errors > 0 && <Badge variant="warning">{formatNumber(p.errors)} errors</Badge>}
                   {p.discards > 0 && <Badge variant="warning">{formatNumber(p.discards)} discards</Badge>}
                 </span>
@@ -256,6 +244,7 @@ function DNSTopList({ top, names, blocked }: { top: DNSTop; names: DNSName[]; bl
             max={names[0].queries}
             format={(v) => `${formatNumber(v)} lookups`}
             parts={["Answered", "Blocked"]}
+            colors={[dnsColors.lookups, dnsColors.blocked]}
           />
         ))}
       </BarList>
@@ -274,6 +263,7 @@ function DNSTopList({ top, names, blocked }: { top: DNSTop; names: DNSName[]; bl
           sent={n.blocked}
           max={blocked[0].blocked}
           format={(v) => `${formatNumber(v)} blocked`}
+          colors={[dnsColors.lookups, dnsColors.blocked]}
         />
       ))}
     </BarList>
@@ -296,12 +286,9 @@ export function DNSOverviewCard() {
     setTopState(next)
   }
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0" refreshing={query.isPlaceholderData}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="dns" icon={Signpost} />
-          DNS
-        </CardTitle>
+        <CardTitle>DNS</CardTitle>
         <CardDescription>Lookups and blocks, {range.phrase}.</CardDescription>
         <CardAction>
           <Link to="/dns" className="text-sm underline-offset-4 hover:underline">
@@ -319,8 +306,8 @@ export function DNSOverviewCard() {
             <TrafficChart
               points={s!.points}
               series={[
-                { key: "queries", label: "Lookups", color: "var(--chart-3)" },
-                { key: "blocked", label: "Blocked", color: "var(--chart-2)" },
+                { key: "queries", label: "Lookups", color: dnsColors.lookups },
+                { key: "blocked", label: "Blocked", color: dnsColors.blocked },
               ]}
               stepSeconds={s!.stepSeconds}
               rangeMs={range.ms}
@@ -328,6 +315,7 @@ export function DNSOverviewCard() {
               format={(v) => `${formatNumber(Math.round(v))}/min`}
               noun="lookups"
               note={false}
+              selectable={{ subject: { kind: "all" } }}
             />
             <div className="flex min-w-0 flex-col gap-3">
               <div className="flex self-start rounded-md border p-0.5" role="group" aria-label="Top domains">

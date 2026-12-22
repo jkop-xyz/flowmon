@@ -64,12 +64,27 @@ func flowWhere(q flowdata.FlowQuery, a *args) string {
 	if q.LocalHosts != nil {
 		w = append(w, "("+a.in("local_host", q.LocalHosts)+" OR (direction = 3 AND "+a.in("peer", q.LocalHosts)+"))")
 	}
+	// With a Local Host or Device in the query, a Remote filter also keeps Internal Flows
+	// between it and that address: the pair a Local Peer is.
+	pair := q.LocalHosts != nil || q.Device != ""
 	if q.Remote.IsValid() {
-		w = append(w, "direction IN (1, 2) AND peer = "+a.add(q.Remote.Unmap().String()))
+		ip := q.Remote.Unmap().String()
+		if pair {
+			w = append(w, "((direction IN (1, 2) AND peer = "+a.add(ip)+") OR (direction = 3 AND (peer = "+a.add(ip)+" OR local_host = "+a.add(ip)+")))")
+		} else {
+			w = append(w, "direction IN (1, 2) AND peer = "+a.add(ip))
+		}
 	}
 	if q.RemoteNet.IsValid() {
-		// isIPAddressInRange throws on an empty or zoned address, and is false for an address of the other family. A peer is NULL or written by addrValue, which is never empty or zoned, so only the other family is left.
-		w = append(w, "direction IN (1, 2) AND isIPAddressInRange(peer, "+a.add(q.RemoteNet.Masked().String())+")")
+		// isIPAddressInRange throws on an empty or zoned address, and is false for an address of the other family. A peer is NULL or written by addrValue, which is never empty or zoned, so only the other family is left; a local host may be empty, which the cast to plain text and the NULL guard turn into an address nobody has: a LowCardinality column's default value is evaluated too.
+		in := func(col string) string {
+			return "isIPAddressInRange(" + col + ", " + a.add(q.RemoteNet.Masked().String()) + ")"
+		}
+		if pair {
+			w = append(w, "((direction IN (1, 2) AND "+in("peer")+") OR (direction = 3 AND ("+in("peer")+" OR "+in("CAST(ifNull(local_host, '0.0.0.0') AS String)")+")))")
+		} else {
+			w = append(w, "direction IN (1, 2) AND "+in("peer"))
+		}
 	}
 	if q.HasASN {
 		w = append(w, "direction IN (1, 2) AND peer_asn = "+a.add(q.ASN))
@@ -173,6 +188,68 @@ LIMIT %d OFFSET %d`, itemColumns, tbl, where, order, dir, q.Limit, q.Offset)
 		return flowdata.FlowPage{}, err
 	}
 	return page, nil
+}
+
+// groupArms are, for each grouping, the SELECTs over the matching Flows f whose rows are
+// summed: each row's key, whether the key is an Internal Peer, and its Service. The arms
+// of a UNION ALL must agree on types, hence the casts.
+var groupArms = map[flowdata.FlowGroupBy][]string{
+	flowdata.GroupLocalHost: {
+		`SELECT toString(ifNull(local_host, '')) AS key, toUInt8(0) AS internal, toUInt8(0) AS proto, toUInt16(0) AS port, bytes, packets FROM f`,
+		`SELECT toString(ifNull(peer, '')), toUInt8(0), toUInt8(0), toUInt16(0), bytes, packets FROM f WHERE direction = 3`,
+	},
+	flowdata.GroupPeer: {
+		`SELECT toString(ifNull(peer, '')) AS key, toUInt8(direction = 3) AS internal, toUInt8(0) AS proto, toUInt16(0) AS port, bytes, packets FROM f`,
+		`SELECT toString(ifNull(local_host, '')), toUInt8(1), toUInt8(0), toUInt16(0), bytes, packets FROM f WHERE direction = 3`,
+	},
+	flowdata.GroupService: {fmt.Sprintf(`SELECT '' AS key, toUInt8(0) AS internal, protocol AS proto,
+	toUInt16(if(local_host IS NULL, %s, %s)) AS port, bytes, packets FROM f`, servicePortOf("src_port", "dst_port"), servicePortSQL)},
+	flowdata.GroupExporter: {`SELECT toString(exporter) AS key, toUInt8(0) AS internal, toUInt8(0) AS proto, toUInt16(0) AS port, bytes, packets FROM f`},
+}
+
+// FlowGroups sums the Flows q matches by, the groups with the most bytes first.
+func (s *Store) FlowGroups(ctx context.Context, q flowdata.FlowQuery, by flowdata.FlowGroupBy) (flowdata.FlowGroupPage, error) {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
+		return flowdata.FlowGroupPage{}, flowdata.ErrInvalidRange
+	}
+	arms, ok := groupArms[by]
+	if !ok {
+		return flowdata.FlowGroupPage{}, flowdata.ErrUnknownGroup
+	}
+	if q.Limit <= 0 || q.Limit > flowdata.MaxFlowGroups {
+		q.Limit = 100
+	}
+	page := flowdata.FlowGroupPage{Groups: []flowdata.FlowGroup{}}
+	days, err := s.Days(ctx, flowdata.TableFlows)
+	if err != nil {
+		return flowdata.FlowGroupPage{}, err
+	}
+	if len(days) == 0 {
+		return page, nil
+	}
+	page.RawFrom = &days[0]
+	var a args
+	where := flowWhere(q, &a)
+	query := fmt.Sprintf(`WITH f AS (SELECT * FROM %s WHERE %s)
+SELECT key, max(internal), proto, port, count(), sum(bytes), sum(packets), count() OVER ()
+FROM (%s) GROUP BY key, proto, port ORDER BY 6 DESC, key, proto, port LIMIT %d`,
+		s.table(specByTable[flowdata.TableFlows]), where, strings.Join(arms, "\nUNION ALL\n"), q.Limit)
+	rows, err := s.read.Query(s.rctx(ctx), query, []any(a)...)
+	if err != nil {
+		return flowdata.FlowGroupPage{}, fmt.Errorf("flow groups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g flowdata.FlowGroup
+		var internal uint8
+		var total uint64
+		if err := rows.Scan(&g.Key, &internal, &g.Protocol, &g.ServicePort, &g.Flows, &g.Bytes, &g.Packets, &total); err != nil {
+			return flowdata.FlowGroupPage{}, fmt.Errorf("flow groups: %w", err)
+		}
+		g.Internal, page.Total = internal == 1, int(total)
+		page.Groups = append(page.Groups, g)
+	}
+	return page, rows.Err()
 }
 
 // scanItem reads a row of itemColumns, plus the destinations that follow them.

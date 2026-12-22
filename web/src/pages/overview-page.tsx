@@ -1,14 +1,17 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
-import { Building2, ChartArea, Earth, Globe, Layers, Monitor, Pencil, Plug, type LucideIcon } from "lucide-react"
+import { Pencil } from "lucide-react"
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
+import { InfoHint } from "@/components/info-hint"
+import { NeedsAttention } from "@/components/needs-attention"
+import { useSetupMode } from "@/lib/attention"
 import { OverviewEditor, type EditorSection } from "@/components/overview-editor"
 import { Button } from "@/components/ui/button"
 import { DomainsCard } from "@/components/domains-card"
 import { useDomainsShown } from "@/lib/domains"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Meter, meterWarnAbove, Stat } from "@/components/stat"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   fetchBandwidth,
@@ -30,14 +33,14 @@ import { RouterOSCard, SecurityNoticesCard } from "@/components/routeros-cards"
 import { DBIPAttribution } from "@/components/geoip"
 import { useGeoIP, usesDBIP } from "@/lib/geoip"
 import { Page, QueryError, SectionSkeleton } from "@/components/page"
+import { Refreshing } from "@/components/refreshing"
 import { EstimateNote } from "@/components/estimate"
 import { TopList } from "@/components/top-list"
 import { explorerFor } from "@/lib/explorer-link"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { formatBitsPerSecond, formatBytes, formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
-import type { Area } from "@/lib/navigation"
+import { resolveRange, useTimeRange, type TimeRange, pollEvery } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
 import { overviewLayoutKey, resolveLayout, type OverviewSectionId } from "@/lib/overview-layout"
 
@@ -51,7 +54,7 @@ const bandwidthQuery = ({ range, exporter }: Range) =>
   queryOptions({
     queryKey: ["bandwidth", range.value, exporter],
     queryFn: ({ signal }) => fetchBandwidth({ ...resolveRange(range), exporter }, signal),
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
 
@@ -60,7 +63,7 @@ const topQuery = (dimension: TopDimension, { range, exporter }: Range) =>
   queryOptions({
     queryKey: ["top", dimension, range.value, exporter],
     queryFn: ({ signal }) => fetchTop(dimension, { ...resolveRange(range), exporter }, signal),
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
 
@@ -108,7 +111,9 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
     render: ({ network }) => (
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
         {network.data?.wan ? (
-          <WANLoadCard wan={network.data.wan} fetched={network.dataUpdatedAt} />
+          <Refreshing loading={network.isPlaceholderData}>
+            <WANLoadCard wan={network.data.wan} fetched={network.dataUpdatedAt} />
+          </Refreshing>
         ) : (
           <BandwidthCard />
         )}
@@ -133,11 +138,10 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
       <div className={cn("grid gap-6", showDomains ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         <TopCard
           dimension="devices"
-          area="hosts"
-          icon={Monitor}
           title="Devices"
           what="Devices"
-          description="The busiest Devices by bytes sent and received, including Internal traffic. Traffic without a known MAC counts by address, or by Host Label prefix."
+          description="The busiest Devices."
+          hint="By bytes sent and received, including Internal traffic. Traffic without a known MAC counts by address, or by Host Label prefix."
           action={
             <Link to={{ pathname: "/hosts", search }} className="text-sm underline-offset-4 hover:underline">
               All Devices
@@ -147,11 +151,10 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
         {showDomains && <DomainsCard />}
         <TopCard
           dimension="remotes"
-          area="remote"
-          icon={Globe}
           title="Remote IPs"
           what="Remote IPs"
-          description="The busiest addresses on the internet side, by bytes sent and received."
+          description="The busiest addresses on the internet side."
+          hint="Ranked by bytes sent and received."
           action={
             <Link to={{ pathname: "/remote", search }} className="text-sm underline-offset-4 hover:underline">
               All Remote IPs
@@ -171,26 +174,19 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
         <CountriesCard className="lg:col-span-3 3xl:col-span-2" />
         <TopCard
           dimension="asns"
-          area="remote"
-          icon={Building2}
           title="ASN Owners"
           what="ASN Owners"
           description="The organisations announcing the Remote IPs."
           mono={false}
-          footer={<GeoIPNote />}
         />
         <TopCard
           dimension="ports"
-          area="explorer"
-          icon={Plug}
           title="Service Ports"
           what="Service Ports"
           description="The busiest Service Ports, as Network Totals."
         />
         <TopCard
           dimension="protocols"
-          area="explorer"
-          icon={Layers}
           title="Protocols"
           what="protocols"
           description="The busiest IP protocols, as Network Totals."
@@ -206,8 +202,12 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
     unavailable: "Needs an SNMP source that reports devices. Shown once there is one.",
     render: ({ network }) => (
       <div className="grid gap-6 lg:grid-cols-2">
-        <DeviceHealthCard devices={network.data?.devices ?? []} fetched={network.dataUpdatedAt} />
-        <InterfaceProblemsCard problems={network.data?.problems ?? []} />
+        <Refreshing loading={network.isPlaceholderData}>
+          <DeviceHealthCard devices={network.data?.devices ?? []} fetched={network.dataUpdatedAt} />
+        </Refreshing>
+        <Refreshing loading={network.isPlaceholderData}>
+          <InterfaceProblemsCard problems={network.data?.problems ?? []} />
+        </Refreshing>
       </div>
     ),
   },
@@ -244,6 +244,7 @@ export function OverviewPage() {
   const routeros = useRouterOS()
   const dns = useQuery(dnsQuery(range))
   const layout = useQuery(overviewLayoutQuery)
+  const mode = useSetupMode()
   const [editing, setEditing] = useState(false)
   const showDomains = useDomainsShown()
   const incomplete = query.data && new Date(query.data.result.to) > new Date(query.data.incompleteFrom)
@@ -286,12 +287,16 @@ export function OverviewPage() {
         </Button>
       }
     >
-      {shown.map(({ id }) => (
-        <Fragment key={id}>{overviewSections[id].render(ctx)}</Fragment>
-      ))}
+      <NeedsAttention mode={mode} />
+      {/* While Getting started leads, the cards under it have nothing to show yet, so they step back: flat, with their text at full contrast. */}
+      <div className={cn("flex flex-col gap-6", mode.starting && "[&_[data-slot=card]]:bg-transparent [&_[data-slot=card]]:shadow-none")}>
+        {shown.map(({ id }) => (
+          <Fragment key={id}>{overviewSections[id].render(ctx)}</Fragment>
+        ))}
+      </div>
       {incomplete && shown.some(({ id }) => id === "top" || id === "internet") && (
         <p className="text-xs text-muted-foreground">
-          The chart and lists include the last few minutes, which are incomplete: Flows for them may still arrive.
+          The lists include the last few minutes, which are incomplete: Flows for them may still arrive.
         </p>
       )}
     </Page>
@@ -304,16 +309,17 @@ function BandwidthCard() {
   const { exporter } = useExporterFilter()
   const query = useQuery(bandwidthQuery({ range, exporter }))
   return (
-    <Card className="min-w-0">
+    <Card className="min-w-0" refreshing={query.isPlaceholderData}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="overview" icon={ChartArea} />
+        <CardTitle className="flex items-center gap-1.5">
           Bandwidth
+          <InfoHint title="Bandwidth">
+            Each Flow is spread over its duration. With an SNMP source on the router and a WAN Interface marked, this
+            shows the router's own counters instead.
+          </InfoHint>
         </CardTitle>
         <CardDescription>
-          Traffic crossing the boundary between your Local Networks and the internet, {range.phrase}. Each
-          Flow is spread over its duration. With an SNMP source on the router and a WAN Interface marked, this shows
-          the router's own counters instead.
+          Traffic between your Local Networks and the internet, {range.phrase}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col">
@@ -330,6 +336,7 @@ function BandwidthCard() {
             rangeMs={range.ms}
             incompleteFrom={new Date(query.data.incompleteFrom).getTime()}
             changes={query.data.changes ?? []}
+            selectable={{ subject: { kind: "network" } }}
           />
         )}
         {query.data && (
@@ -354,7 +361,7 @@ function GeoIPNote() {
     return (
       <>
         No GeoIP database is loaded yet, so countries and ASN Owners show as Unknown.{" "}
-        <Link to="/settings/geoip" className="underline underline-offset-4">
+        <Link to="/settings#geoip" className="underline underline-offset-4">
           Settings → GeoIP
         </Link>{" "}
         says why.
@@ -374,20 +381,18 @@ function CountriesCard({ className }: { className?: string }) {
   const countries = useQuery({
     queryKey: ["top", "countries", range.value, exporter],
     queryFn: ({ signal }) => fetchTop("countries", { ...resolveRange(range), exporter }, signal, 300),
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
 
   return (
-    <Card className={className}>
+    <Card className={className} refreshing={countries.isPlaceholderData}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="remote" icon={Earth} />
+        <CardTitle className="flex items-center gap-1.5">
           Countries
+          <InfoHint title="Countries">Shades are on a log scale; hover a country for its numbers.</InfoHint>
         </CardTitle>
-        <CardDescription>
-          Where Remote IPs are, by bytes sent and received. Shades are on a log scale; hover a country for its numbers.
-        </CardDescription>
+        <CardDescription>Where Remote IPs are, by bytes sent and received.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {countries.isPending ? (
@@ -423,11 +428,10 @@ function CardFooterNote({ children }: { children: ReactNode }) {
 
 function TopCard({
   dimension,
-  area,
-  icon,
   title,
   what,
   description,
+  hint,
   mono = true,
   footer,
   action,
@@ -435,13 +439,12 @@ function TopCard({
 }: {
   className?: string
   dimension: TopDimension
-  /** The area its rows lead to, which colours the title's chip. */
-  area: Area
-  icon: LucideIcon
   title: string
   /** How errors name the list, e.g. "Service Ports". */
   what: string
   description: string
+  /** The rest of the explanation, behind an (i). */
+  hint?: string
   /** Addresses and ports read best in a monospace font; names don't. */
   mono?: boolean
   footer?: ReactNode
@@ -454,11 +457,11 @@ function TopCard({
   const query = useQuery(topQuery(dimension, { range, exporter }))
 
   return (
-    <Card className={className}>
+    <Card className={className} refreshing={query.isPlaceholderData}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area={area} icon={icon} />
+        <CardTitle className="flex items-center gap-1.5">
           {title}
+          {hint && <InfoHint title={title}>{hint}</InfoHint>}
         </CardTitle>
         <CardDescription>{description}</CardDescription>
         {action && <CardAction>{action}</CardAction>}
@@ -469,7 +472,7 @@ function TopCard({
         ) : query.isError ? (
           <QueryError title={`Couldn't load the busiest ${what}`} error={query.error} />
         ) : (
-          <TopList dimension={dimension} items={query.data.result.items} mono={mono} />
+          <TopList dimension={dimension} items={query.data.result.items} mono={mono} updatedAt={query.dataUpdatedAt} />
         )}
         {query.data && (
           <EstimateNote estimated={query.data.result.estimatedBytes} total={query.data.result.totalBytes} />
@@ -520,12 +523,12 @@ function Figures({ wan }: { wan?: WANLoad }) {
         detail={bytes("outboundBps")}
         footer={
           <span className="flex flex-wrap gap-x-3">
-            <AreaLink area="hosts" to={{ pathname: "/hosts", search }}>
+            <NavTo to={{ pathname: "/hosts", search }}>
               {devices ?? "…"} Devices
-            </AreaLink>
-            <AreaLink area="remote" to={{ pathname: "/remote", search }}>
+            </NavTo>
+            <NavTo to={{ pathname: "/remote", search }}>
               {remoteLabel ?? "…"} Remote IPs
-            </AreaLink>
+            </NavTo>
           </span>
         }
       />,
@@ -534,59 +537,60 @@ function Figures({ wan }: { wan?: WANLoad }) {
     figures.push(
       <Figure key="rx" label={<Swatch color="var(--chart-1)">Received</Swatch>} value={bytes("inboundBps")} />,
       <Figure key="tx" label={<Swatch color="var(--chart-2)">Sent</Swatch>} value={bytes("outboundBps")} />,
-      <Figure key="hosts" label={<AreaLink area="hosts" to={{ pathname: "/hosts", search }}>Devices</AreaLink>} value={devices} />,
-      <Figure key="remotes" label={<AreaLink area="remote" to={{ pathname: "/remote", search }}>Remote IPs</AreaLink>} value={remoteLabel} />,
+      <Figure key="hosts" label={<NavTo to={{ pathname: "/hosts", search }}>Devices</NavTo>} value={devices} />,
+      <Figure key="remotes" label={<NavTo to={{ pathname: "/remote", search }}>Remote IPs</NavTo>} value={remoteLabel} />,
     )
   }
   if (d) {
     figures.push(
       <Figure
         key="dns"
-        label={<AreaLink area="dns" to={{ pathname: "/dns", search }}>DNS lookups</AreaLink>}
+        label={<NavTo to={{ pathname: "/dns", search }}>DNS lookups</NavTo>}
         value={formatNumber(d.queries)}
         detail={d.queries > 0 ? `${((100 * d.blocked) / d.queries).toFixed(1)} % blocked` : undefined}
       />,
     )
   }
+  const refreshing = [bandwidth, hosts, remotes, dns].some((q) => q.isPlaceholderData)
   return (
-    <div
-      className={cn(
-        "grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border",
-        figures.length === 3 ? "lg:grid-cols-3" : figures.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-5",
-      )}
-    >
-      {figures}
-    </div>
+    <Refreshing loading={refreshing}>
+      <dl
+        className={cn(
+          "grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border",
+          figures.length === 3 ? "lg:grid-cols-3" : figures.length === 4 ? "lg:grid-cols-4" : "lg:grid-cols-5",
+        )}
+      >
+        {figures}
+      </dl>
+    </Refreshing>
   )
 }
 
-/** A rate now against the line's speed, with a meter that warns above 80 %. */
+/** A rate now against the line's speed, with the shared Meter. */
 function LoadFigure({ label, color, bps, line, lineSet }: { label: string; color: string; bps?: number; line: number; lineSet: boolean }) {
   const share = bps !== undefined ? lineShare(bps, line) : undefined
   return (
-    <div className="flex flex-col gap-1 bg-card px-5 py-4">
-      <span className="text-xs text-muted-foreground">
-        <Swatch color={color}>{label}</Swatch>
-      </span>
-      {bps === undefined ? (
-        <span className="text-sm text-muted-foreground">No recent counters</span>
-      ) : (
-        <span className="text-2xl font-semibold tracking-tight whitespace-nowrap tabular-nums">{formatBitsPerSecond(bps)}</span>
-      )}
-      {share !== undefined && (
-        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className={cn("h-full rounded-full", share > 0.8 ? "bg-warning" : "")}
-            style={{ width: `${Math.min(100, share * 100)}%`, background: share > 0.8 ? undefined : color }}
-          />
-        </div>
-      )}
-      {share !== undefined && (
-        <span className={cn("text-xs text-muted-foreground tabular-nums", share > 0.8 && "font-medium text-warning-foreground")}>
-          {(share * 100).toFixed(0)} % of the {formatBitsPerSecond(line)} {lineSet ? "line" : "port"}
-        </span>
-      )}
-    </div>
+    <Stat
+      variant="strip"
+      label={<Swatch color={color}>{label}</Swatch>}
+      value={
+        bps === undefined ? (
+          <span className="text-sm font-normal text-muted-foreground">No recent counters</span>
+        ) : (
+          <span className="whitespace-nowrap">{formatBitsPerSecond(bps)}</span>
+        )
+      }
+      footer={
+        share !== undefined && (
+          <div className="flex flex-col gap-1">
+            <Meter share={share} color={color} />
+            <span className={cn("text-muted-foreground tabular-nums", share > meterWarnAbove && "font-medium text-warning-foreground")}>
+              {(share * 100).toFixed(0)} % of the {formatBitsPerSecond(line)} {lineSet ? "line" : "port"}
+            </span>
+          </div>
+        )
+      }
+    />
   )
 }
 
@@ -602,18 +606,13 @@ function Figure({
   footer?: ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-1 bg-card px-5 py-4">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      {value === undefined ? (
-        <Skeleton className="h-8 w-24" />
-      ) : (
-        <span className="text-2xl font-semibold tracking-tight tabular-nums">
-          {value}
-          {detail && <span className="text-sm font-normal text-muted-foreground"> · {detail}</span>}
-        </span>
-      )}
-      {footer && <span className="text-xs">{footer}</span>}
-    </div>
+    <Stat
+      variant="strip"
+      label={label}
+      value={value === undefined ? <Skeleton className="h-8 w-24" /> : value}
+      detail={value !== undefined && detail && `· ${detail}`}
+      footer={footer}
+    />
   )
 }
 
@@ -626,9 +625,9 @@ function Swatch({ color, children }: { color: string; children: ReactNode }) {
   )
 }
 
-function AreaLink({ area, to, children }: { area: Area; to: { pathname: string; search: string }; children: ReactNode }) {
+function NavTo({ to, children }: { to: { pathname: string; search: string }; children: ReactNode }) {
   return (
-    <Link data-area={area} to={to} className="font-medium text-area-ink underline-offset-4 hover:underline">
+    <Link to={to} className="font-medium underline underline-offset-4">
       {children} →
     </Link>
   )

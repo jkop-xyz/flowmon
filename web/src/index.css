@@ -25,6 +25,8 @@
     --color-sidebar-primary: var(--sidebar-primary);
     --color-sidebar-foreground: var(--sidebar-foreground);
     --color-sidebar: var(--sidebar);
+    --color-chart-7: var(--chart-7);
+    --color-chart-6: var(--chart-6);
     --color-chart-5: var(--chart-5);
     --color-chart-4: var(--chart-4);
     --color-chart-3: var(--chart-3);
@@ -35,6 +37,11 @@
     --color-border: var(--border);
     --color-destructive: var(--destructive);
     --color-warning: var(--warning);
+    --color-success: var(--success);
+    --color-success-foreground: var(--success-foreground);
+    --color-info: var(--info);
+    --color-info-foreground: var(--info-foreground);
+    --color-placeholder: var(--placeholder);
     --color-area: var(--area);
     --color-area-tint: var(--area-tint);
     --color-area-ink: var(--area-ink);
@@ -71,36 +78,54 @@
     --card-foreground: #171717;
     --popover: #ffffff;
     --popover-foreground: #171717;
-    --primary: var(--area);
-    --primary-foreground: #ffffff;
+    /* Actions: one colour on every page, near-black ink in light and near-white in dark.
+       The area colours below are for finding your way (sidebar chip, page tile), never for
+       what you can press or whether something is OK. */
+    --primary: #171717;
+    --primary-foreground: #fafafa;
     --secondary: #f4f4f4;
     --secondary-foreground: #171717;
     --muted: #f4f4f4;
     --muted-foreground: #525252;
     --accent: #f4f4f4;
     --accent-foreground: #171717;
-    --destructive: oklch(0.577 0.245 27.325);
+    /* Failures and deleting. Dark enough for small text, also in a badge's tint: 4.5:1 (contrast.test.ts). */
+    --destructive: oklch(0.505 0.213 27.518);
     /* Warnings: something to look at, not a failure. */
     --warning: oklch(0.666 0.157 58.318);
     --warning-foreground: oklch(0.476 0.114 61.907);
+    /* OK: every healthy state, tick and dot. */
+    --success: #15803d;
+    --success-foreground: #166534;
+    /* A plain fact worth a colour, such as the info log level. */
+    --info: #2563eb;
+    --info-foreground: #1d4ed8;
     --border: #e5e5e5;
-    --input: #dcdcdc;
-    --ring: var(--area);
-    /* Inbound and Outbound: checked for colour-blind separation and 3:1 contrast. */
+    /* The edge of a form control and the off switch: 3:1 against the card. */
+    --input: #8f8f8f;
+    /* Hints inside empty fields, lighter than the text a person types. */
+    --placeholder: #737373;
+    /* The focus ring: solid, the same on every page. */
+    --ring: #171717;
+    /* The data palette. Blue and orange are for traffic only (Inbound, Outbound). DNS has
+       its own pair, Lookups and Blocked, the same on every page. Checked for colour-blind
+       separation and 3:1 contrast. */
     --chart-1: #2b78e4;
     --chart-2: #ea6a1e;
-    --chart-3: oklch(0.62 0.15 160);
+    --chart-3: oklch(0.6 0.11 200);
     --chart-4: oklch(0.58 0.2 300);
     --chart-5: oklch(0.7 0.15 85);
+    --chart-6: oklch(0.57 0.22 8);
+    --chart-7: oklch(0.66 0.19 135);
     --radius: 0.625rem;
     --sidebar: #ffffff;
     --sidebar-foreground: #262626;
-    --sidebar-primary: var(--area);
-    --sidebar-primary-foreground: #ffffff;
-    --sidebar-accent: var(--area-tint);
-    --sidebar-accent-foreground: var(--area-ink);
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
+    --sidebar-accent: #f0f0f0;
+    --sidebar-accent-foreground: #171717;
     --sidebar-border: #e5e5e5;
-    --sidebar-ring: var(--area);
+    --sidebar-ring: var(--ring);
     --logo-tile: #171717;
 
     /* Each area of the app has a colour (see Area in lib/navigation.ts): solid for chips
@@ -142,7 +167,8 @@
     --card-foreground: #e8e8e8;
     --popover: #141414;
     --popover-foreground: #e8e8e8;
-    --primary-foreground: #ffffff;
+    --primary: #e8e8e8;
+    --primary-foreground: #0a0a0a;
     --secondary: #1f1f1f;
     --secondary-foreground: #e8e8e8;
     --muted: #1f1f1f;
@@ -152,15 +178,25 @@
     --destructive: oklch(0.704 0.191 22.216);
     --warning: oklch(0.795 0.184 86.047);
     --warning-foreground: oklch(0.852 0.199 91.936);
+    --success: #4ade80;
+    --success-foreground: #86efac;
+    --info: #60a5fa;
+    --info-foreground: #93c5fd;
     --border: #262626;
-    --input: #2e2e2e;
+    --input: #6b6b6b;
+    --placeholder: #999999;
+    --ring: #e8e8e8;
     --chart-1: #4a8aec;
     --chart-2: #dc6d2c;
-    --chart-3: oklch(0.72 0.14 160);
+    --chart-3: oklch(0.72 0.1 200);
     --chart-4: oklch(0.7 0.17 300);
     --chart-5: oklch(0.8 0.14 85);
+    --chart-6: oklch(0.7 0.19 10);
+    --chart-7: oklch(0.68 0.17 135);
     --sidebar: #050505;
     --sidebar-foreground: #d4d4d4;
+    --sidebar-accent: #1a1a1a;
+    --sidebar-accent-foreground: #e8e8e8;
     --sidebar-border: #1a1a1a;
     --logo-tile: #1f1f1f;
 
@@ -237,7 +273,12 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
+    }
+  /* The one focus indicator: a solid ring at full strength, 2 px clear of the control. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
     }
   body {
     @apply bg-background text-foreground;
@@ -247,4 +288,19 @@
   html {
     @apply bg-background font-sans;
     }
+}
+
+/*
+ * Data that is old: the page while Flowmon can't be reached, a card while its new figures load.
+ * The colour drains and the words stay, so text keeps its contrast (opacity would not).
+ */
+:root {
+  --stale-saturation: 0.25;
+}
+@utility stale {
+  filter: saturate(var(--stale-saturation));
+  transition: filter 150ms;
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
 }

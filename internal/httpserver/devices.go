@@ -26,6 +26,8 @@ type DeviceStore interface {
 	// DeviceAddresses is every address every Device used, and when.
 	DeviceAddresses(ctx context.Context) ([]flowstore.DeviceAddress, error)
 	IsRouterMAC(ctx context.Context, mac flow.MAC) (bool, error)
+	// RouterMACs is every router MAC in one query.
+	RouterMACs(ctx context.Context) ([]flowstore.RouterMAC, error)
 	DeviceMerges(ctx context.Context) ([]flowstore.DeviceMerge, error)
 	MergeDevice(ctx context.Context, mac, into flow.MAC, reason string, at time.Time) error
 	SplitDevice(ctx context.Context, mac flow.MAC) error
@@ -138,15 +140,15 @@ func registerDevices(rt *router, opts Options) {
 			return
 		}
 		addrs, err := ds.DeviceAddressesOf(r.Context(), m)
-		if queryError(w, opts.Logger, "device", err) {
+		if queryError(w, r, opts.Logger, "device", err) {
 			return
 		}
 		router, err := ds.IsRouterMAC(r.Context(), m)
-		if queryError(w, opts.Logger, "device", err) {
+		if queryError(w, r, opts.Logger, "device", err) {
 			return
 		}
 		merges, err := ds.DeviceMerges(r.Context())
-		if queryError(w, opts.Logger, "device", err) {
+		if queryError(w, r, opts.Logger, "device", err) {
 			return
 		}
 		out := describeMAC(m)
@@ -163,7 +165,7 @@ func registerDevices(rt *router, opts Options) {
 			out.Addresses = append(out.Addresses, deviceAddressJSON{a.Address.String(), a.FirstSeen.UTC().Format(timeLayout), a.LastSeen.UTC().Format(timeLayout)})
 		}
 		ns, err := ds.NeighborsOf(r.Context(), m)
-		if queryError(w, opts.Logger, "device", err) {
+		if queryError(w, r, opts.Logger, "device", err) {
 			return
 		}
 		names := sourceNames(opts)
@@ -184,11 +186,11 @@ func registerDevices(rt *router, opts Options) {
 			return
 		}
 		merged, err := ds.MergedMACs(r.Context(), m.String())
-		if queryError(w, opts.Logger, "first seen", err) {
+		if queryError(w, r, opts.Logger, "first seen", err) {
 			return
 		}
 		seen, err := dd.SeenOf(r.Context(), m.String(), merged, maxSeenListed)
-		if queryError(w, opts.Logger, "first seen", err) {
+		if queryError(w, r, opts.Logger, "first seen", err) {
 			return
 		}
 		items := make([]seenJSON, len(seen))
@@ -214,11 +216,11 @@ func registerDevices(rt *router, opts Options) {
 			return
 		}
 		busy, err := dd.BusyMACs(r.Context(), bq.From, bq.To)
-		if queryError(w, opts.Logger, "quiet devices", err) {
+		if queryError(w, r, opts.Logger, "quiet devices", err) {
 			return
 		}
 		quiet, err := ds.QuietDevices(r.Context(), bq.From, bq.To, busy)
-		if queryError(w, opts.Logger, "quiet devices", err) {
+		if queryError(w, r, opts.Logger, "quiet devices", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"devices": quiet})
@@ -301,7 +303,7 @@ func registerDevices(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, "a Device can't be merged into itself")
 			return
 		}
-		if queryError(w, opts.Logger, "merging devices", err) {
+		if queryError(w, r, opts.Logger, "merging devices", err) {
 			return
 		}
 		opts.Logger.Info("devices merged", "mac", m.String(), "into", into.String(), "by", currentUser(r.Context()))
@@ -315,7 +317,7 @@ func registerDevices(rt *router, opts Options) {
 		if !ok {
 			return
 		}
-		if queryError(w, opts.Logger, "splitting a device", ds.SplitDevice(r.Context(), m)) {
+		if queryError(w, r, opts.Logger, "splitting a device", ds.SplitDevice(r.Context(), m)) {
 			return
 		}
 		opts.Logger.Info("device split off", "mac", m.String(), "by", currentUser(r.Context()))
@@ -332,7 +334,7 @@ func registerDevices(rt *router, opts Options) {
 			return
 		}
 		at, err := ds.DevicesAt(r.Context(), a)
-		if queryError(w, opts.Logger, "devices", err) {
+		if queryError(w, r, opts.Logger, "devices", err) {
 			return
 		}
 		out := []deviceJSON{}

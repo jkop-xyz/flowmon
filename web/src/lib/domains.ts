@@ -2,12 +2,13 @@ import { useQuery } from "@tanstack/react-query"
 
 import { fetchDomains } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
+import { resolveRange, useTimeRange, type TimeRange, pollEvery } from "@/lib/time-range"
 
 export const domainsQuery = (range: TimeRange, exporter: string, host?: string) => ({
   queryKey: ["domains", range.value, exporter, host],
   queryFn: ({ signal }: { signal: AbortSignal }) => fetchDomains({ ...resolveRange(range), exporter }, { host }, signal),
-  refetchInterval: 60_000,
+  refetchInterval: pollEvery(range, 60_000),
+  // dimmed by the cards that draw it
   placeholderData: (previous: Awaited<ReturnType<typeof fetchDomains>> | undefined) => previous,
 })
 

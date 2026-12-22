@@ -176,7 +176,7 @@ func TestTestResultAndPublicLink(t *testing.T) {
 	e.pub = "https://flowmon.example.net"
 	_ = e.m.Test(ctx, st.ID)
 	_ = json.Unmarshal(got.Body, &body)
-	if body["link"] != "https://flowmon.example.net/notifications" {
+	if body["link"] != "https://flowmon.example.net/notifications/channels" {
 		t.Errorf("link = %v", body["link"])
 	}
 	if l := e.m.List()[0].LastTest; l == nil || !l.OK {
@@ -193,6 +193,111 @@ func TestTestResultAndPublicLink(t *testing.T) {
 		if s.ID == st2.ID && (s.LastTest == nil || s.LastTest.OK || !strings.Contains(s.LastTest.Message, "403")) {
 			t.Errorf("last test = %+v", s.LastTest)
 		}
+	}
+}
+
+func TestSavingTheSettingsJustTestedKeepsTheTest(t *testing.T) {
+	ctx := context.Background()
+	srv, _ := receiver(t, 200, "")
+	other, _ := receiver(t, 200, "")
+	e := newEnv(t, "")
+	hook := Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "abc"}}
+	lastTest := func(id string) *TestResult {
+		for _, s := range e.m.List() {
+			if s.ID == id {
+				return s.LastTest
+			}
+		}
+		return nil
+	}
+
+	// Tested in the Add dialog, then added: it was tested.
+	if err := e.m.TestInput(ctx, "", hook); err != nil {
+		t.Fatal(err)
+	}
+	st, err := e.m.Create(ctx, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := lastTest(st.ID); l == nil || !l.OK {
+		t.Errorf("added after its test: last test = %+v", l)
+	}
+
+	// Changed after the test, or with another secret: that test wasn't of it.
+	if err := e.m.TestInput(ctx, "", hook); err != nil {
+		t.Fatal(err)
+	}
+	moved := hook
+	moved.Settings = map[string]string{"url": other.URL}
+	st2, _ := e.m.Create(ctx, moved)
+	if l := lastTest(st2.ID); l != nil {
+		t.Errorf("added with other settings: last test = %+v", l)
+	}
+	resigned := hook
+	resigned.Secrets = map[string]string{"signingSecret": "xyz"}
+	st3, _ := e.m.Create(ctx, resigned)
+	if l := lastTest(st3.ID); l != nil {
+		t.Errorf("added with another secret: last test = %+v", l)
+	}
+
+	// A test counts once, and only for its owner.
+	if err := e.m.TestInputFor(ctx, "u1", "", moved); err != nil {
+		t.Fatal(err)
+	}
+	st4, _ := e.m.Create(ctx, moved)
+	if l := lastTest(st4.ID); l != nil {
+		t.Errorf("another owner's test: last test = %+v", l)
+	}
+
+	// A failed test in the Edit dialog, then saved: the failure is its last test.
+	bad, _ := receiver(t, 403, "forbidden here")
+	failing := Input{Name: "Hook", Settings: map[string]string{"url": bad.URL}, Secrets: map[string]string{"signingSecret": "abc"}}
+	_ = e.m.TestInput(ctx, st.ID, failing)
+	if _, err := e.m.Update(ctx, st.ID, failing); err != nil {
+		t.Fatal(err)
+	}
+	if l := lastTest(st.ID); l == nil || l.OK {
+		t.Errorf("saved after a failed test: last test = %+v", l)
+	}
+	// Saved again untested, it keeps that result.
+	if _, err := e.m.Update(ctx, st.ID, failing); err != nil {
+		t.Fatal(err)
+	}
+	if l := lastTest(st.ID); l == nil || l.OK {
+		t.Errorf("saved again: last test = %+v", l)
+	}
+}
+
+func TestChangedSettingsDropTheLastTest(t *testing.T) {
+	ctx := context.Background()
+	srv, _ := receiver(t, 200, "")
+	other, _ := receiver(t, 200, "")
+	e := newEnv(t, "")
+	hook := Input{Kind: "webhook", Name: "Hook", Settings: map[string]string{"url": srv.URL}, Secrets: map[string]string{"signingSecret": "abc"}}
+	st, err := e.m.Create(ctx, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.Test(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Renamed or switched off, it sends through the same settings: still tested.
+	renamed := Input{Name: "Renamed", Settings: hook.Settings}
+	if st, err = e.m.Update(ctx, st.ID, renamed); err != nil || st.LastTest == nil || !st.LastTest.OK {
+		t.Fatalf("renamed: %v, last test = %+v", err, st.LastTest)
+	}
+	// Sent somewhere else, untested: the old test wasn't of these settings.
+	moved := Input{Name: "Renamed", Settings: map[string]string{"url": other.URL}, Secrets: hook.Secrets}
+	if st, err = e.m.Update(ctx, st.ID, moved); err != nil || st.LastTest != nil {
+		t.Fatalf("new URL: %v, last test = %+v", err, st.LastTest)
+	}
+	// Tested again, then given another secret.
+	if err := e.m.Test(ctx, st.ID); err != nil {
+		t.Fatal(err)
+	}
+	resigned := Input{Name: "Renamed", Settings: moved.Settings, Secrets: map[string]string{"signingSecret": "xyz"}}
+	if st, err = e.m.Update(ctx, st.ID, resigned); err != nil || st.LastTest != nil {
+		t.Errorf("new secret: %v, last test = %+v", err, st.LastTest)
 	}
 }
 

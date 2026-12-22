@@ -82,7 +82,7 @@ func registerInterfaces(rt *router, opts Options) {
 		}
 		byIndex := map[uint32]*InterfaceView{}
 		for _, cur := range io.Registry.Current(a) {
-			byIndex[cur.Index] = &InterfaceView{Index: cur.Index, Name: cur.Name, Source: cur.Source, Role: cur.Role}
+			byIndex[cur.Index] = &InterfaceView{Index: cur.Index, Name: cur.Name, Source: cur.Source}
 		}
 		var suggested uint32
 		if io.Stats != nil {
@@ -99,6 +99,7 @@ func registerInterfaces(rt *router, opts Options) {
 			res.HasInterfaceNumbers = len(stats) > 0
 		}
 		for _, v := range byIndex {
+			v.Role = io.Registry.RoleOf(a, v.Index)
 			v.InterfaceStats.Index = v.Index
 			v.SuggestedWAN = v.Index == suggested && suggested != 0
 			res.Interfaces = append(res.Interfaces, *v)
@@ -157,8 +158,11 @@ func registerInterfaces(rt *router, opts Options) {
 			return
 		}
 		var req struct {
-			Mode  exporters.ClassificationMode `json:"classificationMode"`
-			Roles map[string]interfaces.Role   `json:"roles"`
+			Mode exporters.ClassificationMode `json:"classificationMode"`
+			// Roles are by interface name and IndexRoles by interface number. A number's role
+			// follows its name once it has one; before that it waits on the number.
+			Roles      map[string]interfaces.Role `json:"roles"`
+			IndexRoles map[uint32]interfaces.Role `json:"indexRoles"`
 		}
 		if !readJSON(w, r, &req) {
 			return
@@ -169,7 +173,7 @@ func registerInterfaces(rt *router, opts Options) {
 				oldMode = c.ClassificationMode
 			}
 		}
-		if err := io.Registry.SetRoles(r.Context(), a, req.Roles); err != nil {
+		if err := io.Registry.SetRoles(r.Context(), a, req.Roles, req.IndexRoles); err != nil {
 			if errors.Is(err, interfaces.ErrBadRole) {
 				errorJSON(w, http.StatusBadRequest, "role must be wan, lan or tunnel")
 				return
@@ -187,10 +191,11 @@ func registerInterfaces(rt *router, opts Options) {
 			errorJSON(w, http.StatusInternalServerError, "couldn't save the classification mode")
 			return
 		}
-		if desc, changed := describeClassificationChange(oldMode, req.Mode, oldRoles, req.Roles); changed {
+		newRoles := io.Registry.Roles(a)
+		if desc, changed := describeClassificationChange(oldMode, req.Mode, oldRoles, newRoles); changed {
 			record(r, a, desc)
 		}
-		opts.Logger.Info("classification changed", "exporter", a.String(), "mode", req.Mode, "roles", req.Roles)
+		opts.Logger.Info("classification changed", "exporter", a.String(), "mode", req.Mode, "roles", newRoles)
 		writeJSON(w, http.StatusOK, view(a))
 	})
 	// Classification history: every recorded change, newest first. Removing one only

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Permission } from "@/lib/auth"
-import { canOpenPath, navGroups, navItems, visibleNavItems, type NavItem } from "@/lib/navigation"
+import { canOpenPath, navGroups, navItems, routeMeta, visibleNavItems, type NavItem } from "@/lib/navigation"
 
 /** What each role holds, as internal/auth/permission.go grants it. */
 const rolePermissions: Record<"viewer" | "operator" | "admin", Permission[]> = {
@@ -16,7 +16,7 @@ const insideArea: Record<string, string> = {
   "/remote": "/remote/192.0.2.1",
   "/sources": "/snmp/router-1",
   "/notifications": "/notifications/rules",
-  "/settings": "/settings/stores",
+  "/settings": "/settings/users",
 }
 
 const pathsOf = (item: NavItem) => [item.path, ...(insideArea[item.path] ? [insideArea[item.path]] : [])]
@@ -54,17 +54,27 @@ describe("navigation permissions", () => {
     expect(canOpenPath("/logs", rolePermissions.operator)).toBe(true)
   })
 
-  it("shows System logs only to an Admin, in Manage above Settings, and keeps Operators off the page", () => {
+  it("has no System logs item: Diagnostics is a Settings page, and its title and filters are Settings'", () => {
     const titles = (perms: Permission[]) => visibleNavItems(perms).map((i) => i.title)
-    expect(titles(rolePermissions.viewer)).not.toContain("System logs")
-    expect(titles(rolePermissions.operator)).not.toContain("System logs")
-    expect(canOpenPath("/system-logs", rolePermissions.operator)).toBe(false)
-    expect(canOpenPath("/system-logs", rolePermissions.viewer)).toBe(false)
-    expect(canOpenPath("/system-logs", rolePermissions.admin)).toBe(true)
-    const manage = visibleNavItems(rolePermissions.admin).filter((i) => i.group === "Manage").map((i) => i.title)
-    expect(manage.indexOf("System logs")).toBeGreaterThan(-1)
-    expect(manage.indexOf("System logs")).toBeLessThan(manage.indexOf("Settings"))
-    expect(navItems.find((i) => i.title === "System logs")?.area).toBe("settings")
+    for (const perms of [rolePermissions.viewer, rolePermissions.operator, rolePermissions.admin]) expect(titles(perms)).not.toContain("System logs")
+    expect(routeMeta("/settings/diagnostics")).toMatchObject({ title: "Diagnostics", activePath: "/settings", parent: { path: "/settings" }, filters: { timeRange: true } })
+    expect(canOpenPath("/settings/diagnostics", rolePermissions.operator)).toBe(true)
+  })
+
+  it("keeps the order of the groups: Activity after Overview, Setup guides last in Manage", () => {
+    const titles = (group: string) => visibleNavItems(rolePermissions.admin).filter((i) => i.group === group).map((i) => i.title)
+    expect(titles("Monitor")).toEqual(["Overview", "Activity", "Devices", "Remote IPs", "DNS", "Flow Explorer", "Logs"])
+    expect(titles("Manage")).toEqual(["Sources", "Notifications", "Settings", "Setup guides"])
+  })
+
+  it("opens Activity for everyone who reads, with the time range and no Exporter filter", () => {
+    expect(canOpenPath("/activity", rolePermissions.viewer)).toBe(true)
+    expect(routeMeta("/activity")).toMatchObject({ title: "Activity", activePath: "/activity", filters: { exporter: false, timeRange: true } })
+  })
+
+  it("highlights Setup guides on the MikroTik guide, under the guide's own name", () => {
+    expect(routeMeta("/guide/mikrotik")).toMatchObject({ title: "MikroTik setup guide", activePath: "/guide/mikrotik" })
+    expect(routeMeta("/guide/mikrotik").parent).toBeUndefined()
   })
 
   it("puts every entry in a labelled group", () => {

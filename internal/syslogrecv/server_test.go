@@ -317,8 +317,14 @@ func TestBindFailureIsReportedAndRetried(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	s := &sink{}
 	rep, _ := start(t, s, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
-	eventually(t, "the failure", func() bool { rep.mu.Lock(); defer rep.mu.Unlock(); return len(rep.failed) > 0 })
-	eventually(t, "the warning", func() bool { return strings.Contains(rep.warned(), "is not listening") })
+	eventually(t, "the failure", func() bool {
+		rep.mu.Lock()
+		defer rep.mu.Unlock()
+		return len(rep.failed) > 0 && strings.Contains(rep.failed[0], fmt.Sprintf("TCP :%d", port))
+	})
+	if strings.Contains(rep.warned(), "not listening") {
+		t.Errorf("the failure is repeated as a warning: %s", rep.warned())
+	}
 	ln.Close()
 }
 
@@ -333,7 +339,7 @@ func TestValidate(t *testing.T) {
 		FieldUDPPort:  {FieldAllow: "192.0.2.1", FieldUDPPort: "70000"},
 		FieldRate:     {FieldAllow: "192.0.2.1", FieldRate: "0"},
 		FieldTimezone: {FieldAllow: "192.0.2.1", FieldTimezone: "Mars/Olympus"},
-		FieldTLSKey:   {FieldAllow: "192.0.2.1", FieldTLSCert: "/x/cert.pem"},
+		FieldTLSKey:   {FieldAllow: "192.0.2.1", FieldTLS: "true", FieldTLSCert: "/x/cert.pem"},
 		FieldTLSPort:  {FieldAllow: "192.0.2.1", FieldTLS: "true", FieldTLSPort: "514"},
 		"":            {FieldAllow: "192.0.2.1", FieldUDP: "false", FieldTCP: "false"},
 	}
@@ -343,6 +349,19 @@ func TestValidate(t *testing.T) {
 		if !isInv || inv.Field != field {
 			t.Errorf("setting %q: err = %v", field, err)
 		}
+	}
+}
+
+func TestValidateSkipsListenersThatAreOff(t *testing.T) {
+	k := New(Options{})
+	// TLS switched off with half a certificate and a bad port entered, and UDP off with a bad port.
+	s := datasource.Settings{FieldAllow: "192.0.2.1", FieldTLSCert: "/x/cert.pem", FieldTLSPort: "0",
+		FieldUDP: "false", FieldUDPPort: "70000"}
+	if err := k.Validate(s); err != nil {
+		t.Errorf("TCP on, the rest off: %v", err)
+	}
+	if err := k.Validate(datasource.Settings{FieldAllow: "192.0.2.1", FieldTCP: "false", FieldTCPPort: "x"}); err != nil {
+		t.Errorf("UDP on, the rest off: %v", err)
 	}
 }
 
@@ -410,10 +429,6 @@ func TestFatalAcceptErrorIsReportedAtOnceAndRebinds(t *testing.T) {
 		defer rep.mu.Unlock()
 		return len(rep.failed) > 0 && strings.Contains(rep.failed[0], "accept exploded")
 	})
-	if !strings.Contains(rep.warned(), "is not listening") {
-		// the ticker may not have run yet
-		eventually(t, "the warning", func() bool { return strings.Contains(rep.warned(), "is not listening") })
-	}
 	c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, err := c.Read(make([]byte, 1)); err == nil {
 		t.Error("the open connection was not closed")

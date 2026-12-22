@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query"
 import { ScrollText } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
+import { InfoHint } from "@/components/info-hint"
+import { NamedHost } from "@/components/named"
 import { SeverityBadge } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Button } from "@/components/ui/button"
@@ -10,8 +12,9 @@ import { useCan } from "@/hooks/use-can"
 import { ApiError } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { flowLogQuery, logsWith } from "@/lib/log-links"
+import { useMentionLogCount } from "@/lib/log-counts"
 import { fetchLogCount, fetchLogs, formatLogTime, lineOrigin, logsApi } from "@/lib/logs"
-import { resolveRange, useTimeRange, windowSearch } from "@/lib/time-range"
+import { resolveRange, useTimeRange, windowSearch, pollEvery } from "@/lib/time-range"
 
 /** The newest Log Lines from a Device, with a way into the Logs page filtered to it. Shown only to people who can read logs. */
 export function DeviceLogsCard({ mac }: { mac: string }) {
@@ -26,7 +29,7 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
       return fetchLogs(logsApi, q, "", signal, 5)
     },
     enabled: allowed,
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   if (!allowed) return null
@@ -34,7 +37,7 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
   if (query.error instanceof ApiError && query.error.status === 503) return null
   const lines = query.data?.lines ?? []
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>Recent log lines</CardTitle>
         <CardDescription>The newest lines this Device sent, by its addresses or its name, {range.phrase}.</CardDescription>
@@ -73,30 +76,27 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
   )
 }
 
-/** How many Log Lines mention a Remote IP in the page's time range, with a link to them. Shown only to people who can read logs. */
+/** How many Log Lines mention a Remote IP in the page's time range, with a link to them. */
 export function RemoteIPLogsCard({ ip }: { ip: string }) {
-  const allowed = useCan("logs:read")
   const { range } = useTimeRange()
   const { search } = useLocation()
-  const count = useQuery({
-    queryKey: ["log-count", "mention", ip, range.value],
-    queryFn: ({ signal }) => {
-      const w = resolveRange(range)
-      return fetchLogCount(new URLSearchParams({ mention: ip, from: w.from.toISOString(), to: w.to.toISOString() }), signal)
-    },
-    enabled: allowed,
-    refetchInterval: 60_000,
-    placeholderData: (previous) => previous,
-  })
-  if (!allowed || count.isError) return null
+  const count = useMentionLogCount(ip)
+  if (!count) return null
   const n = count.data?.count
   const atLeast = count.data?.cutShort.includes("timeout") ? "at least " : ""
+  const mentions =
+    n === undefined ? "Counting" : `${atLeast}${formatNumber(n)} ${n === 1 && !atLeast ? "line mentions" : "lines mention"}`
   return (
-    <Card>
+    <Card refreshing={count.isPlaceholderData}>
       <CardHeader>
-        <CardTitle>Log lines</CardTitle>
+        <CardTitle className="flex items-center gap-1.5">
+          Log lines
+          <InfoHint title="Log lines">
+            A line counts when this address is its sender, is in a field that holds an IP, or is in the message.
+          </InfoHint>
+        </CardTitle>
         <CardDescription>
-          {n === undefined ? "Counting" : `${atLeast}${formatNumber(n)} ${n === 1 && !atLeast ? "line mentions" : "lines mention"}`} this address as a sender, in a field that holds an IP or in the message, {range.phrase}.
+          {mentions} this address, {range.phrase}.
         </CardDescription>
         {n !== undefined && n > 0 && (
           <CardAction>
@@ -134,7 +134,7 @@ export function FlowLogLines({ localHost, start, end }: { localHost?: string; st
         <span className="font-medium">Log lines from this host at this time</span>
         <span className="text-muted-foreground">
           {" "}
-          · {atLeast}{formatNumber(n)} from <span className="font-mono">{localHost}</span>
+          · {atLeast}{formatNumber(n)} from <NamedHost address={localHost} tight className="inline-flex" />
         </span>
       </span>
       <Button asChild size="sm" variant="outline">

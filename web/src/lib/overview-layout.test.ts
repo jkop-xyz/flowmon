@@ -4,6 +4,7 @@ import {
   defaultLayout,
   defaultOrder,
   isDefault,
+  offByDefault,
   moveSection,
   resolveLayout,
   setHidden,
@@ -14,8 +15,8 @@ const ids = (saved: SavedSection[] | null) => resolveLayout(saved).map((e) => e.
 const shown = (...list: string[]): SavedSection[] => list.map((id) => ({ id, hidden: false }))
 
 describe("resolveLayout", () => {
-  it("gives the default order, all shown, for null", () => {
-    expect(resolveLayout(null)).toEqual(defaultOrder.map((id) => ({ id, hidden: false })))
+  it("gives the default order for null, with the optional cards off", () => {
+    expect(resolveLayout(null)).toEqual(defaultOrder.map((id) => ({ id, hidden: offByDefault.has(id) })))
   })
 
   it("keeps the saved order and hidden flags", () => {
@@ -89,8 +90,21 @@ describe("editing", () => {
   it("hides and shows one section", () => {
     const hidden = setHidden(defaultLayout(), "dns", true)
     expect(hidden.find((e) => e.id === "dns")?.hidden).toBe(true)
-    expect(hidden.filter((e) => e.hidden)).toHaveLength(1)
+    expect(hidden.filter((e) => e.hidden)).toHaveLength(offByDefault.size + 1)
     expect(setHidden(hidden, "dns", false)).toEqual(defaultLayout())
+  })
+
+  it("draws a layout saved before the optional cards as saved: every card it showed stays shown", () => {
+    const saved = shown(...defaultOrder)
+    expect(resolveLayout(saved)).toEqual(saved)
+    const reordered = [{ id: "internet", hidden: false }, ...shown("figures", "load", "dns", "top", "health", "routeros")]
+    expect(resolveLayout(reordered)).toEqual(reordered)
+  })
+
+  it("still shows a section a saved layout lacks, as before", () => {
+    const out = resolveLayout([{ id: "figures", hidden: true }])
+    expect(out[0]).toEqual({ id: "figures", hidden: true })
+    expect(out.find((e) => e.id === "internet")?.hidden).toBe(false)
   })
 
   it("knows the default only when order and visibility both match", () => {

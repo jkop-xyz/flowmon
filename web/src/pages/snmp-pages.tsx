@@ -2,12 +2,21 @@ import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
+import { Diagnosis } from "@/components/diagnosis"
+import { diagnosisOf } from "@/lib/diagnosis"
+import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
+import { InfoHint } from "@/components/info-hint"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
+import { NamedStatus, Status } from "@/components/status"
+import { interfaceTone, sourceStatus } from "@/lib/status"
+import { Stat, StatGrid } from "@/components/stat"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import {
   fetchDeviceHealth,
   fetchInterfaceSeries,
@@ -18,7 +27,9 @@ import {
 } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes, formatDateTime, formatNumber } from "@/lib/format"
 import { sourcesLink } from "@/lib/sources"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { usePageSubject } from "@/hooks/use-page-subject"
+import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
+import type { WindowSubject } from "@/lib/window-pivots"
 
 const series: TrafficSeries<"inBps" | "outBps">[] = [
   { key: "inBps", label: "In", color: "var(--chart-1)" },
@@ -41,6 +52,7 @@ export function SNMPDevicePage() {
     refetchInterval: 30_000,
   })
   const [picked, setPicked] = useState<number | null>(null)
+  usePageSubject(query.data?.source.name)
   if (query.isPending) {
     return (
       <Page>
@@ -57,69 +69,77 @@ export function SNMPDevicePage() {
   }
   const d = query.data
   const h = d.source.health
+  const diagnosis = diagnosisOf(h)
   // The busiest interface unless one was picked.
   const busiest = [...d.interfaces].sort(
     (a, b) => (b.now ? b.now.inBps + b.now.outBps : -1) - (a.now ? a.now.inBps + a.now.outBps : -1),
   )[0]
   const shown = d.interfaces.find((i) => i.ifIndex === picked) ?? busiest
-  return (
-    <Page>
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex flex-wrap items-center gap-2">
-            {d.source.name}
-            <Badge variant={h.state === "failing" ? "destructive" : h.state === "ok" ? "default" : "secondary"}>
-              {!d.source.enabled
-                ? "Off"
-                : h.state === "ok"
-                  ? "Polling"
-                  : h.state === "failing"
-                    ? "Failing"
-                    : "Starting"}
-            </Badge>
-          </CardTitle>
-          <CardDescription className="flex flex-wrap gap-x-3">
-            <span className="font-mono text-ident">{d.address}</span>
-            {d.exporter && (
-              <span>
-                The Exporter{" "}
-                <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
-                  {d.exporter}
-                </Link>
-              </span>
-            )}
-            {h.lastSuccess && (
-              <span>
-                Polled <TimeAgo iso={h.lastSuccess} now={query.dataUpdatedAt} />
-              </span>
-            )}
-            {h.state === "failing" && h.error && <span className="text-destructive">{h.error}</span>}
-            <Link
-              to={sourcesLink("snmp", d.source.id)}
-              className="underline underline-offset-4"
-            >
-              Its settings
-            </Link>
-          </CardDescription>
-        </CardHeader>
-      </Card>
-      <HealthCard device={d} />
-      {d.wifi.length > 0 && <WifiCard device={d} now={query.dataUpdatedAt} />}
-      <Card>
-        <CardHeader>
-          <CardTitle>Interfaces</CardTitle>
-          <CardDescription>
-            Each interface's latest minute, how full it is against its speed, and the last hour's errors and discards.
-            Pick one to chart it.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {d.interfaces.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No interfaces yet: they appear after the first poll.</p>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border">
-              <Table>
-                <TableHeader>
+  const tabs: DetailTab[] = [{ id: "health", label: "Health", content: <HealthCard device={d} /> }]
+  if (d.wifi.length > 0) {
+    tabs.push({
+      id: "wifi",
+      label: "Wi-Fi clients",
+      count: formatNumber(d.wifi.length),
+      content: <WifiCard device={d} now={query.dataUpdatedAt} />,
+    })
+  }
+  tabs.push({
+    id: "interfaces",
+    label: "Interfaces",
+    count: formatNumber(d.interfaces.length),
+    content: (
+      <>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-1.5">
+              Interfaces
+              <InfoHint title="Interfaces">
+                Each interface's latest minute, how full it is against its speed, and the last hour's errors and
+                discards.
+              </InfoHint>
+            </CardTitle>
+            <CardDescription>Pick one to chart it.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {d.interfaces.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No interfaces yet: they appear after the first poll.</p>
+            ) : (
+              <ResponsiveTable
+                label="Interfaces"
+                rows={d.interfaces}
+                rowKey={(i) => String(i.ifIndex)}
+                listRow={(i) => {
+                  const u = utilisation(i)
+                  return {
+                    title: (
+                      <>
+                        <span className="font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
+                        {i.alias && <span className="font-normal text-muted-foreground"> {i.alias}</span>}
+                      </>
+                    ),
+                    value: i.now ? (
+                      <>
+                        <span>↓ {formatBitsPerSecond(i.now.inBps)}</span>
+                        <span>↑ {formatBitsPerSecond(i.now.outBps)}</span>
+                      </>
+                    ) : (
+                      "–"
+                    ),
+                    detail: [
+                      i.up ? "Up" : "Down",
+                      i.speed && formatBitsPerSecond(i.speed),
+                      u !== undefined && `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} % used`,
+                      i.now && `${formatNumber(i.now.hourErrors)} errors · ${formatNumber(i.now.hourDiscards)} discards`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                    className: shown?.ifIndex === i.ifIndex ? "bg-muted/60" : undefined,
+                    onOpen: () => setPicked(i.ifIndex),
+                    pressed: shown?.ifIndex === i.ifIndex,
+                  }
+                }}
+                head={
                   <TableRow>
                     <TableHead>Interface</TableHead>
                     <TableHead>Status</TableHead>
@@ -129,74 +149,110 @@ export function SNMPDevicePage() {
                     <TableHead className="text-right">Used</TableHead>
                     <TableHead className="text-right">Errors · discards</TableHead>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {d.interfaces.map((i) => {
-                    const u = utilisation(i)
-                    const problems = i.now ? i.now.hourErrors + i.now.hourDiscards : 0
-                    return (
-                      <TableRow
-                        key={i.ifIndex}
-                        onClick={() => setPicked(i.ifIndex)}
-                        className="cursor-pointer"
-                        data-state={shown?.ifIndex === i.ifIndex ? "selected" : undefined}
+                }
+              >
+                {d.interfaces.map((i) => {
+                  const u = utilisation(i)
+                  const problems = i.now ? i.now.hourErrors + i.now.hourDiscards : 0
+                  return (
+                    <TableRow
+                      key={i.ifIndex}
+                      onClick={() => setPicked(i.ifIndex)}
+                      className="cursor-pointer"
+                      data-state={shown?.ifIndex === i.ifIndex ? "selected" : undefined}
+                    >
+                      <TableCell className="max-w-64">
+                        <span className="block truncate font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
+                        {i.alias && <span className="block truncate text-xs text-muted-foreground">{i.alias}</span>}
+                      </TableCell>
+                      <TableCell>
+                        <Status tone={interfaceTone(i)} label={i.up ? "Up" : "Down"} />
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {i.speed ? formatBitsPerSecond(i.speed) : "–"}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {i.now ? formatBitsPerSecond(i.now.inBps) : "–"}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {i.now ? formatBitsPerSecond(i.now.outBps) : "–"}
+                      </TableCell>
+                      <TableCell
+                        className={
+                          u !== undefined && u > 0.8
+                            ? "text-right text-warning-foreground tabular-nums"
+                            : "text-right tabular-nums"
+                        }
                       >
-                        <TableCell className="max-w-64">
-                          <span className="block truncate font-mono text-ident">{i.name || `#${i.ifIndex}`}</span>
-                          {i.alias && <span className="block truncate text-xs text-muted-foreground">{i.alias}</span>}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={i.up ? "secondary" : "outline"}>{i.up ? "Up" : "Down"}</Badge>
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {i.speed ? formatBitsPerSecond(i.speed) : "–"}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {i.now ? formatBitsPerSecond(i.now.inBps) : "–"}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {i.now ? formatBitsPerSecond(i.now.outBps) : "–"}
-                        </TableCell>
-                        <TableCell
-                          className={
-                            u !== undefined && u > 0.8
-                              ? "text-right text-warning-foreground tabular-nums"
-                              : "text-right tabular-nums"
-                          }
-                        >
-                          {u === undefined ? "–" : `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} %`}
-                        </TableCell>
-                        <TableCell
-                          className={
-                            problems > 0 ? "text-right text-warning-foreground tabular-nums" : "text-right tabular-nums"
-                          }
-                        >
-                          {i.now ? `${formatNumber(i.now.hourErrors)} · ${formatNumber(i.now.hourDiscards)}` : "–"}
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                        {u === undefined ? "–" : `${(u * 100).toFixed(u < 0.1 ? 1 : 0)} %`}
+                      </TableCell>
+                      <TableCell
+                        className={
+                          problems > 0
+                            ? "text-right text-warning-foreground tabular-nums"
+                            : "text-right tabular-nums"
+                        }
+                      >
+                        {i.now ? `${formatNumber(i.now.hourErrors)} · ${formatNumber(i.now.hourDiscards)}` : "–"}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </ResponsiveTable>
+            )}
+          </CardContent>
+        </Card>
+        {shown && <InterfaceChart id={d.source.id} iface={shown} subject={deviceSubject(d)} />}
+      </>
+    ),
+  })
+  return (
+    <Page
+      subject={d.source.name}
+      actions={
+        <Button asChild size="sm" variant="outline">
+          <Link to={sourcesLink("snmp", d.source.id)}>Its settings</Link>
+        </Button>
+      }
+      facts={
+        <>
+          <NamedStatus status={d.source.enabled ? sourceStatus[h.state] : "off"} />
+          <span className="font-mono text-ident">{d.address}</span>
+          {d.exporter && (
+            <span>
+              The Exporter{" "}
+              <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
+                {d.exporter}
+              </Link>
+            </span>
           )}
-        </CardContent>
-      </Card>
-      {shown && <InterfaceChart id={d.source.id} iface={shown} />}
+          {h.lastSuccess && (
+            <span>
+              Polled <TimeAgo iso={h.lastSuccess} now={query.dataUpdatedAt} />
+            </span>
+          )}
+          {h.state === "failing" && diagnosis && <Diagnosis compact diagnosis={diagnosis} className="text-destructive" />}
+        </>
+      }
+    >
+      <DetailTabs label={`${d.source.name}: sections`} tabs={tabs} />
     </Page>
   )
 }
 
-function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
+/** A chart window on a device opens Flows from its Exporter and the log lines from its address. */
+const deviceSubject = (d: SNMPDevice): WindowSubject => ({ kind: "exporter", exporter: d.exporter, address: d.address })
+
+function InterfaceChart({ id, iface, subject }: { id: string; iface: SNMPInterface; subject: WindowSubject }) {
   const { range } = useTimeRange()
   const query = useQuery({
     queryKey: ["interface-series", id, iface.ifIndex, range.value],
     queryFn: ({ signal }) => fetchInterfaceSeries(id, iface.ifIndex, resolveRange(range), signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle>
           <span className="font-mono text-ident">{iface.name || `#${iface.ifIndex}`}</span>
@@ -211,13 +267,18 @@ function InterfaceChart({ id, iface }: { id: string; iface: SNMPInterface }) {
           <QueryError title="Couldn't load its counters" error={query.error} />
         ) : (
           <TrafficChart
-            points={query.data.points.map((p) => ({ t: p.t, inBps: p.inBps, outBps: p.outBps }))}
+            points={query.data.points.map((p) => ({
+              t: p.t,
+              inBps: p.inBps,
+              outBps: p.outBps,
+            }))}
             series={series}
             stepSeconds={query.data.stepSeconds}
             rangeMs={range.ms}
             incompleteFrom={query.dataUpdatedAt - 60_000}
             noun="counters"
             restarts={query.data.restarts}
+            selectable={{ subject }}
           />
         )}
       </CardContent>
@@ -261,16 +322,6 @@ function sensors(metrics: HealthMetrics) {
     .sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind) || a.name.localeCompare(b.name))
 }
 
-function Reading({ label, value, detail }: { label: string; value: string; detail?: string }) {
-  return (
-    <div className="rounded-lg bg-muted px-3 py-2">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="text-lg font-semibold tabular-nums">{value}</div>
-      {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
-    </div>
-  )
-}
-
 const percentFormat = (v: number) => `${v.toFixed(0)} %`
 
 /** Device Health: the latest readings, and CPU, memory and temperatures over the range with restarts marked. */
@@ -279,7 +330,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
   const query = useQuery({
     queryKey: ["device-health", device.source.id, range.value],
     queryFn: ({ signal }) => fetchDeviceHealth(device.source.id, resolveRange(range), signal),
-    refetchInterval: 60_000,
+    refetchInterval: pollEvery(range, 60_000),
     placeholderData: (previous) => previous,
   })
   const m = device.health?.metrics
@@ -299,53 +350,66 @@ function HealthCard({ device }: { device: SNMPDevice }) {
   }))
   const tempPoints = (query.data?.points ?? [])
     .filter((p) => temps.every((s) => p.metrics[s.key] !== undefined))
-    .map((p) => ({ t: p.t, ...Object.fromEntries(temps.map((s, i) => [`t${i}`, p.metrics[s.key]])) }))
+    .map((p) => ({
+      t: p.t,
+      ...Object.fromEntries(temps.map((s, i) => [`t${i}`, p.metrics[s.key]])),
+    }))
   const rangeMs = range.ms
   return (
-    <Card>
+    <Card refreshing={query.isPlaceholderData}>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           Health
+          <InfoHint title="Health">
+            Uptime, CPU and memory from HOST-RESOURCES-MIB, and on MikroTik its sensors and Wi-Fi clients.
+          </InfoHint>
           {restarts.length > 0 && (
             <Badge variant="warning">
-              Restarted {restarts.length === 1 ? "" : `${restarts.length} times `}{range.window ? "in " : "in the "}{range.phrase}
+              Restarted {restarts.length === 1 ? "" : `${restarts.length} times `}
+              {range.window ? "in " : "in the "}
+              {range.phrase}
             </Badge>
           )}
         </CardTitle>
-        <CardDescription>
-          What the device reports about itself each minute: uptime, CPU and memory from HOST-RESOURCES-MIB, and on
-          MikroTik its sensors and Wi-Fi clients.
-        </CardDescription>
+        <CardDescription>What the device reports about itself each minute.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
         {!m ? (
           <p className="text-sm text-muted-foreground">No readings yet: they appear after the first poll.</p>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <StatGrid className="sm:grid-cols-3 lg:grid-cols-6">
             {m.uptime !== undefined && (
-              <Reading
+              <Stat
                 label="Up for"
                 value={formatUptime(m.uptime)}
-                detail={device.health?.boot ? `since ${formatDateTime(device.health.boot)}` : undefined}
+                footer={
+                  device.health?.boot && (
+                    <span className="text-muted-foreground">since {formatDateTime(device.health.boot)}</span>
+                  )
+                }
               />
             )}
-            {m.cpu !== undefined && <Reading label="CPU" value={percentFormat(m.cpu)} />}
+            {m.cpu !== undefined && <Stat label="CPU" value={percentFormat(m.cpu)} />}
             {m.memory_total ? (
-              <Reading
+              <Stat
                 label="Memory"
                 value={percentFormat((100 * (m.memory_used ?? 0)) / m.memory_total)}
-                detail={`${formatBytes(m.memory_used ?? 0)} of ${formatBytes(m.memory_total)}`}
+                footer={
+                  <span className="text-muted-foreground">
+                    {formatBytes(m.memory_used ?? 0)} of {formatBytes(m.memory_total)}
+                  </span>
+                }
               />
             ) : null}
             {sensors(m).map((s) => (
-              <Reading
+              <Stat
                 key={s.key}
                 label={sensorLabel(s.name)}
                 value={`${s.value.toFixed(sensorUnits[s.kind].digits)} ${sensorUnits[s.kind].unit}`}
               />
             ))}
-            {m.wifi_clients !== undefined && <Reading label="Wi-Fi clients" value={formatNumber(m.wifi_clients)} />}
-          </div>
+            {m.wifi_clients !== undefined && <Stat label="Wi-Fi clients" value={formatNumber(m.wifi_clients)} />}
+          </StatGrid>
         )}
         {m && m.cpu === undefined && !m.memory_total && (
           <p className="text-sm text-muted-foreground">
@@ -360,8 +424,8 @@ function HealthCard({ device }: { device: SNMPDevice }) {
             <TrafficChart
               points={usage}
               series={[
-                { key: "cpu", label: "CPU", color: "var(--chart-1)" },
-                { key: "memory", label: "Memory", color: "var(--chart-3)" },
+                { key: "cpu", label: "CPU", color: "var(--chart-4)" },
+                { key: "memory", label: "Memory", color: "var(--chart-7)" },
               ]}
               stepSeconds={query.data!.stepSeconds}
               rangeMs={rangeMs}
@@ -370,6 +434,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               noun="readings"
               note={false}
               restarts={restarts}
+              selectable={{ subject: deviceSubject(device) }}
             />
           </div>
         )}
@@ -386,6 +451,7 @@ function HealthCard({ device }: { device: SNMPDevice }) {
               noun="readings"
               note={false}
               restarts={restarts}
+              selectable={{ subject: deviceSubject(device) }}
             />
           </div>
         )}
@@ -409,49 +475,60 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
       <CardHeader>
         <CardTitle>Wi-Fi clients</CardTitle>
         <CardDescription>
-          Stations registered to its wireless interfaces at the last poll, strongest signal first. Signal under −70 dBm
-          is weak.
+          Stations on its wireless interfaces at the last poll, strongest first. Under −70 dBm is weak.
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="overflow-x-auto rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Device</TableHead>
-                <TableHead>Interface</TableHead>
-                <TableHead className="text-right">Signal</TableHead>
-                <TableHead className="text-right">Rate to it</TableHead>
-                <TableHead className="text-right">Rate from it</TableHead>
-                <TableHead className="text-right">Connected</TableHead>
+        <ResponsiveTable
+          label="Wi-Fi clients"
+          rows={device.wifi}
+          rowKey={(c) => `${c.mac}/${c.ifIndex}`}
+          listRow={(c) => {
+            const q = signalQuality(c.signal)
+            return {
+              title: <span className="font-mono text-ident">{c.mac}</span>,
+              value: <span className={q.className}>{c.signal} dBm · {q.text}</span>,
+              detail: `${c.interface || `#${c.ifIndex}`} · ↓ ${formatBitsPerSecond(c.txRate)} ↑ ${formatBitsPerSecond(c.rxRate)} · ${formatUptime(c.connectedSeconds)}`,
+              to: `/devices/${encodeURIComponent(c.mac)}` + search,
+            }
+          }}
+          head={
+            <TableRow>
+              <TableHead>Device</TableHead>
+              <TableHead>Interface</TableHead>
+              <TableHead className="text-right">Signal</TableHead>
+              <TableHead className="text-right">Rate to it</TableHead>
+              <TableHead className="text-right">Rate from it</TableHead>
+              <TableHead className="text-right">Connected</TableHead>
+            </TableRow>
+          }
+        >
+          {device.wifi.map((c) => {
+            const q = signalQuality(c.signal)
+            return (
+              <TableRow key={`${c.mac}/${c.ifIndex}`}>
+                <TableCell>
+                  <Link
+                    to={{
+                      pathname: `/devices/${encodeURIComponent(c.mac)}`,
+                      search,
+                    }}
+                    className="font-mono text-ident underline-offset-4 hover:underline"
+                  >
+                    {c.mac}
+                  </Link>
+                </TableCell>
+                <TableCell className="font-mono text-ident">{c.interface || `#${c.ifIndex}`}</TableCell>
+                <TableCell className={`text-right tabular-nums ${q.className}`}>
+                  {c.signal} dBm · {q.text}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.txRate)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.rxRate)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatUptime(c.connectedSeconds)}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {device.wifi.map((c) => {
-                const q = signalQuality(c.signal)
-                return (
-                  <TableRow key={`${c.mac}/${c.ifIndex}`}>
-                    <TableCell>
-                      <Link
-                        to={{ pathname: `/devices/${encodeURIComponent(c.mac)}`, search }}
-                        className="font-mono text-ident underline-offset-4 hover:underline"
-                      >
-                        {c.mac}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="font-mono text-ident">{c.interface || `#${c.ifIndex}`}</TableCell>
-                    <TableCell className={`text-right tabular-nums ${q.className}`}>
-                      {c.signal} dBm · {q.text}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.txRate)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatBitsPerSecond(c.rxRate)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatUptime(c.connectedSeconds)}</TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+            )
+          })}
+        </ResponsiveTable>
         <p className="mt-2 text-xs text-muted-foreground">
           Polled <TimeAgo iso={device.wifi[0].seen} now={now} />.
         </p>

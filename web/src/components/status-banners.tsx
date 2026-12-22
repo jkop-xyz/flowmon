@@ -1,13 +1,17 @@
-import { useQuery } from "@tanstack/react-query"
-import { DatabaseZap, HardDrive, Unplug } from "lucide-react"
-import { Link } from "react-router"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { DatabaseZap, HardDrive, ShieldQuestion, Unplug, WifiOff } from "lucide-react"
+import { useState } from "react"
+import { Link, useLocation } from "react-router"
 
 import { pageWidth, TimeAgo } from "@/components/page"
+import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
+import { useConnection } from "@/hooks/use-connection"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { fetchStatus, type AppStoreStatus, type CollectionStatus, type FlowStoreCapStatus } from "@/lib/api"
-import { formatBytes, formatSeconds } from "@/lib/format"
+import { ofKind, useAttention, type AttentionItem } from "@/lib/attention"
+import { clockTime, formatBytes, formatSeconds } from "@/lib/format"
 
 /** Warnings above every page: the App Store is down, Flows stopped arriving, or the Flow Store outgrew its cap. */
 export function StatusBanners() {
@@ -18,12 +22,73 @@ export function StatusBanners() {
   })
   const { appStore, collection, flowStore } = query.data ?? {}
   const now = query.dataUpdatedAt
+  const waiting = ofKind(useAttention(), "exporter-waiting")
+  // The Overview says the same in its Needs attention block (with the Approve button for a waiting router).
+  const onOverview = useLocation().pathname === "/"
+  const { lastOkAt, unreachable } = useConnection()
   return (
     <>
-      {collection?.quiet && <QuietBanner c={collection} now={now} />}
+      {unreachable && <ConnectionBanner lastOkAt={lastOkAt} />}
+      {waiting.length > 0 && !onOverview && <WaitingBanner waiting={waiting} />}
+      {collection?.quiet && !onOverview && <QuietBanner c={collection} now={now} />}
       {appStore?.configured && !appStore.available && <AppStoreBanner store={appStore} now={now} />}
       {flowStore?.overCap && <OverCapBanner s={flowStore} />}
     </>
+  )
+}
+
+/** The browser can't reach Flowmon: a restart, a network drop or a proxy. The page keeps its last data and retries by itself. */
+function ConnectionBanner({ lastOkAt }: { lastOkAt: number }) {
+  const client = useQueryClient()
+  const [trying, setTrying] = useState(false)
+  const tryNow = async () => {
+    setTrying(true)
+    try {
+      await client.refetchQueries({ type: "active" })
+    } finally {
+      setTrying(false)
+    }
+  }
+  return (
+    // Not role="alert": the connection pill's status line already says it, once.
+    <Alert role="region" aria-label="Connection" variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
+      <WifiOff />
+      <AlertTitle>Can't reach Flowmon</AlertTitle>
+      <AlertDescription>
+        <p>
+          The figures below are from {clockTime(lastOkAt)}. This happens while Flowmon restarts, for example for an upgrade.
+          The page keeps trying and updates by itself as soon as Flowmon answers.
+        </p>
+        <Button size="sm" variant="outline" className="mt-2" disabled={trying} onClick={() => void tryNow()}>
+          Try now
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+/** A router Flowmon drops Flows from until someone approves it. People who can approve get a link to do it. */
+function WaitingBanner({ waiting }: { waiting: Extract<AttentionItem, { kind: "exporter-waiting" }>[] }) {
+  const canApprove = useCan("exporters:write")
+  const [first] = waiting
+  return (
+    <Alert variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
+      <ShieldQuestion />
+      <AlertTitle>
+        {waiting.length === 1
+          ? `${first.subject} is waiting for approval`
+          : `${waiting.length} routers are waiting for approval`}
+      </AlertTitle>
+      <AlertDescription>
+        <p>
+          {waiting.length === 1 ? "Its" : "Their"} Flows are dropped until {canApprove ? "you approve" : "an administrator approves"}{" "}
+          {waiting.length === 1 ? "it" : "them"}.{" "}
+          <Link to={first.href} className="font-medium underline underline-offset-4">
+            {canApprove ? "Review" : "See"}
+          </Link>
+        </p>
+      </AlertDescription>
+    </Alert>
   )
 }
 
@@ -51,11 +116,10 @@ function QuietBanner({ c, now }: { c: CollectionStatus; now: number }) {
           {canSeeSystemLogs && (
             <>
               {" "}
-              Flowmon's own{" "}
-              <Link to="/system-logs" className="underline underline-offset-4">
-                System logs
+              <Link to="/settings/diagnostics" className="underline underline-offset-4">
+                Settings, Diagnostics
               </Link>{" "}
-              show what the collector saw.
+              shows what the collector saw.
             </>
           )}{" "}
           This warning appears after {formatSeconds(c.warnAfterSeconds)} without Flows
@@ -99,10 +163,10 @@ function OverCapBanner({ s }: { s: FlowStoreCapStatus }) {
         <p>
           It takes {formatBytes(s.usedBytes)} of the {formatBytes(s.maxBytes)} FLOWMON_FLOW_STORE_MAX_GB allows, and
           everything the cap may drop is gone, so it keeps growing. See the{" "}
-          <Link to="/settings/stores" className="underline underline-offset-4">
-            Settings → Storage → Stores
+          <Link to="/settings#flow-store" className="underline underline-offset-4">
+            Flow Store
           </Link>{" "}
-          page.
+          row under Settings, Storage.
         </p>
       </AlertDescription>
     </Alert>

@@ -1,17 +1,17 @@
-import { ChartArea } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
+import { InfoHint } from "@/components/info-hint"
+import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart } from "@/components/traffic-chart"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { UsageChart } from "@/components/usage-chart"
 import { WANWindow } from "@/components/wan-window"
-import type { Selection } from "@/lib/chart-selection"
 import { type WANLoad } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes } from "@/lib/format"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { useWindowSelection } from "@/lib/window-selection"
 import { bucketLabel, hasPeakMinutes, lineLimits, peakRate, usageBuckets, usageUnit, type UsageBucket, type UsageUnit, type Direction } from "@/lib/wan-usage"
 
 type View = "speed" | "data"
@@ -39,7 +39,7 @@ function lineSpeed(down: number, up: number) {
 }
 
 /** Download or upload over the range: the bytes moved, and either the average rate and the highest step or the busiest bucket. */
-function UsageTile({
+function UsageStat({
   direction,
   wan,
   view,
@@ -89,22 +89,22 @@ function UsageTile({
       "No data"
     )
   return (
-    <div className="rounded-md border px-3 py-2.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+    <Stat
+      label={
+        <span className="flex items-center gap-2">
           <span className="size-2 rounded-full" style={{ background: down ? "var(--chart-1)" : "var(--chart-2)" }} />
           {down ? "Downloaded" : "Uploaded"}
         </span>
-        <span className="text-xl font-semibold tabular-nums">{formatBytes(bytes)}</span>
-      </div>
-      <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{meta}</p>
-    </div>
+      }
+      value={formatBytes(bytes)}
+      footer={<span className="text-muted-foreground tabular-nums">{meta}</span>}
+    />
   )
 }
 
 /** The WAN's load over the range, from the router's own counters: its speed against the line, or the data used per hour or day. */
 export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number }) {
-  const { range, setWindow } = useTimeRange()
+  const { range } = useTimeRange()
   const [view, setViewState] = useState<View>(readStoredView)
   const setView = (next: View) => {
     try {
@@ -114,10 +114,10 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
     }
     setViewState(next)
   }
-  // A selection belongs to the range it was picked in.
-  const [picked, setPicked] = useState<{ range: string; window: Selection }>()
-  const selection = view === "speed" && picked?.range === range.value ? picked.window : undefined
-  const select = (s: Selection | null) => setPicked(s ? { range: range.value, window: s } : undefined)
+  const picked = useWindowSelection()
+  const selection = view === "speed" ? picked.selection : undefined
+  // The chart and the panel under it both show the window, so a press anywhere on the card keeps the popover.
+  const card = useRef<HTMLDivElement>(null)
   const unit = usageUnit(range.ms)
   const { from, to } = resolveRange(range, fetched)
   const buckets = usageBuckets(wan.points, from.getTime(), to.getTime(), unit)
@@ -125,23 +125,30 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
   const peak = Math.max(peakRate(wan.points, "in"), peakRate(wan.points, "out"))
   const peaks = hasPeakMinutes(wan.points)
   const limits = wan.line.fromSetting ? lineLimits(wan.line.downBps, wan.line.upBps, peak) : []
+  // What the chart's dashed lines (or their absence) mean, in the chart's own note.
+  const lineNote =
+    limits.length > 0
+      ? "Dashed: your line's speed."
+      : wan.line.fromSetting
+        ? `Scaled to the traffic, well below your line's ${lineSpeed(wan.line.downBps, wan.line.upBps)}.`
+        : ""
+  const peakNote = peaks ? `The dotted line is each ${wan.stepSeconds === 3600 ? "hour" : "step"}'s busiest minute.` : ""
   return (
-    <Card className="min-w-0">
+    <Card ref={card} className="min-w-0">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="overview" icon={ChartArea} />
+        <CardTitle className="flex items-center gap-1.5">
           WAN load
+          <InfoHint title="WAN load">
+            From the interface's counters, each minute.
+          </InfoHint>
         </CardTitle>
         <CardDescription>
-          {names}, from its counters each minute, {range.phrase}
-          {view === "data" && `, per ${unit.name}`}.{" "}
-          {view === "data" ? null : limits.length > 0 ? (
-            "Dashed: your line's speed."
-          ) : wan.line.fromSetting ? (
-            `Scaled to the traffic, well below your line's ${lineSpeed(wan.line.downBps, wan.line.upBps)}.`
-          ) : (
+          {names}, {range.phrase}
+          {view === "data" && `, per ${unit.name}`}.
+          {view !== "data" && limits.length === 0 && !wan.line.fromSetting && (
             <>
-              <Link to="/settings/internet-line" className="underline underline-offset-4">
+              {" "}
+              <Link to="/settings#internet-line" className="underline underline-offset-4">
                 Set your line's speed
               </Link>{" "}
               to see how full it is.
@@ -166,9 +173,9 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="grid gap-2.5 sm:grid-cols-2">
+        <StatGrid className="sm:grid-cols-2">
           {(["in", "out"] as const).map((direction) => (
-            <UsageTile
+            <UsageStat
               key={direction}
               direction={direction}
               wan={wan}
@@ -178,7 +185,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               rangeMs={range.ms}
             />
           ))}
-        </div>
+        </StatGrid>
         <div className="flex min-w-0 flex-col gap-2">
           {view === "speed" ? (
             <TrafficChart
@@ -211,10 +218,9 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               rangeMs={range.ms}
               incompleteFrom={fetched - 60_000}
               noun="counters"
-              noteExtra={peaks ? `The dotted line is each ${wan.stepSeconds === 3600 ? "hour" : "step"}'s busiest minute.` : undefined}
+              noteExtra={[peakNote, lineNote].filter(Boolean).join(" ") || undefined}
               limits={limits}
-              selection={selection}
-              onSelect={select}
+              selectable={{ subject: { kind: "network" }, state: picked, boundary: card }}
             />
           ) : (
             <>
@@ -227,15 +233,14 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           )}
           <p className="text-xs text-muted-foreground">
             The router's exact byte counts, so this includes traffic Flows miss, such as hardware-offloaded connections.
-            {view === "speed" && " Drag across the chart, or click or tap it, to see who used the line."}
+            {view === "speed" && " Drag across the chart, or click or tap it, to see who used the line and to zoom to it."}
           </p>
         </div>
         {selection && (
           <WANWindow
             wan={wan}
             window={selection}
-            onClear={() => select(null)}
-            onShowEverywhere={() => setWindow(new Date(selection.from), new Date(selection.to))}
+            onClear={() => picked.select(null)}
           />
         )}
       </CardContent>

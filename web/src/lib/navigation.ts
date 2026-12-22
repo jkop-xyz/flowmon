@@ -1,5 +1,5 @@
 import type { Permission } from "@/lib/auth"
-import { Activity, Bell, Cable, CircleHelp, Globe, LayoutDashboard, Monitor, ScrollText, Settings, Signpost, Terminal, UserRound, type LucideIcon } from "lucide-react"
+import { Activity, BookOpen, Bell, Cable, CircleHelp, Globe, History, LayoutDashboard, Monitor, ScrollText, Settings, Signpost, UserRound, type LucideIcon } from "lucide-react"
 
 /** Each area of the app has its own colour (index.css, [data-area]). */
 export type Area = "overview" | "hosts" | "remote" | "dns" | "explorer" | "logs" | "exporters" | "notifications" | "settings"
@@ -28,6 +28,9 @@ export type Filters = { exporter: boolean; timeRange: boolean }
 
 const none: Filters = { exporter: false, timeRange: false }
 
+/** Where Setup guides leads: the MikroTik setup guide. */
+export const guidesPath = "/guide/mikrotik"
+
 export const navItems: NavItem[] = [
   {
     title: "Overview",
@@ -39,6 +42,17 @@ export const navItems: NavItem[] = [
     filters: { exporter: true, timeRange: true },
     icon: LayoutDashboard,
     summary: "Bandwidth over time, top Local Hosts, Remote IPs, ASN Owners, countries and Service Ports.",
+  },
+  {
+    title: "Activity",
+    group: "Monitor",
+    permission: "read",
+    path: "/activity",
+    area: "notifications",
+    ready: true,
+    filters: { exporter: false, timeRange: true },
+    icon: History,
+    summary: "Every Event Flowmon recorded, newest first, with what became of its message for each Channel.",
   },
   {
     title: "Devices",
@@ -118,17 +132,6 @@ export const navItems: NavItem[] = [
     summary: "What Flowmon recorded, the Rules that watch for it, scheduled Reports and where messages go.",
   },
   {
-    title: "System logs",
-    group: "Manage",
-    permission: "system:logs",
-    path: "/system-logs",
-    area: "settings",
-    ready: true,
-    filters: { exporter: false, timeRange: true },
-    icon: Terminal,
-    summary: "What Flowmon itself logs, and a switch to turn on debug logging for a while.",
-  },
-  {
     title: "Settings",
     group: "Manage",
     permission: "read",
@@ -137,7 +140,18 @@ export const navItems: NavItem[] = [
     ready: true,
     filters: none,
     icon: Settings,
-    summary: "Local Networks, the Public URL, retention, databases and GeoIP.",
+    summary: "Local Networks, the Public URL, retention, databases, GeoIP and Diagnostics.",
+  },
+  {
+    title: "Setup guides",
+    group: "Manage",
+    permission: "read",
+    path: guidesPath,
+    area: "exporters",
+    ready: true,
+    filters: none,
+    icon: BookOpen,
+    summary: "How to set up a MikroTik router to send Flows and answer SNMP.",
   },
 ]
 
@@ -166,20 +180,56 @@ export type RouteMeta = {
 
 /** Title, active sidebar item and filters for any path, including ones not in the sidebar. */
 export function routeMeta(pathname: string): RouteMeta {
+  // The guide is the Setup guides item's page, under its own name.
+  if (pathname === guidesPath) return { ...within(guidesPath), title: "MikroTik setup guide", filters: none }
   const item = navItems.find((i) => i.path === pathname)
   if (item) return { ...within(item.path), filters: item.ready ? item.filters : none }
-  if (pathname === "/notifications/activity") return { ...within("/notifications"), filters: { exporter: false, timeRange: true } }
+  // Diagnostics reads Flowmon's own log lines, so the time range applies.
+  if (pathname === "/settings/diagnostics") return { ...within("/settings", settingsPages.diagnostics), filters: { exporter: false, timeRange: true } }
   if (pathname.startsWith("/notifications/")) return { ...within("/notifications"), filters: none }
-  if (pathname.startsWith("/settings/")) return { ...within("/settings"), filters: none }
+  if (pathname.startsWith("/settings/")) return { ...within("/settings", settingsPageTitle(pathname)), filters: none }
   if (pathname.startsWith("/hosts/")) return { ...within("/hosts", "Local Host"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/devices/")) return { ...within("/hosts", "Device"), filters: { exporter: true, timeRange: true } }
   if (pathname.startsWith("/remote/")) return { ...within("/remote", "Remote IP"), filters: { exporter: true, timeRange: true } }
+  if (pathname.startsWith("/sources/exporters/")) return { ...within("/sources", "Exporter"), filters: none }
   if (pathname.startsWith("/snmp/")) return { ...within("/sources", "SNMP device"), filters: { exporter: false, timeRange: true } }
   if (pathname.startsWith("/dns/")) return { ...within("/dns", "Domain"), filters: { exporter: false, timeRange: true } }
   if (pathname === "/profile") return { title: "Profile", area: "settings", icon: UserRound, activePath: "", filters: none }
-  if (pathname === "/guide/mikrotik") return { ...within("/sources", "MikroTik setup guide"), filters: none }
   if (pathname === "/guide/classification") return { ...within("/sources", "Classification guide"), filters: none }
   return { title: "Page not found", area: "overview", icon: CircleHelp, activePath: "", filters: none }
+}
+
+/** The pages below Settings (/settings/<key>), by the name the page and the tab title use. The rest of Settings is rows on its page. */
+export const settingsPages: Record<string, string> = {
+  users: "Users",
+  audit: "Audit log",
+  diagnostics: "Diagnostics",
+}
+
+function settingsPageTitle(pathname: string): string | undefined {
+  const page = pathname.slice("/settings/".length)
+  return Object.hasOwn(settingsPages, page) ? settingsPages[page] : undefined
+}
+
+/** The tabs of Notifications (/notifications/<key>). */
+export const notificationTabs = { rules: "Rules", reports: "Reports", channels: "Channels" } as const
+
+/**
+ * The browser tab's title for a path: "<Page> · Flowmon", with the page's parent between for one
+ * inside another ("printer-1 · Devices · Flowmon"). `subject` is what a detail page is about, once
+ * it knows ("printer-1"); until then the page's own name stands in.
+ */
+export function documentTitle(pathname: string, subject?: string): string {
+  const meta = routeMeta(pathname)
+  const [, area, page = ""] = pathname.split("/")
+  const within = (names: Record<string, string>, parent: string) => (names[page] ? [names[page], parent] : [parent])
+  const parts =
+    area === "settings" ? within(settingsPages, "Settings")
+    : area === "notifications" ? within(notificationTabs, "Notifications")
+    : area === "sources" && page === "exporters" ? [subject || meta.title, "Exporters"]
+    : meta.parent ? [subject || meta.title, meta.parent.title]
+    : [meta.title]
+  return [...parts, "Flowmon"].join(" · ")
 }
 
 /**

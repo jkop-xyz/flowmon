@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter } from "react-router"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { Permission } from "@/lib/auth"
+import { LogsPage } from "@/pages/logs-page"
+import { expectNoInternalIds } from "@/test/no-internal-ids"
+import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
+
+const line = {
+  time: "2026-12-08T10:00:00Z",
+  received: "2026-12-08T10:00:00Z",
+  source: "68ad50c30b7d1e7e",
+  sender: "192.0.2.5",
+  host: "edge",
+  app: "sshd",
+  severity: 6,
+  severityName: "info",
+  message: "session opened",
+}
+
+/** Three minutes of lines up to 10:03, an error in the second. */
+const histogram = {
+  from: "2026-12-08T10:00:00Z",
+  to: "2026-12-08T10:03:00Z",
+  step: 60,
+  series: [
+    { severity: "error", counts: [0, 2, 0] },
+    { severity: "info", counts: [5, 7, 4] },
+  ],
+  cutShort: [],
+}
+
+const kinds = ["otlp", "journal", "syslog"].map((name) => ({ name, title: name, category: "logs", description: "", fields: [] }))
+
+const fetchMock = vi.fn()
+const requests = (prefix: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith(prefix))
+const logRequests = () => requests("/api/logs?")
+
+function renderLogs({ permissions, lines, sources, sourceFacets = [], at = "/logs" }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[]; at?: string }) {
+  fetchMock.mockImplementation((url: string) => {
+    const body = url.startsWith("/api/logs/facets")
+      ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [] }
+      : url.startsWith("/api/logs/histogram")
+        ? histogram
+        : { lines, next: "", scanned: 0, cutShort: [] }
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }))
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+  client.setQueryData(["session"], { username: "test", permissions })
+  client.setQueryData(["sources"], { kinds, sources })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[at]}>
+        <TooltipProvider>
+          <LogsPage />
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const admin: Permission[] = ["read", "logs:read", "system:logs", "sources:write"]
+const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices", enabled: true, settings: {}, secretsSet: [], locked: false, health: { state: "healthy" } }
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock.mockReset())
+  // Radix's Select, which the filter menus are, needs these in jsdom.
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => {}
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  stubViewport(DESKTOP)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe("Logs and Flowmon's own lines", () => {
+  it("asks for the lines without Flowmon's own by default, and with them once the switch is on", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(logRequests().length).toBeGreaterThan(0)
+    expect(logRequests().every((u) => new URL(u, "http://x").searchParams.getAll("excludeSource").join() === "flowmon")).toBe(true)
+
+    fetchMock.mockClear()
+    await userEvent.click(screen.getByRole("switch", { name: "Flowmon's own lines" }))
+    await screen.findByText("session opened")
+    expect(logRequests().length).toBeGreaterThan(0)
+    expect(logRequests().some((u) => new URL(u, "http://x").searchParams.has("excludeSource"))).toBe(false)
+  })
+
+  it("offers the switch only to someone who may read Flowmon's own logs", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(screen.queryByRole("switch", { name: "Flowmon's own lines" })).toBeNull()
+    expect(logRequests().some((u) => u.includes("excludeSource"))).toBe(false)
+  })
+
+  it("no longer points at System logs: it moved into Settings", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(screen.queryByRole("link", { name: "System logs" })).toBeNull()
+  })
+
+  it("names a line's Data Source and never shows its ID", async () => {
+    const { container } = renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    await userEvent.click(screen.getByRole("button", { name: "Expand line" }))
+    const source = screen.getByRole("link", { name: "Network devices (syslog)" })
+    expect(source.getAttribute("href")).toBe(`/sources?syslog=${syslog.id}#kind-syslog`)
+    expect(screen.getByRole("button", { name: "Filter on source Network devices (syslog)" })).toBeTruthy()
+    expectNoInternalIds(container, [syslog.id])
+  })
+
+  it("names the Data Sources in the source filter menu, numbering the deleted ones", async () => {
+    const gone = ["00ff00ff00ff00ff", "5e1a3d1cc7027547"]
+    renderLogs({
+      permissions: admin,
+      lines: [line],
+      sources: [syslog],
+      sourceFacets: [{ value: syslog.id, count: 4 }, ...gone.map((value) => ({ value, count: 2 }))],
+    })
+    await screen.findByText("session opened")
+    await userEvent.click(await screen.findByRole("combobox", { name: "Data Source" }))
+    expect(await screen.findByRole("option", { name: /Network devices \(syslog\)/ })).toBeTruthy()
+    expect(screen.getByRole("option", { name: /deleted source 1/ })).toBeTruthy()
+    expect(screen.getByRole("option", { name: /deleted source 2/ })).toBeTruthy()
+    expectNoInternalIds(document.body, [syslog.id, ...gone])
+  })
+
+  it("shows an empty state that links to the three log senders on Sources, when only Flowmon's own lines exist", async () => {
+    renderLogs({ permissions: admin, lines: [], sources: [] })
+    await screen.findByText("No logs yet")
+    const href = (name: string) => screen.getByRole("link", { name }).getAttribute("href")
+    expect(href("OTLP")).toBe("/sources#kind-otlp")
+    expect(href("Journal")).toBe("/sources#kind-journal")
+    expect(href("Syslog")).toBe("/sources#kind-syslog")
+  })
+})
+
+describe("the lines per step by severity", () => {
+  const at = "/logs?from=2026-12-08T10:00:00Z&to=2026-12-08T10:03:00Z&host=edge"
+
+  it("asks with the page's filters, and a severity in its legend sets the minimum severity", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog], at })
+    const error = await screen.findByRole("button", { name: "Show error and more severe lines" })
+    const asked = new URL(requests("/api/logs/histogram")[0], "http://x").searchParams
+    expect(asked.get("host")).toBe("edge")
+    expect(asked.get("from")).toBe("2026-12-08T10:00:00.000Z")
+    expect(screen.getByRole("button", { name: "Show info and more severe lines" }).getAttribute("aria-pressed")).toBe("false")
+
+    fetchMock.mockClear()
+    await userEvent.click(error)
+    const pressed = await screen.findByRole("button", { name: "Show every severity, not only error and more severe" })
+    expect(pressed.getAttribute("aria-pressed")).toBe("true")
+    expect(logRequests().some((u) => new URL(u, "http://x").searchParams.get("severity") === "error")).toBe(true)
+    expect(requests("/api/logs/histogram").some((u) => new URL(u, "http://x").searchParams.get("severity") === "error")).toBe(true)
+
+    // Clicking it again shows every severity.
+    await userEvent.click(pressed)
+    expect((await screen.findByRole("button", { name: "Show error and more severe lines" })).getAttribute("aria-pressed")).toBe("false")
+  })
+
+  it("picks a window with the arrow keys and offers to zoom to it or open its Flows, not Logs again", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog], at })
+    await screen.findByRole("button", { name: "Show error and more severe lines" })
+    const chart = screen.getByRole("group", { name: /^Chart\. Use the left and right arrow keys/ })
+    chart.focus()
+    await userEvent.keyboard("{ArrowRight}")
+    const popover = await screen.findByRole("group", { name: /^Selected window/ })
+    expect(popover.textContent).toContain("Zoom everything to this window")
+    expect(popover.textContent).toContain("Peak info 4 lines")
+    expect(screen.getByRole("link", { name: "Flows" }).getAttribute("href")).toContain("/flows?")
+    expect(screen.queryByRole("link", { name: "Logs" })).toBeNull()
+  })
+})
+
+describe("an expanded line's context", () => {
+  it("links to its host's minutes around it, and to the Flows and pages of what it names", async () => {
+    const named = {
+      ...line,
+      ips: [
+        { field: "sender", address: "192.0.2.5", local: true },
+        { field: "remote", address: "198.51.100.7", local: false },
+        { field: "peer", address: "198.51.100.7", local: false },
+      ],
+      device: { mac: "02:00:5e:00:00:20", label: "Edge router" },
+    }
+    renderLogs({ permissions: ["read", "logs:read"], lines: [named], sources: [syslog], at: "/logs?q=session&severity=info" })
+    await screen.findByText("session opened")
+    await userEvent.click(screen.getByRole("button", { name: "Expand line" }))
+    const nav = screen.getByRole("navigation", { name: "Around this line" })
+    const href = (name: string | RegExp) => new URL(within(nav).getByRole("link", { name }).getAttribute("href")!, "http://x")
+
+    const host = href("± 2 min from this host")
+    expect(host.pathname).toBe("/logs")
+    expect(Object.fromEntries(host.searchParams)).toEqual({ from: "2026-12-08T09:58:00Z", to: "2026-12-08T10:02:00Z", host: "edge" })
+
+    const flows = href("Flows of 198.51.100.7 around this time")
+    expect(flows.pathname).toBe("/flows")
+    expect(flows.searchParams.get("remote")).toBe("198.51.100.7")
+    expect(href("Flows of 192.0.2.5 around this time").searchParams.get("host")).toBe("192.0.2.5")
+    expect(href("Remote IP page of 198.51.100.7").pathname).toBe("/remote/198.51.100.7")
+    expect(href("Local Host page of 192.0.2.5").pathname).toBe("/hosts/192.0.2.5")
+    expect(href("Device page of Edge router").pathname).toBe("/devices/02:00:5e:00:00:20")
+    // An address named twice is offered once.
+    expect(within(nav).getAllByRole("link", { name: /198\.51\.100\.7/ })).toHaveLength(2)
+  })
+})
+
+describe("Logs on a phone", () => {
+  const long = { ...line, message: "Failed password for invalid user admin from 203.0.113.9 port 51544 ssh2 after three tries" }
+
+  it("shows each line as a list row: time, severity, host and app on line one, then the whole message", async () => {
+    stubViewport(PHONE)
+    const { container } = renderLogs({ permissions: admin, lines: [long], sources: [syslog] })
+    await screen.findByText(long.message)
+    expect(container.querySelector("table")).toBeNull()
+    const row = within(screen.getByRole("list", { name: "Log lines" })).getByRole("listitem")
+    const lineOne = within(row).getByRole("button")
+    expect(lineOne.textContent).toContain("info")
+    expect(lineOne.textContent).toContain("edge · sshd")
+    expect(lineOne.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("opens a line in place with its fields and the context around it", async () => {
+    stubViewport(PHONE)
+    renderLogs({ permissions: admin, lines: [long], sources: [syslog] })
+    await screen.findByText(long.message)
+    const list = screen.getByRole("list", { name: "Log lines" })
+    await userEvent.click(within(list).getByRole("button", { name: /info/ }))
+    expect(within(list).getByRole("button", { name: /info/ }).getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByRole("navigation", { name: "Around this line" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Filter on host edge" })).toBeTruthy()
+  })
+
+  it("puts the menus behind a Filters button that says how many are set", async () => {
+    stubViewport(PHONE)
+    renderLogs({ permissions: admin, lines: [long], sources: [syslog], at: "/logs?severity=warning&host=edge" })
+    await screen.findByText(long.message)
+    expect(screen.queryByRole("combobox", { name: "Minimum severity" })).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: /Filters · 2 set/ }))
+    const sheet = await screen.findByRole("dialog", { name: "Filters" })
+    expect(within(sheet).getByRole("combobox", { name: "Minimum severity" })).toBeTruthy()
+    expect(within(sheet).getByRole("combobox", { name: "Host" })).toBeTruthy()
+  })
+})

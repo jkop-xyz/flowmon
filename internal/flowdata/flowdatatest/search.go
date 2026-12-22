@@ -11,6 +11,7 @@ import (
 var searchCases = []testCase{
 	{"SeenRemoteFromTheTopRemoteIPs", testSeenRemote},
 	{"SearchDomainsAndASNOwners", testSearchDomainsAndASNs},
+	{"SearchDNSNames", testSearchDNSNames},
 }
 
 // A Remote IP is seen once a Top Remote IPs list holds it, with what its Flows were stored with.
@@ -77,4 +78,43 @@ func testSearchDomainsAndASNs(t *testing.T, newEngine NewEngine) {
 	eq(t, "by number", s.SearchASNs("AS64501", 10), []flowdata.ASNHit{{ASN: 64501, Name: "Sample Hosting"}})
 	eq(t, "by bare number", s.SearchASNs("64501", 10), []flowdata.ASNHit{{ASN: 64501, Name: "Sample Hosting"}})
 	eq(t, "limit", len(s.SearchASNs("e", 1)), 1)
+}
+
+// DNS names: full names, and Registrable Domains counting the names under them, since a time.
+func testSearchDNSNames(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	under := func(at time.Time, name, registrable string, blocked bool) flowdata.DNSQuery {
+		q := query(at, "192.168.88.44", name)
+		q.Registrable, q.Blocked = registrable, blocked
+		return q
+	}
+	must(t, s.WriteDNS(ctx, []flowdata.DNSQuery{
+		under(t0, "api.smarttv.example", "smarttv.example", true),
+		under(t0.Add(time.Minute), "api.smarttv.example", "smarttv.example", true),
+		under(t0.Add(2*time.Minute), "smarttv.example", "smarttv.example", false),
+		under(t0.Add(3*time.Minute), "www.example.net", "example.net", false),
+		// Before the time searched from: on the same day, and on the day before.
+		under(t0.Add(-2*time.Hour), "early.smarttv.example", "smarttv.example", false),
+		under(t0.Add(-48*time.Hour), "old.smarttv.example", "smarttv.example", false),
+	}))
+	since := t0.Add(-time.Hour)
+
+	got, err := s.SearchDNSNames(ctx, "SmartTV", since, 10)
+	must(t, err)
+	eq(t, "a name that starts with it, then one that has it inside", got, []flowdata.DNSNameHit{
+		{Name: "smarttv.example", Lookups: 3, Blocked: 2},
+		{Name: "api.smarttv.example", Lookups: 2, Blocked: 2},
+	})
+	got, err = s.SearchDNSNames(ctx, "api.smarttv.example", since, 10)
+	must(t, err)
+	eq(t, "an exact match", got, []flowdata.DNSNameHit{{Name: "api.smarttv.example", Lookups: 2, Blocked: 2}})
+	got, err = s.SearchDNSNames(ctx, ".example", since, 1)
+	must(t, err)
+	eq(t, "limit: the most looked up of those with it inside", got, []flowdata.DNSNameHit{{Name: "smarttv.example", Lookups: 3, Blocked: 2}})
+	got, err = s.SearchDNSNames(ctx, "early", t0.Add(-49*time.Hour), 10)
+	must(t, err)
+	eq(t, "an earlier time", got, []flowdata.DNSNameHit{{Name: "early.smarttv.example", Lookups: 1}})
+	got, err = s.SearchDNSNames(ctx, "nothing", since, 10)
+	must(t, err)
+	eq(t, "no match", len(got), 0)
 }

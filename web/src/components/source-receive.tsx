@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { fetchSettings, type SourceKind } from "@/lib/api"
 import { receiveAddress } from "@/lib/receive-address"
 
-function CopyButton({ text }: { text: string }) {
+export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {

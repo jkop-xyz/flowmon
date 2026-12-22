@@ -1,12 +1,17 @@
 // Package interfaces keeps each Exporter's Interfaces: interface number → name mappings
-// with the time range each was valid, and Interface Roles by name (ADR 0003). Interfaces
-// are identified by name, because numbers can change after a reconnect or reboot.
+// with the time range each was valid, and Interface Roles (ADR 0003). Interfaces are
+// identified by name, because numbers can change after a reconnect or reboot. An
+// Interface that has no name yet holds its role by number until it gets one, and the
+// role moves onto the name then.
 package interfaces
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -47,7 +52,8 @@ type Persister interface {
 	InterfaceMappings(ctx context.Context) ([]flowstore.MappingRecord, error)
 	ReplaceMapping(ctx context.Context, m flowstore.MappingRecord) error
 	InterfaceRoles(ctx context.Context) (map[netip.Addr]map[string]string, error)
-	SetInterfaceRoles(ctx context.Context, exporter netip.Addr, roles map[string]string) error
+	InterfaceIndexRoles(ctx context.Context) (map[netip.Addr]map[uint32]string, error)
+	SetInterfaceRoles(ctx context.Context, exporter netip.Addr, byName map[string]string, byIndex map[uint32]string) error
 }
 
 type mapping struct {
@@ -56,8 +62,9 @@ type mapping struct {
 	from, to time.Time // to is zero while current
 }
 
-// Change is a mapping change, or a name an Exporter reported that conflicts with one
-// the user set. Shown as a warning on the Sources page.
+// Change is a mapping change the Exporter or SNMP made, or a name one of them reported for an
+// Interface the user named that differs from the last name the Exporter or SNMP gave it.
+// Shown as a warning on the Exporter's page.
 type Change struct {
 	Index    uint32    `json:"index"`
 	OldName  string    `json:"oldName"`
@@ -74,15 +81,32 @@ const ChangeWindow = 7 * 24 * time.Hour
 type Registry struct {
 	store Persister
 
+	// rolesMu orders the writers of roles, so the store write that persists them can run
+	// without holding mu, which the classifier's reads wait on. Take it before mu.
+	rolesMu sync.Mutex
+
 	mu       sync.RWMutex
 	mappings map[netip.Addr]map[uint32][]mapping // oldest first
 	roles    map[netip.Addr]map[string]Role
-	changes  map[netip.Addr][]Change
+	// indexRoles are the roles of Interfaces that have no name yet.
+	indexRoles map[netip.Addr]map[uint32]Role
+	changes    map[netip.Addr][]Change
+	// reported is the name a source last reported for an Interface the user named, which it
+	// can't replace: a conflict is news only when the reported name changes. It is not stored,
+	// so after a restart the mapping history stands in for it.
+	reported map[reportKey]string
+}
+
+type reportKey struct {
+	exporter netip.Addr
+	index    uint32
+	source   string
 }
 
 // Load returns a Registry with the stored mappings and roles.
 func Load(ctx context.Context, store Persister) (*Registry, error) {
-	r := &Registry{store: store, mappings: map[netip.Addr]map[uint32][]mapping{}, roles: map[netip.Addr]map[string]Role{}, changes: map[netip.Addr][]Change{}}
+	r := &Registry{store: store, mappings: map[netip.Addr]map[uint32][]mapping{}, roles: map[netip.Addr]map[string]Role{}, indexRoles: map[netip.Addr]map[uint32]Role{}, changes: map[netip.Addr][]Change{},
+		reported: map[reportKey]string{}}
 	if store == nil {
 		return r, nil
 	}
@@ -106,6 +130,22 @@ func Load(ctx context.Context, store Persister) (*Registry, error) {
 			r.roles[exp][name] = Role(role)
 		}
 	}
+	byIndex, err := store.InterfaceIndexRoles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for exp, roles := range byIndex {
+		r.indexRoles[exp] = map[uint32]Role{}
+		for index, role := range roles {
+			r.indexRoles[exp][index] = Role(role)
+		}
+	}
+	// A fold that failed in an earlier run left a role on a number that has a name by now.
+	for exp := range r.indexRoles {
+		if err := r.foldRoles(ctx, exp); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }
 
@@ -120,8 +160,9 @@ func current(hist []mapping) (mapping, bool) {
 var ErrBadName = errors.New("interfaces: name must be 1–64 characters")
 
 // SetName maps an interface number to a name from a source. A name the user set is only
-// replaced by the user; a different name from SNMP or an Options Template is recorded as
-// a conflict instead. It reports whether the mapping changed.
+// replaced by the user; when SNMP or an Options Template reports a name for it other than
+// the last one reported, that is recorded as a conflict instead. It reports whether the
+// mapping changed.
 func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint32, name, source string, now time.Time) (bool, error) {
 	if name == "" || len([]rune(name)) > 64 {
 		return false, ErrBadName
@@ -132,9 +173,15 @@ func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint3
 	switch {
 	case ok && cur.name == name:
 		r.mu.Unlock()
-		return false, nil
+		// Nothing changed, but an earlier fold of this Interface's role may have failed.
+		return false, r.foldRoles(ctx, exporter)
 	case ok && priority(source) < priority(cur.source):
-		r.recordLocked(exporter, Change{Index: index, OldName: cur.name, NewName: name, Source: source, At: now.UTC(), Conflict: true})
+		// The Exporter still saying what it said when the user renamed it is no news; a new
+		// name from it is, such as another Interface taking the number.
+		if r.lastReportedLocked(exporter, index, source) != name {
+			r.recordLocked(exporter, Change{Index: index, OldName: cur.name, NewName: name, Source: source, At: now.UTC(), Conflict: true})
+		}
+		r.reported[reportKey{exporter, index, source}] = name
 		r.mu.Unlock()
 		return false, nil
 	}
@@ -146,7 +193,6 @@ func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint3
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.mappings[exporter] == nil {
 		r.mappings[exporter] = map[uint32][]mapping{}
 	}
@@ -155,10 +201,96 @@ func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint3
 		hist[len(hist)-1].to = now.UTC()
 	}
 	r.mappings[exporter][index] = append(hist, mapping{name: name, source: source, from: now.UTC()})
-	if ok {
+	// The user's own rename is no news to them: only the Exporter's or SNMP's is recorded.
+	if ok && source != SourceUser {
 		r.recordLocked(exporter, Change{Index: index, OldName: cur.name, NewName: name, Source: source, At: now.UTC()})
 	}
-	return true, nil
+	r.mu.Unlock()
+	return true, r.foldRoles(ctx, exporter)
+}
+
+// foldRoles moves each role an Interface holds by number onto its name, once the number has
+// one. A name that already has a role of its own keeps it, and the number's role is dropped:
+// the name is what stays with the Interface across renumbering. Nothing to fold is no write,
+// and running it again changes nothing.
+func (r *Registry) foldRoles(ctx context.Context, exporter netip.Addr) error {
+	r.rolesMu.Lock()
+	defer r.rolesMu.Unlock()
+	r.mu.RLock()
+	byName := maps.Clone(r.roles[exporter])
+	byIndex := maps.Clone(r.indexRoles[exporter])
+	indexes := make([]uint32, 0, len(byIndex))
+	for index := range byIndex {
+		if _, named := current(r.mappings[exporter][index]); named {
+			indexes = append(indexes, index)
+		}
+	}
+	slices.Sort(indexes)
+	for _, index := range indexes {
+		m, _ := current(r.mappings[exporter][index])
+		if byName == nil {
+			byName = map[string]Role{}
+		}
+		if _, has := byName[m.name]; !has {
+			byName[m.name] = byIndex[index]
+		}
+		delete(byIndex, index)
+	}
+	r.mu.RUnlock()
+	if len(indexes) == 0 {
+		return nil
+	}
+	return r.storeRoles(ctx, exporter, byName, byIndex)
+}
+
+// storeRoles persists an Exporter's roles, then replaces them in memory. Callers hold
+// rolesMu and not mu: the store write doesn't hold up readers.
+func (r *Registry) storeRoles(ctx context.Context, exporter netip.Addr, byName map[string]Role, byIndex map[uint32]Role) error {
+	if r.store != nil {
+		names := map[string]string{}
+		for name, role := range byName {
+			names[name] = string(role)
+		}
+		indexes := map[uint32]string{}
+		for index, role := range byIndex {
+			indexes[index] = string(role)
+		}
+		if err := r.store.SetInterfaceRoles(ctx, exporter, names, indexes); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.roles[exporter] = byName
+	r.indexRoles[exporter] = byIndex
+	return nil
+}
+
+// roleLocked is the role of an Interface: its name's, or the one it holds by number while
+// its name has none (a fold waiting to run). Callers hold r.mu.
+func (r *Registry) roleLocked(exporter netip.Addr, index uint32) Role {
+	if m, ok := current(r.mappings[exporter][index]); ok {
+		if role := r.roles[exporter][m.name]; role != "" {
+			return role
+		}
+	}
+	return r.indexRoles[exporter][index]
+}
+
+// lastReportedLocked is the name an Interface was last reported by: the one source reported
+// since the user named it, or else the last name SNMP or an Options Template gave it in the
+// mapping history. "" if neither, which no report matches. Callers hold r.mu.
+func (r *Registry) lastReportedLocked(exporter netip.Addr, index uint32, source string) string {
+	if name, ok := r.reported[reportKey{exporter, index, source}]; ok {
+		return name
+	}
+	hist := r.mappings[exporter][index]
+	for i := len(hist) - 1; i >= 0; i-- {
+		if hist[i].source != SourceUser {
+			return hist[i].name
+		}
+	}
+	return ""
 }
 
 func (r *Registry) recordLocked(exporter netip.Addr, c Change) {
@@ -207,20 +339,33 @@ func (r *Registry) Current(exporter netip.Addr) []Interface {
 	var out []Interface
 	for idx, hist := range r.mappings[exporter] {
 		if m, ok := current(hist); ok {
-			out = append(out, Interface{Index: idx, Name: m.name, Source: m.source, Role: r.roles[exporter][m.name]})
+			out = append(out, Interface{Index: idx, Name: m.name, Source: m.source, Role: r.roleLocked(exporter, idx)})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
 	return out
 }
 
-// Roles returns an Exporter's roles by interface name.
+// RoleOf is the role of an interface number now: its name's role, or the role it holds
+// by number while it has no name.
+func (r *Registry) RoleOf(exporter netip.Addr, index uint32) Role {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.roleLocked(exporter.Unmap(), index)
+}
+
+// Roles returns an Exporter's roles by interface name, for describing a change. An
+// Interface with no name is listed as "interface N".
 func (r *Registry) Roles(exporter netip.Addr) map[string]Role {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := map[string]Role{}
-	for k, v := range r.roles[exporter.Unmap()] {
-		out[k] = v
+	exporter = exporter.Unmap()
+	out := maps.Clone(r.roles[exporter])
+	if out == nil {
+		out = map[string]Role{}
+	}
+	for index, role := range r.indexRoles[exporter] {
+		out[fmt.Sprintf("interface %d", index)] = role
 	}
 	return out
 }
@@ -229,30 +374,50 @@ func (r *Registry) Roles(exporter netip.Addr) map[string]Role {
 var ErrBadRole = errors.New("interfaces: role must be wan, lan or tunnel")
 
 // SetRoles replaces an Exporter's Interface Roles. Interfaces not listed have no role.
-func (r *Registry) SetRoles(ctx context.Context, exporter netip.Addr, roles map[string]Role) error {
+// byName keys are interface names. byIndex keys are interface numbers: the role goes on
+// the number's current name, or stays on the number while it has none.
+func (r *Registry) SetRoles(ctx context.Context, exporter netip.Addr, byName map[string]Role, byIndex map[uint32]Role) error {
 	exporter = exporter.Unmap()
-	stored := map[string]string{}
-	for name, role := range roles {
+	valid := func(role Role) (bool, error) {
 		switch role {
 		case RoleWAN, RoleLAN, RoleTunnel:
-			stored[name] = string(role)
+			return true, nil
 		case "":
-		default:
-			return ErrBadRole
+			return false, nil
+		}
+		return false, ErrBadRole
+	}
+	names := map[string]Role{}
+	for name, role := range byName {
+		ok, err := valid(role)
+		if err != nil {
+			return err
+		}
+		if ok {
+			names[name] = role
 		}
 	}
-	if r.store != nil {
-		if err := r.store.SetInterfaceRoles(ctx, exporter, stored); err != nil {
+	indexes := map[uint32]Role{}
+	for _, role := range byIndex {
+		if _, err := valid(role); err != nil {
 			return err
 		}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.roles[exporter] = map[string]Role{}
-	for name, role := range stored {
-		r.roles[exporter][name] = Role(role)
+	r.rolesMu.Lock()
+	defer r.rolesMu.Unlock()
+	r.mu.RLock()
+	for index, role := range byIndex {
+		if ok, _ := valid(role); !ok || index == 0 {
+			continue
+		}
+		if m, named := current(r.mappings[exporter][index]); named {
+			names[m.name] = role
+		} else {
+			indexes[index] = role
+		}
 	}
-	return nil
+	r.mu.RUnlock()
+	return r.storeRoles(ctx, exporter, names, indexes)
 }
 
 // Changes returns mapping changes and conflicts from the last ChangeWindow.
@@ -273,12 +438,16 @@ func (r *Registry) RoleAt(exporter netip.Addr, index uint32, at time.Time) class
 	if index == 0 {
 		return classify.IfSelf
 	}
-	name, ok := r.NameAt(exporter, index, at)
-	if !ok {
-		return classify.IfUnknown
-	}
+	name, named := r.NameAt(exporter, index, at)
 	r.mu.RLock()
-	role := r.roles[exporter.Unmap()][name]
+	role := r.indexRoles[exporter.Unmap()][index]
+	if named {
+		role = r.roles[exporter.Unmap()][name]
+		// Right after naming, before the fold has run, the name takes the role its number held.
+		if cur, ok := current(r.mappings[exporter.Unmap()][index]); role == "" && ok && cur.name == name {
+			role = r.indexRoles[exporter.Unmap()][index]
+		}
+	}
 	r.mu.RUnlock()
 	switch role {
 	case RoleWAN:

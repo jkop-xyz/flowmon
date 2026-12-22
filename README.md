@@ -57,12 +57,12 @@ Forgot the admin password? Run `docker exec -it flowmon flowmon admin reset-pass
 - Receives IPFIX, NetFlow v9 and NetFlow v5 over UDP, including biflows (RFC 5103) and sampled exports, which are scaled up and marked as estimates.
 - Gives every Flow a Direction (inbound, outbound, internal or transit) from the router's Interface Roles or your Local Networks. [Internal Exporters](docs/internal-exporters.md), such as a hypervisor, add the traffic the router can't see without counting anything twice.
 - The Overview shows bandwidth, the Devices and domains using the line right now, and the line's load from the router's own counters. A world map and top lists show countries, ASN Owners, Remote IPs and Service Ports, also for ranges older than raw retention.
-- The Flow Explorer filters, sorts and pages raw Flows, and it shows every field each Flow arrived with.
+- The Flow Explorer filters, sorts and pages raw Flows, groups them by Local Host, Peer, Service or Exporter with sums, and shows every field each Flow arrived with.
 - Finds each Flow's Device from the MAC addresses in the record, with vendor names from the IEEE registries. A Device keeps its name when its address changes, and Private Addresses that rotate can be merged into one Device. Host Labels name an address or a whole prefix, such as the `/64` of an IPv6 network.
 - Gives each Remote IP its country and ASN Owner from GeoIP, its reverse DNS name, and its registration details from RDAP. Domain Attribution matches Flows to the domains that were looked up.
 - Collects AdGuard Home's query log: every lookup, which Device asked, and what was blocked.
 - Polls the router and other devices over SNMP v3 or v2c each minute: interface traffic, errors and status, device health, and ARP and IPv6 neighbor tables. Reconciliation compares the router's counters with the bytes in Flows.
-- The [search box](docs/search.md) (`Ctrl+K` or `/`) goes straight to a Device, Local Host, Remote IP or Exporter from an address, a MAC or a name.
+- The [search box](docs/search.md) (`Ctrl+K` or `/`) goes straight to a Device, Local Host, Remote IP, Exporter or domain from an address, a MAC or a name.
 
 <table>
   <tr>
@@ -120,7 +120,7 @@ Forgot the admin password? Run `docker exec -it flowmon flowmon admin reset-pass
 - Rules watch for a new Device, Flows that stop, a failing Data Source, DNS that goes around AdGuard Home, a busy line, and Log Lines that match a filter. The Rules that report a Device's first contact with a new ASN Owner, country, Registrable Domain or inbound Service Port start off.
 - Channels deliver to ntfy, email, Discord, Telegram, Gotify or a signed webhook. A Rule tells Channels, users, or both.
 - Reports send a summary on a schedule, such as last week's WAN usage and the busiest Devices every Monday.
-- Activity lists every Event, sent or not. Each Event links to its cause, such as the Device, and to the System logs around it.
+- Activity lists every Event, sent or not. Each Event links to its cause, such as the Device, and to the Diagnostics log around it.
 
 See [docs/notifications.md](docs/notifications.md) for each Channel's settings, the Rules, the Message Templates and the webhook body.
 
@@ -129,7 +129,7 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/notifications-activity-dark.png">
-        <img src="docs/images/notifications-activity-light.png" alt="Notifications, Activity tab: a Data Source that failed and recovered and a burst of error log lines, each sent to an ntfy Channel and linked to its cause">
+        <img src="docs/images/notifications-activity-light.png" alt="Activity: a Data Source that failed and recovered and a burst of error log lines, each sent to an ntfy Channel and linked to its cause">
       </picture>
       <p align="center"><b>Activity</b>: every Event, with links to its cause</p>
     </td>
@@ -147,7 +147,7 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
 
 - The Logs page searches Log Lines by time, severity, host, app, unit, container and text, with a Live tail. An address in a line links to its Local Host or Remote IP page and to the Flows around that time.
 - Log senders are Data Sources: [syslog](docs/logs.md#syslog-routers-nas-boxes-and-other-devices) over UDP, TCP or TLS, a [systemd journal](docs/logs.md#journal-podman-servers-and-systemd-hosts) from `systemd-journal-upload`, and [OTLP logs](docs/logs.md#otlp-logs-stalwart-and-other-opentelemetry-apps) from Stalwart and other OpenTelemetry apps.
-- [System logs](docs/logs.md#system-logs) shows Flowmon's own logs to Admins, with secrets masked. An Admin can change the Log level for 15 minutes, an hour or until restart.
+- [Diagnostics](docs/logs.md#diagnostics-system-logs) shows Flowmon's own logs to Admins, with secrets masked. An Admin can change the Log level for 15 minutes, an hour or until restart.
 - A "Log lines match" Rule notifies when lines that match a filter arrive faster than a limit. The [log search API](docs/log-search.md) gives scripts the same searches.
 
 <table>
@@ -162,9 +162,9 @@ See [docs/notifications.md](docs/notifications.md) for each Channel's settings, 
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/system-logs-wide-dark.png">
-        <img src="docs/images/system-logs-wide-light.png" alt="System logs: the Log level setting above Flowmon's own log lines, with severity, component and message">
+        <img src="docs/images/system-logs-wide-light.png" alt="Settings, Diagnostics (formerly System logs): the Log level setting above Flowmon's own log lines, with severity, component and message">
       </picture>
-      <p align="center"><b>System logs</b>: Flowmon's own logs</p>
+      <p align="center"><b>Diagnostics</b>: Flowmon's own logs, in Settings</p>
     </td>
   </tr>
 </table>
@@ -235,12 +235,13 @@ The Flow Store holds Flows, Rollups, DNS Queries and Interface Counters, and the
 | [Internal Exporters](docs/internal-exporters.md) | Adding a hypervisor's traffic without counting anything twice |
 | [Search](docs/search.md) | What the search box understands, and its API |
 | [Notifications](docs/notifications.md) | Channels, Rules, Message Templates, Reports, users as Recipients, the webhook body and its signature |
-| [Logs](docs/logs.md) | The Logs page, System logs, and sending syslog, a journal or OTLP logs |
+| [Logs](docs/logs.md) | The Logs page, Settings > Diagnostics, and sending syslog, a journal or OTLP logs |
 | [Log search API](docs/log-search.md) | The routes behind the Logs page, for scripts |
 | [ClickHouse](docs/clickhouse.md) | When ClickHouse is worth it, running it next to Flowmon, and moving data there and back |
 | [Single sign-on](docs/sso.md) | Sign in with Authentik, Pocket ID, Keycloak or another OpenID Connect provider, with roles from groups |
 | [Two-factor sign-in](docs/two-factor.md) | Authenticator app codes and recovery codes for password logins, and the way back in after losing both |
 | [API tokens](docs/api-tokens.md) | Personal tokens for scripts, Home Assistant and Grafana, and what they can do |
+| [API changes in 2.8](docs/api-changes-2.8.md) | Routes, fields and answers that change in 2.8, for scripts written against 2.7 |
 | [Glossary](GLOSSARY.md) | What Flow, Exporter, Local Host, Device and the other terms mean here |
 
 Flowmon receives flows over UDP only. IPFIX over SCTP may come later ([#28](https://github.com/jkop-xyz/flowmon/issues/28)). IPFIX over TCP and RFC 6313 structured lists aren't planned.

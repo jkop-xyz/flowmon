@@ -8,7 +8,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { GuardedSheet } from "@/components/guarded-sheet"
+import { useDraft } from "@/hooks/use-draft"
+import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import {
   createNotificationRule,
   fetchTop,
@@ -21,6 +23,8 @@ import {
   type RuleTemplate,
 } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
+import { invalid, useFieldErrors } from "@/lib/field-errors"
+import { useSaveMutation } from "@/lib/query-client"
 import { fieldShown } from "@/lib/rule-fields"
 import { cn } from "@/lib/utils"
 
@@ -89,7 +93,17 @@ function DevicePicker({ id, value, onChange }: { id: string; value: string; onCh
   )
 }
 
-function ParamInput({ f, id, value, onChange }: { f: RuleField; id: string; value: string; onChange: (v: string) => void }) {
+/** What is wrong with a number field's text, or nothing. */
+function numberProblem(f: RuleField, text: string): string | undefined {
+  if (f.type !== "number" && f.type !== "decimal") return undefined
+  const n = Number(text)
+  if (!text.trim() || Number.isNaN(n)) return `Enter a number for ${f.label}.`
+  if (f.type === "number" && (!Number.isInteger(n) || n < 1)) return `${f.label} is a whole number, 1 or more.`
+  if (f.type === "decimal" && n < 0) return `${f.label} can't be less than 0.`
+  return undefined
+}
+
+function ParamInput({ f, id, value, onChange, error }: { f: RuleField; id: string; value: string; onChange: (v: string) => void; error?: string }) {
   switch (f.type) {
     case "select":
       return (
@@ -122,10 +136,11 @@ function ParamInput({ f, id, value, onChange }: { f: RuleField; id: string; valu
           value={value}
           placeholder={f.placeholder}
           onChange={(e) => onChange(e.target.value)}
+          {...invalid(id, error)}
         />
       )
   }
-  return <Input id={id} value={value} placeholder={f.placeholder} autoComplete="off" onChange={(e) => onChange(e.target.value)} />
+  return <Input id={id} value={value} placeholder={f.placeholder} autoComplete="off" onChange={(e) => onChange(e.target.value)} {...invalid(id, error)} />
 }
 
 /** How a Rule looked over the last 7 days. */
@@ -175,16 +190,17 @@ export function RuleSheet({
   rule?: NotificationRule
   open: boolean
   onClose: () => void
-  onSaved: () => void
+  /** Gets the Rule as saved. */
+  onSaved: (rule: NotificationRule) => void
 }) {
   const [templateId, setTemplateId] = useState(rule?.template ?? templates[0]?.id ?? "")
   // A built-in Rule with settings is edited from its own fields; the others are made from the list.
   const template = rule?.builtin ? { id: rule.template, name: rule.name, sentence: rule.sentence, params: rule.params } : templates.find((t) => t.id === templateId)
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
+    <GuardedSheet thing="Rule" open={open} onClose={onClose}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         <SheetHeader>
-          <SheetTitle>{rule ? "Edit Rule" : "New Rule"}</SheetTitle>
+          <SheetTitle>{rule ? "Edit Rule" : "Add Rule"}</SheetTitle>
           <SheetDescription>{rule ? rule.sentence : "Pick a Rule Template, then fill in its sentence."}</SheetDescription>
         </SheetHeader>
         {template && (
@@ -201,7 +217,7 @@ export function RuleSheet({
           />
         )}
       </SheetContent>
-    </Sheet>
+    </GuardedSheet>
   )
 }
 
@@ -220,7 +236,7 @@ function RuleForm({
   channels: Channel[]
   rule?: NotificationRule
   onClose: () => void
-  onSaved: () => void
+  onSaved: (rule: NotificationRule) => void
 }) {
   const [values, setValues] = useState(() => defaults(template, rule?.values))
   const [recipients, setRecipients] = useState<string[]>(rule?.recipients ?? channels.filter((c) => c.enabled).map((c) => c.id))
@@ -232,16 +248,20 @@ function RuleForm({
     for (const f of template.params) if (fieldShown(f, template.params, values)) out[f.key] = values[f.key] ?? ""
     return out
   }
-  const save = useMutation({
+  // A new Rule's row opens, comes into view with focus and is marked, which says it was added; a toast
+  // would cover that row on a phone.
+  const save = useSaveMutation({
     mutationFn: () =>
       rule
         ? updateNotificationRule(rule.id, { params: params(), recipients, cooldownSeconds: cooldown })
         : createNotificationRule({ template: template.id, params: params(), recipients, cooldownSeconds: cooldown }),
-    onSuccess: () => {
-      onSaved()
+    onSuccess: (saved) => {
+      onSaved(saved)
       onClose()
     },
-  })
+  }, { success: rule ? `${rule.name} saved.` : null, failed: "Couldn't save the Rule" })
+  const cancel = useDraft({ values, recipients, cooldown })
+  const { errors, check, clear } = useFieldErrors<string>(Object.fromEntries(template.params.map((f) => [f.key, id(f.key)])))
   const preview = useMutation({
     mutationFn: () => previewNotificationRule({ template: template.id, params: params(), cooldownSeconds: cooldown }),
     onMutate: () => setPreviewedAt(Date.now()),
@@ -249,17 +269,21 @@ function RuleForm({
   // Changing anything makes an earlier preview stale.
   const set = (k: string, v: string) => {
     preview.reset()
+    clear(k)
     setValues({ ...values, [k]: v })
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    const found = Object.fromEntries(
+      template.params.filter((f) => fieldShown(f, template.params, values)).map((f) => [f.key, numberProblem(f, values[f.key] ?? "")]),
+    )
+    if (check(found)) save.mutate()
   }
   const shown = template.params.filter((f) => fieldShown(f, template.params, values))
   const isUnit = (f: RuleField) => f.type === "select" && f.key.endsWith("unit")
 
   return (
-    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+    <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
         {!rule && (
           <Field id={id("template")} label="Rule Template" hint={template.sentence}>
@@ -281,16 +305,16 @@ function RuleForm({
           if (isUnit(f)) return null // shown beside the number before it
           const unit = shown[i + 1] && isUnit(shown[i + 1]) ? shown[i + 1] : undefined
           return (
-            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
+            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help} error={errors[f.key]}>
               {unit ? (
                 <div className="grid grid-cols-[1fr_auto] gap-2">
-                  <ParamInput f={f} id={id(f.key)} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
+                  <ParamInput f={f} id={id(f.key)} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} error={errors[f.key]} />
                   <div className="w-28">
                     <ParamInput f={unit} id={id(unit.key)} value={values[unit.key] ?? ""} onChange={(v) => set(unit.key, v)} />
                   </div>
                 </div>
               ) : (
-                <ParamInput f={f} id={id(f.key)} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
+                <ParamInput f={f} id={id(f.key)} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} error={errors[f.key]} />
               )}
             </Field>
           )
@@ -315,6 +339,9 @@ function RuleForm({
       </div>
       <div className="border-t p-4">
         <FormActions>
+          <Button type="button" variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
           <Button type="button" variant="outline" disabled={preview.isPending} onClick={() => preview.mutate()}>
             {preview.isPending ? "Checking…" : "Preview"}
           </Button>

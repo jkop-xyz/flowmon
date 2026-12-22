@@ -3,42 +3,74 @@ export type Health = {
   version: string
 }
 
-/** An API error carries the HTTP status and the server's message. */
+/**
+ * An API error carries the HTTP status and the server's message. `reported` is true when the
+ * message is Flowmon's own (a JSON `error`); a proxy's error page or a bare status text is not.
+ */
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  reported: boolean
+  constructor(status: number, message: string, reported = false) {
     super(message)
     this.status = status
+    this.reported = reported
   }
 }
 
-async function parse<T>(path: string, response: Response): Promise<T> {
-  if (!response.ok) {
-    let message = `${response.status} ${response.statusText}`
-    try {
-      const body = (await response.json()) as { error?: string }
-      if (body.error) message = body.error
-    } catch {
-      // not JSON: keep the status text
-    }
-    throw new ApiError(response.status, message || path)
+/** The browser got no answer at all: offline, refused, reset or timed out. Flowmon (or a proxy) never replied. */
+export class NetworkError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : "no connection")
+    this.name = "NetworkError"
+    this.cause = cause
   }
+}
+
+/** `fetch`, where a request that never gets an answer is a `NetworkError`, so nothing else reads as an outage. */
+export async function request(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init)
+  } catch (e) {
+    // A cancelled request rejects with an AbortError, which is not an outage. A TypeError is fetch's "no connection".
+    if (e instanceof TypeError) throw new NetworkError(e)
+    throw e
+  }
+}
+
+/** The error a failed response stands for. */
+export async function apiError(path: string, response: Response): Promise<ApiError> {
+  let message = `${response.status} ${response.statusText}`
+  let reported = false
+  try {
+    const body = (await response.json()) as { error?: string }
+    if (body.error) {
+      message = body.error
+      reported = true
+    }
+  } catch {
+    // not JSON: keep the status text
+  }
+  return new ApiError(response.status, message || path, reported)
+}
+
+async function parse<T>(path: string, response: Response): Promise<T> {
+  if (!response.ok) throw await apiError(path, response)
   return (await response.json()) as T
 }
 
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
-  return parse<T>(path, await fetch(path, { signal }))
+  return parse<T>(path, await request(path, { signal }))
 }
 
 export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   return parse<T>(
     path,
-    await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }),
+    await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }),
   )
 }
 
 export async function deleteJSON<T>(path: string): Promise<T> {
-  return parse<T>(path, await fetch(path, { method: "DELETE" }))
+  return parse<T>(path, await request(path, { method: "DELETE" }))
 }
 
 export function fetchHealth(signal?: AbortSignal) {
@@ -224,7 +256,7 @@ export const fetchClassificationHistory = (address: string, signal?: AbortSignal
 /** Removes a recorded change and its chart marker; the Flows keep their classification. */
 export async function deleteClassificationChange(address: string, t: string) {
   const path = `/api/exporters/${encodeURIComponent(address)}/classification-changes?t=${encodeURIComponent(t)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -376,8 +408,12 @@ export const approveExporter = (address: string, req: ApprovalRequest) =>
 export const ignoreExporter = (address: string) =>
   postJSON<unknown>(`/api/exporters/${encodeURIComponent(address)}/ignore`, {})
 
+/** Takes an ignored Exporter back with the name and settings it had. */
+export const receiveExporter = (address: string) =>
+  postJSON<unknown>(`/api/exporters/${encodeURIComponent(address)}/receive`, {})
+
 export async function forgetExporter(address: string) {
-  const response = await fetch(`/api/exporters/${encodeURIComponent(address)}`, { method: "DELETE" })
+  const response = await request(`/api/exporters/${encodeURIComponent(address)}`, { method: "DELETE" })
   if (!response.ok) throw new ApiError(response.status, "couldn't forget the Exporter")
 }
 
@@ -434,7 +470,7 @@ export function fetchInterfaces(address: string, signal?: AbortSignal) {
 export async function putJSON<T>(path: string, body: unknown): Promise<T> {
   return parse<T>(
     path,
-    await fetch(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    await request(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   )
 }
 
@@ -444,8 +480,9 @@ export const setInterfaceName = (address: string, index: number, name: string) =
 export const setClassification = (
   address: string,
   classificationMode: ClassificationMode,
-  roles: Record<string, InterfaceRole>,
-) => putJSON<InterfacesResponse>(`${exporterPath(address)}/classification`, { classificationMode, roles })
+  /** Roles by Interface number: the server puts one on the Interface's name once it has one. */
+  indexRoles: Record<number, InterfaceRole>,
+) => putJSON<InterfacesResponse>(`${exporterPath(address)}/classification`, { classificationMode, indexRoles })
 
 export const startReprocess = (address: string) => postJSON<ReprocessStatus>(`${exporterPath(address)}/reprocess`, {})
 
@@ -681,6 +718,38 @@ export function fetchFlows(
   return getJSON<FlowPage>(`/api/flows?${params}`, signal)
 }
 
+/** What the Flow Explorer sums Flows by. */
+export type FlowGroupBy = "host" | "peer" | "service" | "exporter"
+
+/** The sums of one group's Flows. An Internal Flow counts under both of its ends. */
+export type FlowGroup = {
+  /** The Local Host, Peer or Exporter; empty for Flows without one, and by Service. */
+  key: string
+  /** The Peer is a Local Host: the other end of Internal Flows. */
+  internal?: boolean
+  protocol: number
+  servicePort: number
+  flows: number
+  bytes: number
+  packets: number
+}
+
+export type FlowGroupPage = {
+  groups: FlowGroup[]
+  /** How many groups there are: more than `groups` when capped. */
+  total: number
+  rawFrom?: string
+  hostMatch?: FlowPage["hostMatch"]
+}
+
+/** The groups with the most bytes among the Flows the filters match. */
+export function fetchFlowGroups(range: RangeParams, filters: FlowFilters, by: FlowGroupBy, signal?: AbortSignal) {
+  const params = rangeParams(range)
+  for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v)
+  params.set("by", by)
+  return getJSON<FlowGroupPage>(`/api/flows/groups?${params}`, signal)
+}
+
 export function fetchFlow(id: string, signal?: AbortSignal) {
   return getJSON<FlowDetail>(`/api/flows/${encodeURIComponent(id)}`, signal)
 }
@@ -751,9 +820,12 @@ export const updateHostLabel = (id: string, label: { prefix: string; name: strin
 
 export async function deleteHostLabel(id: string) {
   const path = `/api/host-labels/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
+
+/** A Device as a Log Line or a Host Name refers to it. */
+export type DeviceRef = { mac: string; label?: string; vendor?: string }
 
 export type HostName = {
   name?: string
@@ -762,6 +834,8 @@ export type HostName = {
   status: ReverseDNSName["status"]
   /** The Host Label that named it, which may be on a wider prefix. */
   label?: { id: string; prefix: string; name: string }
+  /** For an address: the Device that used it last. */
+  device?: DeviceRef
 }
 
 export function fetchHostNames(hosts: string[], signal?: AbortSignal) {
@@ -799,7 +873,6 @@ export type HostSummary = {
   flows: number
   estimatedBytes: number
   ports: HostItem[]
-  localPeers: HostItem[]
   countries: HostItem[]
   asns: HostItem[]
 }
@@ -827,12 +900,37 @@ export function fetchHostTraffic(host: string, range: RangeParams, signal?: Abor
   return getJSON<WithIncomplete<HostTraffic>>(`/api/local-hosts/traffic?${hostParams(host, range)}`, signal)
 }
 
-export function fetchHostRemoteIPs(host: string, range: RangeParams, sort: RemoteSort, asc: boolean, signal?: AbortSignal) {
-  const params = hostParams(host, range)
-  params.set("sort", sort)
-  if (asc) params.set("order", "asc")
-  params.set("limit", "20")
-  return getJSON<WithIncomplete<RemoteResult>>(`/api/local-hosts/remote-ips?${params}`, signal)
+/** One Peer of a Local Host or Device over one service: the Talked to table's row. */
+export type PeerRow = {
+  peer: string
+  kind: "remote" | "local"
+  /** 0 and 0 for a row from the summaries, which have no service per Peer. */
+  protocol: number
+  servicePort: number
+  /** How many addresses a Host Label's prefix stands for, when the Peer is one. */
+  addresses?: number
+  country?: string
+  receivedBytes: number
+  sentBytes: number
+  totalBytes: number
+  flows: number
+  estimatedBytes?: number
+}
+
+export type HostPeers = {
+  from: string
+  to: string
+  /** False when raw Flows can't answer: Peers come from the summaries, without services. */
+  exact: boolean
+  /** Why it isn't exact: the range is longer than a day, or starts before the raw Flows kept. */
+  reason?: "range" | "retention"
+  /** There were more rows than it returns. */
+  truncated?: boolean
+  items: PeerRow[]
+}
+
+export function fetchHostPeers(host: string, range: RangeParams, signal?: AbortSignal) {
+  return getJSON<WithIncomplete<HostPeers>>(`/api/local-hosts/peers?${hostParams(host, range)}`, signal)
 }
 
 /** A name the user gave a Service Port; protocol 0 names it for every protocol. */
@@ -863,7 +961,7 @@ export const setServiceName = (protocol: number, port: number, name: string) =>
 
 export async function deleteServiceName(protocol: number, port: number) {
   const path = `/api/service-names/${protocol}/${port}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1030,6 +1128,10 @@ export type SourceField = {
   endpoint?: boolean
   /** A secret Flowmon makes, shown once when the source is added or rotated. */
   generated?: boolean
+  /** The switch that turns this field on: the form draws it beside the switch, disabled while it is off. */
+  enabledBy?: string
+  /** The section of the docs that says more, as a path under docs/: "logs.md#ports-and-docker". */
+  docs?: string
 }
 
 /** A kind of Data Source, such as AdGuard Home. */
@@ -1051,6 +1153,28 @@ export type SourceKind = {
 
 export type SourceState = "disabled" | "starting" | "ok" | "failing"
 
+/** What went wrong, as `internal/diagnosis` classifies an error. The UI words it (see components/diagnosis.tsx). */
+export type DiagnosisCode =
+  | "port_in_use"
+  | "connection_refused"
+  | "timeout"
+  | "credentials_rejected"
+  | "dns_failed"
+  | "tls"
+  | "unreachable"
+  | "no_lines"
+  | "unknown"
+
+export type Diagnosis = {
+  code: DiagnosisCode
+  params?: Record<string, string>
+  /** The error's own text, for "Technical details". */
+  raw: string
+}
+
+/** The answer to a Test: what it found, or why it failed. */
+export type TestAnswer = { ok: boolean; message: string; diagnosis?: Diagnosis }
+
 export type SourceHealth = {
   state: SourceState
   since: string
@@ -1058,6 +1182,8 @@ export type SourceHealth = {
   detail?: string
   lastError?: string
   error?: string
+  /** `error` classified; set whenever it is. */
+  diagnosis?: Diagnosis
   warnings?: string[]
 }
 
@@ -1092,13 +1218,13 @@ export const rotateSource = (id: string) => postJSON<DataSource>(`/api/sources/$
 
 export async function deleteSource(id: string) {
   const path = `/api/sources/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
 /** Connects once with these settings; with an id, empty secrets mean the stored ones. */
 export const testSource = (s: SourceInput & { id?: string }) =>
-  postJSON<{ ok: boolean; message: string }>("/api/sources/test", s)
+  postJSON<TestAnswer>("/api/sources/test", s)
 
 export type ChannelFieldType = "text" | "url" | "secret" | "select" | "number" | "list" | "decimal" | "device" | "logfilter"
 
@@ -1119,7 +1245,7 @@ export type ChannelField = {
 
 export type ChannelKind = { kind: string; name: string; fields: ChannelField[] }
 
-export type ChannelTestResult = { at: string; ok: boolean; message: string }
+export type ChannelTestResult = { at: string; ok: boolean; message: string; diagnosis?: Diagnosis }
 
 /**
  * A configured Notification Channel: settings without their secrets, which secretsSet lists.
@@ -1137,6 +1263,9 @@ export type Channel = {
   /** Why it can't be used, such as secrets that can't be decrypted. */
   problem?: string
   lastTest?: ChannelTestResult
+  /** What a viewer gets instead of `problem` and `lastTest`: that it fails, without why, and when it was last tested. */
+  failing?: boolean
+  testedAt?: string
   created: string
   updated: string
 }
@@ -1163,8 +1292,8 @@ export type ChannelApi = {
   create: (c: ChannelInput) => Promise<Channel>
   update: (id: string, c: ChannelInput) => Promise<Channel>
   remove: (id: string) => Promise<void>
-  test: (id: string) => Promise<{ ok: boolean; message: string }>
-  testInput: (c: ChannelInput & { id?: string }) => Promise<{ ok: boolean; message: string }>
+  test: (id: string) => Promise<TestAnswer>
+  testInput: (c: ChannelInput & { id?: string }) => Promise<TestAnswer>
 }
 
 /** The Channel calls under `base`: `/api/notifications` for the shared ones, `/api/me/notifications` for your own. */
@@ -1175,11 +1304,11 @@ export function channelApi(base: string, list: (signal?: AbortSignal) => Promise
     create: (c) => postJSON<Channel>(`${base}/channels`, c),
     update: (id, c) => putJSON<Channel>(one(id), c),
     remove: async (id) => {
-      const response = await fetch(one(id), { method: "DELETE" })
+      const response = await request(one(id), { method: "DELETE" })
       if (!response.ok) await parse(one(id), response)
     },
-    test: (id) => postJSON<{ ok: boolean; message: string }>(`${one(id)}/test`, {}),
-    testInput: (c) => postJSON<{ ok: boolean; message: string }>(`${base}/channels/test`, c),
+    test: (id) => postJSON<TestAnswer>(`${one(id)}/test`, {}),
+    testInput: (c) => postJSON<TestAnswer>(`${base}/channels/test`, c),
   }
 }
 
@@ -1271,11 +1400,20 @@ export type NotificationEvent = {
   deliveries: NotificationDelivery[]
 }
 
-export type NotificationEventQuery = { kind?: string; subject?: string; from?: string; to?: string; limit?: number; offset?: number }
+export type NotificationEventQuery = {
+  kind?: string
+  subject?: string
+  from?: string
+  to?: string
+  /** Only Events that are a problem: Flows stopped, a Data Source unhealthy, or a message that failed to deliver. */
+  problems?: boolean
+  limit?: number
+  offset?: number
+}
 
 export function fetchNotificationEvents(q: NotificationEventQuery, signal?: AbortSignal) {
   const params = new URLSearchParams()
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v))
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) params.set(k, v === true ? "1" : String(v))
   return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
 }
 
@@ -1317,6 +1455,8 @@ export type NotificationRule = {
   problem?: string
   /** When the Rule last started a message; null if it never did. */
   lastFired: string | null
+  /** A delivery of the Rule's latest message failed. */
+  lastSendFailed?: boolean
 }
 
 export type NotificationRuleUpdate = {
@@ -1348,7 +1488,7 @@ export const createNotificationRule = (r: NotificationRuleInput) => postJSON<Not
 
 export async function deleteNotificationRule(id: string) {
   const path = `/api/notifications/rules/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1388,7 +1528,7 @@ export const muteNotifications = (subject: string, duration: MuteLength) =>
 
 export async function unmuteNotifications(subject: string) {
   const path = `/api/notifications/mutes/${encodeURIComponent(subject)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1466,12 +1606,12 @@ export const mergeDevice = (mac: string, into: string) =>
 /** Undoes mac's merge: it counts as its own Device again. */
 export async function splitDevice(mac: string) {
   const path = `/api/devices/${encodeURIComponent(mac)}/merge`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
 async function postJSONNoContent(path: string, body: unknown) {
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  const response = await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1709,8 +1849,17 @@ export async function saveOverviewLayout(sections: SavedSection[]): Promise<Save
 /** Deletes the saved layout, so the user gets the default and new sections in their default places. */
 export async function resetOverviewLayout() {
   const path = "/api/me/overview-layout"
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
+}
+
+/** Whether the signed-in user dismissed the Getting started card on the Overview. */
+export function fetchGettingStarted(signal?: AbortSignal) {
+  return getJSON<{ dismissed: boolean }>("/api/me/getting-started", signal)
+}
+
+export function saveGettingStarted(dismissed: boolean) {
+  return putJSON<{ dismissed: boolean }>("/api/me/getting-started", { dismissed })
 }
 
 export type ReportFrequency = "daily" | "weekly" | "monthly"
@@ -1759,7 +1908,7 @@ export const updateReport = (id: string, r: ReportInput) => putJSON<Report>(`/ap
 
 export async function deleteReport(id: string) {
   const path = `/api/notifications/reports/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 
@@ -1803,6 +1952,8 @@ export type StorageTestResult = {
   /** In plain words. */
   message: string
   version?: string
+  /** The error behind a failure, classified; absent when `message` is all there is. */
+  diagnosis?: Diagnosis
 }
 
 export type StorageInput = { name: string; engine: string; values: Record<string, string> }
@@ -1844,7 +1995,7 @@ export const addStorageConnection = (c: StorageInput) => postJSON<StorageConnect
 
 export async function removeStorageConnection(id: string) {
   const path = `/api/storage/connections/${encodeURIComponent(id)}`
-  const response = await fetch(path, { method: "DELETE" })
+  const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }
 

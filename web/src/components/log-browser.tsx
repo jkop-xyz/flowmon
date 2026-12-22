@@ -4,13 +4,15 @@ import { useMemo, useRef, type ReactNode } from "react"
 import { useSearchParams } from "react-router"
 
 import { LogGroups } from "@/components/log-groups"
+import { LogHistogram } from "@/components/log-histogram"
 import { ActiveFilters, LogFilters } from "@/components/log-filters"
 import { LogSessionSheet } from "@/components/log-session-sheet"
 import { LogTable, type LineActions } from "@/components/log-table"
-import { QueryError, SectionSkeleton } from "@/components/page"
+import { QueryError, Section, SectionSkeleton } from "@/components/page"
+import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useLogTail } from "@/hooks/use-log-tail"
+import { logsWindowSubject } from "@/lib/log-links"
 import { pendingCount } from "@/lib/log-tail"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import {
@@ -42,33 +44,35 @@ function useLogView() {
 export type LogBrowserProps = {
   /** Where the lines come from: the Logs page and System logs share everything else. */
   api: LogApi
-  /** Data Source IDs to their names, for the Data Source menu. */
-  sourceNames?: Map<string, string>
   /** Dimensions with no menu and no grouping. */
   hide?: Dimension[]
   /** Another name for a dimension's menu. */
   labels?: Partial<Record<Dimension, string>>
+  /** Flowmon's own lines are hidden until a switch asks for them (for those who may read them). */
+  ownLines?: boolean
   /** Shown instead of the card when no line exists at all and nothing is filtered. */
   emptyWhenNoLines?: ReactNode
   /** Adds a Download button that saves the shown lines as JSON Lines under this file name prefix. */
   downloadAs?: string
   /** Notes below the table: why lines may be missing. */
   notes?: (cutShort: Set<LogCutShort>) => ReactNode
+  /** A chart of the lines per step by severity above the list, which only the Log Store's API has. */
+  histogram?: boolean
 }
 
 /** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
-export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWhenNoLines, downloadAs, notes }: LogBrowserProps) {
+export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes, histogram }: LogBrowserProps) {
   const { range } = useTimeRange()
   const { view, setView } = useLogView()
 
   // Live tail has no time range: it shows what arrives now.
-  const tailQuery = logQuery(view).toString()
+  const tailQuery = logQuery(view, undefined, ownLines).toString()
   const { tail, connected, dispatch } = useLogTail(api, tailQuery)
   const tailing = tail.mode !== "off"
 
   // The time range is resolved when fetching; a preset's key stays put so polling doesn't refetch.
   const window = resolveRange(range)
-  const filterQuery = logQuery(view, window)
+  const filterQuery = logQuery(view, window, ownLines)
   const searchKey = [range.value, tailQuery]
   const lines = useInfiniteQuery({
     queryKey: [api.base, "lines", ...searchKey],
@@ -110,74 +114,86 @@ export function LogBrowser({ api, sourceNames = new Map(), hide, labels, emptyWh
 
   return (
     <>
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1.5">
-            <CardTitle>Log lines</CardTitle>
-            <CardDescription>
-              {tailing ? "Live: new lines that match, as they arrive. The time range doesn't apply." : <>Newest first, {range.phrase}. Click a line for its message and every field.</>}
-            </CardDescription>
-          </div>
-          {downloadAs && (
+      <Section
+        title="Log lines"
+        description={
+          <>
+            {tailing ? "Live: new lines that match, as they arrive. The time range doesn't apply." : <>Newest first, {range.phrase}. Click a line for its message and every field.</>}
+          </>
+        }
+        action={
+          downloadAs && (
             <Button size="sm" variant="outline" disabled={shown.length === 0} onClick={() => download(downloadAs, shown)}>
               <Download />
               Download
             </Button>
-          )}
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <LogFilters
+          )
+        }
+        className="gap-4"
+      >
+        <LogFilters
+          view={view}
+          facets={facets.data}
+          tailOn={tailing}
+          onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
+          onChange={apply}
+          hide={hide}
+          labels={labels}
+          ownLines={ownLines}
+        />
+        <ActiveFilters view={view} onChange={apply} />
+        {histogram && !tailing && (
+          <LogHistogram
             view={view}
-            facets={facets.data}
-            sourceNames={sourceNames}
-            tailOn={tailing}
-            onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
-            onChange={apply}
-            hide={hide}
-            labels={labels}
+            hideOwn={ownLines}
+            subject={logsWindowSubject(view, all)}
+            onSeverity={(severity) => apply({ ...view, severity })}
           />
-          <ActiveFilters view={view} onChange={apply} />
-          {tailing ? (
-            <TailView
-              tail={tail}
-              connected={connected}
-              onPause={() => dispatch({ type: "pause" })}
-              onResume={() => dispatch({ type: "resume" })}
-              actions={actions}
-              hideHost={hideHost}
-            />
-          ) : view.group ? (
+        )}
+        {tailing ? (
+          <TailView
+            tail={tail}
+            connected={connected}
+            onPause={() => dispatch({ type: "pause" })}
+            onResume={() => dispatch({ type: "resume" })}
+            actions={actions}
+            hideHost={hideHost}
+          />
+        ) : view.group ? (
+          <Refreshing loading={facets.isPlaceholderData}>
             <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} rangeKey={range.value} actions={actions} hideHost={hideHost} />
-          ) : lines.isPending ? (
-            <SectionSkeleton rows={10} />
-          ) : lines.isError ? (
-            <QueryError title="Couldn't load log lines" error={lines.error} />
-          ) : all.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
-          ) : (
-            <>
+          </Refreshing>
+        ) : lines.isPending ? (
+          <SectionSkeleton rows={10} />
+        ) : lines.isError ? (
+          <QueryError title="Couldn't load log lines" error={lines.error} />
+        ) : all.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
+        ) : (
+          <>
+            <Refreshing loading={lines.isPlaceholderData}>
               <LogTable lines={all} actions={actions} hideHost={hideHost} />
-              <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
-                <span className="tabular-nums">
-                  {formatNumber(all.length)} lines shown · {formatNumber(last?.scanned ?? 0)} searched
-                </span>
-                {lines.hasNextPage && (
-                  <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>
-                    Load more
-                  </Button>
-                )}
-              </div>
-              {cutShort.has("regexRange") && searched && (
-                <p className="text-xs text-muted-foreground">
-                  A regex searches at most the newest 24 hours: here {formatDateTime(searched.from)} to {formatDateTime(searched.to)}.
-                </p>
+            </Refreshing>
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+              <span className="tabular-nums">
+                {formatNumber(all.length)} lines shown · {formatNumber(last?.scanned ?? 0)} searched
+              </span>
+              {lines.hasNextPage && (
+                <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>
+                  Load more
+                </Button>
               )}
-              {cutShort.has("timeout") && <p className="text-xs text-muted-foreground">The search ran out of time. Load more continues it.</p>}
-              {notes?.(cutShort)}
-            </>
-          )}
-        </CardContent>
-      </Card>
+            </div>
+            {cutShort.has("regexRange") && searched && (
+              <p className="text-xs text-muted-foreground">
+                A regex searches at most the newest 24 hours: here {formatDateTime(searched.from)} to {formatDateTime(searched.to)}.
+              </p>
+            )}
+            {cutShort.has("timeout") && <p className="text-xs text-muted-foreground">The search ran out of time. Load more continues it.</p>}
+            {notes?.(cutShort)}
+          </>
+        )}
+      </Section>
       {view.session && <LogSessionSheet api={api} spanId={view.session} actions={actions} onClose={() => setView({ ...view, session: "" })} />}
     </>
   )

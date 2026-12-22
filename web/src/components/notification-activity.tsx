@@ -1,30 +1,70 @@
-import { useQuery } from "@tanstack/react-query"
-import { BellRing, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
-import { useState } from "react"
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
+import { BellRing, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
 import { Link, useSearchParams } from "react-router"
 
+import { Diagnosis } from "@/components/diagnosis"
+import { LocalHostName, NameWithAddress } from "@/components/named"
+import { Refreshing } from "@/components/refreshing"
 import { MuteButton } from "@/components/notification-mute"
 import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
+  fetchDevice,
   fetchNotificationEvents,
   fetchNotificationRules,
+  type Diagnosis as DiagnosisData,
   type NotificationDelivery,
   type NotificationEvent,
 } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
+import { groupEvents, groupSummary, type EventGroup } from "@/lib/event-groups"
 import { muteEnds, useMutes } from "@/lib/mutes"
-import { resolveRange, useTimeRange } from "@/lib/time-range"
+import { useSources } from "@/lib/sources"
+import { pollEvery, resolveRange, useTimeRange } from "@/lib/time-range"
 
-const pageSize = 50
+const pageSize = 200
 const macPattern = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/
 
-/** What an Event is about, for people: a Device's label, or the MAC; "Flows" for collection. */
+/** What an Event is about, in plain text for a button's words: a Device's label, or the MAC; "Flows" for collection. */
 function subjectName(subject: string, labels: Record<string, string>) {
   if (subject === "collection") return "Flows"
   return labels[subject] ?? subject
+}
+
+/**
+ * A Device by its best name, as every page names it: from the address it used last, so a name
+ * that is only the vendor's guess comes after the address. One with no address yet is its label,
+ * else its MAC with the guess after it.
+ */
+function DeviceName({ mac }: { mac: string }) {
+  const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), staleTime: 60_000 })
+  const labels = useDeviceLabels()
+  const address = device.data?.addresses[0]?.address
+  const ref = { mac, vendor: device.data?.vendor, privateMac: device.data?.privateMac }
+  if (address) return <LocalHostName address={address} device={ref} />
+  if (labels[mac]) return <span title={mac}>{labels[mac]}</span>
+  return <NameWithAddress address={mac} found={ref.vendor ? { name: `${ref.vendor} device`, source: "vendor" } : {}} className="inline" />
+}
+
+/**
+ * The diagnosis of a Data Source failing Event, from the sources list, while that source still
+ * fails with the error the Event names. The message then says it in words, with the raw error
+ * behind Technical details, instead of ending on the raw error.
+ */
+function useSourceDiagnosis(e: NotificationEvent): { lead: string; diagnosis: DiagnosisData } | undefined {
+  const sources = useSources()
+  if (e.rule !== "source_unhealthy" || e.kind !== "unhealthy") return undefined
+  const health = sources.data?.sources.find((s) => s.id === e.subject)?.health
+  // Only the raw error the Event ends on is compared; the diagnosis is what shows.
+  const failing = health?.state === "failing" ? health.diagnosis : undefined
+  if (!failing || !e.body.includes(failing.raw)) return undefined
+  // The built-in message ends ": <error>"; a message of the Rule's own keeps its words.
+  const tail = `: ${failing.raw}`
+  return { lead: e.body.endsWith(tail) ? `${e.body.slice(0, -tail.length)}.` : e.body, diagnosis: failing }
 }
 
 const reasons: Record<string, string> = {
@@ -39,7 +79,7 @@ function Delivery({ d, now }: { d: NotificationDelivery; now: number }) {
   let text: React.ReactNode
   switch (d.state) {
     case "sent":
-      icon = <CircleCheck className="size-4 text-area" />
+      icon = <CircleCheck className="size-4 text-success" />
       text = <>sent {d.sentAt ? <TimeAgo iso={d.sentAt} now={now} /> : null}{d.batch ? " with an earlier message" : ""}</>
       break
     case "failed":
@@ -85,6 +125,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
   const isDevice = macPattern.test(e.subject)
   const name = subjectName(e.subject, labels)
   const muted = mutes[e.subject]
+  const diagnosed = useSourceDiagnosis(e)
   // A Device's own link reads as its name, as the row did before Events had links.
   const namedLink = isDevice && e.link?.label === "Device"
   const filterTo = () =>
@@ -94,7 +135,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
       return next
     })
   return (
-    <li className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground">
+    <li className="flex flex-col gap-2 rounded-lg border p-4">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -112,7 +153,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
               <>
                 {" · "}
                 <Link to={e.link.path} className="underline underline-offset-4">
-                  {namedLink ? name : e.link.label}
+                  {namedLink ? <DeviceName mac={e.subject} /> : e.link.label}
                 </Link>
               </>
             )}
@@ -129,7 +170,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
                 {!namedLink && (
                   <>
                     {" · "}
-                    {name}
+                    <DeviceName mac={e.subject} />
                   </>
                 )}
                 {params.get("device") !== e.subject && (
@@ -143,7 +184,8 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
         </div>
         {isDevice && <MuteButton subject={e.subject} name={name} compact />}
       </div>
-      <p className="whitespace-pre-line break-words text-sm">{e.body}</p>
+      <p className="whitespace-pre-line break-words text-sm">{diagnosed ? diagnosed.lead : e.body}</p>
+      {diagnosed && <Diagnosis diagnosis={diagnosed.diagnosis} />}
       {e.note && <p className="break-words text-sm text-warning-foreground">{e.note}</p>}
       {e.deliveries.length === 0 ? (
         <p className="text-sm text-muted-foreground">No Channel was told: the Rule has no Recipients.</p>
@@ -158,22 +200,63 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
   )
 }
 
-/** The Activity tab: every Event, newest first, with what became of its message for each Channel. */
-export function ActivityTab() {
+/** Repeats of one Event as one line ("Phone bypassed AdGuard Home 42× to 15 addresses"), opening to the list. */
+function GroupRow({ g, now, labels }: { g: EventGroup; now: number; labels: Record<string, string> }) {
+  const [latest] = g.events
+  const oldest = g.events[g.events.length - 1]
+  return (
+    <li>
+      <Collapsible className="rounded-lg border">
+        <CollapsibleTrigger className="group/group flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-4 text-left">
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{groupSummary(g)}</span>
+              <Badge variant="secondary">{latest.kindLabel}</Badge>
+            </span>
+            <span className="text-sm text-muted-foreground">
+              <TimeAgo iso={oldest.time} now={now} /> to <TimeAgo iso={latest.time} now={now} />
+            </span>
+          </span>
+          <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/group:rotate-90" />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <ul className="flex flex-col gap-3 px-4 pb-4">
+            {g.events.map((e) => (
+              <EventRow key={e.id} e={e} now={now} labels={labels} />
+            ))}
+          </ul>
+        </CollapsibleContent>
+      </Collapsible>
+    </li>
+  )
+}
+
+/** The Activity page: every Event, newest first, with what became of its message for each Channel. */
+export function ActivityFeed() {
   const { range } = useTimeRange()
   const [params, setParams] = useSearchParams()
   const kind = params.get("kind") ?? ""
   const device = params.get("device") ?? ""
-  const [limit, setLimit] = useState(pageSize)
   const labels = useDeviceLabels()
   const rules = useQuery({ queryKey: ["notification-rules"], queryFn: ({ signal }) => fetchNotificationRules(signal), staleTime: 60_000 })
-  const events = useQuery({
-    queryKey: ["notification-events", range.value, kind, device, limit],
-    queryFn: ({ signal }) => {
+  const problemsOnly = params.get("problems") === "1"
+  // The filter runs on the server, so it covers every Event of the range, not the newest page.
+  // Show more asks for the next page by offset: one request never returns more than the API's page.
+  const events = useInfiniteQuery({
+    queryKey: ["notification-events", "activity", range.value, kind, device, problemsOnly],
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => {
       const { from, to } = resolveRange(range)
-      return fetchNotificationEvents({ kind, subject: device, from: from.toISOString(), to: new Date(to.getTime() + 60_000).toISOString(), limit }, signal)
+      return fetchNotificationEvents(
+        { kind, subject: device, problems: problemsOnly, from: from.toISOString(), to: new Date(to.getTime() + 60_000).toISOString(), limit: pageSize, offset: pageParam },
+        signal,
+      )
     },
-    refetchInterval: 30_000,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.events.length, 0)
+      return last.events.length > 0 && loaded < last.total ? loaded : undefined
+    },
+    refetchInterval: pollEvery(range, 30_000),
     placeholderData: (previous) => previous,
   })
   const setParam = (key: string, value: string) =>
@@ -187,6 +270,12 @@ export function ActivityTab() {
       { replace: true },
     )
   const kinds = (rules.data ?? []).flatMap((r) => r.kinds)
+  // Grouped in the browser: the Events are already here, and the Needs attention list groups
+  // the same Events with the same function. A group the loaded pages cut off counts what is loaded.
+  // A page can repeat an Event that arrived while it was read, so each shows once.
+  const loaded = [...new Map((events.data?.pages ?? []).flatMap((p) => p.events).map((e) => [e.id, e])).values()]
+  const total = events.data?.pages[events.data.pages.length - 1]?.total ?? 0
+  const groups = groupEvents(loaded)
 
   return (
     <div className="flex flex-col gap-4">
@@ -204,9 +293,13 @@ export function ActivityTab() {
             ))}
           </SelectContent>
         </Select>
+        <label className="flex items-center gap-2 text-sm">
+          <Switch checked={problemsOnly} onCheckedChange={(on) => setParam("problems", on ? "1" : "")} aria-label="Problems only" />
+          Problems only
+        </label>
         {device && (
           <Badge variant="secondary" className="h-7 gap-2 pl-3">
-            Device: {subjectName(device, labels)}
+            Device: <DeviceName mac={device} />
             <button type="button" aria-label="Show every Device" className="rounded-full p-0.5 hover:bg-background/60" onClick={() => setParam("device", "")}>
               <X />
             </button>
@@ -217,28 +310,36 @@ export function ActivityTab() {
         <SectionSkeleton rows={3} />
       ) : events.isError ? (
         <QueryError title="Couldn't load the Activity" error={events.error} />
-      ) : events.data.events.length === 0 ? (
+      ) : groups.length === 0 ? (
         <EmptyState icon={BellRing} title="Nothing recorded">
           <p>
-            {kind || device
-              ? `No Events match these filters ${range.phrase}.`
+            {kind || device || problemsOnly
+              ? `No ${problemsOnly ? "problems" : "Events"} match these filters ${range.phrase}.`
               : `No Events ${range.phrase}. A new Device, Flows that stop or a Data Source that fails shows up here, with what was sent where.`}
           </p>
         </EmptyState>
       ) : (
         <>
-          <ul className="flex flex-col gap-3">
-            {events.data.events.map((e) => (
-              <EventRow key={e.id} e={e} now={events.dataUpdatedAt} labels={labels} />
-            ))}
-          </ul>
+          <Refreshing loading={events.isPlaceholderData}>
+            <ul className="flex flex-col gap-3">
+              {groups.map((g) =>
+                g.events.length === 1 ? (
+                  <EventRow key={g.events[0].id} e={g.events[0]} now={events.dataUpdatedAt} labels={labels} />
+                ) : (
+                  // Keyed by what it starts from, which new Events don't change, so an open group stays open.
+                  <GroupRow key={`${g.key}:${g.events[g.events.length - 1].id}`} g={g} now={events.dataUpdatedAt} labels={labels} />
+                ),
+              )}
+            </ul>
+          </Refreshing>
           <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
             <span>
-              {events.data.events.length} of {events.data.total}
+              {loaded.length} of {total}
+              {problemsOnly && " problems"}
             </span>
-            {events.data.events.length < events.data.total && (
-              <Button size="sm" variant="outline" onClick={() => setLimit(limit + pageSize)}>
-                Show more
+            {events.hasNextPage && (
+              <Button size="sm" variant="outline" disabled={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>
+                {events.isFetchingNextPage ? "Loading…" : "Show more"}
               </Button>
             )}
           </div>

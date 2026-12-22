@@ -22,9 +22,24 @@ export const redirects: Redirect[] = [
     from: "/settings/sources/:kind",
     to: ({ kind = "" }, search) => sourcesLink(kind, search.get("source") ?? undefined),
   },
-  // Learning period moved next to the Rules it holds back; Databases was renamed Stores.
-  { from: "/settings/learning-period", to: () => "/notifications/rules" },
-  { from: "/settings/databases", to: () => "/settings/stores" },
+  // Learning period moved next to the Rules it holds back.
+  { from: "/settings/learning-period", to: () => "/notifications/rules#learning-period" },
+  // Settings became one page of rows: each old page is its row's anchor. Stores became the store
+  // rows under Storage, and opens the Flow Store's. Users, Audit log and Diagnostics stay pages.
+  { from: "/settings/local-networks", to: () => "/settings#local-networks" },
+  { from: "/settings/internet-line", to: () => "/settings#internet-line" },
+  { from: "/settings/public-url", to: () => "/settings#public-url" },
+  { from: "/settings/service-names", to: () => "/settings#service-names" },
+  { from: "/settings/geoip", to: () => "/settings#geoip" },
+  { from: "/settings/retention", to: () => "/settings#retention" },
+  { from: "/settings/stores", to: () => "/settings#flow-store" },
+  { from: "/settings/databases", to: () => "/settings#flow-store" },
+  { from: "/settings/sso", to: () => "/settings#sso" },
+  // Activity left the Notifications tabs for Monitor; System logs became Settings, Diagnostics.
+  { from: "/notifications/activity", to: () => "/activity" },
+  { from: "/system-logs", to: () => "/settings/diagnostics" },
+  // Notifications opens on Rules, the daily screen; Channels are setup.
+  { from: "/notifications", to: () => "/notifications/rules" },
 ]
 
 /**

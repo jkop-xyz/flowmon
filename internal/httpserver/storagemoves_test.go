@@ -49,7 +49,10 @@ func (m *memSide) Close() error { return nil }
 
 type memSubject struct {
 	// down makes Open fail, as a server that isn't answering.
-	down   atomic.Bool
+	down atomic.Bool
+	// hold, when set, keeps CopyDay waiting until it is closed or the move
+	// stops, so a test can act on a move that is still copying.
+	hold   chan struct{}
 	mu     sync.Mutex
 	active *memSide
 	target *memSide
@@ -68,7 +71,14 @@ func (s *memSubject) Open(_ context.Context, id string) (storemove.Side, error) 
 	return s.sides[id], nil
 }
 func (s *memSubject) Active() storemove.Side { s.mu.Lock(); defer s.mu.Unlock(); return s.active }
-func (s *memSubject) CopyDay(_ context.Context, from, to storemove.Side, day time.Time) (int64, error) {
+func (s *memSubject) CopyDay(ctx context.Context, from, to storemove.Side, day time.Time) (int64, error) {
+	if s.hold != nil {
+		select {
+		case <-s.hold:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
 	n, _ := from.CountDay(context.Background(), day)
 	t := to.(*memSide)
 	t.mu.Lock()
@@ -105,7 +115,7 @@ func TestStorageMoves(t *testing.T) {
 	conns, _ := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), fs, box, func(string) (string, bool) { return "", false })
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	first := &memSide{days: map[time.Time]int64{day: 3, day.AddDate(0, 0, 1): 4}}
-	subj := &memSubject{active: first, sides: map[string]*memSide{"duckdb": first}}
+	subj := &memSubject{active: first, sides: map[string]*memSide{"duckdb": first}, hold: make(chan struct{})}
 	mover := storemove.New("logs", storemove.Options{Subject: subj, Ledger: fs, Label: "Log Store", Retry: 10 * time.Millisecond, CloseDelay: time.Millisecond,
 		Describe: func(id string) string { return "engine " + id }})
 	defer mover.Close()
@@ -149,6 +159,7 @@ func TestStorageMoves(t *testing.T) {
 	if w = c.do("GET", "/api/storage", ``); !strings.Contains(w.Body.String(), `"stores":[{"store":"logs","label":"Log Store","phase":"paused"`) {
 		t.Errorf("list: %s", w.Body)
 	}
+	close(subj.hold)
 	if w = c.do("POST", "/api/storage/moves/logs/resume", ``); w.Code != http.StatusOK {
 		t.Fatalf("resume: %d %s", w.Code, w.Body)
 	}
@@ -193,7 +204,7 @@ func TestCancelAMoveToAnUnreachableServer(t *testing.T) {
 	conns, _ := storeengine.NewConnections(storeengine.NewRegistry(clickhouse.Engine()), fs, box, func(string) (string, bool) { return "", false })
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	first := &memSide{days: map[time.Time]int64{day: 3}}
-	subj := &memSubject{active: first, sides: map[string]*memSide{"duckdb": first}}
+	subj := &memSubject{active: first, sides: map[string]*memSide{"duckdb": first}, hold: make(chan struct{})}
 	newMover := func() *storemove.Mover {
 		return storemove.New("logs", storemove.Options{Subject: subj, Ledger: fs, Label: "Log Store", Retry: 10 * time.Millisecond, CloseDelay: time.Millisecond})
 	}

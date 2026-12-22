@@ -1,247 +1,190 @@
-import { AlertTriangle } from "lucide-react"
-import { Navigate, NavLink, Outlet, useLocation } from "react-router"
+import { useQuery } from "@tanstack/react-query"
+import { useEffect, type ReactNode } from "react"
+import { Navigate, useLocation } from "react-router"
 
+import { AppStoreRow } from "@/components/app-store-card"
 import { AuditLogCard } from "@/components/audit-log-card"
-import { AppStoreCard } from "@/components/app-store-card"
-import { FlowStoreCard } from "@/components/flow-store-card"
-import { LogStoreCard } from "@/components/log-store-card"
-import { StorageEnginesCard } from "@/components/storage-engines-card"
-import { DBIPAttribution } from "@/components/geoip"
-import { GeoIPSettings } from "@/components/geoip-settings"
-import { SSOSettingsCard } from "@/components/sso-settings"
+import { LinkRow, RowList } from "@/components/collapsible-row"
+import {
+  InternetLineRow,
+  LocalNetworksRow,
+  PublicURLRow,
+  RetentionRow,
+  SettingValue,
+} from "@/components/collection-settings"
+import { Diagnostics } from "@/components/diagnostics"
+import { BackupRow, FlowStoreRow } from "@/components/flow-store-card"
+import { GeoIPRows } from "@/components/geoip-settings"
+import { LogStoreRow } from "@/components/log-store-card"
+import { Page, Section, TimeAgo } from "@/components/page"
+import { ServiceNamesRow } from "@/components/service-names-card"
+import { SSOSettingsRow } from "@/components/sso-settings"
+import { StorageEnginesRow } from "@/components/storage-engines-card"
+import { Status } from "@/components/status"
 import { UsersCard } from "@/components/users-card"
-import { useCan } from "@/hooks/use-can"
-import { Page, QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { type GeoIPDatabase, type GeoIPStatus } from "@/lib/api"
-import { cn } from "@/lib/utils"
-import { formatDateTime } from "@/lib/format"
-import { sourceLabels, useGeoIP, usesDBIP } from "@/lib/geoip"
-
-const kindLabels: Record<GeoIPDatabase["kind"], string> = { country: "Countries", asn: "ASN Owners" }
-
-type SettingsLink = { to: string; title: string; detail?: string }
-
-/** The pages of Settings, in groups. */
-function useSettingsGroups(): { title: string; links: SettingsLink[] }[] {
-  const canAdminUsers = useCan("users:admin")
-  return [
-    {
-      title: "Network",
-      links: [
-        { to: "local-networks", title: "Local Networks" },
-        { to: "internet-line", title: "Internet line" },
-        { to: "public-url", title: "Public URL" },
-        { to: "service-names", title: "Service names" },
-        { to: "geoip", title: "GeoIP" },
-      ],
-    },
-    {
-      title: "Storage",
-      links: [
-        { to: "retention", title: "Retention" },
-        { to: "stores", title: "Stores" },
-      ],
-    },
-    ...(canAdminUsers ? [{ title: "Access", links: [{ to: "users", title: "Users" }, { to: "sso", title: "Single sign-on" }, { to: "audit", title: "Audit log" }] }] : []),
-  ]
-}
+import { useCan, useSession } from "@/hooks/use-can"
+import { fetchLastAuditEntry } from "@/lib/audit"
+import { levelSummary, useSystemLogLevel } from "@/lib/system-logs"
+import { fetchUsers } from "@/lib/users"
 
 /**
- * Settings: a menu of its pages beside the one open. It sits against the app's sidebar,
- * not centred, so the menu stays where it is and the open page has the room to its right.
+ * Settings: one page of rows in groups, each row closed with its current value. Users, the Audit log
+ * and Diagnostics are pages of their own, reached from link rows. A link to a row's anchor, which
+ * every old /settings/<section> address redirects to, opens it, scrolls to it and focuses its heading.
  */
-export function SettingsLayout() {
-  const groups = useSettingsGroups()
-  const { search } = useLocation()
+export function SettingsPage() {
+  const session = useSession()
+  const canConnect = useCan("settings:write")
+  const canAdminUsers = useCan("users:admin")
+  const canSeeSystemLogs = useCan("system:logs")
+  useArrival(session !== undefined)
   return (
-    <Page className="mx-0">
-      <div className="grid items-start gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
-        <nav aria-label="Settings" className="flex flex-col gap-4 lg:sticky lg:top-4">
-          {groups.map((g) => (
-            <div key={g.title} className="flex flex-col gap-1">
-              <h2 className="px-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{g.title}</h2>
-              <div className="flex flex-wrap gap-1 lg:flex-col">
-                {g.links.map((l) => (
-                  <NavLink
-                    key={l.to}
-                    to={{ pathname: l.to, search }}
-                    className={({ isActive }) =>
-                      cn(
-                        "flex items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-sm hover:bg-muted",
-                        isActive && "bg-area-tint font-medium text-area-ink hover:bg-area-tint",
-                      )
-                    }
-                  >
-                    {l.title}
-                    {l.detail && (
-                      <span className="min-w-5 rounded-full bg-foreground/10 px-1.5 text-center text-xs font-medium text-foreground tabular-nums">
-                        {l.detail}
-                      </span>
-                    )}
-                  </NavLink>
-                ))}
-              </div>
-            </div>
-          ))}
-        </nav>
-        <div className="flex min-w-0 flex-col gap-6">
-          <Outlet />
-        </div>
-      </div>
+    <Page narrow className="max-w-4xl">
+      <Group title="Network">
+        <LocalNetworksRow />
+        <InternetLineRow />
+        <PublicURLRow />
+        <ServiceNamesRow />
+      </Group>
+      <Group title="GeoIP">
+        <GeoIPRows />
+      </Group>
+      <Group title="Storage">
+        <RetentionRow />
+        <AppStoreRow />
+        <FlowStoreRow />
+        <BackupRow />
+        <LogStoreRow />
+        {/* Connections show hosts and users, so only those who may change settings see them. */}
+        {canConnect && <StorageEnginesRow />}
+      </Group>
+      {canAdminUsers && (
+        <Group title="Access">
+          <UsersLinkRow />
+          <SSOSettingsRow />
+          <AuditLinkRow />
+        </Group>
+      )}
+      {canSeeSystemLogs && (
+        <Group title="System">
+          <DiagnosticsLinkRow />
+        </Group>
+      )}
     </Page>
   )
 }
 
-export function StoresSettings() {
-  // Connections show hosts and users, so only those who may change settings see them.
-  const canConnect = useCan("settings:write")
+function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <>
-      <AppStoreCard />
-      <FlowStoreCard />
-      <LogStoreCard />
-      {canConnect && <StorageEnginesCard />}
-    </>
+    <Section title={title}>
+      <RowList>{children}</RowList>
+    </Section>
+  )
+}
+
+/**
+ * Once the rows a user may see are drawn, the row the address points at comes into view with focus
+ * on its heading. The row opens itself from the anchor. A frame later, so it has opened.
+ */
+function useArrival(ready: boolean) {
+  const { hash, key } = useLocation()
+  useEffect(() => {
+    if (!ready || !hash) return
+    // Held here: the frame can outlive the page it was set on (a test's teardown removes the global).
+    const doc = document
+    const frame = requestAnimationFrame(() => {
+      const row = doc.getElementById(decodeURIComponent(hash.slice(1)))
+      row?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.focus({ preventScroll: true })
+      row?.scrollIntoView?.({ block: "start" })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [hash, key, ready])
+}
+
+function UsersLinkRow() {
+  const users = useQuery({ queryKey: ["users"], queryFn: ({ signal }) => fetchUsers(signal) }).data?.users
+  return (
+    <LinkRow
+      to="/settings/users"
+      title="Users"
+      summary={users && <SettingValue>{`${users.length} ${users.length === 1 ? "user" : "users"}`}</SettingValue>}
+    />
+  )
+}
+
+function AuditLinkRow() {
+  const query = useQuery({ queryKey: ["audit", "last"], queryFn: ({ signal }) => fetchLastAuditEntry(signal) })
+  return (
+    <LinkRow
+      to="/settings/audit"
+      title="Audit log"
+      summary={
+        query.isSuccess && (
+          <SettingValue>
+            {query.data ? (
+              <>
+                Last entry <TimeAgo iso={query.data.at} now={query.dataUpdatedAt} />
+              </>
+            ) : (
+              "Nothing recorded yet"
+            )}
+          </SettingValue>
+        )
+      }
+    />
+  )
+}
+
+function DiagnosticsLinkRow() {
+  const state = useSystemLogLevel().data
+  const level = state && levelSummary(state)
+  return (
+    <LinkRow
+      to="/settings/diagnostics"
+      title="Diagnostics"
+      summary={
+        level &&
+        (level.temporary ? (
+          <Status tone="warning" label={`Log level ${level.label}`} detail={level.detail} />
+        ) : (
+          <SettingValue>Log level {level.label}</SettingValue>
+        ))
+      }
+    />
   )
 }
 
 /** Users are for admins; anyone else who opens the address lands on Settings. */
 export function UsersSettings() {
   const allowed = useCan("users:admin")
-  return allowed ? <UsersCard /> : <Navigate to="/settings" replace />
+  return allowed ? (
+    <Page>
+      <UsersCard />
+    </Page>
+  ) : (
+    <Navigate to="/settings" replace />
+  )
 }
 
-export function SSOSettings() {
-  const allowed = useCan("users:admin")
-  return allowed ? <SSOSettingsCard /> : <Navigate to="/settings" replace />
+/** Flowmon's own logs are for Admins (`system:logs`); anyone else who opens the address lands on Settings. */
+export function DiagnosticsSettings() {
+  const allowed = useCan("system:logs")
+  return allowed ? (
+    <Page>
+      <Diagnostics />
+    </Page>
+  ) : (
+    <Navigate to="/settings" replace />
+  )
 }
 
 export function AuditSettings() {
   const allowed = useCan("users:admin")
-  return allowed ? <AuditLogCard /> : <Navigate to="/settings" replace />
-}
-
-export function GeoIPCard() {
-  const query = useGeoIP()
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>GeoIP databases</CardTitle>
-        <CardDescription>
-          Each Remote IP's country and ASN Owner are looked up when its Flow is stored, and kept with it.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-6">
-        {query.isPending ? (
-          <SectionSkeleton rows={2} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the GeoIP status" error={query.error} />
-        ) : (
-          <GeoIPDetails status={query.data} now={query.dataUpdatedAt} />
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function GeoIPDetails({ status, now }: { status: GeoIPStatus; now: number }) {
-  const problems = status.databases.filter((d) => d.error)
-  return (
-    <>
-      <div className="overflow-x-auto rounded-lg border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Data</TableHead>
-              <TableHead>Source</TableHead>
-              <TableHead>Database</TableHead>
-              <TableHead>Built</TableHead>
-              <TableHead>Updated</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {status.databases.map((d) => (
-              <TableRow key={d.kind}>
-                <TableCell className="font-medium">{kindLabels[d.kind]}</TableCell>
-                {d.source ? (
-                  <>
-                    <TableCell>
-                      <Badge variant="secondary">{sourceLabels[d.source]}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <span className="font-mono text-ident" title={d.path}>
-                        {d.type}
-                      </span>
-                    </TableCell>
-                    <TableCell>{d.builtAt && <TimeAgo iso={d.builtAt} now={now} />}</TableCell>
-                    <TableCell>{d.updatedAt && <TimeAgo iso={d.updatedAt} now={now} />}</TableCell>
-                  </>
-                ) : (
-                  <TableCell colSpan={4}>
-                    <Badge variant="warning">Not loaded</Badge>
-                  </TableCell>
-                )}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      {problems.map((d) => (
-        <Alert key={d.kind} variant="warning">
-          <AlertTriangle />
-          <AlertTitle>{kindLabels[d.kind]}: the last update failed</AlertTitle>
-          <AlertDescription>
-            <p>{d.error}</p>
-            {d.lastAttempt && (
-              <p>
-                Last tried {formatDateTime(d.lastAttempt)}. Flowmon tries again every few hours, or now with Check now.
-              </p>
-            )}
-          </AlertDescription>
-        </Alert>
-      ))}
-      {status.warnings.length > 0 && (
-        <Alert variant="warning">
-          <AlertTriangle />
-          <AlertTitle>Some files in {status.dir} were ignored</AlertTitle>
-          <AlertDescription>
-            <ul className="list-disc pl-4">
-              {status.warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      <GeoIPSettings status={status} />
-
-      <Section>
-        <SectionHeading title="Where the databases come from" />
-        <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-muted-foreground">
-          <li>
-            MMDB files you put in <code className="font-mono text-ident text-foreground">{status.dir}</code> (country,
-            city or ASN databases from MaxMind or DB-IP). They are picked up within the hour and never replaced.
-          </li>
-          <li>
-            MaxMind GeoLite2, downloaded weekly with the account above. {status.maxMindConfigured ? "Set." : "Not set."}
-          </li>
-          <li>DB-IP Lite, downloaded weekly without an account. Slightly less detailed than GeoLite2.</li>
-        </ol>
-        <p className="text-sm text-muted-foreground">
-          A new database applies to Flows from then on; stored Flows keep what was known when they arrived.
-        </p>
-        {usesDBIP(status) && (
-          <p className="text-sm text-muted-foreground">
-            DB-IP Lite data is licensed under CC BY 4.0: <DBIPAttribution />.
-          </p>
-        )}
-      </Section>
-    </>
+  return allowed ? (
+    <Page>
+      <AuditLogCard />
+    </Page>
+  ) : (
+    <Navigate to="/settings" replace />
   )
 }

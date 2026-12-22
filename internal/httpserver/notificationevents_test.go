@@ -50,6 +50,15 @@ func TestNotificationActivityRulesAndMutes(t *testing.T) {
 		len(page.Events[0].Deliveries) != 1 || page.Events[0].Deliveries[0].ChannelName != "Hook" || page.Events[0].Deliveries[0].State != "pending" {
 		t.Fatalf("events: %d %s", rec.Code, rec.Body)
 	}
+	// A page past the first, and the problems filter (these notices are not problems).
+	rec = c.do("GET", "/api/notifications/events?limit=1&offset=1", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || page.Total != 2 || len(page.Events) != 1 {
+		t.Fatalf("second page: %d %s", rec.Code, rec.Body)
+	}
+	rec = c.do("GET", "/api/notifications/events?problems=1", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || page.Total != 0 || len(page.Events) != 0 {
+		t.Fatalf("problems: %d %s", rec.Code, rec.Body)
+	}
 	if rec = c.do("GET", "/api/notifications/events?kind=nothing", ""); !strings.Contains(rec.Body.String(), `"events":[]`) {
 		t.Errorf("no match: %s", rec.Body)
 	}

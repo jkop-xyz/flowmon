@@ -81,17 +81,43 @@ func TestNewExportersArePendingUntilApproved(t *testing.T) {
 		t.Errorf("after reload %+v %v", c, ok)
 	}
 
+	before := c
 	if _, err := r.Ignore(ctx, router, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if s := r.Status(router); s != StatusIgnored {
 		t.Errorf("status %s", s)
 	}
+	// Receiving again keeps what the Exporter was approved with.
+	if c, err := r.Receive(ctx, router, "admin"); err != nil || c.Status != StatusApproved || c.Name != before.Name || c.Role != before.Role || c.ClassificationMode != before.ClassificationMode {
+		t.Errorf("receive again: %+v %v, had %+v", c, err, before)
+	}
+	if _, err := r.Receive(ctx, router, "admin"); !errors.Is(err, ErrNotIgnored) {
+		t.Errorf("receive an approved Exporter: %v", err)
+	}
+	if _, err := r.Ignore(ctx, router, "admin"); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Forget(ctx, router); err != nil {
 		t.Fatal(err)
 	}
 	if s := r.Status(router); s != StatusPending || p.count() != 0 {
 		t.Errorf("after forget: %s, %d stored", s, p.count())
+	}
+}
+
+// Undoing "Ignore" on a pending Exporter must give back a pending one: Receive would approve it.
+func TestForgetAfterIgnoreGivesBackAPendingExporter(t *testing.T) {
+	p := newMem()
+	r := load(t, Options{Persister: p})
+	if _, err := r.Ignore(ctx, router, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Forget(ctx, router); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Config(router); ok || r.Status(router) != StatusPending || p.count() != 0 {
+		t.Errorf("not back to pending: %s, %d stored", r.Status(router), p.count())
 	}
 }
 

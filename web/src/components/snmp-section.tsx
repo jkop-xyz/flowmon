@@ -2,9 +2,12 @@ import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle } from "lucide-react"
 import { Link } from "react-router"
 
+import { Diagnosis } from "@/components/diagnosis"
+import { diagnosisOf } from "@/lib/diagnosis"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchReconciliation, fetchSNMP, type ReconDirection, type SNMPView } from "@/lib/api"
 import { sourcesLink } from "@/lib/sources"
 import { formatBytes, formatHour } from "@/lib/format"
@@ -31,13 +34,11 @@ export function SNMPSection({ address }: { address: string }) {
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Not polled. To name its interfaces and check Flow totals against its own counters, add it as an SNMP device
-          on the{" "}
-          <Link to={sourcesLink("snmp", "new")} className="underline underline-offset-4">
-            Sources
+          Not polled. To name its interfaces and check Flow totals against its own counters,{" "}
+          <Link to={sourcesLink("snmp", "new", { address })} className="underline underline-offset-4">
+            add it as an SNMP device
           </Link>
-          {" "}page
-          , at this address. On RouterOS, allow SNMP only from Flowmon's address.
+          , with this address filled in. On RouterOS, allow SNMP only from Flowmon's address.
         </p>
       )}
       {src?.enabled && <ReconciliationTable address={address} />}
@@ -48,7 +49,8 @@ export function SNMPSection({ address }: { address: string }) {
 function SourceState({ source, now }: { source: NonNullable<SNMPView["source"]>; now: number }) {
   const h = source.health
   if (!source.enabled) return <>Off</>
-  if (h.state === "failing") return <>Polling fails: {h.error}</>
+  const diagnosis = diagnosisOf(h)
+  if (h.state === "failing") return <>Polling fails{diagnosis && <>: <Diagnosis compact diagnosis={diagnosis} /></>}</>
   if (!h.lastSuccess) return <>Waiting for the first poll</>
   return (
     <>
@@ -57,6 +59,9 @@ function SourceState({ source, now }: { source: NonNullable<SNMPView["source"]>;
     </>
   )
 }
+
+/** The last six complete hours, newest first. */
+const recentHours = <H extends { complete: boolean }>(hours: H[]) => hours.filter((h) => h.complete).slice(-6).reverse()
 
 function Cell({ d, threshold }: { d: ReconDirection; threshold: number }) {
   if (d.gap === null) return <span className="text-muted-foreground">Too little traffic</span>
@@ -120,41 +125,49 @@ function ReconciliationTable({ address }: { address: string }) {
                   </AlertDescription>
                 </Alert>
               )}
-              <div className="rounded-lg border">
-                <Table>
-                  <TableHeader>
+              {i.hours.every((h) => !h.complete) ? (
+                <p className="text-sm text-muted-foreground">
+                  {i.name}: the first complete hour appears after an hour of polling.
+                </p>
+              ) : (
+                <ResponsiveTable
+                  label={`${i.name}: interface vs Flows`}
+                  rows={recentHours(i.hours)}
+                  rowKey={(h) => h.hour}
+                  listRow={(h) => ({
+                    title: <span className="tabular-nums">{formatHour(h.hour)}</span>,
+                    detail: (
+                      <>
+                        In <Cell d={h.in} threshold={data.thresholds.gap} />
+                      </>
+                    ),
+                    body: (
+                      <span className="text-muted-foreground">
+                        Out <Cell d={h.out} threshold={data.thresholds.gap} />
+                      </span>
+                    ),
+                  })}
+                  head={
                     <TableRow>
                       <TableHead>{i.name} · hour</TableHead>
                       <TableHead>In: interface vs Flows</TableHead>
                       <TableHead>Out: interface vs Flows</TableHead>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {i.hours
-                      .filter((h) => h.complete)
-                      .slice(-6)
-                      .reverse()
-                      .map((h) => (
-                        <TableRow key={h.hour}>
-                          <TableCell className="tabular-nums">{formatHour(h.hour)}</TableCell>
-                          <TableCell>
-                            <Cell d={h.in} threshold={data.thresholds.gap} />
-                          </TableCell>
-                          <TableCell>
-                            <Cell d={h.out} threshold={data.thresholds.gap} />
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    {i.hours.every((h) => !h.complete) && (
-                      <TableRow>
-                        <TableCell colSpan={3} className="text-muted-foreground">
-                          The first complete hour appears after an hour of polling.
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+                  }
+                >
+                  {recentHours(i.hours).map((h) => (
+                    <TableRow key={h.hour}>
+                      <TableCell className="tabular-nums">{formatHour(h.hour)}</TableCell>
+                      <TableCell>
+                        <Cell d={h.in} threshold={data.thresholds.gap} />
+                      </TableCell>
+                      <TableCell>
+                        <Cell d={h.out} threshold={data.thresholds.gap} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </ResponsiveTable>
+              )}
             </div>
           ))}
         </>

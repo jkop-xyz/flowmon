@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { addressPath, aroundSearch, flowLogQuery, flowsAround, logsWith, mentionsLink } from "@/lib/log-links"
+import { addressPath, aroundSearch, flowLogQuery, flowsAround, hostAround, logsWindowSubject, logsWith, mentionsLink } from "@/lib/log-links"
+import { emptyView, type LogLine } from "@/lib/logs"
 
 describe("links from a log line", () => {
   const at = "2026-12-08T10:00:00.000Z"
@@ -47,5 +48,28 @@ describe("links from a log line", () => {
     expect(q.get("address")).toBe("192.168.88.20")
     expect(q.get("from")).toBe("2026-12-08T09:59:00.000Z")
     expect(q.get("to")).toBe("2026-12-08T10:01:31.000Z")
+  })
+})
+
+describe("a line's context and a window's subject on Logs", () => {
+  const line: LogLine = { time: "2026-12-08T10:00:00Z", received: "2026-12-08T10:00:00Z", source: "ds", sender: "192.0.2.5", host: "edge", app: "sshd", severity: 6, severityName: "info", message: "m" }
+
+  it("opens the line's host, else its Data Source, two minutes either side, on the page it is on", () => {
+    const host = hostAround(line, "/logs")
+    expect(host.pathname).toBe("/logs")
+    expect(Object.fromEntries(new URLSearchParams(host.search))).toEqual({ from: "2026-12-08T09:58:00Z", to: "2026-12-08T10:02:00Z", host: "edge" })
+    expect(new URLSearchParams(hostAround({ ...line, host: "" }, "/logs").search).get("source")).toBe("ds")
+    // Flowmon's own lines are shown only when asked for, so a link from one asks.
+    const own = new URLSearchParams(hostAround({ ...line, source: "flowmon" }, "/settings/diagnostics").search)
+    expect(own.get("own")).toBe("1")
+  })
+
+  it("is the Device or address lines come from, else the address they name, else everything", () => {
+    const named = [{ ...line, ips: [{ field: "remote", address: "192.0.2.9", local: true }] }]
+    expect(logsWindowSubject({ ...emptyView, device: "02:00:5e:00:00:20", address: "192.0.2.5" }, [])).toEqual({ kind: "host", host: "device:02:00:5e:00:00:20" })
+    expect(logsWindowSubject({ ...emptyView, address: "192.0.2.5" }, [])).toEqual({ kind: "host", host: "192.0.2.5" })
+    expect(logsWindowSubject({ ...emptyView, mention: "192.0.2.9" }, named)).toEqual({ kind: "address", address: "192.0.2.9", local: true })
+    expect(logsWindowSubject({ ...emptyView, mention: "198.51.100.7" }, named)).toEqual({ kind: "address", address: "198.51.100.7", local: false })
+    expect(logsWindowSubject({ ...emptyView, host: "edge" }, named)).toEqual({ kind: "all" })
   })
 })

@@ -19,12 +19,11 @@ import {
   moveIndex,
   opensSearch,
   rememberRecent,
-  restoreFocus,
   searchView,
   type SearchRow,
 } from "@/lib/search"
 
-const placeholder = "Search IP, MAC or name…"
+const placeholder = "Search IP, MAC, name or domain…"
 
 /** The shortcut hint: ⌘K on a Mac, Ctrl K elsewhere. */
 function shortcutHint(): string {
@@ -51,12 +50,7 @@ function useDebounced<T>(value: T, ms: number): T {
  */
 export function SearchBox() {
   const [open, setOpen] = useState(false)
-  // The dialog has no Trigger, so Radix can't know what to give focus back to.
-  const opener = useRef<HTMLElement | null>(null)
-  const show = () => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setOpen(true)
-  }
+  const show = () => setOpen(true)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -74,7 +68,7 @@ export function SearchBox() {
       <button
         type="button"
         onClick={show}
-        className="hidden h-8 w-full max-w-72 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm text-muted-foreground transition-colors outline-none hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 sm:flex dark:bg-input/30"
+        className="hidden h-8 w-full max-w-72 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted sm:flex dark:bg-input/30"
       >
         <SearchIcon className="size-4 shrink-0" aria-hidden />
         <span className="flex-1 truncate text-left">{placeholder}</span>
@@ -84,12 +78,12 @@ export function SearchBox() {
       <Button type="button" variant="ghost" size="icon" className="sm:hidden" aria-label="Search" onClick={show}>
         <SearchIcon />
       </Button>
-      {open && <SearchDialog onClose={() => setOpen(false)} onCloseAutoFocus={(e) => { e.preventDefault(); restoreFocus(opener.current) }} />}
+      {open && <SearchDialog onClose={() => setOpen(false)} />}
     </>
   )
 }
 
-function SearchDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCloseAutoFocus: (e: Event) => void }) {
+function SearchDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const { search: currentSearch } = useLocation()
   const session = useSession()
@@ -108,6 +102,7 @@ function SearchDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCl
     queryFn: ({ signal }) => fetchSearch(debounced, signal),
     enabled: debounced !== "",
     staleTime: 10_000,
+    // not dimmed: the list under the search box is replaced as you type
     placeholderData: (previous) => previous,
   })
   const extras = useMemo(() => extraGroups(query, permissions), [query, permissions])
@@ -165,16 +160,15 @@ function SearchDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCl
   const nothing = query !== "" && ready && rows.length === 0
   const activeId = count > 0 && active >= 0 ? `${listId}-${active}` : undefined
 
-  const message = found.isError && query !== "" ? `The search failed: ${found.error.message}` : nothing ? `Nothing matches “${query}”.` : pending && rows.length === 0 ? "Searching…" : showingRecents && recents.length === 0 ? "Type an IP address, a MAC address, a network such as 192.168.88.0/24, or a name." : ""
+  const message = found.isError && query !== "" ? `The search failed: ${found.error.message}` : nothing ? `Nothing matches “${query}”.` : pending && rows.length === 0 ? "Searching…" : showingRecents && recents.length === 0 ? "Type an IP address, a MAC address, a network such as 192.168.88.0/24, a name or a domain." : ""
 
   let index = -1
   return (
     <CommandDialog
       open
       onOpenChange={(o) => !o && onClose()}
-      onCloseAutoFocus={onCloseAutoFocus}
       title="Search"
-      description="Search for an IP address, a MAC address or a name. Use the arrow keys to move and Enter to open."
+      description="Search for an IP address, a MAC address, a name or a domain. Arrow keys move, Enter opens."
     >
       <DialogPrimitive.Close asChild>
         <Button type="button" variant="ghost" size="icon-sm" className="absolute top-2.5 right-2.5 sm:hidden" aria-label="Close search">
@@ -186,7 +180,7 @@ function SearchDialog({ onClose, onCloseAutoFocus }: { onClose: () => void; onCl
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
-        aria-label="Search IP, MAC or name"
+        aria-label="Search IP, MAC, name or domain"
         aria-expanded={count > 0}
         aria-controls={listId}
         aria-activedescendant={activeId}

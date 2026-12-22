@@ -1,72 +1,276 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { ExternalLink, RefreshCw } from "lucide-react"
-import { useState, type FormEvent } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react"
+import { useState, type FormEvent, type ReactNode } from "react"
 
-import { EnvLock } from "@/components/collection-settings"
-import { Field, FormActions, FormError } from "@/components/page"
+import { CollapsibleRow, RowHelp } from "@/components/collapsible-row"
+import { EnvLock, SettingValue } from "@/components/collection-settings"
+import { DBIPAttribution } from "@/components/geoip"
+import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, WriteGate } from "@/components/page"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { Status } from "@/components/status"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { retryGeoIP, saveGeoIP, type GeoIPStatus } from "@/lib/api"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { useCan } from "@/hooks/use-can"
+import { useConfirm } from "@/hooks/use-confirm"
+import { retryGeoIP, saveGeoIP, type GeoIPDatabase, type GeoIPStatus } from "@/lib/api"
+import { formatDateTime } from "@/lib/format"
+import { sourceLabels, useGeoIP, usesDBIP } from "@/lib/geoip"
+import { useSaveMutation, type Feedback } from "@/lib/query-client"
 
-function useGeoIPMutation<A>(fn: (a: A) => Promise<GeoIPStatus>) {
+function useGeoIPMutation<A>(fn: (a: A) => Promise<GeoIPStatus>, feedback: Feedback<A, GeoIPStatus>) {
   const client = useQueryClient()
-  return useMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(["geoip"], s) })
+  return useSaveMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(["geoip"], s) }, feedback)
 }
 
-/** Whether Flowmon downloads databases itself, and the MaxMind account it downloads GeoLite2 with. */
-export function GeoIPSettings({ status }: { status: GeoIPStatus }) {
-  const toggle = useGeoIPMutation(saveGeoIP)
-  const retry = useGeoIPMutation(retryGeoIP)
+const kindLabels: Record<GeoIPDatabase["kind"], string> = { country: "Countries", asn: "ASN Owners" }
+
+const geoipDocs = "https://github.com/jkop-xyz/flowmon/blob/main/docs/deploy.md#geoip-databases"
+
+/** GeoIP as rows: the databases, whether Flowmon downloads them, and the MaxMind account. */
+export function GeoIPRows() {
+  const query = useGeoIP()
+  const body = (content: (status: GeoIPStatus) => ReactNode) =>
+    query.isPending ? (
+      <SectionSkeleton rows={2} />
+    ) : query.isError ? (
+      <QueryError title="Couldn't load the GeoIP status" error={query.error} />
+    ) : (
+      content(query.data)
+    )
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-3">
+    <>
+      <DatabasesRow status={query.data} failed={query.isError} now={query.dataUpdatedAt}>
+        {body((status) => <GeoIPDetails status={status} now={query.dataUpdatedAt} />)}
+      </DatabasesRow>
+      <DownloadRow status={query.data}>{body}</DownloadRow>
+      <CollapsibleRow
+        id="maxmind"
+        heading="h3"
+        title="MaxMind GeoLite2 account"
+        summary={
+          query.data && (
+            <SettingValue locked={query.data.locks.maxMind}>{query.data.maxMindConfigured ? "Set" : "Not set"}</SettingValue>
+          )
+        }
+      >
+        {body((status) => (
+          <WriteGate permission="settings:write">
+            <MaxMindForm key={status.maxMindAccountId ?? ""} status={status} />
+          </WriteGate>
+        ))}
+      </CollapsibleRow>
+    </>
+  )
+}
+
+/** Each database's source and age on the summary, or which aren't loaded. It opens by itself while one isn't. */
+function DatabasesRow({ status, failed, now, children }: { status?: GeoIPStatus; failed: boolean; now: number; children: ReactNode }) {
+  const missing = status?.databases.filter((d) => !d.source) ?? []
+  const sources = [...new Set(status?.databases.map((d) => d.source && sourceLabels[d.source]))]
+  const age = status?.databases
+    .map((d) => d.updatedAt ?? d.builtAt)
+    .filter((iso): iso is string => !!iso)
+    .sort()[0]
+  return (
+    <CollapsibleRow
+      id="geoip"
+      heading="h3"
+      title="Databases"
+      summary={
+        status &&
+        (missing.length > 0 ? (
+          <Status tone="warning" label={`${missing.map((d) => kindLabels[d.kind]).join(" and ")} not loaded`} />
+        ) : (
+          <Status
+            tone={status.databases.some((d) => d.error) ? "warning" : "ok"}
+            label={sources.join(" and ")}
+            detail={age && <TimeAgo iso={age} now={now} />}
+          />
+        ))
+      }
+      attention={failed || missing.length > 0}
+    >
+      {children}
+    </CollapsibleRow>
+  )
+}
+
+/** Download databases on and off, from the closed row too, and Check now. */
+function DownloadRow({ status, children: body }: { status?: GeoIPStatus; children: (content: (s: GeoIPStatus) => ReactNode) => ReactNode }) {
+  const canWrite = useCan("settings:write")
+  const toggle = useGeoIPMutation(saveGeoIP, {
+    success: (v) => (v.download ? "Flowmon downloads the databases." : "Flowmon stops downloading the databases."),
+    failed: "Couldn't change the download setting",
+    show: "geoip-download",
+  })
+  const retry = useGeoIPMutation(retryGeoIP, { success: "Checking for new databases.", failed: "Couldn't start the check" })
+  return (
+    <CollapsibleRow
+      id="geoip-download"
+      heading="h3"
+      title="Download databases"
+      summary={status && <SettingValue locked={status.locks.download}>{status.downloadsEnabled ? "On" : "Off"}</SettingValue>}
+      action={
+        canWrite &&
+        status && (
           <Switch
-            id="geoip-download"
             checked={status.downloadsEnabled}
             disabled={status.locks.download || toggle.isPending}
             onCheckedChange={(on: boolean) => toggle.mutate({ download: on })}
+            aria-label="Download databases"
           />
-          <Label htmlFor="geoip-download">Download databases</Label>
+        )
+      }
+      attention={!!toggle.error}
+    >
+      {body((status) => (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {status.locks.download ? (
+              <EnvLock env="FLOWMON_GEOIP_DOWNLOAD" />
+            ) : status.downloadsEnabled ? (
+              "Flowmon downloads and updates the databases itself each week: MaxMind GeoLite2 with an account, DB-IP Lite without one. Check now retries a failed download at once."
+            ) : (
+              "Off: only MMDB files you put in the GeoIP folder are used."
+            )}
+          </p>
           {status.downloadsEnabled && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="ml-auto"
-              disabled={status.downloading || retry.isPending}
-              onClick={() => retry.mutate(undefined)}
-            >
-              <RefreshCw className={status.downloading ? "animate-spin" : undefined} />
-              {status.downloading ? "Checking…" : "Check now"}
-            </Button>
+            <WriteGate permission="settings:write">
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={status.downloading || retry.isPending}
+                  onClick={() => retry.mutate(undefined)}
+                >
+                  <RefreshCw className={status.downloading ? "animate-spin" : undefined} />
+                  {status.downloading ? "Checking…" : "Check now"}
+                </Button>
+              </div>
+            </WriteGate>
           )}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {status.locks.download ? (
-            <EnvLock env="FLOWMON_GEOIP_DOWNLOAD" />
-          ) : status.downloadsEnabled ? (
-            "Flowmon downloads and updates the databases itself each week: MaxMind GeoLite2 with an account below, DB-IP Lite without one. Check now retries a failed download at once."
-          ) : (
-            "Off: only MMDB files you put in the GeoIP folder are used."
-          )}
+          <FormError error={toggle.error ?? retry.error} />
+        </>
+      ))}
+    </CollapsibleRow>
+  )
+}
+
+function GeoIPDetails({ status, now }: { status: GeoIPStatus; now: number }) {
+  const problems = status.databases.filter((d) => d.error)
+  return (
+    <>
+      <RowHelp href={geoipDocs} external>
+        Each Remote IP's country and ASN Owner are looked up when its Flow is stored. They come from MMDB files in{" "}
+        <code className="font-mono text-ident">{status.dir}</code>, else from MaxMind GeoLite2 or DB-IP Lite.
+      </RowHelp>
+      <ResponsiveTable
+        label="GeoIP databases"
+        rows={status.databases}
+        rowKey={(d) => d.kind}
+        listRow={(d) => ({
+          title: kindLabels[d.kind],
+          value: d.source ? sourceLabels[d.source] : <Badge variant="warning">Not loaded</Badge>,
+          detail: d.source ? (
+            <>
+              <span className="font-mono">{d.type}</span>
+              {d.builtAt && (
+                <>
+                  {" · built "}
+                  <TimeAgo iso={d.builtAt} now={now} />
+                </>
+              )}
+              {d.updatedAt && (
+                <>
+                  {" · updated "}
+                  <TimeAgo iso={d.updatedAt} now={now} />
+                </>
+              )}
+            </>
+          ) : undefined,
+        })}
+        head={
+          <TableRow>
+            <TableHead>Data</TableHead>
+            <TableHead>Source</TableHead>
+            <TableHead>Database</TableHead>
+            <TableHead>Built</TableHead>
+            <TableHead>Updated</TableHead>
+          </TableRow>
+        }
+      >
+        {status.databases.map((d) => (
+          <TableRow key={d.kind}>
+            <TableCell className="font-medium">{kindLabels[d.kind]}</TableCell>
+            {d.source ? (
+              <>
+                <TableCell>
+                  <Badge variant="secondary">{sourceLabels[d.source]}</Badge>
+                </TableCell>
+                <TableCell>
+                  <span className="font-mono text-ident" title={d.path}>
+                    {d.type}
+                  </span>
+                </TableCell>
+                <TableCell>{d.builtAt && <TimeAgo iso={d.builtAt} now={now} />}</TableCell>
+                <TableCell>{d.updatedAt && <TimeAgo iso={d.updatedAt} now={now} />}</TableCell>
+              </>
+            ) : (
+              <TableCell colSpan={4}>
+                <Badge variant="warning">Not loaded</Badge>
+              </TableCell>
+            )}
+          </TableRow>
+        ))}
+      </ResponsiveTable>
+
+      {problems.map((d) => (
+        <Alert key={d.kind} variant="warning">
+          <AlertTriangle />
+          <AlertTitle>{kindLabels[d.kind]}: the last update failed</AlertTitle>
+          <AlertDescription>
+            <p>{d.error}</p>
+            {d.lastAttempt && (
+              <p>Last tried {formatDateTime(d.lastAttempt)}. Flowmon tries again every few hours, or now with Check now.</p>
+            )}
+          </AlertDescription>
+        </Alert>
+      ))}
+      {status.warnings.length > 0 && (
+        <Alert variant="warning">
+          <AlertTriangle />
+          <AlertTitle>Some files in {status.dir} were ignored</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc pl-4">
+              {status.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+      {usesDBIP(status) && (
+        <p className="text-sm text-muted-foreground">
+          DB-IP Lite data is licensed under CC BY 4.0: <DBIPAttribution />.
         </p>
-        <FormError error={toggle.error ?? retry.error} />
-      </div>
-      <MaxMindForm key={status.maxMindAccountId ?? ""} status={status} />
-    </div>
+      )}
+    </>
   )
 }
 
 function MaxMindForm({ status }: { status: GeoIPStatus }) {
   const [accountId, setAccountId] = useState(status.maxMindAccountId ?? "")
   const [licenseKey, setLicenseKey] = useState("")
-  const save = useGeoIPMutation(saveGeoIP)
+  const confirm = useConfirm()
+  const save = useGeoIPMutation(saveGeoIP, { success: "MaxMind account saved.", failed: "Couldn't save the MaxMind account" })
   const locked = status.locks.maxMind
-  const saved = status.maxMindAccountId ?? ""
-  const changed = accountId.trim() !== saved || licenseKey.trim() !== ""
+  const stored = status.maxMindAccountId ?? ""
+  const changed = accountId.trim() !== stored || licenseKey.trim() !== ""
   const submit = (e: FormEvent) => {
     e.preventDefault()
     save.mutate(
@@ -74,25 +278,30 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
       { onSuccess: () => setLicenseKey("") },
     )
   }
-  const remove = () => save.mutate({ maxMindAccountId: "" }, { onSuccess: () => setAccountId("") })
+  const remove = async () => {
+    const ok = await confirm({
+      title: "Remove the MaxMind account?",
+      body: <p>Flowmon forgets the account and its license key and uses DB-IP Lite instead. Databases already downloaded stay until replaced. To bring it back you need the account ID and the license key again.</p>,
+      confirmLabel: "Remove account",
+      destructive: true,
+    })
+    if (ok) save.mutate({ maxMindAccountId: "" }, { onSuccess: () => setAccountId("") })
+  }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <div>
-        <h3 className="text-sm font-medium">MaxMind GeoLite2 account</h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          GeoLite2 is a little more detailed than DB-IP Lite, and free with an account.{" "}
-          <a
-            href="https://www.maxmind.com/en/geolite2/signup"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 underline underline-offset-4"
-          >
-            Sign up at MaxMind
-            <ExternalLink className="size-3" />
-          </a>
-          , then create a license key under Manage License Keys. The key is stored encrypted.
-        </p>
-      </div>
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        GeoLite2 is a little more detailed than DB-IP Lite, and free with an account.{" "}
+        <a
+          href="https://www.maxmind.com/en/geolite2/signup"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 underline underline-offset-4"
+        >
+          Sign up at MaxMind
+          <ExternalLink className="size-3" />
+        </a>
+        , then create a license key under Manage License Keys. The key is stored encrypted.
+      </p>
       {locked ? (
         <EnvLock env="FLOWMON_MAXMIND_ACCOUNT_ID" />
       ) : (
@@ -103,7 +312,7 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
                 id="maxmind-account"
                 inputMode="numeric"
                 autoComplete="off"
-                placeholder="123456"
+                placeholder="e.g. 123456"
                 value={accountId}
                 onChange={(e) => setAccountId(e.target.value)}
               />
@@ -126,13 +335,13 @@ function MaxMindForm({ status }: { status: GeoIPStatus }) {
           {status.maxMindWarning && <p className="text-sm text-warning-foreground">{status.maxMindWarning}</p>}
           <FormError error={save.error} />
           <FormActions>
-            {saved && (
+            {stored && (
               <Button type="button" size="sm" variant="ghost" onClick={remove} disabled={save.isPending}>
                 Remove account
               </Button>
             )}
             <Button type="submit" size="sm" disabled={!changed || save.isPending || accountId.trim() === ""}>
-              {saved ? "Save" : "Save and download"}
+              {stored ? "Save" : "Save and download"}
             </Button>
           </FormActions>
         </>

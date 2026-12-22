@@ -152,22 +152,33 @@ func (s *Store) DeleteNotificationRule(ctx context.Context, id, statePrefix stri
 	return true, tx.Commit()
 }
 
-// LastNotificationMessages returns when each Rule last started a message: the time of its
-// latest counted Event.
-func (s *Store) LastNotificationMessages(ctx context.Context) (map[string]time.Time, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT rule, max(occurred) FROM notification_events WHERE counted GROUP BY rule`)
+// LastMessage is a Rule's latest message: when it started, and whether a delivery of it failed.
+type LastMessage struct {
+	At     time.Time
+	Failed bool
+}
+
+// LastNotificationMessages returns each Rule's latest message: its latest counted Event,
+// and whether one of that Event's deliveries failed.
+func (s *Store) LastNotificationMessages(ctx context.Context) (map[string]LastMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.rule, e.occurred, coalesce(bool_or(d.state = ?), false)
+		FROM notification_events e
+		JOIN (SELECT rule, max(occurred) AS at FROM notification_events WHERE counted GROUP BY rule) m ON e.rule = m.rule AND e.occurred = m.at
+		LEFT JOIN notification_deliveries d ON d.event = e.id
+		WHERE e.counted GROUP BY e.rule, e.occurred`, DeliveryFailed)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]time.Time{}
+	out := map[string]LastMessage{}
 	for rows.Next() {
 		var id string
-		var at time.Time
-		if err := rows.Scan(&id, &at); err != nil {
+		var m LastMessage
+		if err := rows.Scan(&id, &m.At, &m.Failed); err != nil {
 			return nil, err
 		}
-		out[id] = at.UTC()
+		m.At = m.At.UTC()
+		out[id] = m
 	}
 	return out, rows.Err()
 }
@@ -327,10 +338,13 @@ type NotificationEventQuery struct {
 	Subject string
 	// ExcludeKinds leaves out Events of these kinds.
 	ExcludeKinds []string
-	From         time.Time
-	To           time.Time
-	Limit        int
-	Offset       int
+	// Problems keeps only Events that are a problem by themselves: Flows stopped, a Data Source
+	// unhealthy, or a message a Channel failed to deliver.
+	Problems bool
+	From     time.Time
+	To       time.Time
+	Limit    int
+	Offset   int
 }
 
 // LoggedEvent is an Event with what became of it for each Channel.
@@ -358,6 +372,9 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	}
 	if q.Subject != "" {
 		add("subject = ?", q.Subject)
+	}
+	if q.Problems {
+		where = append(where, `(kind IN ('stopped', 'unhealthy') OR id IN (SELECT event FROM notification_deliveries WHERE state = 'failed'))`)
 	}
 	if !q.From.IsZero() {
 		add("occurred >= ?", q.From.UTC())

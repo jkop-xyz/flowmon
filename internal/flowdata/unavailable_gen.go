@@ -99,6 +99,10 @@ func (u Unavailable) FlowBytesByInterface(_ context.Context, _ netip.Addr, _ uin
 	return
 }
 
+func (u Unavailable) FlowGroups(_ context.Context, _ FlowQuery, _ FlowGroupBy) (r0 FlowGroupPage, err error) {
+	return
+}
+
 func (u Unavailable) Flows(_ context.Context, _ FlowQuery) (r0 FlowPage, err error) {
 	return
 }
@@ -112,6 +116,10 @@ func (u Unavailable) HostAddresses(_ context.Context, _ HostQuery) (r0 []string,
 }
 
 func (u Unavailable) HostDetail(_ context.Context, _ HostQuery) (r0 HostSummary, err error) {
+	return
+}
+
+func (u Unavailable) HostPeers(_ context.Context, _ PeersQuery) (r0 PeersResult, err error) {
 	return
 }
 
@@ -188,6 +196,10 @@ func (u Unavailable) SNMPHours(_ context.Context, _ netip.Addr, _ string, _ time
 }
 
 func (u Unavailable) SearchASNs(_ string, _ int) (r0 []ASNHit) {
+	return
+}
+
+func (u Unavailable) SearchDNSNames(_ context.Context, _ string, _ time.Time, _ int) (r0 []DNSNameHit, err error) {
 	return
 }
 

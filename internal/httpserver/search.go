@@ -10,8 +10,10 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/domains"
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
@@ -27,11 +29,12 @@ type SearchStore interface {
 	DevicesUsingAddressText(ctx context.Context, text string) ([]string, error)
 }
 
-// SearchData answers the search box from Flow Data: Remote IPs, Registrable Domains and
-// ASN Owners. A flowdata.Store implements it.
+// SearchData answers the search box from Flow Data: Remote IPs, Registrable Domains, names
+// looked up in DNS, and ASN Owners. A flowdata.Store implements it.
 type SearchData interface {
 	SeenRemote(ctx context.Context, ip netip.Addr) (flowdata.RemoteSighting, bool, error)
 	SearchDomains(ctx context.Context, needle string, limit int) ([]flowdata.DomainHit, error)
+	SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]flowdata.DNSNameHit, error)
 	SearchASNs(needle string, limit int) []flowdata.ASNHit
 }
 
@@ -54,12 +57,21 @@ var groupLabels = map[string]string{
 	resultNetwork:    "Networks",
 	resultExporter:   "Exporters",
 	resultDataSource: "Data Sources",
-	resultDomain:     "Registrable Domains",
+	resultDomain:     "Domains",
 	resultASN:        "ASN Owners",
 }
 
 // searchGroupLimit caps each group; one more is fetched to know whether to offer "show all".
 const searchGroupLimit = 5
+
+// The domain group holds more, as domains are what most text searches are for. Names looked up
+// in DNS count from the last week, and are searched from minDNSNeedle characters on: the search
+// reads the raw DNS log, and a shorter needle matches most of it.
+const (
+	domainGroupLimit   = 8
+	domainSearchWindow = 7 * 24 * time.Hour
+	minDNSNeedle       = 3
+)
 
 // maxSearchLength bounds a query: no name or address is longer.
 const maxSearchLength = 128
@@ -111,7 +123,7 @@ func registerSearch(rt *router, opts Options) {
 		if q.Text != "" {
 			s := searcher{opts: opts, store: opts.Search, data: opts.SearchData}
 			var err error
-			if resp.Groups, err = s.run(r.Context(), q); queryError(w, opts.Logger, "search", err) {
+			if resp.Groups, err = s.run(r.Context(), q); queryError(w, r, opts.Logger, "search", err) {
 				return
 			}
 		}
@@ -391,15 +403,11 @@ func (s searcher) text(ctx context.Context, text string) ([]searchGroup, error) 
 	add(s.sourceMatches(needle))
 
 	if s.data != nil {
-		domains, err := s.data.SearchDomains(ctx, needle, searchGroupLimit+1)
+		ds, err := s.domainMatches(ctx, needle)
 		if err != nil {
 			return nil, err
 		}
-		var rs []searchResult
-		for _, d := range domains {
-			rs = append(rs, searchResult{Title: d.Domain, Detail: "Registrable Domain", Path: "/dns/" + url.PathEscape(d.Domain)})
-		}
-		add(group(resultDomain, rs).cap(nil))
+		add(group(resultDomain, ds))
 		var as []searchResult
 		for _, a := range s.data.SearchASNs(needle, searchGroupLimit+1) {
 			as = append(as, searchResult{Title: fmt.Sprintf("AS%d %s", a.ASN, a.Name), Detail: "ASN Owner, in the Flow Explorer",
@@ -413,6 +421,57 @@ func (s searcher) text(ctx context.Context, text string) ([]searchGroup, error) 
 		return slices.Index(order, groups[i].Kind) < slices.Index(order, groups[j].Kind)
 	})
 	return groups, nil
+}
+
+// domainMatches finds Registrable Domains that Local Hosts exchanged traffic with, and names
+// DNS Data Sources logged lookups of in the last week, for a needle of minDNSNeedle characters
+// or more. A name found in both is one result.
+// An exact match comes first, then those that start with the needle, then the rest; within
+// each, Registrable Domains with traffic come before names only looked up.
+func (s searcher) domainMatches(ctx context.Context, needle string) ([]searchResult, error) {
+	traffic, err := s.data.SearchDomains(ctx, needle, domainGroupLimit)
+	if err != nil {
+		return nil, err
+	}
+	var looked []flowdata.DNSNameHit
+	if len([]rune(needle)) >= minDNSNeedle {
+		if looked, err = s.data.SearchDNSNames(ctx, needle, s.opts.Now().Add(-domainSearchWindow), domainGroupLimit); err != nil {
+			return nil, err
+		}
+	}
+	type hit struct {
+		name             string
+		lookups, blocked int
+	}
+	hits := make([]hit, 0, len(traffic)+len(looked))
+	at := map[string]int{}
+	for _, d := range traffic {
+		at[d.Domain] = len(hits)
+		hits = append(hits, hit{name: d.Domain})
+	}
+	for _, n := range looked {
+		if i, ok := at[n.Name]; ok {
+			hits[i].lookups, hits[i].blocked = n.Lookups, n.Blocked
+			continue
+		}
+		hits = append(hits, hit{n.Name, n.Lookups, n.Blocked})
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return rank(hits[i].name, needle) < rank(hits[j].name, needle) })
+	rs := make([]searchResult, 0, min(len(hits), domainGroupLimit))
+	for _, h := range hits[:min(len(hits), domainGroupLimit)] {
+		detail := "Name"
+		if domains.Registrable(h.name) == h.name {
+			detail = "Registrable Domain"
+		}
+		switch {
+		case h.blocked > 0:
+			detail += fmt.Sprintf(" · %s this week, %d blocked", plural(h.lookups, "lookup"), h.blocked)
+		case h.lookups > 0:
+			detail += " · " + plural(h.lookups, "lookup") + " this week"
+		}
+		rs = append(rs, searchResult{Title: h.name, Detail: detail, Path: "/dns/" + url.PathEscape(h.name)})
+	}
+	return rs, nil
 }
 
 // rank orders matches: an exact one, one that starts with the needle, then the rest.
@@ -535,7 +594,7 @@ func (s searcher) exporterMatches(needle string) searchGroup {
 		if e.Name != "" {
 			title, detail = e.Name, e.Address+" · Exporter"
 		}
-		rs = append(rs, searchResult{Title: title, Detail: detail, Path: "/sources#exporter-" + e.Address})
+		rs = append(rs, searchResult{Title: title, Detail: detail, Path: "/sources/exporters/" + url.PathEscape(e.Address)})
 	}
 	return group(resultExporter, rs).cap(&searchMore{"Show all Exporters", "/sources#exporters"})
 }

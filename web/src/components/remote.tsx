@@ -1,18 +1,7 @@
-import { Link, useLocation } from "react-router"
-
+import { DBIPAttribution } from "@/components/geoip"
 import type { Coverage } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
-
-/** A link to a Remote IP's page that keeps the time range and Exporter filter, or `search` when given. */
-export function RemoteIPLink({ ip, className, search: searchOverride }: { ip: string; className?: string; search?: string }) {
-  const location = useLocation()
-  const search = searchOverride ?? location.search
-  return (
-    <Link to={{ pathname: `/remote/${ip}`, search }} className={className ?? "font-mono text-ident underline-offset-4 hover:underline"}>
-      {ip}
-    </Link>
-  )
-}
+import { useGeoIP, usesDBIP } from "@/lib/geoip"
 
 /**
  * Says plainly what an answer about Remote IPs can't include: lists instead of raw Flows,
@@ -35,3 +24,14 @@ export function CoverageNote({ coverage, rangeFrom }: { coverage: Coverage; rang
   if (notes.length === 0) return null
   return <p className="text-xs text-muted-foreground">{notes.join(" ")}</p>
 }
+
+export function DBIPNote() {
+  const geoip = useGeoIP()
+  if (!usesDBIP(geoip.data)) return null
+  return (
+    <p className="text-xs text-muted-foreground">
+      <DBIPAttribution />
+    </p>
+  )
+}
+

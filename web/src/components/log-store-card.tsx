@@ -1,38 +1,101 @@
 import { useQuery } from "@tanstack/react-query"
-import { AlertTriangle, ScrollText } from "lucide-react"
+import { AlertTriangle } from "lucide-react"
 import { Link } from "react-router"
 
+import { NamedSource } from "@/components/named"
+import { Meter, Stat, StatGrid } from "@/components/stat"
+import { CollapsibleRow } from "@/components/collapsible-row"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fetchLogStore, type LogStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
+import type { Tone } from "@/lib/status"
 import { engineName } from "@/lib/stores"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 
-/** How big the Log Store is, what its disk budget did, and what each Data Source sent. */
-export function LogStoreCard() {
+/** How big the Log Store is, what its disk budget did, and what each Data Source sent, as a row. It opens by itself when it needs a look. */
+export function LogStoreRow() {
   const query = useQuery({ queryKey: ["log-store"], queryFn: ({ signal }) => fetchLogStore(signal), refetchInterval: 30_000 })
+  const info = query.data
+  const state = info && logStoreState(info)
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ScrollText className="size-4" />
-          Log Store
-        </CardTitle>
-        <CardDescription>
-          Log Lines from your servers and apps, in a file of their own so a burst of logs never slows down Flows.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-6">
-        {query.isPending ? (
-          <SectionSkeleton rows={3} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the Log Store's status" error={query.error} />
-        ) : (
-          <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />
-        )}
-      </CardContent>
-    </Card>
+    <CollapsibleRow
+      id="log-store"
+      heading="h3"
+      title="Log Store"
+      summary={
+        info &&
+        state && (
+          <Status
+            tone={state.tone}
+            label={state.word ?? engineName(info.engine)}
+            detail={[state.word ? engineName(info.engine) : undefined, formatBytes(info.usedBytes), `${info.days} ${info.days === 1 ? "day" : "days"}`].filter(Boolean).join(" · ")}
+          />
+        )
+      }
+      attention={query.isError || (!!state && state.tone !== "ok")}
+      hint={
+        <>
+          <p>A separate file means a burst of logs never slows down Flows.</p>
+          {info && <LogStoreNote info={info} />}
+        </>
+      }
+    >
+      <p className="text-sm text-muted-foreground">Log Lines from your servers and apps, in a file of their own.</p>
+      {query.isPending ? (
+        <SectionSkeleton rows={3} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the Log Store's status" error={query.error} />
+      ) : (
+        <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />
+      )}
+    </CollapsibleRow>
+  )
+}
+
+/** What needs a look: it can't be read, it is over its budget, or a Data Source had lines refused or failed. */
+function logStoreState(info: LogStoreInfo): { tone: Tone; word?: string } {
+  if (info.unavailable) return { tone: "failing", word: "Can't be read" }
+  if (info.budget?.over) return { tone: "failing", word: "Over its disk budget" }
+  if (info.sources.some((s) => s.failed > 0)) return { tone: "warning", word: "Lines failed" }
+  if (info.sources.some((s) => s.refused > 0)) return { tone: "warning", word: "Lines refused" }
+  return { tone: "ok" }
+}
+
+/** The retention, the disk budget and where the file is, behind the row's (i). */
+function LogStoreNote({ info }: { info: LogStoreInfo }) {
+  return (
+    <p>
+      Logs are kept {info.retentionDays} {info.retentionDays === 1 ? "day" : "days"}, set under{" "}
+      <Link to={{ hash: "retention" }} className="underline underline-offset-4">
+        Retention
+      </Link>
+      .{" "}
+      {info.maxBytes > 0 ? (
+        <>
+          Capped by <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code>: past the budget, the oldest day is dropped
+          first. Today's logs are never dropped.
+        </>
+      ) : (
+        <>
+          No disk budget. Set <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code> to keep the Log Store under a size
+          by dropping the oldest days early.
+        </>
+      )}{" "}
+      {info.path ? (
+        <>
+          The file is <code className="font-mono text-ident break-all">{info.path}</code>; back it up with the rest of the data
+          volume.
+        </>
+      ) : (
+        <>
+          It is kept in <span className="font-medium text-foreground">{info.location}</span>; back it up there, not with the
+          data volume.
+        </>
+      )}
+    </p>
   )
 }
 
@@ -52,7 +115,7 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
           <AlertTriangle />
           <AlertTitle>The Log Store can't be read</AlertTitle>
           <AlertDescription>
-            Log senders are told to retry later and keep their lines. Admins can read Flowmon's own logs on System logs, from memory.
+            Log senders are told to retry later and keep their lines. Admins can read Flowmon's own logs in Settings, Diagnostics, from memory.
             <span className="mt-1 block font-mono text-xs break-all">{info.unavailable}</span>
           </AlertDescription>
         </Alert>
@@ -86,98 +149,63 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         </Alert>
       )}
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-4">
-        <Stat label="Data">
-          {formatBytes(info.usedBytes)}
-          {info.maxBytes > 0 && <span className="text-muted-foreground"> of {formatBytes(info.maxBytes)}</span>}
-          {info.maxBytes > 0 && (
-            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <div
-                className={`h-full rounded-full ${share >= 1 ? "bg-destructive" : share > 0.9 ? "bg-warning" : "bg-primary"}`}
-                style={{ width: `${share * 100}%` }}
-              />
-            </div>
-          )}
-        </Stat>
+      <StatGrid>
+        <Stat
+          label="Data"
+          value={formatBytes(info.usedBytes)}
+          detail={info.maxBytes > 0 && <>of {formatBytes(info.maxBytes)}</>}
+          footer={info.maxBytes > 0 && <Meter share={share} />}
+        />
         <Stat
           label="File on disk"
           title="Space freed by dropped days is reused before the file grows, so the file can be larger than the data."
-        >
-          {formatBytes(info.fileBytes)}
-        </Stat>
-        <Stat label="Logs">
-          {info.oldestDay ? (
-            <>
-              {info.days} {info.days === 1 ? "day" : "days"}
-              <span className="text-muted-foreground"> since {dayFormat.format(new Date(info.oldestDay))}</span>
-            </>
-          ) : (
-            "none yet"
-          )}
-        </Stat>
-        <Stat label="Engine" title="Where the Log Store keeps Log Lines.">
-          {engineName(info.engine)}
-        </Stat>
-      </dl>
-      <p className="text-xs text-muted-foreground">
-        Logs are kept {info.retentionDays} {info.retentionDays === 1 ? "day" : "days"}, set under{" "}
-        <Link to="/settings/retention" className="underline underline-offset-4">
-          Retention
-        </Link>
-        .{" "}
-        {info.maxBytes > 0 ? (
-          <>
-            Capped by <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code>: past the budget, the oldest day is dropped
-            first. Today's logs are never dropped.
-          </>
-        ) : (
-          <>
-            No disk budget. Set <code className="font-mono">FLOWMON_LOG_STORE_MAX_GB</code> to keep the Log Store under a size
-            by dropping the oldest days early.
-          </>
-        )}{" "}
-        {info.path ? (
-          <>
-            The file is <code className="font-mono text-ident break-all">{info.path}</code>; back it up with the rest of the data
-            volume.
-          </>
-        ) : (
-          <>
-            It is kept in <span className="font-medium text-foreground">{info.location}</span>; back it up there, not with the
-            data volume.
-          </>
-        )}
-      </p>
-
+          value={formatBytes(info.fileBytes)}
+        />
+        <Stat
+          label="Logs"
+          value={info.oldestDay ? `${info.days} ${info.days === 1 ? "day" : "days"}` : "none yet"}
+          detail={info.oldestDay && <>since {dayFormat.format(new Date(info.oldestDay))}</>}
+        />
+        <Stat label="Engine" title="Where the Log Store keeps Log Lines." value={engineName(info.engine)} />
+      </StatGrid>
       <div className="flex flex-col gap-2">
         <h3 className="text-sm font-medium">Since Flowmon started</h3>
         {info.sources.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Data Source has sent logs yet.</p>
         ) : (
-          <table className="w-full text-sm tabular-nums">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-1 text-left font-normal">Data Source</th>
-                <th className="py-1 text-right font-normal">Accepted</th>
-                <th className="py-1 text-right font-normal" title="Turned away because the write queue was full; the sender retries.">
+          <ResponsiveTable
+            label="Log lines by Data Source"
+            rows={info.sources}
+            rowKey={(s) => s.source}
+            listRow={(s) => ({
+              title: <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />,
+              value: `${s.accepted.toLocaleString()} accepted`,
+              detail: `${s.refused.toLocaleString()} refused · ${s.failed.toLocaleString()} failed`,
+            })}
+            head={
+              <TableRow>
+                <TableHead>Data Source</TableHead>
+                <TableHead className="text-right">Accepted</TableHead>
+                <TableHead className="text-right" title="Turned away because the write queue was full; the sender retries.">
                   Refused
-                </th>
-                <th className="py-1 text-right font-normal" title="Accepted but the Log Store couldn't write them.">
+                </TableHead>
+                <TableHead className="text-right" title="Accepted but the Log Store couldn't write them.">
                   Failed
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {info.sources.map((s) => (
-                <tr key={s.source} className="border-t">
-                  <td className="py-1 font-mono text-ident">{s.source}</td>
-                  <td className="py-1 text-right">{s.accepted.toLocaleString()}</td>
-                  <td className="py-1 text-right">{s.refused.toLocaleString()}</td>
-                  <td className="py-1 text-right">{s.failed.toLocaleString()}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                </TableHead>
+              </TableRow>
+            }
+          >
+            {info.sources.map((s) => (
+              <TableRow key={s.source}>
+                <TableCell>
+                  <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{s.accepted.toLocaleString()}</TableCell>
+                <TableCell className="text-right tabular-nums">{s.refused.toLocaleString()}</TableCell>
+                <TableCell className="text-right tabular-nums">{s.failed.toLocaleString()}</TableCell>
+              </TableRow>
+            ))}
+          </ResponsiveTable>
         )}
         <p className="text-xs text-muted-foreground">
           Write queue: {info.queue.queued.toLocaleString()} of {info.queue.capacity.toLocaleString()} lines waiting. When it's
@@ -185,14 +213,5 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         </p>
       </div>
     </>
-  )
-}
-
-function Stat({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col" title={title}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="tabular-nums">{children}</dd>
-    </div>
   )
 }

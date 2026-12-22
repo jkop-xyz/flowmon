@@ -13,6 +13,7 @@ import (
 
 const (
 	overviewLayoutPref = "overview-layout"
+	gettingStartedPref = "getting-started"
 	maxLayoutSections  = 32
 )
 
@@ -44,6 +45,11 @@ func (l overviewLayout) validate() error {
 		seen[s.ID] = true
 	}
 	return nil
+}
+
+// gettingStarted is whether a user dismissed the Getting started card on the Overview.
+type gettingStarted struct {
+	Dismissed bool `json:"dismissed"`
 }
 
 // registerOverviewLayout adds the logged-in user's own Overview layout. Every handler
@@ -122,5 +128,38 @@ func registerOverviewLayout(rt *router, opts Options) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	rt.handle(auth.Read, "GET /api/me/getting-started", func(w http.ResponseWriter, r *http.Request) {
+		st, uid, ok := own(w, r)
+		if !ok {
+			return
+		}
+		var g gettingStarted
+		raw, err := st.UserPreference(r.Context(), uid, gettingStartedPref)
+		if err == nil {
+			err = json.Unmarshal([]byte(raw), &g)
+		}
+		if err != nil && !errors.Is(err, appstore.ErrNotFound) {
+			fail(w, "reading the Getting started card", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, g)
+	})
+	rt.handle(auth.PreferencesWrite, "PUT /api/me/getting-started", func(w http.ResponseWriter, r *http.Request) {
+		st, uid, ok := own(w, r)
+		if !ok {
+			return
+		}
+		var g gettingStarted
+		if !readJSON(w, r, &g) {
+			return
+		}
+		raw, _ := json.Marshal(g)
+		if err := st.SetUserPreference(r.Context(), uid, gettingStartedPref, string(raw), opts.Now()); err != nil {
+			fail(w, "saving the Getting started card", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, g)
 	})
 }

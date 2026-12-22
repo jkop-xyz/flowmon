@@ -1,11 +1,41 @@
 import * as React from "react"
 import { cn } from "cn"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+/**
+ * The table scrolls sideways when it is wider than its column. A phone has no visible
+ * scrollbar, so the right edge fades out while more is waiting off screen. While it scrolls,
+ * its box takes focus so the keyboard can scroll it, and `label` names it.
+ */
+function Table({ className, label, ...props }: React.ComponentProps<"table"> & { label?: string }) {
+  const container = React.useRef<HTMLDivElement>(null)
+  const [scroll, setScroll] = React.useState({ scrolls: false, more: false })
+  React.useEffect(() => {
+    const el = container.current
+    if (!el) return
+    const update = () => {
+      const scrolls = el.scrollWidth > el.clientWidth + 1
+      const more = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+      setScroll((s) => (s.scrolls === scrolls && s.more === more ? s : { scrolls, more }))
+    }
+    update()
+    el.addEventListener("scroll", update, { passive: true })
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update)
+    observer?.observe(el)
+    if (el.firstElementChild) observer?.observe(el.firstElementChild)
+    return () => {
+      el.removeEventListener("scroll", update)
+      observer?.disconnect()
+    }
+  }, [])
   return (
     <div
+      ref={container}
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      data-more={scroll.more || undefined}
+      tabIndex={scroll.scrolls ? 0 : undefined}
+      role={scroll.scrolls ? "region" : undefined}
+      aria-label={scroll.scrolls ? label : undefined}
+      className="relative w-full overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring data-[more]:[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]"
     >
       <table
         data-slot="table"

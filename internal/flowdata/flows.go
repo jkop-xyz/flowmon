@@ -110,6 +110,48 @@ type FlowPage struct {
 	RawFrom *time.Time `json:"rawFrom,omitempty"`
 }
 
+// FlowGroupBy is what FlowGroups sums the Flows by.
+type FlowGroupBy string
+
+// Flow groupings. An Internal Flow has a Local Host at each end, so grouped by Local Host
+// or by Peer it counts under both ends, as the Local Host filter keeps it for both.
+const (
+	GroupLocalHost FlowGroupBy = "host"
+	GroupPeer      FlowGroupBy = "peer"
+	GroupService   FlowGroupBy = "service"
+	GroupExporter  FlowGroupBy = "exporter"
+)
+
+// MaxFlowGroups is the most groups FlowGroups returns.
+const MaxFlowGroups = 500
+
+// ErrUnknownGroup is returned for an unsupported FlowGroupBy.
+var ErrUnknownGroup = errors.New("flowdata: unknown grouping")
+
+// FlowGroup sums the Flows of one group.
+type FlowGroup struct {
+	// Key is the group's Local Host, Peer or Exporter address. It is empty for Flows
+	// without one (a Transit Flow has no Local Host or Peer), and by Service.
+	Key string `json:"key"`
+	// Internal says the Peer is a Local Host: the other end of Internal Flows.
+	Internal bool `json:"internal,omitempty"`
+	// Protocol and ServicePort are the Service, by Service.
+	Protocol    uint8  `json:"protocol"`
+	ServicePort uint16 `json:"servicePort"`
+	Flows       uint64 `json:"flows"`
+	Bytes       uint64 `json:"bytes"`
+	Packets     uint64 `json:"packets"`
+}
+
+// FlowGroupPage is the groups with the most bytes among the Flows a FlowQuery matches.
+type FlowGroupPage struct {
+	Groups []FlowGroup `json:"groups"`
+	// Total is how many groups there are: more than len(Groups) when they were capped.
+	Total int `json:"total"`
+	// RawFrom is the start of the oldest raw Flows still kept; nil when there are none.
+	RawFrom *time.Time `json:"rawFrom,omitempty"`
+}
+
 // ErrNotFound is returned for a Flow that doesn't exist (any more).
 var ErrNotFound = errors.New("flowdata: not found")
 

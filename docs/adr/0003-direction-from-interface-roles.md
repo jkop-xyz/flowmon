@@ -40,3 +40,10 @@ Interface roles are what the router itself knows.
 - An Internal Exporter's LAN subnets are set with its role, when it is approved or later on its Exporter page, rather than read from its interfaces: hypervisors exporting with softflowd rarely have SNMP or interface names. Subnets broader than /16 (IPv4) or /64 (IPv6) are refused.
 - Its Flows that aren't between two hosts in the same listed subnet get the Direction **Uncounted**. They are stored raw, so the Flow Explorer shows them and reprocessing can count them again after the subnets change, but they are in no Rollup, Top Remote IPs list or total. Classification Mode and Interface Roles don't apply to an Internal Exporter.
 - Duplicate removal ("observes multiple points") runs in ingest, before sampling and classification. A Flow is a duplicate when one of its keys (its pre-NAT 5-tuple, or its post-NAT one) matches a Flow from the same Exporter whose time overlaps. Flows are remembered for the longest Watermark (37 minutes). The full counting table by Exporter role is in `internal/classify/internal_test.go`.
+
+## As built (#310)
+
+- An Interface with no name yet holds its role by its number, and the role moves onto the name once the Interface has one. Roles stay keyed by name; the number is a placeholder.
+- Until then the role is only as stable as the number. A renumber (a reconnect or a reboot) can move it to another Interface, the same risk as a name the user set by hand. The Interfaces table says so for a WAN held only by number: "Name it, or add SNMP, so it survives a reconnect".
+- Moving a role onto a name is repeated until it succeeds: when Flowmon starts, and whenever the Exporter reports a name again. A name that already has a role of its own keeps it, and the role the number held is dropped. That choice isn't written to the classification history, which records changes made on the Exporter's page, not a role resolving a clash between two Interfaces.
+- Setup on the Exporter page begins only for an Exporter whose first step is Approve. An approved Exporter without a WAN opens in its details, with its Classification row flagged.

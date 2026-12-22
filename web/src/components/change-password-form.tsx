@@ -1,10 +1,12 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
 import { Field, FormActions, FormError } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { changePassword } from "@/lib/users"
+import { useSaveMutation } from "@/lib/query-client"
 
 /** Asks for the current password and a new one twice. Used on the Profile and, with a one-time password, on its own. */
 export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => void; size?: "sm" | "default" }) {
@@ -12,7 +14,7 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
   const [current, setCurrent] = useState("")
   const [next, setNext] = useState("")
   const [repeat, setRepeat] = useState("")
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => changePassword(current, next),
     onSuccess: async () => {
       setCurrent("")
@@ -22,51 +24,62 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
       void queryClient.invalidateQueries({ queryKey: ["sessions"] })
       onDone?.()
     },
-  })
-  const mismatch = repeat !== "" && next !== repeat
+  }, { success: "Password changed.", failed: "Couldn't change the password" })
+  const { errors, check, clear } = useFieldErrors({ current: "current-password", next: "new-password", repeat: "repeat-password" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!mismatch) save.mutate()
+    const found = {
+      current: missing(current, "Enter your current password."),
+      next: next.length < 10 && "Use at least 10 characters.",
+      repeat: repeat !== next && "The two new passwords differ.",
+    }
+    if (check(found)) save.mutate()
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
-      <Field id="current-password" label="Current password">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <Field id="current-password" label="Current password" error={errors.current}>
         <Input
           id="current-password"
+          {...invalid("current-password", errors.current)}
           type="password"
           autoComplete="current-password"
           value={current}
-          onChange={(e) => setCurrent(e.target.value)}
-          required
+          onChange={(e) => {
+            clear("current")
+            setCurrent(e.target.value)
+          }}
         />
       </Field>
-      <Field id="new-password" label="New password" hint="At least 10 characters.">
+      <Field id="new-password" label="New password" error={errors.next} hint="At least 10 characters.">
         <Input
           id="new-password"
+          {...invalid("new-password", errors.next)}
           type="password"
           autoComplete="new-password"
-          minLength={10}
           value={next}
-          onChange={(e) => setNext(e.target.value)}
-          required
+          onChange={(e) => {
+            clear("next")
+            setNext(e.target.value)
+          }}
         />
       </Field>
-      <Field id="repeat-password" label="Repeat the new password">
+      <Field id="repeat-password" label="Repeat the new password" error={errors.repeat}>
         <Input
           id="repeat-password"
+          {...invalid("repeat-password", errors.repeat)}
           type="password"
           autoComplete="new-password"
           value={repeat}
-          onChange={(e) => setRepeat(e.target.value)}
-          aria-invalid={mismatch}
-          required
+          onChange={(e) => {
+            clear("repeat")
+            setRepeat(e.target.value)
+          }}
         />
       </Field>
-      {mismatch && <p className="text-sm text-destructive">The two new passwords differ.</p>}
       <FormError error={save.error} />
       <FormActions>
-        <Button type="submit" size={size} disabled={save.isPending || mismatch}>
+        <Button type="submit" size={size} disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Change password"}
         </Button>
       </FormActions>

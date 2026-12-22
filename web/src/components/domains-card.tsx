@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
-import { AtSign } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
-import { AreaChip } from "@/components/area-chip"
 import { BarList, BarRow } from "@/components/bar-list"
+import { InfoHint } from "@/components/info-hint"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DomainItem, type DomainResult } from "@/lib/api"
@@ -19,15 +18,13 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
   const { exporter } = useExporterFilter()
   const query = useQuery(domainsQuery(range, exporter, host))
   return (
-    <Card className={className}>
+    <Card className={className} refreshing={query.isPlaceholderData}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <AreaChip area="explorer" icon={AtSign} />
+        <CardTitle className="flex items-center gap-1.5">
           Domains
+          <InfoHint title="Domains">Counted by the names looked up in DNS, grouped by Registrable Domain.</InfoHint>
         </CardTitle>
-        <CardDescription>
-          {host ? "The sites it talked to" : "The busiest sites"}, by the names looked up in DNS, grouped by Registrable Domain.
-        </CardDescription>
+        <CardDescription>{host ? "The sites it talked to." : "The busiest sites."}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {query.isPending ? (

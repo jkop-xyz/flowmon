@@ -23,6 +23,7 @@ var flowCases = []testCase{
 	{"FlowIDsAreOpaqueAndMissOnGarbage", testFlowIDs},
 	{"FlowsSortByDurationInMilliseconds", testDurationSort},
 	{"FlowsTieOnObservationDomainPageWithoutOverlap", testDomainTies},
+	{"FlowGroupsSumOverTheFilters", testFlowGroups},
 }
 
 // explorer is six Flows around a = 11:30, newest last; the number in a comment is how the
@@ -390,5 +391,63 @@ func testDomainTies(t *testing.T, newEngine NewEngine) {
 		d, err := s.Flow(ctx, ids[0])
 		must(t, err)
 		eq(t, "ties break by the lowest domain first, in either direction", d.ObservationDomain, uint32(1))
+	}
+}
+
+// Grouped, the explorer's Flows sum by either end, by Service or by Exporter, the most
+// bytes first; F4 is Internal, so it counts under both of its ends.
+func testFlowGroups(t *testing.T, newEngine NewEngine) {
+	s := load(t, newEngine, explorer()...)
+	base := flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0}
+	group := func(by flowdata.FlowGroupBy, change func(q *flowdata.FlowQuery)) flowdata.FlowGroupPage {
+		t.Helper()
+		q := base
+		if change != nil {
+			change(&q)
+		}
+		p, err := s.FlowGroups(ctx, q, by)
+		must(t, err)
+		return p
+	}
+	g := func(key string, flows, bytes uint64) flowdata.FlowGroup {
+		return flowdata.FlowGroup{Key: key, Flows: flows, Bytes: bytes, Packets: flows}
+	}
+	internal := func(fg flowdata.FlowGroup) flowdata.FlowGroup { fg.Internal = true; return fg }
+	service := func(protocol uint8, port uint16, flows, bytes uint64) flowdata.FlowGroup {
+		fg := g("", flows, bytes)
+		fg.Protocol, fg.ServicePort = protocol, port
+		return fg
+	}
+
+	hosts := group(flowdata.GroupLocalHost, nil)
+	eq(t, "by Local Host: F5 has none", hosts.Groups, []flowdata.FlowGroup{
+		g("192.168.88.5", 4, 550), g("192.168.88.6", 2, 250), g("", 1, 7),
+	})
+	eq(t, "total", hosts.Total, 3)
+	if hosts.RawFrom == nil {
+		t.Error("RawFrom nil, want the start of the oldest day with Flows")
+	}
+	eq(t, "by Peer: ties by address", group(flowdata.GroupPeer, nil).Groups, []flowdata.FlowGroup{
+		g("198.51.100.2", 2, 500), g("198.51.100.1", 1, 100), g("198.51.100.3", 1, 100),
+		internal(g("192.168.88.5", 1, 50)), internal(g("192.168.88.6", 1, 50)), g("", 1, 7),
+	})
+	// F4's Service is the Peer's port 445; F5, Transit, takes the lower of two high ports.
+	eq(t, "by Service", group(flowdata.GroupService, nil).Groups, []flowdata.FlowGroup{
+		service(17, 53, 2, 500), service(6, 443, 2, 200), service(6, 445, 1, 50), service(6, 5000, 1, 7),
+	})
+	eq(t, "by Exporter", group(flowdata.GroupExporter, nil).Groups, []flowdata.FlowGroup{g(exporter.String(), 6, 757)})
+
+	eq(t, "the filters apply", group(flowdata.GroupLocalHost, func(q *flowdata.FlowQuery) { q.Protocol, q.HasProtocol = 17, true }).Groups,
+		[]flowdata.FlowGroup{g("192.168.88.5", 1, 300), g("192.168.88.6", 1, 200)})
+	capped := group(flowdata.GroupPeer, func(q *flowdata.FlowQuery) { q.Limit = 2 })
+	eq(t, "capped", capped.Groups, []flowdata.FlowGroup{g("198.51.100.2", 2, 500), g("198.51.100.1", 1, 100)})
+	eq(t, "total when capped", capped.Total, 6)
+	eq(t, "nothing matches", len(group(flowdata.GroupPeer, func(q *flowdata.FlowQuery) { q.Port = 9 }).Groups), 0)
+
+	if _, err := s.FlowGroups(ctx, base, "colour"); !errors.Is(err, flowdata.ErrUnknownGroup) {
+		t.Errorf("unknown grouping: %v, want ErrUnknownGroup", err)
+	}
+	if _, err := s.FlowGroups(ctx, flowdata.FlowQuery{From: t0, To: t0}, flowdata.GroupPeer); !errors.Is(err, flowdata.ErrInvalidRange) {
+		t.Errorf("empty range: %v, want ErrInvalidRange", err)
 	}
 }

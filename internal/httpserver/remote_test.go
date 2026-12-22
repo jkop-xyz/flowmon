@@ -85,8 +85,10 @@ func TestReverseDNSAndRDAPEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"::ffff:1.1.1.1":{"name":"host.1.1.1.1","status":"resolved"}`) {
 		t.Errorf("names: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := get(t, h, "/api/reverse-dns?ip=nope"); rec.Code != http.StatusBadRequest {
-		t.Errorf("bad address: %d", rec.Code)
+	rec = get(t, h, "/api/reverse-dns?ip=nope&ip=fe80::1%25eth0&ip=8.8.8.8")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "nope") || strings.Contains(rec.Body.String(), "eth0") ||
+		!strings.Contains(rec.Body.String(), `"8.8.8.8":{"name":"host.8.8.8.8"`) {
+		t.Errorf("bad addresses are left out, the rest stays: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := get(t, h, "/api/reverse-dns?"+strings.Repeat("ip=1.1.1.1&", 201)); rec.Code != http.StatusBadRequest {
 		t.Errorf("too many: %d", rec.Code)

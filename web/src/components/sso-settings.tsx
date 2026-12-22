@@ -1,36 +1,49 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent } from "react"
 
-import { EnvLock } from "@/components/collection-settings"
-import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { EnvLock, SettingValue } from "@/components/collection-settings"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { fetchSSOSettings, saveSSOSettings, type SSOSettings } from "@/lib/sso"
+import { useSaveMutation } from "@/lib/query-client"
 
-/** Settings → Access → Single sign-on: the OpenID Connect provider people can sign in with. */
-export function SSOSettingsCard() {
+/** The provider's host name, as the row's summary shows it. */
+function hostOf(issuer: string) {
+  try {
+    return new URL(issuer).host
+  } catch {
+    return issuer
+  }
+}
+
+/** Settings, Access, Single sign-on as a row: the OpenID Connect provider people can sign in with. */
+export function SSOSettingsRow() {
   const query = useQuery({ queryKey: ["sso-settings"], queryFn: ({ signal }) => fetchSSOSettings(signal) })
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Single sign-on</CardTitle>
-        <CardDescription>
-          Let people sign in with the identity provider you already run (Authentik, Authelia, Keycloak, Pocket ID,
-          Zitadel, Google, ...) and its two-factor sign-in. Passwords keep working next to it.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <SectionSkeleton rows={4} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load the single sign-on settings" error={query.error} />
-        ) : (
-          <SSOForm settings={query.data} />
-        )}
-      </CardContent>
-    </Card>
+    <CollapsibleRow
+      id="sso"
+      heading="h3"
+      title="Single sign-on"
+      summary={
+        query.data && (
+          <SettingValue locked={query.data.locked}>{query.data.issuer ? hostOf(query.data.issuer) : "Not set up"}</SettingValue>
+        )
+      }
+      hint="Authentik, Authelia, Keycloak, Pocket ID, Zitadel, Google and the like, with their two-factor sign-in. Passwords keep working next to it."
+    >
+      <p className="text-sm text-muted-foreground">Let people sign in with the identity provider you already run.</p>
+      {query.isPending ? (
+        <SectionSkeleton rows={4} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load the single sign-on settings" error={query.error} />
+      ) : (
+        <SSOForm settings={query.data} />
+      )}
+    </CollapsibleRow>
   )
 }
 
@@ -48,15 +61,15 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
     createUsers: settings.createUsers,
     buttonLabel: settings.buttonLabel,
   })
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: () => saveSSOSettings({ ...form, scopes: form.scopes.split(/[\s,]+/).filter(Boolean) }),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(["sso-settings"], saved)
+    onSuccess: (next) => {
+      queryClient.setQueryData(["sso-settings"], next)
       queryClient.invalidateQueries({ queryKey: ["sign-in-methods"] })
       queryClient.invalidateQueries({ queryKey: ["my-sso"] })
       setForm((f) => ({ ...f, clientSecret: "" }))
     },
-  })
+  }, { success: "Single sign-on settings saved.", failed: "Couldn't save the single sign-on settings" })
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     save.reset()
     setForm((f) => ({ ...f, [key]: value }))
@@ -82,7 +95,7 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
   )
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       {locked && <EnvLock env={settings.env} />}
       <Field
         label="Redirect URL"
@@ -144,13 +157,14 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
           checked={form.createUsers}
           disabled={locked}
           onCheckedChange={(v) => set("createUsers", v)}
+          {...choiceNaming("sso-create-users")}
         />
         <span>
-          Create users on first sign-in
-          <span className="block text-xs text-muted-foreground">
+          <ChoiceTitle id="sso-create-users">Create users on first sign-in</ChoiceTitle>
+          <ChoiceHint id="sso-create-users">
             Off, someone the provider knows but Flowmon doesn't is told to ask an admin, or links their own account from
             their profile.
-          </span>
+          </ChoiceHint>
         </span>
       </label>
       {text("sso-button-label", "Button label", "buttonLabel", { placeholder: "Sign in with SSO" })}

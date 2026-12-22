@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 // FieldType says how the form shows a field and how its value is read.
@@ -69,6 +71,9 @@ type Result struct {
 	Message string  `json:"message"`
 	// Version is the server's version when it answered.
 	Version string `json:"version,omitempty"`
+	// Diagnosis is the error behind a failure, classified; absent when Message is all
+	// there is, such as a server that is too old.
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
 }
 
 // Engine describes one external storage engine.

@@ -52,6 +52,10 @@ func (logDevices) IsRouterMAC(_ context.Context, m flow.MAC) (bool, error) {
 	return m == macRouter, nil
 }
 
+func (logDevices) RouterMACs(context.Context) ([]flowstore.RouterMAC, error) {
+	return []flowstore.RouterMAC{{MAC: macRouter}}, nil
+}
+
 func (logDevices) DeviceMerges(context.Context) ([]flowstore.DeviceMerge, error) {
 	return []flowstore.DeviceMerge{{MAC: macPodOld, Into: macPod, Reason: "manual"}}, nil
 }
@@ -336,7 +340,7 @@ func TestHostNamesDoNotClaimOtherDevicesLines(t *testing.T) {
 		s.lineAt("192.0.2.61", "Mail Server", "unknown sender", -4*time.Minute),
 	)
 	_, all := s.search(s.operator, "")
-	dev := map[string]*logDeviceJSON{}
+	dev := map[string]*deviceRefJSON{}
 	for _, l := range all.Lines {
 		dev[l.Message] = l.Device
 	}

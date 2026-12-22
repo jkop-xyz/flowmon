@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query"
+
 import { getJSON, putJSON } from "@/lib/api"
 
 export const logLevels = ["debug", "info", "warn", "error"] as const
@@ -33,6 +35,11 @@ export const systemLogLevelKey = ["system-logs", "level"]
 
 export const fetchSystemLogLevel = (signal?: AbortSignal) => getJSON<SystemLogLevel>("/api/system-logs/level", signal)
 
+export const useSystemLogLevel = () =>
+  useQuery({ queryKey: systemLogLevelKey, queryFn: ({ signal }) => fetchSystemLogLevel(signal), refetchInterval: 15_000 })
+
+export type SystemLogLevelQuery = ReturnType<typeof useSystemLogLevel>
+
 export const setSystemLogLevel = (level: LogLevel, duration: LevelDuration) =>
   putJSON<SystemLogLevel>("/api/system-logs/level", { level, duration })
 
@@ -46,4 +53,17 @@ export function formatRevert(iso: string, now: string): string {
   const m = minutes % 60
   const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`
   return [h > 0 ? part(h, "hour") : "", m > 0 ? part(m, "minute") : ""].filter(Boolean).join(" ")
+}
+
+const capitalise = (s: string) => s[0].toUpperCase() + s.slice(1)
+
+/**
+ * The Log level row's summary: the level, and for one that is only on for a while, when it goes
+ * back. `temporary` opens the row by itself.
+ */
+export function levelSummary(state: SystemLogLevel): { label: string; detail?: string; temporary: boolean } {
+  const label = capitalise(state.level)
+  if (state.revertAt) return { label, detail: `back to ${capitalise(state.base)} in ${formatRevert(state.revertAt, state.now)}`, temporary: true }
+  if (state.level !== state.base) return { label, detail: `until Flowmon restarts, then ${capitalise(state.base)}`, temporary: true }
+  return { label, temporary: false }
 }

@@ -49,7 +49,7 @@ secrets:
     file: ./clickhouse_password.txt   # the password, alone in the file
 ```
 
-Flowmon uses host networking (see [the deploy guide](deploy.md)), so it reaches ClickHouse on the host's `127.0.0.1`. ClickHouse itself runs on the bridge network and sees Flowmon's connection arrive from the bridge's gateway, not from `127.0.0.1`, which is why the user below is allowed from any address: the published port is bound to the host's loopback, so only the host reaches it. Setting `FLOWMON_CLICKHOUSE_*` only makes the connection; nothing moves until you press **Move** (below). You can add the connection in Settings → Storage → Stores instead.
+Flowmon uses host networking (see [the deploy guide](deploy.md)), so it reaches ClickHouse on the host's `127.0.0.1`. ClickHouse itself runs on the bridge network and sees Flowmon's connection arrive from the bridge's gateway, not from `127.0.0.1`, which is why the user below is allowed from any address: the published port is bound to the host's loopback, so only the host reaches it. Setting `FLOWMON_CLICKHOUSE_*` only makes the connection; nothing moves until you press **Move** (below). You can add the connection in Settings → Storage → Storage engines instead.
 
 ## Users and rights
 
@@ -73,7 +73,7 @@ Turn on `FLOWMON_CLICKHOUSE_TLS=true` (Settings has the same switch) and use the
 
 ## Moving Flow Data
 
-1. Settings → Storage → Stores, **Add connection** (or set `FLOWMON_CLICKHOUSE_*`) and **Test** it.
+1. Settings → Storage → Storage engines, **Add connection** (or set `FLOWMON_CLICKHOUSE_*`) and **Test** it.
 2. On the **Flow Store** row pick the connection and press **Move to ClickHouse**.
 
 What happens, with Flowmon running and Flows arriving the whole time:
@@ -135,6 +135,6 @@ Rules of thumb from this and from a 60 million Flow benchmark of one generated w
 
 - **Raw Flows:** 45 to 55 bytes per Flow, times the Flows of the retention. At 100 Flows a second, 7 days is about 60 million Flows and 3 GiB.
 - **Rollups, all kinds:** between 1 and 2 Rollup rows per Flow in the generated data above (many keys per minute), at 25 to 50 bytes a row. That is a ceiling for a quiet network; a busy one with the same keys per minute costs a fraction per Flow. Hour Rollups and Top Remote IPs add a few percent of the minute Rollups' size per year of retention each.
-- **Over the retention:** raw Flows are bounded by the raw retention (7 days by default), minute Rollups by 90 days, hour Rollups by 730 days. Expect the Rollups of a home network, whose key count per minute is small, in the low single GiB for the defaults, and measure your own after a week: Settings → Storage → Stores shows the size, and `FLOWMON_FLOW_STORE_MAX_GB` caps it. These are ranges, not a promise.
+- **Over the retention:** raw Flows are bounded by the raw retention (7 days by default), minute Rollups by 90 days, hour Rollups by 730 days. Expect the Rollups of a home network, whose key count per minute is small, in the low single GiB for the defaults, and measure your own after a week: Settings → Storage → Flow Store shows the size, and `FLOWMON_FLOW_STORE_MAX_GB` caps it. These are ranges, not a promise.
 
 Give ClickHouse at least 4 GiB of memory for a home network and cap its queries.

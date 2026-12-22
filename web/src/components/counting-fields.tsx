@@ -1,7 +1,9 @@
-import { Field } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { useRowTitle } from "@/hooks/use-row-title"
 import type { Counting, ExporterRole } from "@/lib/api"
 
 /**
@@ -21,6 +23,7 @@ export function CountingFields({
   onChange: (c: Counting) => void
   onSubnetsText: (text: string) => void
 }) {
+  const row = useRowTitle()
   return (
     <div className="flex flex-col gap-4">
       <Field
@@ -51,7 +54,7 @@ export function CountingFields({
           <Input
             id={`${idPrefix}-subnets`}
             className="font-mono"
-            placeholder="10.0.20.0/24, fd00:20::/64"
+            placeholder="e.g. 10.0.20.0/24, fd00:20::/64"
             value={subnetsText}
             onChange={(e) => onSubnetsText(e.target.value)}
           />
@@ -62,13 +65,14 @@ export function CountingFields({
           checked={value.multiplePoints}
           onCheckedChange={(multiplePoints) => onChange({ ...value, multiplePoints })}
           className="mt-0.5"
+          {...choiceNaming(`${idPrefix}-multiple`, true, row)}
         />
         <span className="flex flex-col gap-0.5">
-          <span>Observes multiple points</span>
-          <span className="text-xs text-muted-foreground">
+          <ChoiceTitle id={`${idPrefix}-multiple`}>Observes multiple points</ChoiceTitle>
+          <ChoiceHint id={`${idPrefix}-multiple`}>
             It reports the same packets more than once, such as softflowd on every tap of a hypervisor or a router
             exporting on several interfaces. Flowmon then removes the duplicates, matching them before and after NAT.
-          </span>
+          </ChoiceHint>
         </span>
       </label>
     </div>

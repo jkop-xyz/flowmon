@@ -1,16 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react"
+import { Check, Copy, KeyRound, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 
-import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { AddButton } from "@/components/add-button"
+import { CollapsibleRow } from "@/components/collapsible-row"
+import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
+import { useOpenRows } from "@/hooks/use-open-rows"
+import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { useConfirm } from "@/hooks/use-confirm"
 import type { Permission } from "@/lib/auth"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
+import { useSaveMutation } from "@/lib/query-client"
 import {
   createToken,
   expiries,
@@ -24,35 +30,38 @@ import {
   type TokenExpiry,
 } from "@/lib/tokens"
 
-/** Profile → API tokens: tokens for scripts and other tools, each limited to what you can do. */
-export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
+/** Profile → API tokens, as a row: how many there are, and Add token from the closed row. */
+export function ApiTokensRow({ permissions }: { permissions: Permission[] }) {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ["api-tokens"], queryFn: ({ signal }) => fetchTokens(signal) })
   const [creating, setCreating] = useState(false)
   const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["api-tokens"] })
-  const revoke = useMutation({ mutationFn: (t: ApiToken) => revokeToken(t.id), onSuccess: refresh })
+  const confirm = useConfirm()
+  const revoke = useSaveMutation({
+    mutationFn: (t: ApiToken) => revokeToken(t.id),
+    onSuccess: refresh,
+  }, { success: (t) => `Revoked "${t.name}".`, failed: "Couldn't revoke the token" })
+  const count = query.data?.tokens.length
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>API tokens</CardTitle>
-        <CardDescription>
-          For scripts, Home Assistant, Grafana and other tools. A token can do at most what you can, and stops when
-          you are disabled or your role is lowered.
-        </CardDescription>
-        {!creating && (
-          <CardAction>
-            <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
-              <Plus />
-              Create token
-            </Button>
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
-        {creating && (
+    <CollapsibleRow
+      id="api-tokens"
+      heading="h2"
+      title="API tokens"
+      hint="A token can do at most what you can, and stops when you are disabled or your role is lowered."
+      summary={
+        count !== undefined && (
+          <span className="text-sm text-muted-foreground">{count === 0 ? "None yet" : count === 1 ? "1 token" : `${count} tokens`}</span>
+        )
+      }
+      action={!creating && <AddButton noun="token" onClick={() => setCreating(true)} />}
+      targeted={creating || !!issued}
+    >
+      <p className="text-sm text-muted-foreground">For scripts, Home Assistant, Grafana and other tools.</p>
+      {issued && <IssuedToken {...issued} onDone={() => setIssued(null)} />}
+      {creating && (
+        <Section sub title="Add token">
           <CreateTokenForm
             own={permissions}
             onDone={(i) => {
@@ -60,24 +69,30 @@ export function ApiTokensCard({ permissions }: { permissions: Permission[] }) {
               if (i) setIssued(i)
             }}
           />
-        )}
-        {query.isPending ? (
-          <SectionSkeleton rows={2} />
-        ) : query.isError ? (
-          <QueryError title="Couldn't load your tokens" error={query.error} />
-        ) : (
-          <TokenTable
-            tokens={query.data.tokens}
-            now={query.dataUpdatedAt}
-            pending={revoke.isPending}
-            onRevoke={(t) => {
-              if (confirm(`Revoke "${t.name}"? Anything using it stops working at once.`)) revoke.mutate(t)
-            }}
-          />
-        )}
-        <FormError error={revoke.error} />
-      </CardContent>
-    </Card>
+        </Section>
+      )}
+      {query.isPending ? (
+        <SectionSkeleton rows={2} />
+      ) : query.isError ? (
+        <QueryError title="Couldn't load your tokens" error={query.error} />
+      ) : (
+        <TokenTable
+          tokens={query.data.tokens}
+          now={query.dataUpdatedAt}
+          pending={revoke.isPending}
+          onRevoke={async (t) => {
+            const ok = await confirm({
+              title: `Revoke "${t.name}"?`,
+              body: <p>Anything using it stops working at once. A revoked token can't come back: make a new one.</p>,
+              confirmLabel: "Revoke token",
+              destructive: true,
+            })
+            if (ok) revoke.mutate(t)
+          }}
+        />
+      )}
+      <FormError error={revoke.error} />
+    </CollapsibleRow>
   )
 }
 
@@ -122,6 +137,7 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
   const [name, setName] = useState("")
   const [expiry, setExpiry] = useState<TokenExpiry>("90d")
   const [picked, setPicked] = useState<Permission[]>(() => own.filter((p) => p === "read"))
+  const { errors, check, clear } = useFieldErrors({ name: "token-name" })
   const save = useMutation({
     mutationFn: () => createToken({ name: name.trim(), expiry, permissions: picked }),
     onSuccess: async (r) => {
@@ -131,22 +147,25 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    save.mutate()
+    if (check({ name: missing(name, "Name the token, so you know what it is for.") })) save.mutate()
   }
   const toggle = (p: Permission, on: boolean) => setPicked(own.filter((q) => (q === p ? on : picked.includes(q))))
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border p-4">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
-        <Field id="token-name" label="Name" hint="What it is for, such as Home Assistant.">
+        <Field id="token-name" label="Name" hint="What it is for, such as Home Assistant." error={errors.name}>
           <Input
             id="token-name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value)
+              clear("name")
+            }}
             maxLength={64}
             autoComplete="off"
             autoFocus
-            required
+            {...invalid("token-name", errors.name)}
           />
         </Field>
         <Field id="token-expiry" label="Expires">
@@ -193,7 +212,7 @@ function CreateTokenForm({ own, onDone }: { own: Permission[]; onDone: (issued?:
         <Button type="button" size="sm" variant="ghost" onClick={() => onDone()}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={save.isPending || !name.trim() || picked.length === 0}>
+        <Button type="submit" size="sm" disabled={save.isPending || picked.length === 0}>
           Create token
         </Button>
       </FormActions>
@@ -213,68 +232,96 @@ export function TokenTable({
   pending: boolean
   onRevoke: (t: ApiToken) => void
 }) {
+  const opens = useOpenRows()
   if (tokens.length === 0) return <p className="text-sm text-muted-foreground">No API tokens.</p>
   return (
-    <div className="overflow-x-auto rounded-lg border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Can</TableHead>
-            <TableHead>Created</TableHead>
-            <TableHead>Expires</TableHead>
-            <TableHead>Last used</TableHead>
-            <TableHead className="sticky right-0 w-0 bg-card" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tokens.map((t) => (
-            <TableRow key={t.id}>
-              <TableCell className="font-medium whitespace-nowrap">
-                {t.name}
-                <div className="font-mono text-xs font-normal text-muted-foreground">{t.prefix}…</div>
-              </TableCell>
-              <TableCell className="max-w-64 min-w-40 text-xs whitespace-normal text-muted-foreground">
-                {permissionSummary(t.permissions)}
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                <TimeAgo iso={t.createdAt} now={now} />
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                {t.expiresAt === null ? (
-                  "Never"
-                ) : isExpired(t, now) ? (
-                  <Badge variant="destructive">Expired</Badge>
-                ) : (
-                  <TimeAgo iso={t.expiresAt} now={now} />
-                )}
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                {t.lastUsedAt ? (
-                  <>
-                    <TimeAgo iso={t.lastUsedAt} now={now} />
-                    {t.lastUsedIp && <div className="font-mono text-xs">{t.lastUsedIp}</div>}
-                  </>
-                ) : (
-                  "Never"
-                )}
-              </TableCell>
-              <TableCell className="sticky right-0 bg-card">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={`Revoke ${t.name}`}
-                  title="Revoke"
-                  disabled={pending}
-                  onClick={() => onRevoke(t)}
-                >
-                  <Trash2 />
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <ResponsiveTable
+      label="API tokens"
+      rows={tokens}
+      rowKey={(t) => String(t.id)}
+      listRow={(t) => ({
+        title: t.name,
+        value:
+          t.expiresAt === null ? (
+            "Never expires"
+          ) : isExpired(t, now) ? (
+            <Badge variant="destructive">Expired</Badge>
+          ) : (
+            <span>
+              expires <TimeAgo iso={t.expiresAt} now={now} />
+            </span>
+          ),
+        detail: (
+          <>
+            <span className="font-mono">{t.prefix}…</span> · created <TimeAgo iso={t.createdAt} now={now} /> · last used{" "}
+            {t.lastUsedAt ? <TimeAgo iso={t.lastUsedAt} now={now} /> : "never"}
+          </>
+        ),
+        body: <span className="text-xs text-muted-foreground">{permissionSummary(t.permissions)}</span>,
+        ...opens(
+          String(t.id),
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => onRevoke(t)}>
+            <Trash2 />
+            Revoke {t.name}
+          </Button>,
+        ),
+      })}
+      head={
+        <TableRow>
+          <TableHead>Name</TableHead>
+          <TableHead>Can</TableHead>
+          <TableHead>Created</TableHead>
+          <TableHead>Expires</TableHead>
+          <TableHead>Last used</TableHead>
+          <TableHead className="sticky right-0 w-0 bg-card"><span className="sr-only">Actions</span></TableHead>
+        </TableRow>
+      }
+    >
+      {tokens.map((t) => (
+        <TableRow key={t.id}>
+          <TableCell className="font-medium whitespace-nowrap">
+            {t.name}
+            <div className="font-mono text-xs font-normal text-muted-foreground">{t.prefix}…</div>
+          </TableCell>
+          <TableCell className="max-w-64 min-w-40 text-xs whitespace-normal text-muted-foreground">
+            {permissionSummary(t.permissions)}
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-muted-foreground">
+            <TimeAgo iso={t.createdAt} now={now} />
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-muted-foreground">
+            {t.expiresAt === null ? (
+              "Never"
+            ) : isExpired(t, now) ? (
+              <Badge variant="destructive">Expired</Badge>
+            ) : (
+              <TimeAgo iso={t.expiresAt} now={now} />
+            )}
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-muted-foreground">
+            {t.lastUsedAt ? (
+              <>
+                <TimeAgo iso={t.lastUsedAt} now={now} />
+                {t.lastUsedIp && <div className="font-mono text-xs">{t.lastUsedIp}</div>}
+              </>
+            ) : (
+              "Never"
+            )}
+          </TableCell>
+          <TableCell className="sticky right-0 bg-card">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Revoke ${t.name}`}
+              title="Revoke"
+              disabled={pending}
+              onClick={() => onRevoke(t)}
+            >
+              <Trash2 />
+            </Button>
+          </TableCell>
+        </TableRow>
+      ))}
+    </ResponsiveTable>
   )
 }

@@ -1,7 +1,6 @@
 import type { ReactNode } from "react"
 
-import { Page } from "@/components/page"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Page, Section } from "@/components/page"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { ClassificationMode, InterfaceRole } from "@/lib/api"
 import {
@@ -16,13 +15,13 @@ import {
 
 function Topic({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-        {description && <CardDescription>{description}</CardDescription>}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-sm">{children}</CardContent>
-    </Card>
+    <Section
+      title={title}
+      description={description}
+      className="text-sm"
+    >
+      {children}
+    </Section>
   )
 }
 
@@ -96,26 +95,24 @@ export function ClassificationGuidePage() {
         title="A worked example"
         description="A home router with a fibre uplink, an IPv6 tunnel, a VLAN for smart-home devices and WireGuard."
       >
-        <div className="rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-32">Interface</TableHead>
-                <TableHead className="w-24">Role</TableHead>
-                <TableHead>Why</TableHead>
+        <Table label="Example Interfaces">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-32">Interface</TableHead>
+              <TableHead className="w-24">Role</TableHead>
+              <TableHead>Why</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {example.map(([name, role, why]) => (
+              <TableRow key={name}>
+                <TableCell className="align-top font-mono text-ident whitespace-normal break-all">{name}</TableCell>
+                <TableCell className="align-top whitespace-normal">{roleLabel(role)}</TableCell>
+                <TableCell className="align-top whitespace-normal text-muted-foreground">{why}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {example.map(([name, role, why]) => (
-                <TableRow key={name}>
-                  <TableCell className="align-top font-mono text-ident">{name}</TableCell>
-                  <TableCell className="align-top">{roleLabel(role)}</TableCell>
-                  <TableCell className="align-top whitespace-normal text-muted-foreground">{why}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+            ))}
+          </TableBody>
+        </Table>
         <p className="text-muted-foreground">
           On a PPPoE connection, mark the pppoe-out interface WAN rather than the Ethernet port under it: Flows name
           the PPPoE interface.

@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, CheckCircle2, KeyRound } from "lucide-react"
-import { useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 
-import { Field, FormActions, FormError, Logo } from "@/components/page"
+import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, Logo } from "@/components/page"
+import { choiceNaming } from "@/lib/choice"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -14,19 +15,26 @@ import { useLogout } from "@/hooks/use-logout"
 import { ChangePasswordForm } from "@/components/change-password-form"
 import { TwoFactorSetup } from "@/components/two-factor-card"
 import { ApiError } from "@/lib/api"
+import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { completeLogin } from "@/lib/two-factor"
 import { fetchSignInMethods, ssoErrorMessage, ssoStartPath } from "@/lib/sso"
 import { configureDatabase, createAdmin, login, testDatabase, type DatabaseChoice, type SetupStatus } from "@/lib/auth"
 
+/** A screen outside the app: its card's heading is the page's h1 and names the browser tab. */
 function Screen({ children }: { children: ReactNode }) {
+  const main = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const heading = main.current?.querySelector("h1")?.textContent ?? "Sign in"
+    document.title = heading.includes("Flowmon") ? heading : `${heading} · Flowmon`
+  }, [])
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
+    <main ref={main} className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
       <div className="flex items-center gap-2 text-lg font-semibold">
         <Logo />
         Flowmon
       </div>
       {children}
-    </div>
+    </main>
   )
 }
 
@@ -60,9 +68,11 @@ function PasswordPage({
       else void queryClient.invalidateQueries()
     },
   })
+  const { errors, check, clear } = useFieldErrors({ username: "username", password: "password" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    mutation.mutate()
+    const found = { username: missing(username, "Enter your username."), password: missing(password, "Enter your password.") }
+    if (check(found)) mutation.mutate()
   }
   const methods = useQuery({ queryKey: ["sign-in-methods"], queryFn: ({ signal }) => fetchSignInMethods(signal), retry: false })
   const sso = methods.data?.sso
@@ -72,30 +82,36 @@ function PasswordPage({
   return (
     <Screen>
       <Card className="w-full max-w-sm">
-        <form onSubmit={submit}>
+        <form onSubmit={submit} noValidate>
           <CardHeader>
-            <CardTitle>Log in</CardTitle>
+            <CardTitle as="h1">Log in</CardTitle>
             <CardDescription>Use the account created during setup.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4 py-6">
-            <Field id="username" label="Username">
+            <Field id="username" label="Username" error={errors.username}>
               <Input
                 id="username"
+                {...invalid("username", errors.username)}
                 autoComplete="username"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
+                onChange={(e) => {
+                  clear("username")
+                  setUsername(e.target.value)
+                }}
                 autoFocus
               />
             </Field>
-            <Field id="password" label="Password">
+            <Field id="password" label="Password" error={errors.password}>
               <Input
                 id="password"
+                {...invalid("password", errors.password)}
                 type="password"
                 autoComplete="current-password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
+                onChange={(e) => {
+                  clear("password")
+                  setPassword(e.target.value)
+                }}
               />
             </Field>
             <FormError error={mutation.error} />
@@ -139,9 +155,9 @@ function SecondFactorPage({ username, challenge, onRestart }: { username: string
   return (
     <Screen>
       <Card className="w-full max-w-sm">
-        <form onSubmit={submit}>
+        <form onSubmit={submit} noValidate>
           <CardHeader>
-            <CardTitle>Two-factor sign-in</CardTitle>
+            <CardTitle as="h1">Two-factor sign-in</CardTitle>
             <CardDescription>
               {username}, enter the 6-digit code from your authenticator app. Lost your phone? Use one of your recovery
               codes instead.
@@ -158,7 +174,6 @@ function SecondFactorPage({ username, challenge, onRestart }: { username: string
                   mutation.reset()
                   setCode(e.target.value)
                 }}
-                required
                 autoFocus
                 spellCheck={false}
               />
@@ -185,7 +200,7 @@ export function SetUpTwoFactorPage({ username }: { username: string }) {
     <Screen>
       <Card className="w-full max-w-lg">
         <CardHeader>
-          <CardTitle>Set up two-factor sign-in</CardTitle>
+          <CardTitle as="h1">Set up two-factor sign-in</CardTitle>
           <CardDescription>
             {username}, an admin requires a code from an authenticator app as well as your password. Set it up to continue.
           </CardDescription>
@@ -208,7 +223,7 @@ export function ChangePasswordPage({ username }: { username: string }) {
     <Screen>
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Choose a new password</CardTitle>
+          <CardTitle as="h1">Choose a new password</CardTitle>
           <CardDescription>
             {username}, you signed in with a one-time password. Choose your own to continue.
           </CardDescription>
@@ -243,7 +258,7 @@ export function SetupPage({ status }: { status: SetupStatus }) {
     <Screen>
       <Card className="w-full max-w-lg">
         <CardHeader>
-          <CardTitle>Set up Flowmon</CardTitle>
+          <CardTitle as="h1">Set up Flowmon</CardTitle>
           <CardDescription>
             Step {status.step === "database" ? "1" : "2"} of 2:{" "}
             {status.step === "database" ? "where Flowmon keeps accounts and settings" : "create the admin account"}.
@@ -291,8 +306,10 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
     mutationFn: () => configureDatabase(token, choice),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["setup"] }),
   })
+  const { errors, check, clear } = useFieldErrors({ host: "pg-host", port: "pg-port", database: "pg-database", user: "pg-user" })
   const set = (field: keyof PostgresFields) => (e: React.ChangeEvent<HTMLInputElement>) => {
     test.reset()
+    if (field in errors) clear(field as "host")
     setPg({ ...pg, [field]: field === "port" ? Number(e.target.value) : e.target.value })
   }
 
@@ -312,10 +329,18 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
 
   return (
     <form
+      noValidate
       className="flex flex-col gap-6"
       onSubmit={(e) => {
         e.preventDefault()
-        save.mutate()
+        const bad = (value: string, message: string) => driver === "postgres" && missing(value, message)
+        const found = {
+          host: bad(pg.host, "Enter the database host."),
+          port: driver === "postgres" && !(Number.isInteger(pg.port) && pg.port >= 1 && pg.port <= 65535) && "Enter a port from 1 to 65535.",
+          database: bad(pg.database, "Enter the database name."),
+          user: bad(pg.user, "Enter the database user."),
+        }
+        if (check(found)) save.mutate()
       }}
     >
       {status.databaseUnavailable && (
@@ -335,24 +360,28 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
           htmlFor="db-sqlite"
           className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-[[data-state=checked]]:border-primary"
         >
-          <RadioGroupItem id="db-sqlite" value="sqlite" className="mt-0.5" />
+          <RadioGroupItem id="db-sqlite" value="sqlite" className="mt-0.5" {...choiceNaming("db-sqlite")} />
           <span className="flex flex-col gap-1">
-            <span className="font-medium">Built-in (SQLite)</span>
-            <span className="text-xs font-normal text-muted-foreground">
-              Stored in the data volume. Nothing to set up.
+            <span className="font-medium">
+              <ChoiceTitle id="db-sqlite">Built-in (SQLite)</ChoiceTitle>
             </span>
+            <ChoiceHint id="db-sqlite" className="font-normal">
+              Stored in the data volume. Nothing to set up.
+            </ChoiceHint>
           </span>
         </Label>
         <Label
           htmlFor="db-postgres"
           className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-[[data-state=checked]]:border-primary"
         >
-          <RadioGroupItem id="db-postgres" value="postgres" className="mt-0.5" />
+          <RadioGroupItem id="db-postgres" value="postgres" className="mt-0.5" {...choiceNaming("db-postgres")} />
           <span className="flex flex-col gap-1">
-            <span className="font-medium">PostgreSQL</span>
-            <span className="text-xs font-normal text-muted-foreground">
-              Your existing server, backed up with the rest.
+            <span className="font-medium">
+              <ChoiceTitle id="db-postgres">PostgreSQL</ChoiceTitle>
             </span>
+            <ChoiceHint id="db-postgres" className="font-normal">
+              Your existing server, backed up with the rest.
+            </ChoiceHint>
           </span>
         </Label>
       </RadioGroup>
@@ -360,18 +389,18 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
       {driver === "postgres" && (
         <div className="grid gap-4 sm:grid-cols-6">
           <div className="sm:col-span-4">
-            <Field id="pg-host" label="Host">
-              <Input id="pg-host" value={pg.host} onChange={set("host")} placeholder="postgres.lan" required />
+            <Field id="pg-host" label="Host" error={errors.host}>
+              <Input id="pg-host" {...invalid("pg-host", errors.host)} value={pg.host} onChange={set("host")} placeholder="e.g. postgres.lan" />
             </Field>
           </div>
           <div className="sm:col-span-2">
-            <Field id="pg-port" label="Port">
-              <Input id="pg-port" type="number" min={1} max={65535} value={pg.port} onChange={set("port")} required />
+            <Field id="pg-port" label="Port" error={errors.port}>
+              <Input id="pg-port" {...invalid("pg-port", errors.port)} type="number" value={pg.port} onChange={set("port")} />
             </Field>
           </div>
           <div className="sm:col-span-3">
-            <Field id="pg-database" label="Database">
-              <Input id="pg-database" value={pg.database} onChange={set("database")} required />
+            <Field id="pg-database" label="Database" error={errors.database}>
+              <Input id="pg-database" {...invalid("pg-database", errors.database)} value={pg.database} onChange={set("database")} />
             </Field>
           </div>
           <div className="sm:col-span-3">
@@ -380,8 +409,8 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
             </Field>
           </div>
           <div className="sm:col-span-3">
-            <Field id="pg-user" label="User">
-              <Input id="pg-user" value={pg.user} onChange={set("user")} autoComplete="off" required />
+            <Field id="pg-user" label="User" error={errors.user}>
+              <Input id="pg-user" {...invalid("pg-user", errors.user)} value={pg.user} onChange={set("user")} autoComplete="off" />
             </Field>
           </div>
           <div className="sm:col-span-3">
@@ -447,55 +476,67 @@ function AdminStep({ token }: { token: string }) {
   const [username, setUsername] = useState("admin")
   const [password, setPassword] = useState("")
   const [repeat, setRepeat] = useState("")
-  const mismatch = repeat !== "" && password !== repeat
   const mutation = useMutation({
     mutationFn: () => createAdmin(token, username, password),
     onSuccess: () => queryClient.invalidateQueries(),
   })
+  const { errors, check, clear } = useFieldErrors({ username: "admin-username", password: "admin-password", repeat: "admin-repeat" })
 
   return (
     <form
+      noValidate
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!mismatch) mutation.mutate()
+        const found = {
+          username: missing(username, "Enter a username."),
+          password: password.length < 10 && "Use at least 10 characters.",
+          repeat: repeat !== password && "The passwords don't match.",
+        }
+        if (check(found)) mutation.mutate()
       }}
     >
-      <Field id="admin-username" label="Username">
+      <Field id="admin-username" label="Username" error={errors.username}>
         <Input
           id="admin-username"
+          {...invalid("admin-username", errors.username)}
           value={username}
-          onChange={(e) => setUsername(e.target.value)}
+          onChange={(e) => {
+            clear("username")
+            setUsername(e.target.value)
+          }}
           autoComplete="username"
-          required
         />
       </Field>
-      <Field id="admin-password" label="Password" hint="At least 10 characters.">
+      <Field id="admin-password" label="Password" error={errors.password} hint="At least 10 characters.">
         <Input
           id="admin-password"
+          {...invalid("admin-password", errors.password)}
           type="password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(e) => {
+            clear("password")
+            setPassword(e.target.value)
+          }}
           autoComplete="new-password"
-          minLength={10}
-          required
         />
       </Field>
-      <Field id="admin-repeat" label="Repeat password">
+      <Field id="admin-repeat" label="Repeat password" error={errors.repeat}>
         <Input
           id="admin-repeat"
+          {...invalid("admin-repeat", errors.repeat)}
           type="password"
           value={repeat}
-          onChange={(e) => setRepeat(e.target.value)}
+          onChange={(e) => {
+            clear("repeat")
+            setRepeat(e.target.value)
+          }}
           autoComplete="new-password"
-          aria-invalid={mismatch}
-          required
         />
       </Field>
-      {mismatch && <p className="text-sm text-destructive">The passwords don't match.</p>}
       <FormError error={mutation.error} />
       <FormActions>
-        <Button type="submit" disabled={!token || mismatch || mutation.isPending}>
+        <Button type="submit" disabled={!token || mutation.isPending}>
           {mutation.isPending ? "Creating…" : "Create account and open Flowmon"}
         </Button>
       </FormActions>

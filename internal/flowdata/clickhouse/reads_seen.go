@@ -275,3 +275,33 @@ func (s *Store) SearchDomains(ctx context.Context, needle string, limit int) ([]
 	}
 	return out, rows.Err()
 }
+
+// SearchDNSNames returns up to limit names looked up since since that contain needle.
+func (s *Store) SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]flowdata.DNSNameHit, error) {
+	var a args
+	n, from := strings.ToLower(needle), since.UTC()
+	dns := s.table(specByTable[flowdata.TableDNS])
+	// A row counts for its name, and for its Registrable Domain when that is another name.
+	q := `SELECT v, count() AS c, countIf(blocked) FROM (
+			SELECT name AS v, blocked FROM ` + dns + ` WHERE time >= ` + a.add(from) + ` AND position(name, ` + a.add(n) + `) > 0
+			UNION ALL
+			SELECT registrable AS v, blocked FROM ` + dns + ` WHERE time >= ` + a.add(from) + ` AND registrable != name AND position(registrable, ` + a.add(n) + `) > 0)
+		WHERE v != '' GROUP BY v
+		ORDER BY v = ` + a.add(n) + ` DESC, startsWith(v, ` + a.add(n) + `) DESC, c DESC, v LIMIT ` + strconv.Itoa(max(limit, 0))
+	rows, err := s.read.Query(s.rctx(ctx), q, []any(a)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []flowdata.DNSNameHit
+	for rows.Next() {
+		var h flowdata.DNSNameHit
+		var lookups, blocked uint64
+		if err := rows.Scan(&h.Name, &lookups, &blocked); err != nil {
+			return nil, err
+		}
+		h.Lookups, h.Blocked = int(lookups), int(blocked)
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}

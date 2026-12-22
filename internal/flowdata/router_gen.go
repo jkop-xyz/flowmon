@@ -72,6 +72,10 @@ func (r *Router) FlowBytesByInterface(ctx context.Context, exporter netip.Addr, 
 	return r.read().FlowBytesByInterface(ctx, exporter, index, from, to)
 }
 
+func (r *Router) FlowGroups(ctx context.Context, q FlowQuery, by FlowGroupBy) (FlowGroupPage, error) {
+	return r.read().FlowGroups(ctx, q, by)
+}
+
 func (r *Router) Flows(ctx context.Context, q FlowQuery) (FlowPage, error) {
 	return r.read().Flows(ctx, q)
 }
@@ -86,6 +90,10 @@ func (r *Router) HostAddresses(ctx context.Context, q HostQuery) ([]string, erro
 
 func (r *Router) HostDetail(ctx context.Context, q HostQuery) (HostSummary, error) {
 	return r.read().HostDetail(ctx, q)
+}
+
+func (r *Router) HostPeers(ctx context.Context, q PeersQuery) (PeersResult, error) {
+	return r.read().HostPeers(ctx, q)
 }
 
 func (r *Router) HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error) {
@@ -150,6 +158,10 @@ func (r *Router) SNMPHours(ctx context.Context, exporter netip.Addr, ifName stri
 
 func (r *Router) SearchASNs(needle string, limit int) []ASNHit {
 	return r.read().SearchASNs(needle, limit)
+}
+
+func (r *Router) SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]DNSNameHit, error) {
+	return r.read().SearchDNSNames(ctx, needle, since, limit)
 }
 
 func (r *Router) SearchDomains(ctx context.Context, needle string, limit int) ([]DomainHit, error) {

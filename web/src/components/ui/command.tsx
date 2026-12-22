@@ -13,20 +13,16 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 function CommandDialog({
   title,
   description,
-  onCloseAutoFocus,
   children,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title: string
   description: string
-  /** Where focus goes when the dialog closes; Radix returns it to a trigger, and this dialog has none. */
-  onCloseAutoFocus?: (event: Event) => void
 }) {
   return (
     <Dialog {...props}>
       <DialogContent
         aria-describedby="command-description"
-        onCloseAutoFocus={onCloseAutoFocus}
         // Full screen on phones, a panel near the top from sm up.
         className="inset-0 h-dvh w-full sm:inset-auto sm:top-[12vh] sm:left-1/2 sm:h-auto sm:max-h-[70vh] sm:w-[36rem] sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:rounded-xl sm:border"
       >
@@ -53,7 +49,7 @@ function CommandInput({ className, ...props }: React.ComponentProps<"input">) {
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
-        className={cn("h-12 w-full min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm", className)}
+        className={cn("h-12 w-full min-w-0 bg-transparent text-base outline-none placeholder:text-placeholder md:text-sm", className)}
         {...props}
       />
     </div>

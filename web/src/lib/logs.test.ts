@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { deviceTitle, emptyView, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
+import { deviceTitle, emptyView, histogramPoints, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
 
 describe("log view in the URL", () => {
   const view: LogView = {
@@ -19,6 +19,7 @@ describe("log view in the URL", () => {
     mention: "198.51.100.7",
     group: "unit",
     session: "ab12",
+    own: true,
   }
 
   it("round-trips through the URL", () => {
@@ -78,6 +79,22 @@ describe("log search query", () => {
     expect(p.has("session")).toBe(false)
   })
 
+  it("hides Flowmon's own lines when asked to, unless the view shows them or picks that Data Source", () => {
+    expect(logQuery(emptyView, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
+    expect(logQuery(emptyView).has("excludeSource")).toBe(false)
+    expect(logQuery({ ...emptyView, own: true }, undefined, true).has("excludeSource")).toBe(false)
+    expect(logQuery({ ...emptyView, source: "flowmon" }, undefined, true).has("excludeSource")).toBe(false)
+    expect(logQuery({ ...emptyView, source: "ds-otlp" }, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
+  })
+
+  it("keeps the own-lines switch in the URL and out of what counts as a filter", () => {
+    expect(parseLogView(new URLSearchParams("own=1")).own).toBe(true)
+    expect(parseLogView(new URLSearchParams("own=0")).own).toBe(false)
+    expect(isFiltered({ ...emptyView, own: true })).toBe(false)
+    expect(withLogView(new URLSearchParams(), { ...emptyView, own: true }).get("own")).toBe("1")
+    expect(withLogView(new URLSearchParams("own=1"), emptyView).has("own")).toBe(false)
+  })
+
   it("has no time bounds without a window", () => {
     const p = logQuery(emptyView)
     expect(p.has("from")).toBe(false)
@@ -114,5 +131,23 @@ describe("naming a Device on a line", () => {
     expect(deviceTitle({ mac: "02:00:5e:00:00:20", label: "Mail server", vendor: "Acme" })).toBe("Mail server")
     expect(deviceTitle({ mac: "02:00:5e:00:00:20", vendor: "Acme" })).toBe("Acme device")
     expect(deviceTitle({ mac: "02:00:5e:00:00:20" })).toBe("02:00:5e:00:00:20")
+  })
+})
+
+describe("the histogram as chart points", () => {
+  it("has a point per step, at its start and middle, with every severity counted and 0 for none", () => {
+    const points = histogramPoints({
+      from: "2026-12-08T10:00:00Z",
+      to: "2026-12-08T10:02:00Z",
+      step: 60,
+      series: [{ severity: "error", counts: [1, 0] }, { severity: "info", counts: [3, 4] }],
+      cutShort: [],
+    })
+    const at = Date.parse("2026-12-08T10:00:00Z")
+    expect(points.map((p) => [p.time - at, p.mid - at, p.error, p.info, p.debug])).toEqual([
+      [0, 30_000, 1, 3, 0],
+      [60_000, 90_000, 0, 4, 0],
+    ])
+    expect(histogramPoints({ from: "2026-12-08T10:00:00Z", to: "2026-12-08T10:02:00Z", step: 60, series: [], cutShort: [] })).toEqual([])
   })
 })

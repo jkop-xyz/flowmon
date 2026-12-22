@@ -592,6 +592,8 @@ func testCountBy(t *testing.T, newEngine NewEngine) {
 			return l.Unit
 		case "container":
 			return l.Container
+		case "severity":
+			return l.Severity.String()
 		}
 		return l.Fields[by.Field]
 	}
@@ -614,6 +616,12 @@ func testCountBy(t *testing.T, newEngine NewEngine) {
 		"origin by host":    {logstore.Filter{Origin: logstore.Origin{Hosts: []string{"MAIL"}, HostsExceptSenders: []string{"192.0.2.10"}}}, logstore.Group{Column: "app"}, time.Hour},
 		"mention":           {logstore.Filter{Mention: "198.51.100.7"}, logstore.Group{Column: "host"}, 0},
 		"mention in hours":  {logstore.Filter{Mention: "198.51.100.7"}, logstore.Group{Field: "remoteIp"}, time.Hour},
+		"severity":          {logstore.Filter{}, logstore.Group{Column: "severity"}, 0},
+		"severity filtered": {logstore.Filter{Hosts: []string{"mail"}, From: base.Add(-3 * time.Hour), To: base}, logstore.Group{Column: "severity"}, 30 * time.Minute},
+		"severity at least": {logstore.Filter{AtLeast: sev(logstore.Warning)}, logstore.Group{Column: "severity"}, time.Hour},
+		// From is in and To is out: the two lines at -2h count, the one at -1h doesn't.
+		"severity at edges":    {logstore.Filter{From: base.Add(-2 * time.Hour), To: base.Add(-time.Hour)}, logstore.Group{Column: "severity"}, 15 * time.Minute},
+		"only some severities": {logstore.Filter{}, logstore.Group{Column: "severity", Only: []string{"error", "critical"}}, time.Hour},
 	} {
 		want := map[string]int64{}
 		for _, l := range ls {

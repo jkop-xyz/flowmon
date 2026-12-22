@@ -53,7 +53,7 @@ func registerRouterOS(rt *router, opts Options) {
 			return
 		}
 		running, err := opts.InterfaceCounters.Software(r.Context())
-		if queryError(w, opts.Logger, "device software", err) {
+		if queryError(w, r, opts.Logger, "device software", err) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), mikrotikWait)

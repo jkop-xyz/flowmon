@@ -1,14 +1,11 @@
-import { getJSON } from "@/lib/api"
+import { getJSON, type DeviceRef } from "@/lib/api"
 
 /** The syslog scale Log Lines use, most severe first (internal/logstore). */
 export const severityNames = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"] as const
 export type SeverityName = (typeof severityNames)[number]
 
-/** The Device a Log Line came from, matched by its sender address or its host name. */
-export type LogDevice = { mac: string; label?: string; vendor?: string }
-
 /** What a Device is called: the name it was given, else its vendor, else its MAC. */
-export function deviceTitle(d: LogDevice): string {
+export function deviceTitle(d: DeviceRef): string {
   return d.label || (d.vendor ? `${d.vendor} device` : d.mac)
 }
 
@@ -30,7 +27,8 @@ export type LogLine = {
   fields?: Record<string, string>
   traceId?: string
   spanId?: string
-  device?: LogDevice
+  /** The Device it came from, matched by its sender address or its host name. */
+  device?: DeviceRef
   ips?: LogIP[]
 }
 
@@ -101,6 +99,8 @@ export type LogView = {
   group: Grouping | ""
   /** The span ID whose Session is open. */
   session: string
+  /** Flowmon's own lines are shown too (Logs hides them until asked). */
+  own: boolean
 }
 
 export const emptyView: LogView = {
@@ -119,12 +119,16 @@ export const emptyView: LogView = {
   mention: "",
   group: "",
   session: "",
+  own: false,
 }
+
+/** The Data Source ID of Flowmon's own logs, which a Rule never matches (internal/logstore FlowmonSource). */
+export const flowmonSource = "flowmon"
 
 /** The filters a link can set that no menu shows. */
 const originKeys = ["device", "address", "mention"] as const
 
-const viewKeys = ["q", "regex", "severity", ...dimensions, "field", "trace", ...originKeys, "group", "session"] as const
+const viewKeys = ["q", "regex", "severity", ...dimensions, "field", "trace", ...originKeys, "group", "session", "own"] as const
 
 /** The view a URL names; what it names badly is left unset. */
 export function parseLogView(params: URLSearchParams): LogView {
@@ -146,6 +150,7 @@ export function parseLogView(params: URLSearchParams): LogView {
     mention: params.get("mention") ?? "",
     group: groupings.find((g) => g === group) ?? "",
     session: params.get("session") ?? "",
+    own: params.get("own") === "1",
   }
 }
 
@@ -157,16 +162,20 @@ export function withLogView(params: URLSearchParams, view: LogView): URLSearchPa
     if (view[key]) next.set(key, view[key])
   }
   for (const f of view.fields) next.append("field", f)
+  if (view.own) next.set("own", "1")
   return next
 }
 
-/** Whether any filter narrows the view. Grouping and the open Session don't. */
+/** Whether any filter narrows the view. Grouping, the open Session and showing Flowmon's own lines don't. */
 export function isFiltered(view: LogView): boolean {
-  return Object.entries(view).some(([k, v]) => k !== "group" && k !== "session" && (Array.isArray(v) ? v.length > 0 : v !== ""))
+  return Object.entries(view).some(([k, v]) => k !== "group" && k !== "session" && k !== "own" && (Array.isArray(v) ? v.length > 0 : v !== ""))
 }
 
-/** The filters as the log search API takes them. `window` bounds the time; Live tail has none. */
-export function logQuery(view: LogView, window?: { from: Date; to: Date }): URLSearchParams {
+/**
+ * The filters as the log search API takes them. `window` bounds the time; Live tail has none.
+ * `hideOwn` leaves Flowmon's own lines out, unless the view asks for them or for that Data Source.
+ */
+export function logQuery(view: LogView, window?: { from: Date; to: Date }, hideOwn = false): URLSearchParams {
   const p = new URLSearchParams()
   if (window) {
     p.set("from", window.from.toISOString())
@@ -176,6 +185,7 @@ export function logQuery(view: LogView, window?: { from: Date; to: Date }): URLS
     if (view[key]) p.set(key, view[key])
   }
   for (const f of view.fields) p.append("field", f)
+  if (hideOwn && !view.own && view.source !== flowmonSource) p.append("excludeSource", flowmonSource)
   return p
 }
 
@@ -190,6 +200,37 @@ export function fetchLogs(api: LogApi, query: URLSearchParams, cursor: string, s
 
 export function fetchLogFacets(api: LogApi, query: URLSearchParams, signal?: AbortSignal) {
   return getJSON<LogFacets>(`${api.base}/facets?${query}`, signal)
+}
+
+/** Lines per step by severity (GET /api/logs/histogram). Step i starts at `from` + i × `step` seconds. */
+export type LogHistogram = {
+  from: string
+  to: string
+  step: number
+  /** The severities that have lines, most severe first, each with a count for every step. */
+  series: { severity: SeverityName; counts: number[] }[]
+  cutShort: LogCutShort[]
+}
+
+/** How many lines match per step, by severity, for the chart above the Logs list. */
+export function fetchLogHistogram(query: URLSearchParams, signal?: AbortSignal) {
+  return getJSON<LogHistogram>(`${logsApi.base}/histogram?${query}`, signal)
+}
+
+/** A step of the histogram: its start (`time`) and middle (`mid`) in ms, and its count of each severity, 0 for none. */
+export type HistogramPoint = { time: number; mid: number } & Record<SeverityName, number>
+
+/** The histogram as chart points, one per step. */
+export function histogramPoints(h: LogHistogram): HistogramPoint[] {
+  const from = new Date(h.from).getTime()
+  const step = h.step * 1000
+  const steps = h.series[0]?.counts.length ?? 0
+  return Array.from({ length: steps }, (_, i) => {
+    const point = { time: from + i * step, mid: from + i * step + step / 2 } as HistogramPoint
+    for (const s of severityNames) point[s] = 0
+    for (const s of h.series) point[s.severity] = s.counts[i]
+    return point
+  })
 }
 
 /** How many lines match, for a count beside a link to them. */
@@ -216,16 +257,36 @@ export function lineOrigin(line: LogLine): string {
   return line.unit || line.app
 }
 
-/** How each severity is drawn: its badge and the stripe at the start of its row. */
+const severeBadge = "border-destructive/50 bg-destructive/15 font-semibold text-destructive"
+
+/**
+ * How each severity is drawn: its badge and the stripe at the start of its row. The scale runs
+ * grey (debug, notice), blue (info), amber (warning), red (error, then the severe three).
+ */
 export const severityStyle: Record<SeverityName, { badge: string; stripe: string }> = {
-  emergency: { badge: "border-red-600/40 bg-red-600/15 text-red-800 dark:text-red-300", stripe: "border-l-red-600" },
-  alert: { badge: "border-red-600/40 bg-red-600/15 text-red-800 dark:text-red-300", stripe: "border-l-red-600" },
-  critical: { badge: "border-red-600/40 bg-red-600/15 text-red-800 dark:text-red-300", stripe: "border-l-red-600" },
-  error: { badge: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-400", stripe: "border-l-red-500" },
-  warning: { badge: "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300", stripe: "border-l-amber-500" },
-  notice: { badge: "border-teal-600/30 bg-teal-600/10 text-teal-800 dark:text-teal-300", stripe: "border-l-teal-600" },
-  info: { badge: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300", stripe: "border-l-blue-500" },
+  emergency: { badge: severeBadge, stripe: "border-l-destructive" },
+  alert: { badge: severeBadge, stripe: "border-l-destructive" },
+  critical: { badge: severeBadge, stripe: "border-l-destructive" },
+  error: { badge: "border-destructive/30 bg-destructive/10 text-destructive", stripe: "border-l-destructive/70" },
+  warning: { badge: "border-warning/40 bg-warning/15 text-warning-foreground", stripe: "border-l-warning" },
+  info: { badge: "border-info/30 bg-info/10 text-info-foreground", stripe: "border-l-info" },
+  notice: { badge: "border-border bg-muted text-foreground", stripe: "border-l-muted-foreground/50" },
   debug: { badge: "border-border bg-muted text-muted-foreground", stripe: "border-l-transparent" },
+}
+
+/**
+ * Each severity's colour in a chart, on the badges' scale: reds from emergency (darkest) to error
+ * (lightest), amber warning, grey notice, blue info, and a faint grey debug.
+ */
+export const severityColors: Record<SeverityName, string> = {
+  emergency: "color-mix(in oklab, var(--destructive) 55%, var(--foreground))",
+  alert: "color-mix(in oklab, var(--destructive) 78%, var(--foreground))",
+  critical: "var(--destructive)",
+  error: "color-mix(in oklab, var(--destructive) 60%, var(--background))",
+  warning: "var(--warning)",
+  notice: "var(--muted-foreground)",
+  info: "var(--info)",
+  debug: "color-mix(in oklab, var(--muted-foreground) 40%, var(--background))",
 }
 
 /** A line's time of day to the millisecond, with the date when the lines span more than a day. */

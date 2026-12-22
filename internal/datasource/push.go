@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 // QuietAfterKey is the setting the Manager adds to every Push kind: how long a Source may
@@ -32,7 +34,7 @@ func infoOf(k Kind) KindInfo {
 	if info.Push {
 		info.Fields = append(info.Fields[:len(info.Fields):len(info.Fields)], Field{
 			Key: QuietAfterKey, Label: "Quiet after", Type: FieldText, Default: DefaultQuietAfter,
-			Help: "How long without a line before this Source turns unhealthy and the \"Data Source unhealthy\" Rule fires: 30m, 2h, 1d. \"never\" for a sender that is quiet by nature. At least 1m."})
+			Help: "How long without a line before this Source turns failing and the \"Data Source failing\" Rule fires: 30m, 2h, 1d. \"never\" for a sender that is quiet by nature. At least 1m."})
 	}
 	return info
 }
@@ -134,7 +136,7 @@ func (p *pushState) received(h *Health, n int, now time.Time) {
 	h.LastSuccess = &now
 	if h.State == StateStarting || (h.State == StateFailing && p.goneQuiet) {
 		h.State, h.Since, p.goneQuiet = StateOK, now, false
-		h.Error = ""
+		h.Error, h.Diagnosis = "", nil
 	}
 	if h.State == StateOK {
 		h.Detail = p.detail(now)
@@ -150,7 +152,7 @@ func (p *pushState) check(h *Health, now time.Time) {
 		}
 	case StateFailing:
 		if p.goneQuiet {
-			h.Error = p.quietText(now)
+			h.Error, h.Diagnosis = p.quietError(now)
 		}
 		return
 	case StateStarting:
@@ -165,20 +167,23 @@ func (p *pushState) check(h *Health, now time.Time) {
 		last = p.since
 	}
 	if now.Sub(last) >= p.quiet {
-		h.State, h.Since, h.LastError, h.Error, p.goneQuiet = StateFailing, now, &now, p.quietText(now), true
+		h.State, h.Since, h.LastError, p.goneQuiet = StateFailing, now, &now, true
+		h.Error, h.Diagnosis = p.quietError(now)
 	}
 }
 
-func (p *pushState) quietText(now time.Time) string {
+// quiet is the error of a Source that has heard nothing, and its Diagnosis.
+func (p *pushState) quietError(now time.Time) (string, *diagnosis.Diagnosis) {
 	last := p.lastLine
 	if last.IsZero() {
 		last = p.since
 	}
 	min := int(now.Sub(last) / time.Minute)
+	text := fmt.Sprintf("No lines for %d minutes", min)
 	if min == 1 {
-		return "No lines for 1 minute"
+		text = "No lines for 1 minute"
 	}
-	return fmt.Sprintf("No lines for %d minutes", min)
+	return text, diagnosis.NoLinesFor(min, text)
 }
 
 // tickPush checks every running Push Source once a second, so that a sender that has

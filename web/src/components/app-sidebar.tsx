@@ -15,16 +15,33 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
+  useSidebar,
 } from "@/components/ui/sidebar"
 import { useSession } from "@/hooks/use-can"
+import { ofKind, ofKinds, sourceKinds, useAttention } from "@/lib/attention"
 import { navGroups, routeMeta, visibleNavItems } from "@/lib/navigation"
 import { cn } from "@/lib/utils"
+
+type Badge = { n: number; label: (n: number) => string }
+
+/** What the tooltip of an item says in the rail: its name, and what its badge counts. */
+function tooltipOf(title: string, ready: boolean, badge?: Badge) {
+  const name = ready ? title : `${title} (coming soon)`
+  return badge && badge.n > 0 ? `${name}, ${badge.label(badge.n)}` : name
+}
 
 export function AppSidebar() {
   // Links keep the query string so the global time range survives navigation.
   const { pathname, search } = useLocation()
   const active = routeMeta(pathname).activePath
+  // The phone's sheet has done its job once a link is followed, and while it is open it keeps focus off the page.
+  const { setOpenMobile } = useSidebar()
   const items = visibleNavItems(useSession()?.permissions ?? [])
+  const attention = useAttention()
+  const badges: Record<string, Badge> = {
+    "/sources": { n: ofKinds(attention, sourceKinds).length, label: (n) => `${n} ${n === 1 ? "thing needs" : "things need"} attention` },
+    "/notifications": { n: ofKind(attention, "channel-failing").length, label: (n) => `${n} failing ${n === 1 ? "Channel" : "Channels"}` },
+  }
 
   return (
     <Sidebar collapsible="icon">
@@ -32,7 +49,7 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <NavLink to="/">
+              <NavLink to="/" onClick={() => setOpenMobile(false)}>
                 <Logo className="size-8!" />
                 <span className="font-semibold">Flowmon</span>
               </NavLink>
@@ -40,6 +57,7 @@ export function AppSidebar() {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col">
       <SidebarContent>
         {navGroups.map((group, i) => {
           const groupItems = items.filter((item) => item.group === group)
@@ -58,13 +76,13 @@ export function AppSidebar() {
                   <SidebarMenuButton
                     asChild
                     isActive={active === item.path}
-                    tooltip={item.ready ? item.title : `${item.title} (coming soon)`}
+                    tooltip={tooltipOf(item.title, item.ready, badges[item.path])}
                     className={cn(
-                      "h-10 hover:bg-area-tint hover:text-area-ink data-[active=true]:bg-area-tint data-[active=true]:text-area-ink group-data-[collapsible=icon]:p-1!",
+                      "h-10 group-data-[collapsible=icon]:p-1!",
                       !item.ready && "text-muted-foreground",
                     )}
                   >
-                    <NavLink to={{ pathname: item.path, search }} end>
+                    <NavLink to={{ pathname: item.path, search }} end onClick={() => setOpenMobile(false)}>
                       <AreaChip
                         area={item.area}
                         icon={item.icon}
@@ -74,6 +92,16 @@ export function AppSidebar() {
                     </NavLink>
                   </SidebarMenuButton>
                   {!item.ready && <SidebarMenuBadge className="text-muted-foreground">Soon</SidebarMenuBadge>}
+                  {(badges[item.path]?.n ?? 0) > 0 && (
+                    <SidebarMenuBadge
+                      role="img"
+                      aria-label={badges[item.path].label(badges[item.path].n)}
+                      // In the rail the badge stays, as a small count on the corner of the icon.
+                      className="bg-warning/15 text-warning-foreground dark:bg-warning/20 peer-hover/menu-button:text-warning-foreground peer-data-active/menu-button:text-warning-foreground group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:top-0! group-data-[collapsible=icon]:right-0 group-data-[collapsible=icon]:h-4 group-data-[collapsible=icon]:min-w-4 group-data-[collapsible=icon]:bg-sidebar group-data-[collapsible=icon]:px-0.5 group-data-[collapsible=icon]:text-[10px] group-data-[collapsible=icon]:ring-1 group-data-[collapsible=icon]:ring-warning"
+                    >
+                      {badges[item.path].n}
+                    </SidebarMenuBadge>
+                  )}
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
@@ -83,6 +111,7 @@ export function AppSidebar() {
           )
         })}
       </SidebarContent>
+      </nav>
     </Sidebar>
   )
 }

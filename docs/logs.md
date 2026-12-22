@@ -8,14 +8,16 @@ Log lines are kept for the log retention (30 days unless changed under **Setting
 
 **Logs** in the sidebar (Admins and Operators) lists Log Lines newest first. Click a line for its whole message and every field, each with a filter button. The view is in the URL, so you can share it: the time range, minimum severity, Data Source, host, app, unit and container, text or regex search, and extra field filters.
 
+- **The chart** above the list counts the lines that match per step, stacked by severity, over the time range: a step of a minute for an hour, 15 minutes for a day, a day for 90 days. Drag across it, click it, or use the arrow keys to pick a window, then zoom Logs to it or open the Flows of that window. Click a severity in its legend to show that severity and the more severe ones (the minimum severity filter); click it again to show all.
+- **Context** on an expanded line: **± 2 min from this host** shows every line of the line's host in the four minutes around it, with the other filters cleared. For each address the line names, **Flows of this address around this time** opens the Flow Explorer, and its Remote IP or Local Host page is a link too, as is the line's Device.
 - **Show session** on a line with a span ID lists every line of that span, in order.
 - **Group by** unit, container or app shows each group with its count; open one to read its lines.
 - **Live tail** follows new lines that match the filters, ignoring the time range. Scrolling down pauses it, and the "N new lines" pill resumes it.
 - A regex searches at most the newest 24 hours of the range, and the page says so when it cuts the range.
 
-## System logs
+## Diagnostics (System logs)
 
-**System logs** in the sidebar (Admins only, under Manage) shows what Flowmon itself logs, so you can troubleshoot without `docker logs` or a restart. It has the Logs page's table, filters, Live tail and Download, with a **Component** filter (`collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `datasource.syslog`, `notify`, `auth`, `http`, `logs` and others). **Download** saves the lines shown as JSON Lines, to attach to a bug report. "System logs around this time" on an Event in Notifications → Activity opens the page at the minutes around it.
+**Diagnostics** (Settings → Diagnostics, Admins only) shows what Flowmon itself logs, so you can troubleshoot without `docker logs` or a restart. It has the Logs page's table, filters, Live tail and Download, with a **Component** filter (`collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `datasource.syslog`, `notify`, `auth`, `http`, `logs` and others). **Download** saves the lines shown as JSON Lines, to attach to a bug report. "System logs around this time" on a Data Source health or Flow collection Event in Activity opens the page at the minutes around it. An Event about a Device, a Local Host or an Exporter links instead to its own lines on the Logs page around that time ("Log lines from this Device around this time"), for those who may read Logs. The Logs page hides Flowmon's own lines until you turn on **Flowmon's own lines** (Admins only).
 
 - **Log level.** Starts at `FLOWMON_LOG_LEVEL`. Switch it to Debug, Info, Warn or Error for 15 minutes, 1 hour or until restart. It goes back to the starting level by itself, so debug logging isn't left on by mistake. The page shows the level and when it goes back. The change applies to the container's own log too. The change goes in the audit log with its real end time, and so does the return: by itself after the time set, or at the next start when a restart ended it.
 - **Debug records** say what the collector received (one summary a minute, not one record per datagram), each Data Source poll, each Rule evaluation and delivery attempt, OIDC sign-in steps, migrations, and Rollup and retention runs.
@@ -103,7 +105,7 @@ curl -i -X POST https://flowmon.lan/otlp/v1/logs \
 
 ## When a sender goes quiet
 
-Every log Data Source has a **Quiet after** setting, 30 minutes unless changed: after that long without a line, the row turns **Failing** with "No lines for 42 minutes", and the built-in "Data Source unhealthy" Rule reports it once it has lasted its usual 2 minutes. The next line makes the row healthy again and the Rule sends "recovered". Set it to a time such as `2h` or `1d` (at least `1m`), or to `never` for a sender that is quiet by nature, such as a server that logs once a day. "Lines in the last minute" falls back to 0 on its own while the sender is silent. A failure of another cause, such as a Syslog port that can't be bound, shows instead of the quiet message until it is over.
+Every log Data Source has a **Quiet after** setting, 30 minutes unless changed: after that long without a line, the row turns **Failing** with "No lines for 42 minutes", and the built-in "Data Source failing" Rule reports it once it has lasted its usual 2 minutes. The next line makes the row healthy again and the Rule sends "recovered". Set it to a time such as `2h` or `1d` (at least `1m`), or to `never` for a sender that is quiet by nature, such as a server that logs once a day. "Lines in the last minute" falls back to 0 on its own while the sender is silent. A failure of another cause, such as a Syslog port that can't be bound, shows instead of the quiet message until it is over.
 
 ## Journal (Podman servers and systemd hosts)
 

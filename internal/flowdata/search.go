@@ -8,7 +8,8 @@ import (
 )
 
 // What the search box (internal/search) finds in Flow Data. Each answer comes from small
-// tables or memory, never from raw Flows, so a keystroke costs milliseconds.
+// tables or memory, never from raw Flows, so a keystroke costs milliseconds. Names looked up
+// come from the DNS log, which the caller bounds to recent days.
 
 // RemoteSighting is what the Top Remote IPs keep about an address seen as a Peer.
 type RemoteSighting struct {
@@ -23,6 +24,12 @@ type RemoteSighting struct {
 type DomainHit struct {
 	Domain string
 	Bytes  float64
+}
+
+// DNSNameHit is a name DNS Data Sources logged lookups of.
+type DNSNameHit struct {
+	Name             string
+	Lookups, Blocked int
 }
 
 // ASNHit is an ASN Owner.
