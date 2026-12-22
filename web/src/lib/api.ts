@@ -1376,7 +1376,7 @@ export type NotificationDelivery = {
   next?: string
   sentAt?: string
   error?: string
-  /** The error classified when it happened; one from before 2.8.1 reads as unknown. */
+  /** The error classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
   diagnosis?: Diagnosis
   /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
   reason?: string

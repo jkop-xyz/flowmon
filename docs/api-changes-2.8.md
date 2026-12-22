@@ -84,6 +84,34 @@ curl -fsS -H "Authorization: Bearer $FLOWMON_API_TOKEN" \
 - An Internal Flow has a Local Host at each end, so by `host` or `peer` it counts under both ends.
 - `total` is how many groups there are. It is larger than the length of `groups` when `limit` cut the list.
 - `rawFrom` is the start of the oldest raw Flows kept. `hostMatch` is there when `host` was a Host Name, as on `GET /api/flows`.
+- By `peer`, the groups cover at most the last 7 days of the range, because their cost grows with the number of distinct Peers. A longer range is counted from 7 days before `to`. When raw Flows older than that are kept, the answer says where counting started in `cappedFrom`. It is left out when nothing was cut. The other groupings cover the whole range.
+
+### `GET /api/notifications/attention`
+
+Needs `read`. Sums the Events of the last 24 hours, every one of them, for Needs attention and the sidebar badges. It takes no parameters.
+
+```sh
+curl -fsS -H "Authorization: Bearer $FLOWMON_API_TOKEN" \
+  "http://flowmon.lan:8080/api/notifications/attention"
+```
+
+```json
+{"events": 412,
+ "runs": [
+  {"rule": "dns_bypass", "ruleName": "DNS bypass", "kind": "bypass", "kindLabel": "DNS bypasses AdGuard Home",
+   "subject": "aa:bb:cc:dd:ee:ff", "title": "Phone bypasses AdGuard Home", "count": 250,
+   "newest": "2026-12-22T09:58:00Z", "addresses": 3, "problem": false}
+ ],
+ "channels": [
+  {"channel": "14c60fe3c89b4b76", "failed": true, "at": "2026-12-22T09:01:19Z", "error": "HTTP 401",
+   "diagnosis": {"code": "credentials_rejected", "raw": "HTTP 401"}}
+ ]}
+```
+
+- `events` is how many Events the day holds.
+- `runs` are the Events of one Rule, kind and subject, each within 6 hours of the one before it, the way Activity groups them. They come newest first. `title` is the newest Event's. `addresses` is how many distinct servers the run's DNS bypass Events name. `problem` is `true` when one of its Events is a problem, as `problems=1` on `GET /api/notifications/events` counts them.
+- `channels` holds each Channel's newest delivery that was sent or failed, at the time of its Event. `error` and `diagnosis` are there only for a failed delivery, and only for a user who can change Channels or Rules.
+- A token without `logs:read` gets no log Events, as on `GET /api/notifications/events`.
 
 ### `GET /api/local-hosts/peers`
 
@@ -175,6 +203,8 @@ A failure now comes with `diagnosis` next to its error text. It says what went w
 | `tls` | `host`, `reason` (`unknown_authority`, `expired`, `hostname_mismatch` or `other`) |
 | `unreachable` | `host`, when known |
 | `no_lines` | `minutes`. A Data Source that senders push to heard nothing for that long. |
+| `secrets_unreadable` | None. A Data Source's stored passwords can't be decrypted, because `secret.key` changed. Enter them again. |
+| `unknown_kind` | `kind`. A stored Data Source of a kind this version of Flowmon doesn't have. |
 | `unknown` | None. Read `raw`. |
 
 It appears on these routes:
@@ -188,8 +218,12 @@ It appears on these routes:
 | `POST /api/me/notifications/channels/test`, `POST /api/me/notifications/channels/{channel}/test` | Next to `"ok": false` and `message` |
 | `GET /api/notifications/channels` | Each Channel's `lastTest.diagnosis`, after a failed test |
 | `POST /api/storage/test` | Next to `outcome` and `message`, when a ClickHouse test failed on an error |
+| `GET /api/notifications/events` | Each delivery's `deliveries[].diagnosis`, next to `error`. A Data Source failing Event (`unhealthy`) also has `diagnosis` of its own. |
+| `GET /api/notifications/attention` | `channels[].diagnosis`, for a failed delivery |
 
 A failed delivery to a Channel gives only `credentials_rejected` (the far end answered `401` or `403`) or `unknown`.
+
+A diagnosis is kept with the error when it happens, in Flow Store schema 35. An Event or delivery stored before then has a diagnosis made from its text, which is `unknown`. On `GET /api/notifications/events`, a delivery's `diagnosis` is cleared together with its `error` for a user who can't change Channels or Rules.
 
 ### `failing` and `testedAt` on `GET /api/notifications/channels`
 
@@ -219,6 +253,15 @@ curl -fsS -H "Authorization: Bearer $FLOWMON_API_TOKEN" \
   "http://flowmon.lan:8080/api/notifications/events?problems=1"
 ```
 
+### `kind=change` on `GET /api/audit`
+
+`kind=change` keeps only the entries that changed something. It leaves out signing in and out, the two-factor steps of signing in, and every request that failed. Any other value of `kind` answers `400`. Settings reads its Last change row this way.
+
+```sh
+curl -fsS -H "Authorization: Bearer $FLOWMON_API_TOKEN" \
+  "http://flowmon.lan:8080/api/audit?kind=change&limit=1"
+```
+
 ### `excludeSource` on the log routes
 
 `GET /api/logs`, `/api/logs/facets`, `/api/logs/tail`, `/api/logs/count` and `/api/logs/histogram` take `excludeSource`. It is a Data Source ID whose lines are left out, whatever `source` says. Repeat it for several, up to 50. A token without `system:logs` always leaves out `flowmon`, Flowmon's own lines, as in 2.7.
@@ -245,7 +288,8 @@ A number's role goes on the interface's current name. While the number has no na
 
 These matter to a script that reads `path` or `label` from the API, and to bookmarks.
 
-- **Search.** The search group of domains is labelled `Domains`, not `Registrable Domains`. Its `kind` is still `domain`. It now holds up to eight results, and includes names DNS Data Sources logged lookups of in the last week. Match on `kind`, not `label`.
+- **Search.** The search group of domains is labelled `Domains`, not `Registrable Domains`. Its `kind` is still `domain`. It now holds up to eight results, and includes names DNS Data Sources logged lookups of in the last week. Their lookups are counted by UTC day, so "this week" is seven to eight days. Match on `kind`, not `label`.
+- **Search for what pages show.** `GET /api/search` finds a Device without a name by the name pages give it, such as `Google device`. An IP address in a Local Network finds its Device or Local Host, then the Devices and Local Hosts at the addresses that start with it: `192.168.88.5` also finds `.50` to `.59`. A Local Host counts when it had traffic in the last week. An address with nothing at it is offered alone, with the detail `Local Host, no traffic in the last week`.
 - **Exporters.** Each Exporter has its own page at `/sources/exporters/<address>`. An IPv6 address keeps its colons. Exporter results from `GET /api/search` now have that `path`, where 2.7 gave `/sources#exporter-<address>`. An old link `/sources#exporter-<address>` opens the Exporter's page. `/sources#classification-history-<address>` opens its classification history on that page.
 - **System logs.** System logs are now **Diagnostics**, at `/settings/diagnostics`. `/system-logs` redirects there. The API stays at `/api/system-logs`.
 
