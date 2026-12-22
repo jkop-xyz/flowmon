@@ -573,7 +573,14 @@ func TestSSOChecksState(t *testing.T) {
 	b = e.browser()
 	cb = start(b)
 	c := b.cookies[sso.StateCookie]
-	c.Value = c.Value[:len(c.Value)-2] + "AA"
+	// A character in the middle: the last one may carry unused bits, so changing it can
+	// leave the decoded bytes the same.
+	i := len(c.Value) / 2
+	flip := byte('A')
+	if c.Value[i] == 'A' {
+		flip = 'B'
+	}
+	c.Value = c.Value[:i] + string(flip) + c.Value[i+1:]
 	wantRedirect(t, b.do("GET", cb, "").Header().Get("Location"), fail)
 
 	// A used state can't be replayed.

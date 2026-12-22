@@ -107,7 +107,14 @@ func TestDeviceCookieNeverSkipsThePasswordOrLetsAnotherAccountIn(t *testing.T) {
 		t.Errorf("another account's device cookie: %v, want refused", err)
 	}
 	forged := *admins
-	forged.Value = forged.Value[:len(forged.Value)-2] + "AA"
+	// A character in the middle: the last one may carry unused bits, so changing it can
+	// leave the decoded bytes the same.
+	i := len(forged.Value) / 2
+	flip := byte('A')
+	if forged.Value[i] == 'A' {
+		flip = 'B'
+	}
+	forged.Value = forged.Value[:i] + string(flip) + forged.Value[i+1:]
 	if err := loginWith(m, &forged, "203.0.113.9:5000", "admin", "correct horse battery"); !errors.As(err, &rl) {
 		t.Errorf("a changed device cookie: %v, want refused", err)
 	}
