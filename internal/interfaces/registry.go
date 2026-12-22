@@ -62,8 +62,9 @@ type mapping struct {
 	from, to time.Time // to is zero while current
 }
 
-// Change is a mapping change the Exporter or SNMP made, or a name one of them reported that
-// conflicts with one the user set. Shown as a warning on the Exporter's page.
+// Change is a mapping change the Exporter or SNMP made, or a name one of them reported for an
+// Interface the user named that differs from the last name the Exporter or SNMP gave it.
+// Shown as a warning on the Exporter's page.
 type Change struct {
 	Index    uint32    `json:"index"`
 	OldName  string    `json:"oldName"`
@@ -91,7 +92,8 @@ type Registry struct {
 	indexRoles map[netip.Addr]map[uint32]Role
 	changes    map[netip.Addr][]Change
 	// reported is the name a source last reported for an Interface the user named, which it
-	// can't replace: a conflict is news only when that name changes.
+	// can't replace: a conflict is news only when the reported name changes. It is not stored,
+	// so after a restart the mapping history stands in for it.
 	reported map[reportKey]string
 }
 
@@ -159,8 +161,8 @@ var ErrBadName = errors.New("interfaces: name must be 1–64 characters")
 
 // SetName maps an interface number to a name from a source. A name the user set is only
 // replaced by the user; when SNMP or an Options Template reports a name for it other than
-// the one it reported before, that is recorded as a conflict instead. It reports whether
-// the mapping changed.
+// the last one reported, that is recorded as a conflict instead. It reports whether the
+// mapping changed.
 func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint32, name, source string, now time.Time) (bool, error) {
 	if name == "" || len([]rune(name)) > 64 {
 		return false, ErrBadName
@@ -176,7 +178,7 @@ func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint3
 	case ok && priority(source) < priority(cur.source):
 		// The Exporter still saying what it said when the user renamed it is no news; a new
 		// name from it is, such as another Interface taking the number.
-		if before := r.lastReportedLocked(exporter, index, source); before != "" && before != name {
+		if r.lastReportedLocked(exporter, index, source) != name {
 			r.recordLocked(exporter, Change{Index: index, OldName: cur.name, NewName: name, Source: source, At: now.UTC(), Conflict: true})
 		}
 		r.reported[reportKey{exporter, index, source}] = name
@@ -275,16 +277,16 @@ func (r *Registry) roleLocked(exporter netip.Addr, index uint32) Role {
 	return r.indexRoles[exporter][index]
 }
 
-// lastReportedLocked is the name source last reported for an Interface: the one it reported
-// since the user named it, or else its last name in the mapping history. "" if neither.
-// Callers hold r.mu.
+// lastReportedLocked is the name an Interface was last reported by: the one source reported
+// since the user named it, or else the last name SNMP or an Options Template gave it in the
+// mapping history. "" if neither, which no report matches. Callers hold r.mu.
 func (r *Registry) lastReportedLocked(exporter netip.Addr, index uint32, source string) string {
 	if name, ok := r.reported[reportKey{exporter, index, source}]; ok {
 		return name
 	}
 	hist := r.mappings[exporter][index]
 	for i := len(hist) - 1; i >= 0; i-- {
-		if hist[i].source == source {
+		if hist[i].source != SourceUser {
 			return hist[i].name
 		}
 	}

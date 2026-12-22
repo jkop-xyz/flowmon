@@ -96,6 +96,36 @@ func TestUserNamesWinOverReportedOnes(t *testing.T) {
 	}
 }
 
+func TestRenumberingIsAConflictFromAnySourcesFirstReport(t *testing.T) {
+	// The Options Template named the Interface; SNMP has never reported it.
+	r, _ := Load(ctx, nil)
+	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceOptions, t0)
+	_, _ = r.SetName(ctx, exp, 1, "WAN uplink", SourceUser, t0.Add(time.Minute))
+	// The number now belongs to another Interface, and SNMP's first report says so.
+	_, _ = r.SetName(ctx, exp, 1, "ether9", SourceSNMP, t0.Add(2*time.Minute))
+	ch := r.Changes(exp, t0.Add(time.Hour))
+	if len(ch) != 1 || !ch[0].Conflict || ch[0].NewName != "ether9" {
+		t.Errorf("changes %+v", ch)
+	}
+}
+
+func TestRenumberingAcrossARestartIsAConflict(t *testing.T) {
+	s := openStore(t)
+	r, _ := Load(ctx, s)
+	_, _ = r.SetName(ctx, exp, 1, "WAN uplink", SourceUser, t0)
+	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceSNMP, t0.Add(time.Minute))
+	// The number was given to another Interface while flowmon was down.
+	r2, err := Load(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = r2.SetName(ctx, exp, 1, "ether9", SourceSNMP, t0.Add(time.Hour))
+	ch := r2.Changes(exp, t0.Add(2*time.Hour))
+	if len(ch) != 1 || !ch[0].Conflict || ch[0].NewName != "ether9" {
+		t.Errorf("changes %+v", ch)
+	}
+}
+
 func TestRolesByName(t *testing.T) {
 	s := openStore(t)
 	r, _ := Load(ctx, s)
