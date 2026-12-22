@@ -10,6 +10,8 @@ The Channels tab and `GET /api/notifications/channels` show a Channel's settings
 
 Every request has the header `User-Agent: flowmon/<version>` and a 10 second timeout. A failing far end shows in Flowmon as its status and the start of its answer, such as `ntfy: 401 Unauthorized: {"code":40101,"http":401,"error":"unauthorized"}`. A personal Channel's error gives only the far end's status, such as `ntfy: 401 Unauthorized`, or says that the message couldn't be delivered when nothing answered (see [Users as Recipients](#users-as-recipients)).
 
+Enter the address that takes the messages itself, not one that redirects to it. A redirect with `301`, `302` or `303`, such as a proxy's from `http` to `https`, makes the sender drop the message, so Flowmon doesn't follow it and the send fails with what to change. A shared Channel follows `307` and `308`, which keep the message.
+
 ## Links and the Public URL
 
 A message links to the Flowmon page it is about, built from the Public URL (Settings → Public URL, or `FLOWMON_PUBLIC_URL`, which locks it). It is an absolute `http` or `https` address without a query, such as `https://flowmon.example.net`. Empty, messages are sent without links.
