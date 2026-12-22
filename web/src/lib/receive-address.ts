@@ -28,14 +28,45 @@ const isLoopback = (host: string) => host === "localhost" || host === "::1" || h
  */
 export type SendTarget = { port: string; address?: string; pageHost?: string }
 
-export function sendTarget(listeners: ListenerStatus[], host = window.location.hostname): SendTarget | undefined {
-  // The collector reports a listener as "host:port/udp".
-  const listen = listeners[0]?.address.replace(/\/\w+$/, "")
-  if (!listen) return undefined
+/** A listener as the collector reports it, "host:port/udp": its host without brackets ("" or a wildcard on every address) and port. */
+function listenerParts(address: string) {
+  const listen = address.replace(/\/\w+$/, "")
   const at = listen.lastIndexOf(":")
-  const port = listen.slice(at + 1)
+  return { host: listen.slice(0, at).replace(/^\[|\]$/g, ""), port: listen.slice(at + 1) }
+}
+
+const everyAddress = (host: string) => ["", "0.0.0.0", "::"].includes(host)
+
+export function sendTarget(listeners: ListenerStatus[], host = window.location.hostname): SendTarget | undefined {
+  if (!listeners[0]) return undefined
+  const { host: listenHost, port } = listenerParts(listeners[0].address)
   if (!port) return undefined
-  const listenHost = listen.slice(0, at).replace(/^\[|\]$/g, "")
-  if (!["", "0.0.0.0", "::"].includes(listenHost)) return { port, address: `${bracketed(listenHost)}:${port}` }
+  if (!everyAddress(listenHost)) return { port, address: `${bracketed(listenHost)}:${port}` }
   return { port, pageHost: host && !isLoopback(host) ? `${bracketed(host)}:${port}` : undefined }
+}
+
+/** What a collector port is by convention, for a router's export settings; Flowmon reads either on any port. */
+const portProtocol: Record<string, string> = { "2055": "NetFlow", "4739": "IPFIX" }
+
+/**
+ * Where to point a router's flow export, in words: "this server's address, UDP port 2055 (NetFlow)
+ * or 4739 (IPFIX)". Listeners on one address name it; listeners on every address leave the host to
+ * the Public URL when one is set. Undefined when nothing listens.
+ */
+export function flowDestination(listeners: ListenerStatus[], publicUrl = ""): string | undefined {
+  const parts = listeners.map((l) => listenerParts(l.address)).filter((p) => p.port)
+  if (parts.length === 0) return undefined
+  const ports = [...new Set(parts.map((p) => p.port))].map((p) => (portProtocol[p] ? `${p} (${portProtocol[p]})` : p))
+  const hosts = [...new Set(parts.map((p) => p.host))]
+  const host = hosts.length === 1 && !everyAddress(hosts[0]) ? bracketed(hosts[0]) : publicHost(publicUrl) || "this server's address"
+  return `${host}, UDP port ${ports.join(" or ")}`
+}
+
+/** The host of the Public URL, "" when it isn't set or isn't a URL. */
+function publicHost(publicUrl: string) {
+  try {
+    return publicUrl ? new URL(publicUrl).hostname : ""
+  } catch {
+    return ""
+  }
 }

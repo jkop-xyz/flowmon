@@ -65,6 +65,7 @@ type World = {
   /** The health check says Flowmon can't be reached. */
   unreachable?: boolean
   routeros?: RouterOSOverview
+  publicUrl?: string
 }
 
 function Block() {
@@ -82,6 +83,7 @@ function renderBlock({
   loading = [],
   unreachable = false,
   routeros = { devices: [], notices: [] },
+  publicUrl = "",
 }: World) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(["exporters"], { exporters, listeners: [{ address: "0.0.0.0:2055" }] })
@@ -97,6 +99,7 @@ function renderBlock({
   }
   client.setQueryData(["getting-started"], { dismissed })
   client.setQueryData(["overview-routeros"], routeros)
+  client.setQueryData(["settings"], { publicUrl: { value: publicUrl, locked: false, env: "" } })
   client.setQueryData(["session"], { username: "test", permissions: ["read", "exporters:write", "preferences:write"] })
   for (const [address, hasWan] of Object.entries(wan)) {
     if (loading.includes("interfaces")) break
@@ -142,9 +145,14 @@ describe("Getting started", () => {
   it("asks for a router and says where to send Flows, on a fresh install", () => {
     renderBlock({})
     expect(screen.getByText("Getting started")).toBeTruthy()
-    expect(step("Router sending Flows").textContent).toContain("0.0.0.0:2055")
+    expect(step("Router sending Flows").textContent).toContain("Point the router's IPFIX or NetFlow export at this server's address, UDP port 2055 (NetFlow).")
     expect(within(step("Admin account created")).getByLabelText("Done")).toBeTruthy()
     expect(within(step("Router approved")).getByLabelText("Not yet")).toBeTruthy()
+  })
+
+  it("names the Public URL's host as where to send Flows when one is set", () => {
+    renderBlock({ publicUrl: "https://flowmon.example.test/" })
+    expect(step("Router sending Flows").textContent).toContain("export at flowmon.example.test, UDP port 2055 (NetFlow).")
   })
 
   it("names the waiting router, its dropped Flows and an Approve button", async () => {

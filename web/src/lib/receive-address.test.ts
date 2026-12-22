@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { ListenerStatus } from "@/lib/api"
-import { receiveAddress, sendTarget } from "./receive-address"
+import { flowDestination, receiveAddress, sendTarget } from "./receive-address"
 
 const listening = (address: string) => [{ address }] as ListenerStatus[]
 
@@ -43,5 +43,31 @@ describe("sendTarget", () => {
   })
   it("has nothing without a listener", () => {
     expect(sendTarget([], "localhost")).toBeUndefined()
+  })
+})
+
+describe("flowDestination", () => {
+  const defaults = [{ address: "[::]:2055/udp" }, { address: "[::]:4739/udp" }] as ListenerStatus[]
+
+  it("names this server's address and each port with what it is by convention, not a socket", () => {
+    expect(flowDestination(defaults)).toBe("this server's address, UDP port 2055 (NetFlow) or 4739 (IPFIX)")
+    expect(flowDestination(listening("0.0.0.0:9995/udp"))).toBe("this server's address, UDP port 9995")
+  })
+
+  it("uses the Public URL's host when one is set", () => {
+    expect(flowDestination(defaults, "https://flowmon.example.test/flowmon")).toBe(
+      "flowmon.example.test, UDP port 2055 (NetFlow) or 4739 (IPFIX)",
+    )
+    expect(flowDestination(defaults, "http://[2001:db8::5]:8080")).toBe("[2001:db8::5], UDP port 2055 (NetFlow) or 4739 (IPFIX)")
+  })
+
+  it("names the address the listeners are on when they share one", () => {
+    expect(flowDestination([{ address: "192.0.2.5:2055/udp" }, { address: "192.0.2.5:4739/udp" }] as ListenerStatus[], "https://flowmon.example.test")).toBe(
+      "192.0.2.5, UDP port 2055 (NetFlow) or 4739 (IPFIX)",
+    )
+  })
+
+  it("says nothing when nothing listens", () => {
+    expect(flowDestination([])).toBeUndefined()
   })
 })

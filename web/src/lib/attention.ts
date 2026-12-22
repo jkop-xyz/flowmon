@@ -4,6 +4,7 @@ import {
   fetchGettingStarted,
   fetchInterfaces,
   fetchNotificationEvents,
+  fetchSettings,
   fetchStatus,
   saveGettingStarted,
   sharedChannels,
@@ -27,6 +28,7 @@ import { isUnreachable } from "@/lib/connection"
 import { byRuleAndKind, groupEvents, repeatedSummary } from "@/lib/event-groups"
 import { useSaveMutation } from "@/lib/query-client"
 import { useRouterOS } from "@/lib/overview"
+import { flowDestination } from "@/lib/receive-address"
 import { isReceiving, sourcesLink, useSources } from "@/lib/sources"
 
 /** Something that needs a person: what it is, what to call it, and where to deal with it. */
@@ -492,11 +494,12 @@ export function setupSteps({
   sources,
   channels,
   listeners,
-}: Pick<AttentionInputs, "exporters" | "sources" | "channels"> & { listeners: ListenerStatus[] }): SetupStep[] {
+  publicUrl,
+}: Pick<AttentionInputs, "exporters" | "sources" | "channels"> & { listeners: ListenerStatus[]; publicUrl?: string }): SetupStep[] {
   const sending = exporters.filter((e) => e.approval !== "ignored")
   const pending = exporters.filter((e) => e.approval === "pending")
   const approved = exporters.filter((e) => e.approval === "approved")
-  const listen = listeners.map((l) => l.address.replace(/\/udp$/, "")).join(", ")
+  const destination = flowDestination(listeners, publicUrl)
   const hasAdguard = sources.some((s) => s.kind === "adguard")
   const hasChannel = (channels ?? []).length > 0
   const name = (e: ExporterStatus) => e.name || e.address
@@ -510,7 +513,9 @@ export function setupSteps({
       detail:
         sending.length > 0
           ? `${plural(sending.length, "router")} sending.`
-          : `Point the router's IPFIX or NetFlow export at ${listen || "Flowmon's collector port"}.`,
+          : destination
+            ? `Point the router's IPFIX or NetFlow export at ${destination}.`
+            : "Flowmon isn't listening for Flows: no collector address is configured.",
       href: sending.length > 0 ? undefined : "/guide/mikrotik",
     },
     {
@@ -600,7 +605,8 @@ export function useGettingStarted() {
 export function useSetupMode() {
   const inputs = useAttentionInputs()
   const dismissal = useGettingStarted()
-  const steps = setupSteps(inputs)
+  const settings = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => fetchSettings(signal) })
+  const steps = setupSteps({ ...inputs, publicUrl: settings.data?.publicUrl.value })
   const loading = !inputs.ready || dismissal.isPending
   return { inputs, steps, loading, starting: !loading && !dismissal.data?.dismissed && !setupDone(steps) }
 }
