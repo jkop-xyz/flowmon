@@ -3,7 +3,6 @@ import { AlertTriangle } from "lucide-react"
 import { Link } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
-import { diagnosisOf } from "@/lib/diagnosis"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ResponsiveTable } from "@/components/responsive-table"
@@ -48,7 +47,7 @@ export function SNMPSection({ address }: { address: string }) {
 function SourceState({ source, now }: { source: NonNullable<SNMPView["source"]>; now: number }) {
   const h = source.health
   if (!source.enabled) return <>Off</>
-  const diagnosis = diagnosisOf(h)
+  const diagnosis = h.diagnosis
   if (h.state === "failing") return <>Polling fails{diagnosis && <>: <Diagnosis compact diagnosis={diagnosis} /></>}</>
   if (!h.lastSuccess) return <>Waiting for the first poll</>
   return (

@@ -6,7 +6,7 @@ import { Link, MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
-import type { CollectorStatus, DataSource, InterfacesResponse, ExporterStatus, SourceKind } from "@/lib/api"
+import type { CollectorStatus, DataSourceWire as DataSource, InterfacesResponse, ExporterStatus, SourceKind } from "@/lib/api"
 import { sourcesLink } from "@/lib/sources"
 import { SourcesPage } from "./sources-page"
 

@@ -227,11 +227,12 @@ export function channelHealth(c: Channel, delivery?: ChannelDelivery) {
   const by: "problem" | "send" | "test" | undefined = unusable ? "problem" : deliveryDecides ? "send" : testedAt ? "test" : undefined
   const diagnosis = !failed
     ? undefined
-    : c.problem
-      ? diagnosisOf({ error: c.problem })
-      : deliveryDecides
+    : (c.problem ??
+      (deliveryDecides
         ? diagnosisOf({ diagnosis: delivery.diagnosis, error: delivery.error || undefined })
-        : c.lastTest && diagnosisOf(c.lastTest)
+        : c.lastTest && !c.lastTest.ok
+          ? c.lastTest.diagnosis
+          : undefined))
   return { failed, by, delivery: deliveryDecides ? delivery : undefined, diagnosis }
 }
 
@@ -327,7 +328,7 @@ export function attentionItems({
           subject: s.name,
           href: sourcesLink(s.kind, s.id),
           sourceKind: s.kind,
-          diagnosis: diagnosisOf(s.health),
+          diagnosis: s.health.diagnosis,
         }),
       ),
     ...failingChannels(channels, digest).map(

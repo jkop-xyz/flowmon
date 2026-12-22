@@ -6,6 +6,7 @@ import { AddButton } from "@/components/add-button"
 import type { FixSetting } from "@/lib/diagnosis"
 import { ChannelSheet, LastTest } from "@/components/notification-channels"
 import { CollapsibleRow } from "@/components/collapsible-row"
+import { Diagnosis } from "@/components/diagnosis"
 import { FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -161,7 +162,9 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
                 </div>
                 {c.problem && (
                   <Alert variant="warning">
-                    <AlertDescription>{c.problem}</AlertDescription>
+                    <AlertDescription>
+                      <Diagnosis compact diagnosis={c.problem} />
+                    </AlertDescription>
                   </Alert>
                 )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

@@ -32,7 +32,7 @@ const exporter = (address: string, over: Partial<ExporterStatus> = {}) =>
   }) as ExporterStatus
 
 const source = (id: string, state: DataSource["health"]["state"], error?: string) =>
-  ({ id, kind: "syslog", name: `Source ${id}`, health: { state, error } }) as DataSource
+  ({ id, kind: "syslog", name: `Source ${id}`, health: { state, diagnosis: error ? { code: "unknown", raw: error } : undefined } }) as DataSource
 
 const interfaces = (...roles: string[]) =>
   ({
@@ -203,7 +203,7 @@ const failing = (channels: Channel[], events: NotificationEvent[]) =>
   ofKind(attentionItems({ exporters: [], sources: [], interfaces: {}, channels, digest: digestOf(events) }), "channel-failing")
 
 describe("a failing Channel", () => {
-  const failedTest = { at: "2026-12-16T10:00:00Z", ok: false, message: "403" }
+  const failedTest = { at: "2026-12-16T10:00:00Z", ok: false as const, diagnosis: { code: "unknown" as const, raw: "403" } }
 
   it("is failing when its test failed and nothing was delivered since", () => {
     expect(failing([channel({ lastTest: failedTest })], [delivery("sent", "2026-12-16T09:00:00Z")]).map((i) => i.diagnosis?.raw)).toEqual(["403"])
@@ -214,7 +214,7 @@ describe("a failing Channel", () => {
   })
 
   it("is failing when a message failed after a test that passed", () => {
-    const passed = { at: "2026-12-16T10:00:00Z", ok: true, message: "ok" }
+    const passed = { at: "2026-12-16T10:00:00Z", ok: true as const, message: "ok" }
     expect(failing([channel({ lastTest: passed })], [delivery("failed", "2026-12-16T11:00:00Z")]).map((i) => i.diagnosis?.raw)).toEqual(["refused"])
   })
 

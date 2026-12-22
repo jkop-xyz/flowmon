@@ -29,7 +29,7 @@ const requested: string[] = []
 beforeEach(() => {
   routes = [
     [/^\/api\/log-store$/, { engine: "duckdb" }],
-    [/^\/api\/sources$/, { kinds: [], sources: [{ id: "a", kind: "adguard" }] }],
+    [/^\/api\/sources$/, { kinds: [], sources: [{ id: "a", kind: "adguard", health: { state: "ok" } }] }],
     [/^\/api\/overview\/top$/, { result: { items: [] } }],
     [/^\/api\/local-hosts\/peers$/, { result: { items: [] } }],
   ]

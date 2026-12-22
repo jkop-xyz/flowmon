@@ -1,22 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Activity, CircleCheck, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
+import { Activity, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
-import { Diagnosis } from "@/components/diagnosis"
-import { diagnosisOf, focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
-import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, Section, TimeAgo } from "@/components/page"
-import { choiceNaming } from "@/lib/choice"
+import { Diagnosis, TestOutcome } from "@/components/diagnosis"
+import { KindEnabled, KindFields, KindName } from "@/components/kind-form"
+import { fixField, useKindForm } from "@/lib/kind-form"
+import { focusField, type DiagnosisFixes } from "@/lib/diagnosis"
+import { FormActions, FormError, Section, TimeAgo } from "@/components/page"
 import { NamedStatus, Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useRowTitle } from "@/hooks/use-row-title"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { IssuedKey, ReceiveAddress } from "@/components/source-receive"
 import { cn } from "@/lib/utils"
 import {
@@ -27,17 +23,14 @@ import {
   updateSource,
   type DataSource,
   type SourceInput,
-  type SourceField,
   type SourceKind,
 } from "@/lib/api"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
-import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { sourceStatus, statusWords } from "@/lib/status"
 import { useSaveMutation } from "@/lib/query-client"
 import {
   kindAnchor,
-  docsLink,
   fillsOf,
   kindDocs,
   kindPlural,
@@ -48,9 +41,6 @@ import {
   sourceNote,
   sourcesKey,
 } from "@/lib/sources"
-
-/** A select's value for "none": Radix selects can't hold an empty string. */
-const NONE = "__none__"
 
 const kindIcons: Record<string, typeof Database> = {
   adguard: ShieldCheck,
@@ -189,23 +179,6 @@ export function SourceKindRow({
   )
 }
 
-/**
- * The id of the form field a fix focuses: the port that clashes, where the source connects, or
- * its first secret. undefined when the kind has no such field.
- */
-function fixField(kind: SourceKind, settings: Record<string, string>, setting: FixSetting, port?: string) {
-  const fields = kind.fields.filter((f) => !f.generated)
-  const value = (key: string) => settings[key] || fields.find((f) => f.key === key)?.default
-  switch (setting) {
-    case "port":
-      return fields.find((f) => f.key.endsWith("_port") && value(f.key) === port)?.key
-    case "address":
-      return fields.find((f) => f.endpoint && (f.type === "url" || f.type === "text"))?.key
-    case "credentials":
-      return fields.find((f) => f.type === "secret")?.key
-  }
-}
-
 /** What a source reports about itself: where it is, since when, the last success and error. */
 function SourceDetails({
   source: s,
@@ -225,11 +198,11 @@ function SourceDetails({
     mutationFn: () => updateSource(s.id, { kind: s.kind, name: s.name, enabled: false, settings: s.settings }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: sourcesKey }),
   }, { success: `${s.name} is off.`, failed: "Couldn't turn it off" })
-  const diagnosis = diagnosisOf(h)
+  const diagnosis = h.diagnosis
   const fixes: DiagnosisFixes = canWrite
     ? {
         focus: (setting) => {
-          const key = fixField(kind, s.settings, setting, diagnosis?.params?.port)
+          const key = fixField(kind.fields, s.settings, setting, diagnosis?.params?.port)
           focusField(`source-${s.id}-${key ?? "name"}`)
         },
         turnOff: { name: s.name, run: () => off.mutate() },
@@ -315,25 +288,11 @@ function SourceForm({
   onCancel?: () => void
 }) {
   const queryClient = useQueryClient()
-  const [name, setName] = useState(source?.name ?? kind.title)
-  const [enabled, setEnabled] = useState(source?.enabled ?? true)
-  const [settings, setSettings] = useState<Record<string, string>>(() => {
-    const out: Record<string, string> = {}
-    for (const f of kind.fields) out[f.key] = source?.settings[f.key] ?? (f.type === "secret" ? "" : (fill[f.key] ?? f.default ?? ""))
-    return out
-  })
-  // A stored secret is kept only while the source still connects to the same place.
-  const endpointText = (f: SourceField, v = "") =>
-    f.type === "url"
-      ? v.trim().replace(/\/+$/, "")
-      : f.type === "bool"
-        ? String(["true", "1", "yes", "on"].includes((v.trim() || f.default || "").toLowerCase()))
-        : v.trim()
-  const moved = kind.fields.some(
-    (f) => f.endpoint && source && endpointText(f, settings[f.key]) !== endpointText(f, source.settings[f.key]),
-  )
-  const stored = (f: SourceField) => f.type === "secret" && !!source?.secretsSet.includes(f.key)
-  const input = (): SourceInput => ({ kind: kind.name, name, enabled, settings })
+  const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
+  const form = useKindForm({ fields: kind.fields, stored: source, fill, defaultName: kind.title, thing: "Data Source", id })
+  const { name } = form
+  // A Data Source's secrets go in its settings, where an empty one keeps what is stored.
+  const input = (): SourceInput => ({ kind: kind.name, name, enabled: form.enabled, settings: form.values })
   const refresh = () => void queryClient.invalidateQueries({ queryKey: sourcesKey })
   const save = useSaveMutation({
     mutationFn: () => (source ? updateSource(source.id, input()) : createSource(input())),
@@ -359,161 +318,25 @@ function SourceForm({
     },
   }, { success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" })
   const confirm = useConfirm()
-  const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
-  const row = useRowTitle()
-  const off = (f: SourceField) => !!f.enabledBy && settings[f.enabledBy] !== "true"
-  const required = kind.fields.filter(
-    (f) => !f.generated && f.type !== "select" && f.type !== "bool" && f.required && !(stored(f) && !moved) && !off(f),
-  )
-  const { errors, check, clear } = useFieldErrors<string>({
-    name: id("name"),
-    ...Object.fromEntries(required.map((f) => [f.key, id(f.key)])),
-  })
   const test = useMutation({ mutationFn: () => testSource({ ...input(), id: source?.id }) })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const found = {
-      name: missing(name, "Give the Data Source a name."),
-      ...Object.fromEntries(required.map((f) => [f.key, missing(settings[f.key] ?? "", `Fill in ${f.label}.`)])),
-    }
-    if (check(found)) save.mutate()
+    if (form.validate()) save.mutate()
   }
-
-  const shown = kind.fields.filter((f) => !f.generated)
-  const hint = (f: SourceField) =>
-    f.docs ? (
-      <>
-        {f.help}{" "}
-        <a href={docsLink(f.docs)} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
-          Read more
-        </a>
-      </>
-    ) : (
-      f.help
-    )
-  /** One field's control; off is set while the switch that turns the field on is off. */
-  const control = (f: SourceField, off = false) =>
-    f.type === "select" ? (
-      <Field key={f.key} id={id(f.key)} label={f.label} hint={hint(f)}>
-        <Select
-          value={settings[f.key] || NONE}
-          onValueChange={(v) => setSettings({ ...settings, [f.key]: v === NONE ? "" : v })}
-          disabled={off}
-        >
-          <SelectTrigger id={id(f.key)} className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(f.options ?? []).map((o) => (
-              <SelectItem key={o || NONE} value={o || NONE}>
-                {o || "None"}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </Field>
-    ) : f.type === "bool" ? (
-      <label key={f.key} htmlFor={id(f.key)} className="flex items-center gap-3 self-end text-sm">
-        <Switch
-          id={id(f.key)}
-          checked={settings[f.key] === "true"}
-          onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
-          disabled={off}
-          {...choiceNaming(id(f.key), !!f.help, row)}
-        />
-        <span>
-          <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
-          {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
-        </span>
-      </label>
-    ) : (
-      <Field key={f.key} id={id(f.key)} label={f.label} hint={hint(f)} error={errors[f.key]}>
-        <Input
-          id={id(f.key)}
-          {...invalid(id(f.key), errors[f.key])}
-          type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
-          autoComplete={f.type === "secret" ? "new-password" : "off"}
-          className={f.type === "url" ? "font-mono" : undefined}
-          disabled={off}
-          placeholder={
-            stored(f)
-              ? moved
-                ? "Enter again for the changed connection"
-                : "Stored; leave empty to keep"
-              : undefined
-          }
-          value={settings[f.key]}
-          onChange={(e) => {
-            clear(f.key)
-            setSettings({ ...settings, [f.key]: e.target.value })
-          }}
-        />
-      </Field>
-    )
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={id("name")} label="Name" error={errors.name}>
-          <Input
-            id={id("name")}
-            {...invalid(id("name"), errors.name)}
-            value={name}
-            onChange={(e) => {
-              clear("name")
-              setName(e.target.value)
-            }}
-          />
-        </Field>
-        {shown
-          .filter((f) => !f.enabledBy)
-          .map((f) => {
-            const parts = shown.filter((d) => d.enabledBy === f.key)
-            if (parts.length === 0) return control(f)
-            // A switch and the fields it turns on, side by side: "Listen on UDP" beside its port. An
-            // unseen label above the switch puts it level with the field's input, its hint under it.
-            return (
-              <div key={f.key} role="group" aria-labelledby={`${id(f.key)}-title`} className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
-                <div className="flex flex-col gap-2">
-                  <Label aria-hidden className="invisible max-sm:hidden">
-                    {f.label}
-                  </Label>
-                  <label htmlFor={id(f.key)} className="flex min-h-8 items-center gap-3 text-sm">
-                    <Switch
-                      id={id(f.key)}
-                      checked={settings[f.key] === "true"}
-                      onCheckedChange={(v) => setSettings({ ...settings, [f.key]: v ? "true" : "false" })}
-                      {...choiceNaming(id(f.key), !!f.help, row)}
-                    />
-                    <ChoiceTitle id={id(f.key)}>{f.label}</ChoiceTitle>
-                  </label>
-                  {f.help && <ChoiceHint id={id(f.key)}>{f.help}</ChoiceHint>}
-                </div>
-                {parts.map((d) => control(d, off(d)))}
-              </div>
-            )
-          })}
+        <KindName form={form} />
+        <KindFields form={form} />
       </div>
-      <label htmlFor={id("enabled")} className="flex items-center gap-3 text-sm">
-        <Switch
-          id={id("enabled")}
-          checked={enabled}
-          onCheckedChange={setEnabled}
-          aria-labelledby={row ? `${row} ${id("enabled")}-title` : undefined}
-        />
-        <span id={`${id("enabled")}-title`}>Collect from it</span>
-      </label>
-      {test.data?.ok && (
-        <p className="flex items-center gap-2 text-sm">
-          <CircleCheck className="size-4 shrink-0 text-success" />
-          {test.data.message}
-        </p>
-      )}
-      {test.data && !test.data.ok && (
-        <Diagnosis
-          diagnosis={diagnosisOf(test.data)!}
+      <KindEnabled form={form}>Collect from it</KindEnabled>
+      {test.data && (
+        <TestOutcome
+          answer={test.data}
           fixes={{
-            focus: (setting) => focusField(id(fixField(kind, settings, setting, test.data.diagnosis?.params?.port) ?? "name")),
+            focus: (setting) =>
+              focusField(id((!test.data.ok && fixField(kind.fields, form.values, setting, test.data.diagnosis.params?.port)) || "name")),
           }}
         />
       )}

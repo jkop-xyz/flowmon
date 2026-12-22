@@ -3,7 +3,6 @@ import { useState } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
-import { diagnosisOf } from "@/lib/diagnosis"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { InfoHint } from "@/components/info-hint"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -70,7 +69,7 @@ export function SNMPDevicePage() {
   }
   const d = query.data
   const h = d.source.health
-  const diagnosis = diagnosisOf(h)
+  const diagnosis = h.diagnosis
   // The busiest interface unless one was picked.
   const busiest = [...d.interfaces].sort(
     (a, b) => (b.now ? b.now.inBps + b.now.outBps : -1) - (a.now ? a.now.inBps + a.now.outBps : -1),

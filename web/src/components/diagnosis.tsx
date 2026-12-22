@@ -1,10 +1,11 @@
-import { ChevronRight } from "lucide-react"
+import { ChevronRight, CircleCheck } from "lucide-react"
+import type { ReactNode } from "react"
 import { Link } from "react-router"
 
 import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/hooks/use-confirm"
-import type { Diagnosis as DiagnosisData } from "@/lib/api"
+import type { Diagnosis as DiagnosisData, TestAnswer } from "@/lib/api"
 import { describe, fixLabels, isKnown, type DiagnosisFixes } from "@/lib/diagnosis"
 import { sourcesLink } from "@/lib/sources"
 import { statusWords } from "@/lib/status"
@@ -106,5 +107,19 @@ export function Diagnosis({
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * A Test's answer: a tick and what it found (`passed` replaces the server's words), or the failure
+ * as a diagnosis whose `fixes` point at the form's fields.
+ */
+export function TestOutcome({ answer, passed, fixes }: { answer: TestAnswer; passed?: ReactNode; fixes?: DiagnosisFixes }) {
+  if (!answer.ok) return <Diagnosis diagnosis={answer.diagnosis} cause={answer.cause} fixes={fixes} />
+  return (
+    <p className="flex items-start gap-2 text-sm">
+      <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
+      <span className="min-w-0 break-words">{passed ?? answer.message}</span>
+    </p>
   )
 }

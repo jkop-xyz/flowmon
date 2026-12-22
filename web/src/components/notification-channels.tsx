@@ -5,23 +5,22 @@ import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
-import { Diagnosis } from "@/components/diagnosis"
+import { Diagnosis, TestOutcome } from "@/components/diagnosis"
+import { KindEnabled, KindFields, KindName } from "@/components/kind-form"
+import { fixField, useKindForm } from "@/lib/kind-form"
 import { Status } from "@/components/status"
-import { diagnosisOf, focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
+import { focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { useDraft } from "@/hooks/use-draft"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
-import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
 import { useSaveMutation } from "@/lib/query-client"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
-import { Textarea } from "@/components/ui/textarea"
 import {
   fetchChannelKinds,
   fetchNotificationRules,
@@ -32,7 +31,6 @@ import {
   sharedChannels,
   type Channel,
   type ChannelApi,
-  type ChannelField,
   type ChannelInput,
   type ChannelKind,
 } from "@/lib/api"
@@ -256,7 +254,9 @@ function ChannelRow({
           </p>
           {c.problem && (
             <Alert variant="warning">
-              <AlertDescription>{c.problem}</AlertDescription>
+              <AlertDescription>
+                      <Diagnosis compact diagnosis={c.problem} />
+                    </AlertDescription>
             </Alert>
           )}
           {toggleError && (
@@ -316,7 +316,7 @@ export function LastTest({
         <p className="text-sm text-muted-foreground">
           Test failed · <TimeAgo iso={t.at} now={now} />
         </p>
-        <Diagnosis diagnosis={diagnosisOf(t)!} fixes={fixes} />
+        <Diagnosis diagnosis={t.diagnosis} fixes={fixes} />
       </div>
     )
   }
@@ -329,16 +329,6 @@ export function LastTest({
     </p>
   )
 }
-
-/** The field of kind a fix focuses: where the Channel sends, or its first secret. */
-function fixField(kind: ChannelKind, setting: FixSetting) {
-  return setting === "credentials"
-    ? kind.fields.find((f) => f.type === "secret")?.key
-    : kind.fields.find((f) => f.endpoint && f.type !== "secret")?.key ?? kind.fields.find((f) => f.endpoint)?.key
-}
-
-/** A select's value for "none": Radix selects can't hold an empty string. */
-const NONE = "__none__"
 
 /**
  * Adds a Channel, or edits channel. The form is rendered from the kind's fields. A secret
@@ -364,7 +354,7 @@ export function ChannelSheet({
 }) {
   const [kindName, setKindName] = useState(channel?.kind ?? kinds[0]?.kind ?? "")
   const kind = kinds.find((k) => k.kind === kindName)
-  const focusKey = kind && focus && fixField(kind, focus)
+  const focusKey = kind && focus && fixField(kind.fields, channel?.settings ?? {}, focus)
   return (
     <GuardedSheet thing="Channel" open={open} onClose={onClose}>
       <SheetContent
@@ -416,31 +406,21 @@ function ChannelForm({
   onClose: () => void
   onSaved: () => void
 }) {
-  const [name, setName] = useState(channel?.name ?? kind.name)
-  const [enabled, setEnabled] = useState(channel?.enabled ?? true)
-  const [settings, setSettings] = useState<Record<string, string>>(() => {
-    const out: Record<string, string> = {}
-    for (const f of kind.fields) if (f.type !== "secret") out[f.key] = channel?.settings[f.key] ?? f.default ?? ""
-    return out
-  })
-  // Secrets typed in this form, and stored ones it clears. Anything else is left out of the request.
-  const [typed, setTyped] = useState<Record<string, string>>({})
-  const [cleared, setCleared] = useState<string[]>([])
-  const stored = (f: ChannelField) => !!channel?.secretsSet.includes(f.key)
-  // A stored secret is kept only while the Channel connects to the same place.
-  const endpointText = (f: ChannelField, v = "") => (f.type === "url" ? v.trim().replace(/\/+$/, "") : v.trim())
-  const moved = kind.fields.some(
-    (f) => f.endpoint && channel && endpointText(f, settings[f.key]) !== endpointText(f, channel.settings[f.key]),
-  )
-
+  const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
+  const form = useKindForm({ fields: kind.fields, stored: channel, defaultName: kind.name, thing: "Channel", id })
+  const { name } = form
+  // A Channel's secrets go apart from its settings: a typed one replaces what is stored, an empty
+  // one removes it, and one left out is kept.
   const input = (): ChannelInput => {
+    const settings: Record<string, string> = {}
     const secrets: Record<string, string> = {}
     for (const f of kind.fields) {
-      if (f.type !== "secret") continue
-      if (cleared.includes(f.key)) secrets[f.key] = ""
-      else if (typed[f.key]?.trim()) secrets[f.key] = typed[f.key]
+      const v = form.values[f.key]
+      if (f.type !== "secret") settings[f.key] = v
+      else if (form.cleared.includes(f.key)) secrets[f.key] = ""
+      else if (v.trim()) secrets[f.key] = v
     }
-    return { kind: kind.kind, name, enabled, settings, secrets }
+    return { kind: kind.kind, name, enabled: form.enabled, settings, secrets }
   }
   const confirm = useConfirm()
   const save = useSaveMutation({
@@ -457,23 +437,11 @@ function ChannelForm({
       onClose()
     },
   }, { success: `${channel?.name} deleted.`, failed: "Couldn't delete the Channel" })
-  const cancel = useDraft({ name, enabled, settings, typed, cleared })
-  const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
-  const required = kind.fields.filter((f) => f.required && (f.type !== "secret" || !stored(f) || moved))
-  const { errors, check, clear } = useFieldErrors<string>({
-    name: id("name"),
-    ...Object.fromEntries(required.map((f) => [f.key, id(f.key)])),
-  })
+  const cancel = useDraft(form.draft)
   const test = useMutation({ mutationFn: () => api.testInput({ ...input(), id: channel?.id }) })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const found = {
-      name: missing(name, "Give the Channel a name."),
-      ...Object.fromEntries(
-        required.map((f) => [f.key, missing((f.type === "secret" ? typed[f.key] : settings[f.key]) ?? "", `Fill in ${f.label}.`)]),
-      ),
-    }
-    if (check(found)) save.mutate()
+    if (form.validate()) save.mutate()
   }
 
   return (
@@ -495,146 +463,16 @@ function ChannelForm({
             </Select>
           </Field>
         )}
-        <Field id={id("name")} label="Name" error={errors.name}>
-          <Input
-            id={id("name")}
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value)
-              clear("name")
-            }}
-            maxLength={80}
-            {...invalid(id("name"), errors.name)}
-          />
-        </Field>
-        {kind.fields.map((f) => {
-          if (f.type === "select") {
-            return (
-              <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help}>
-                <Select
-                  value={settings[f.key] || NONE}
-                  onValueChange={(v) => setSettings({ ...settings, [f.key]: v === NONE ? "" : v })}
-                >
-                  <SelectTrigger id={id(f.key)} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(f.options ?? []).map((o) => (
-                      <SelectItem key={o.value || NONE} value={o.value || NONE}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )
-          }
-          if (f.type === "secret") {
-            const isCleared = cleared.includes(f.key)
-            const placeholder = isCleared
-              ? "Will be removed when you save"
-              : stored(f)
-                ? moved
-                  ? "Enter again for the changed connection"
-                  : "Set. Leave empty to keep it."
-                : (f.placeholder ?? "")
-            const props = {
-              id: id(f.key),
-              value: typed[f.key] ?? "",
-              placeholder,
-              autoComplete: "off",
-              disabled: isCleared,
-              ...invalid(id(f.key), errors[f.key]),
-              onChange: (e: { target: { value: string } }) => {
-                clear(f.key)
-                setTyped({ ...typed, [f.key]: e.target.value })
-              },
-            }
-            return (
-              <Field
-                key={f.key}
-                id={id(f.key)}
-                label={f.label}
-                error={errors[f.key]}
-                hint={
-                  <>
-                    {f.help}
-                    {stored(f) && (
-                      <>
-                        {f.help && " "}
-                        <button
-                          type="button"
-                          className="underline underline-offset-4"
-                          onClick={() =>
-                            setCleared(isCleared ? cleared.filter((k) => k !== f.key) : [...cleared, f.key])
-                          }
-                        >
-                          {isCleared ? "Keep it" : "Remove it"}
-                        </button>
-                      </>
-                    )}
-                  </>
-                }
-              >
-                {f.multiline ? (
-                  <Textarea {...props} rows={3} className="font-mono" spellCheck={false} />
-                ) : (
-                  <Input {...props} type="password" />
-                )}
-              </Field>
-            )
-          }
-          const common = {
-            id: id(f.key),
-            autoComplete: "off",
-            placeholder: f.placeholder,
-            value: settings[f.key] ?? "",
-            ...invalid(id(f.key), errors[f.key]),
-          }
-          return (
-            <Field key={f.key} id={id(f.key)} label={f.label} hint={f.help} error={errors[f.key]}>
-              {f.type === "list" ? (
-                <Textarea
-                  {...common}
-                  rows={2}
-                  spellCheck={false}
-                  onChange={(e) => {
-                    setSettings({ ...settings, [f.key]: e.target.value })
-                    clear(f.key)
-                  }}
-                />
-              ) : (
-                <Input
-                  {...common}
-                  type={f.type === "url" ? "url" : "text"}
-                  inputMode={f.type === "number" ? "numeric" : undefined}
-                  pattern={f.type === "number" ? "[0-9]*" : undefined}
-                  className={f.type === "url" ? "font-mono" : undefined}
-                  onChange={(e) => {
-                    setSettings({ ...settings, [f.key]: e.target.value })
-                    clear(f.key)
-                  }}
-                />
-              )}
-            </Field>
-          )
-        })}
-        <label htmlFor={id("enabled")} className="flex items-center gap-3 text-sm">
-          <Switch id={id("enabled")} checked={enabled} onCheckedChange={setEnabled} />
-          Send messages to it
-        </label>
-        {test.data?.ok && (
-          <p className="flex items-start gap-2 text-sm">
-            <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
-            <span className="min-w-0 break-words">Test sent. Check the other end.</span>
-          </p>
-        )}
-        {test.data && !test.data.ok && (
-          <Diagnosis
-            diagnosis={diagnosisOf(test.data)!}
+        <KindName form={form} maxLength={80} />
+        <KindFields form={form} clearable />
+        <KindEnabled form={form}>Send messages to it</KindEnabled>
+        {test.data && (
+          <TestOutcome
+            answer={test.data}
+            passed="Test sent. Check the other end."
             fixes={{
               focus: (setting) => {
-                const key = fixField(kind, setting)
+                const key = fixField(kind.fields, form.values, setting)
                 if (key) focusField(id(key))
               },
             }}

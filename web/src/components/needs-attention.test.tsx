@@ -34,7 +34,7 @@ const exporter = (address: string, approval: ExporterStatus["approval"], over: P
   }) as ExporterStatus
 
 const source = (name: string, kind: string, state: DataSource["health"]["state"], error?: string) =>
-  ({ id: name, name, kind, settings: {}, health: { state, error } }) as unknown as DataSource
+  ({ id: name, name, kind, settings: {}, health: { state, diagnosis: error ? { code: "unknown", raw: error } : undefined } }) as unknown as DataSource
 
 const channel = (id: string, over: Partial<Channel> = {}) =>
   ({ id, name: id, enabled: true, kind: "webhook", kindName: "Webhook", settings: {}, secretsSet: [], ...over }) as Channel
@@ -223,7 +223,7 @@ describe("Needs attention", () => {
       ],
       wan: { "198.51.100.2": false },
       sources: [source("closet-switch", "snmp", "failing", "no answer"), source("Home", "adguard", "ok")],
-      channels: [channel("gotify", { lastTest: { at: new Date().toISOString(), ok: false, message: "connection refused" } })],
+      channels: [channel("gotify", { lastTest: { at: new Date().toISOString(), ok: false, diagnosis: { code: "unknown", raw: "connection refused" } } })],
       events: [event(1), event(2), event(3)],
     })
     const rows = screen.getAllByRole("listitem")
