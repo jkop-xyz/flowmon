@@ -1,19 +1,37 @@
-import { LocalHostName, PlainAddress, RemoteName } from "@/components/named"
+import { PlainAddress } from "@/components/named"
 import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
 import { ServicePort } from "@/components/service-port"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import type { FlowGroup, FlowGroupBy, ServiceName } from "@/lib/api"
 import { groupLabels } from "@/lib/flows"
 import { formatBytes, formatNumber } from "@/lib/format"
-import { useExporterName } from "@/lib/names"
+import { useExporterName, useLocalName, useRemoteName } from "@/lib/names"
 import { serviceKey, useServiceNames } from "@/lib/services"
 
 /** A group with an empty key is the Flows without that end, which no filter picks out. */
 const opens = (by: FlowGroupBy, g: FlowGroup) => by === "service" || g.key !== ""
 
-function ExporterName({ address }: { address: string }) {
-  const { name } = useExporterName(address)
-  return name ? <span title={address}>{name}</span> : <PlainAddress value={address} />
+/** A name with its address beside it: groups of one kind often share a name, such as a vendor's. */
+function NameAndAddress({ name, address }: { name?: string; address: string }) {
+  if (!name) return <PlainAddress value={address} />
+  return (
+    <span className="flex min-w-0 items-baseline gap-2">
+      <span className="truncate">{name}</span>
+      <span className="shrink-0 font-mono text-ident text-muted-foreground">{address}</span>
+    </span>
+  )
+}
+
+function LocalGroupName({ address }: { address: string }) {
+  return <NameAndAddress name={useLocalName(address).name} address={address} />
+}
+
+function RemoteGroupName({ address }: { address: string }) {
+  return <NameAndAddress name={useRemoteName(address).name} address={address} />
+}
+
+function ExporterGroupName({ address }: { address: string }) {
+  return <NameAndAddress name={useExporterName(address).name} address={address} />
 }
 
 function GroupName({ by, g, services }: { by: FlowGroupBy; g: FlowGroup; services: Record<string, ServiceName> }) {
@@ -23,9 +41,9 @@ function GroupName({ by, g, services }: { by: FlowGroupBy; g: FlowGroup; service
     )
   }
   if (!g.key) return <span className="text-muted-foreground">No {groupLabels[by]} (Transit Flows)</span>
-  if (by === "exporter") return <ExporterName address={g.key} />
-  if (by === "host" || g.internal) return <LocalHostName address={g.key} />
-  return <RemoteName address={g.key} />
+  if (by === "exporter") return <ExporterGroupName address={g.key} />
+  if (by === "host" || g.internal) return <LocalGroupName address={g.key} />
+  return <RemoteGroupName address={g.key} />
 }
 
 /**
