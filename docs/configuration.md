@@ -73,7 +73,7 @@ Flowmon decodes IPFIX, NetFlow v9 and NetFlow v5 on any of its UDP ports; each d
 
 Biflow exporters (RFC 5103, such as YAF) send both directions of a connection in one record. Flowmon stores each as two Flows, one per direction, so they count the same as from exporters that send each direction separately.
 
-Exporters that sample packets (count 1 in N) are supported: Flowmon reads the rate from the records, the exporter's Options records or the NetFlow v5 header, and scales bytes and packets up by N. An exporter that samples without saying so can have its rate set on the Sources page. Sampled traffic is an estimate, and charts, lists and the Flow Explorer mark it with ≈. Counting every packet (sampling off) is more accurate where the router can afford it.
+Exporters that sample packets (count 1 in N) are supported: Flowmon reads the rate from the records, the exporter's Options records or the NetFlow v5 header, and scales bytes and packets up by N. An exporter that samples without saying so can have its rate set on the Sources page. A rate the exporter states wins over that one until the exporter states 0, which means sampling is switched off. Sampled traffic is an estimate, and charts, lists and the Flow Explorer mark it with ≈. Counting every packet (sampling off) is more accurate where the router can afford it.
 
 ## Debug capture
 

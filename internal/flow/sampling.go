@@ -25,37 +25,46 @@ const (
 // nonsense.
 const MaxSamplingRate = 1 << 20
 
-// recordSamplingRate is the sampling rate a record states, 0 if it states none. A rate
-// of 1 means every packet: "not sampled", stated.
-func recordSamplingRate(rec ipfix.Record) uint32 {
-	clamp := func(r float64) uint32 {
-		if r < 1 || math.IsNaN(r) {
-			return 0
+// recordSamplingRate is the sampling rate a record states, and whether it states one. A
+// rate of 1 means every packet: "not sampled". A stated 0 means no sampling is
+// configured. An element that is absent, garbage, or one half of a pair states nothing.
+func recordSamplingRate(rec ipfix.Record) (rate uint32, stated bool) {
+	state := func(r float64) {
+		switch {
+		case rate > 0 || math.IsNaN(r) || r < 0 || r > 0 && r < 1:
+		default:
+			rate, stated = uint32(min(math.Round(r), MaxSamplingRate)), true
 		}
-		return uint32(min(math.Round(r), MaxSamplingRate))
 	}
-	if n, ok := uintFieldOK(rec, ieSamplingPacketInterval); ok && n > 0 {
-		space, _ := uintFieldOK(rec, ieSamplingPacketSpace)
-		return clamp(float64(n+space) / float64(n))
+	if n, ok := uintFieldOK(rec, ieSamplingPacketInterval); ok {
+		if n == 0 {
+			state(0)
+		} else if space, ok := uintFieldOK(rec, ieSamplingPacketSpace); ok {
+			state((float64(n) + float64(space)) / float64(n))
+		}
 	}
-	if size, ok := uintFieldOK(rec, ieSamplingSize); ok && size > 0 {
-		if pop, ok := uintFieldOK(rec, ieSamplingPopulation); ok {
-			return clamp(float64(pop) / float64(size))
+	if size, ok := uintFieldOK(rec, ieSamplingSize); ok {
+		if size == 0 {
+			state(0)
+		} else if pop, ok := uintFieldOK(rec, ieSamplingPopulation); ok {
+			state(float64(pop) / float64(size))
 		}
 	}
 	if f, ok := rec.Get(ieSamplingProbability); ok {
-		if v, err := f.Value(); err == nil && v.Kind == ipfix.KindFloat && v.Float > 0 {
-			return clamp(1 / v.Float)
+		if v, err := f.Value(); err == nil && v.Kind == ipfix.KindFloat {
+			if v.Float == 0 {
+				state(0)
+			} else if v.Float <= 1 {
+				state(1 / v.Float)
+			}
 		}
 	}
 	for _, id := range []uint16{ieSamplerRandomInterval, ieSamplingInterval} {
-		// NetFlow v5 and v9 exporters send 0 when sampling isn't configured, which says
-		// nothing either way, so a rate set by hand still applies.
-		if n, ok := uintFieldOK(rec, id); ok && n > 0 {
-			return clamp(float64(n))
+		if n, ok := uintFieldOK(rec, id); ok {
+			state(float64(n))
 		}
 	}
-	return 0
+	return rate, stated
 }
 
 // samplerID is the sampler or selector a record names, if any.
@@ -73,53 +82,77 @@ type samplerKey struct {
 	id     uint64
 }
 
+// domainRate is the rate for data records that name no sampler: the last one announced
+// in the Observation Domain, and the sampler it was announced for, if any.
+type domainRate struct {
+	rate    uint32
+	sampler uint64
+	named   bool
+}
+
 // samplingState remembers the rates Options records announced, per Observation Domain
-// and per sampler. It is guarded by the Normalizer's mutex.
+// and per sampler. A sampler with rate 0 was announced as off. It is guarded by the
+// Normalizer's mutex.
 type samplingState struct {
-	domains  map[domainKey]uint32
+	domains  map[domainKey]domainRate
 	samplers map[samplerKey]uint32
 }
 
 func newSamplingState() samplingState {
-	return samplingState{domains: map[domainKey]uint32{}, samplers: map[samplerKey]uint32{}}
+	return samplingState{domains: map[domainKey]domainRate{}, samplers: map[samplerKey]uint32{}}
 }
 
-// learn takes the sampling rate an Options record announces, if it does.
+// learn takes the sampling rate an Options record announces, if it does. A rate of 0
+// forgets the one announced before: for the sampler the record names, or for the whole
+// Observation Domain if it names none.
 func (s samplingState) learn(key domainKey, rec ipfix.Record) {
-	rate := recordSamplingRate(rec)
-	if rate == 0 {
+	rate, stated := recordSamplingRate(rec)
+	if !stated {
 		return
 	}
-	if _, known := s.domains[key]; known || len(s.domains) < maxDomains {
-		s.domains[key] = rate
-	}
-	if id, ok := samplerID(rec); ok {
+	id, named := samplerID(rec)
+	if named {
 		k := samplerKey{key, id}
 		if _, known := s.samplers[k]; known || len(s.samplers) < maxDomains {
 			s.samplers[k] = rate
 		}
 	}
+	was, known := s.domains[key]
+	switch {
+	case rate > 0:
+		if known || len(s.domains) < maxDomains {
+			s.domains[key] = domainRate{rate, id, named}
+		}
+	case !named || was.named && was.sampler == id:
+		delete(s.domains, key)
+	}
 }
 
 // rate is a data record's sampling rate: what it states itself, else what was announced
-// for the sampler it names, else for its Observation Domain. 0: nothing announced; 1:
-// announced as not sampled.
+// for the sampler it names, else for its Observation Domain. 0: nothing announced, or
+// sampling is off; 1: announced as not sampled.
+//
+// A record that states 0 itself can still name a sampler that has a rate, but it doesn't
+// take the Observation Domain's.
 func (s samplingState) rate(key domainKey, rec ipfix.Record) uint32 {
-	rate := recordSamplingRate(rec)
-	if rate == 0 {
-		if id, ok := samplerID(rec); ok {
-			rate = s.samplers[samplerKey{key, id}]
+	rate, stated := recordSamplingRate(rec)
+	if rate > 0 {
+		return rate
+	}
+	if id, named := samplerID(rec); named {
+		if r, known := s.samplers[samplerKey{key, id}]; known {
+			return r
 		}
 	}
-	if rate == 0 {
-		rate = s.domains[key]
+	if stated {
+		return 0
 	}
-	return rate
+	return s.domains[key].rate
 }
 
 // ApplySampling scales a sampled Flow's counts up to estimates of the real traffic.
-// manual is the rate set for the Exporter by hand, used when the Exporter announced
-// none (SamplingRate 0); an announced rate, including 1 for "not sampled", wins. It
+// manual is the rate set for the Exporter by hand, used when the Exporter announces
+// none, or announces 0 (SamplingRate 0); an announced rate, including 1 for "not sampled", wins. It
 // returns the rate applied, 0 if the Flow isn't sampled.
 func (f *Flow) ApplySampling(manual uint32) uint32 {
 	if f.SamplingRate == 0 && manual > 1 {
