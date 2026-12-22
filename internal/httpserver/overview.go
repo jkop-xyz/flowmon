@@ -116,11 +116,11 @@ func registerOverview(rt *router, opts Options) {
 		}
 		now := opts.Now()
 		devices, err := deviceState(r.Context(), opts)
-		if queryError(w, opts.Logger, "usage now", err) {
+		if queryError(w, r, opts.Logger, "usage now", err) {
 			return
 		}
 		res, err := opts.Usage.UsageNow(r.Context(), now.Add(-NowWindow), now, hostGroups(r.Context(), opts), 5, devices)
-		if queryError(w, opts.Logger, "usage now", err) {
+		if queryError(w, r, opts.Logger, "usage now", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
@@ -139,14 +139,14 @@ func registerOverview(rt *router, opts Options) {
 		}
 		srcs := enabledSNMPSources(opts)
 		wan, err := wanLoad(r.Context(), opts, srcs, bq.From, bq.To)
-		if queryError(w, opts.Logger, "wan load", err) {
+		if queryError(w, r, opts.Logger, "wan load", err) {
 			return
 		}
 		if wan != nil {
 			out["wan"] = wan
 		}
 		devs, problems, err := deviceStates(r.Context(), opts, srcs)
-		if queryError(w, opts.Logger, "device health", err) {
+		if queryError(w, r, opts.Logger, "device health", err) {
 			return
 		}
 		out["devices"], out["problems"] = devs, problems

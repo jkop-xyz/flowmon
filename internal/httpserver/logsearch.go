@@ -310,7 +310,7 @@ func logQueryOf(w http.ResponseWriter, r *http.Request, links *logLinks) (logQue
 }
 
 // logEngineError answers an engine error: 400 for input the engine refused, 500 else.
-func logEngineError(w http.ResponseWriter, opts Options, what string, err error) bool {
+func logEngineError(w http.ResponseWriter, r *http.Request, opts Options, what string, err error) bool {
 	switch {
 	case err == nil:
 		return false
@@ -319,7 +319,7 @@ func logEngineError(w http.ResponseWriter, opts Options, what string, err error)
 	case errors.Is(err, logstore.ErrBadFilter):
 		errorJSON(w, http.StatusBadRequest, err.Error())
 	default:
-		return queryError(w, opts.Logger, what, err)
+		return queryError(w, r, opts.Logger, what, err)
 	}
 	return true
 }
@@ -390,7 +390,7 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
 		page, extra, err := src.search(ctx, q.f, q.cursor)
-		if logEngineError(w, opts, "log search", err) {
+		if logEngineError(w, r, opts, "log search", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, logSearchJSON{Lines: lr.lineJSON(r.Context(), page.Lines), Next: string(page.Next),
@@ -406,7 +406,7 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
 		fs, err := src.facets(ctx, q.f, q.perFacet)
-		if logEngineError(w, opts, "log facets", err) {
+		if logEngineError(w, r, opts, "log facets", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, logFacetsJSON{Sources: facetsJSON(fs.Sources), Hosts: facetsJSON(fs.Hosts), Apps: facetsJSON(fs.Apps),
@@ -423,7 +423,7 @@ func registerLogRoutes(rt *router, opts Options, lr logRoutes) {
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			out.CutShort = append(out.CutShort, cutShortTimeout)
-		case logEngineError(w, opts, "log session", err):
+		case logEngineError(w, r, opts, "log session", err):
 			return
 		default:
 			if len(ls) >= logstore.SessionLimit {
@@ -494,7 +494,7 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 	var first logstore.TailPage
 	if cur == "" {
 		var err error
-		if first, err = poll("", max(q.backlog, 1)); logEngineError(w, opts, "log tail", err) {
+		if first, err = poll("", max(q.backlog, 1)); logEngineError(w, r, opts, "log tail", err) {
 			return
 		}
 		cur = first.Next
@@ -505,7 +505,7 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 		// A reconnecting browser from before the Log Store switched engines: tell it to start over.
 		tailReset(w, rc, false)
 		return
-	} else if logEngineError(w, opts, "log tail", err) {
+	} else if logEngineError(w, r, opts, "log tail", err) {
 		// Only a bad cursor or filter is refused here; it's rejected before the stream starts.
 		return
 	}

@@ -69,18 +69,18 @@ func registerDomains(rt *router, opts Options) {
 				return
 			}
 			merged, err := mergedMACs(r.Context(), opts, mac)
-			if queryError(w, opts.Logger, "domains", err) {
+			if queryError(w, r, opts.Logger, "domains", err) {
 				return
 			}
 			addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 				Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
-			if queryError(w, opts.Logger, "domains", err) {
+			if queryError(w, r, opts.Logger, "domains", err) {
 				return
 			}
 			q.LocalHosts = append([]string{}, addrs...)
 		}
 		res, err := do.Store.TopDomains(r.Context(), q)
-		if queryError(w, opts.Logger, "domains", err) {
+		if queryError(w, r, opts.Logger, "domains", err) {
 			return
 		}
 		sources := 0
@@ -110,19 +110,19 @@ func registerDomains(rt *router, opts Options) {
 				f.Clients = []string{key.Addr().String()}
 			} else {
 				merged, err := mergedMACs(r.Context(), opts, mac)
-				if queryError(w, opts.Logger, "dns", err) {
+				if queryError(w, r, opts.Logger, "dns", err) {
 					return
 				}
 				addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 					Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
-				if queryError(w, opts.Logger, "dns", err) {
+				if queryError(w, r, opts.Logger, "dns", err) {
 					return
 				}
 				f.Clients = append([]string{}, addrs...)
 			}
 		}
 		res, err := do.Store.DNSSummary(r.Context(), f)
-		if queryError(w, opts.Logger, "dns", err) {
+		if queryError(w, r, opts.Logger, "dns", err) {
 			return
 		}
 		sources := 0
@@ -148,16 +148,16 @@ func registerDomains(rt *router, opts Options) {
 			return
 		}
 		merged, err := mergedMACs(r.Context(), opts, mac)
-		if queryError(w, opts.Logger, "dns servers", err) {
+		if queryError(w, r, opts.Logger, "dns servers", err) {
 			return
 		}
 		addrs, err := do.Store.HostAddresses(r.Context(), flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To,
 			Exporter: bq.Exporter, HostGroups: hostGroups(r.Context(), opts)})
-		if queryError(w, opts.Logger, "dns servers", err) {
+		if queryError(w, r, opts.Logger, "dns servers", err) {
 			return
 		}
 		servers, err := do.Store.DNSServers(r.Context(), addrs, bq.From, bq.To)
-		if queryError(w, opts.Logger, "dns servers", err) {
+		if queryError(w, r, opts.Logger, "dns servers", err) {
 			return
 		}
 		known := map[netip.Addr]bool{}
@@ -194,7 +194,7 @@ func registerDomains(rt *router, opts Options) {
 		}
 		now := opts.Now()
 		names, err := do.Store.RemoteNames(r.Context(), ip, now.Add(-remoteNamesWindow), now.Add(time.Minute), 20)
-		if queryError(w, opts.Logger, "remote IP names", err) {
+		if queryError(w, r, opts.Logger, "remote IP names", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"names": names, "days": int(remoteNamesWindow.Hours() / 24)})

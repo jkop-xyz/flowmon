@@ -69,11 +69,11 @@ func registerSNMPDevices(rt *router, opts Options) {
 			return
 		}
 		ifs, err := is.SNMPInterfaces(r.Context(), src.ID)
-		if queryError(w, opts.Logger, "snmp interfaces", err) {
+		if queryError(w, r, opts.Logger, "snmp interfaces", err) {
 			return
 		}
 		now, err := is.InterfacesNow(r.Context(), src.ID, opts.Now())
-		if queryError(w, opts.Logger, "snmp interfaces", err) {
+		if queryError(w, r, opts.Logger, "snmp interfaces", err) {
 			return
 		}
 		out := make([]snmpInterfaceJSON, 0, len(ifs))
@@ -85,11 +85,11 @@ func registerSNMPDevices(rt *router, opts Options) {
 			out = append(out, j)
 		}
 		health, err := is.LatestHealth(r.Context(), src.ID)
-		if queryError(w, opts.Logger, "device health", err) {
+		if queryError(w, r, opts.Logger, "device health", err) {
 			return
 		}
 		wifi, err := is.WifiClients(r.Context(), src.ID)
-		if queryError(w, opts.Logger, "wifi clients", err) {
+		if queryError(w, r, opts.Logger, "wifi clients", err) {
 			return
 		}
 		res := map[string]any{"source": snmpSourceView{src.ID, src.Name, src.Enabled, src.Health}, "address": src.Settings["address"],
@@ -123,11 +123,11 @@ func registerSNMPDevices(rt *router, opts Options) {
 			return
 		}
 		pts, err := is.InterfaceSeries(r.Context(), src.ID, uint32(idx), bq.From, bq.To)
-		if queryError(w, opts.Logger, "interface series", err) {
+		if queryError(w, r, opts.Logger, "interface series", err) {
 			return
 		}
 		restarts, err := is.Restarts(r.Context(), src.ID, bq.From, bq.To)
-		if queryError(w, opts.Logger, "restarts", err) {
+		if queryError(w, r, opts.Logger, "restarts", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"points": pts, "stepSeconds": seriesStep(bq.From, bq.To), "restarts": restarts})
@@ -148,11 +148,11 @@ func registerSNMPDevices(rt *router, opts Options) {
 			return
 		}
 		pts, err := is.HealthSeries(r.Context(), src.ID, bq.From, bq.To)
-		if queryError(w, opts.Logger, "health series", err) {
+		if queryError(w, r, opts.Logger, "health series", err) {
 			return
 		}
 		restarts, err := is.Restarts(r.Context(), src.ID, bq.From, bq.To)
-		if queryError(w, opts.Logger, "restarts", err) {
+		if queryError(w, r, opts.Logger, "restarts", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"points": pts, "stepSeconds": seriesStep(bq.From, bq.To), "restarts": restarts})

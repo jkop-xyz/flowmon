@@ -149,11 +149,11 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 	}
 	rt.handle(auth.Read, "GET /api/flow-store", func(w http.ResponseWriter, r *http.Request) {
 		used, file, err := flowDataSize(r.Context(), opts)
-		if queryError(w, opts.Logger, "flow store disk", err) {
+		if queryError(w, r, opts.Logger, "flow store disk", err) {
 			return
 		}
 		m, err := fo.Store.Memory(r.Context())
-		if queryError(w, opts.Logger, "flow store memory", err) {
+		if queryError(w, r, opts.Logger, "flow store memory", err) {
 			return
 		}
 		engine, location := flowDataEngine(r.Context(), opts)
