@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -334,4 +335,29 @@ func TestDeviceLabels(t *testing.T) {
 			t.Errorf("after removing the NAS's: %v", got)
 		}
 	})
+}
+
+// Of stores installed at once, one stays for good; the others are told to close theirs.
+func TestHolderKeepsTheFirstStore(t *testing.T) {
+	var h Holder
+	refused := errors.New("disk full")
+	if err := h.Install(&Store{}, func() error { return refused }); !errors.Is(err, refused) || h.Get() != nil || h.Health().Available {
+		t.Fatalf("a store whose choice couldn't be saved: %v, %v, %+v", err, h.Get(), h.Health())
+	}
+	stores := make([]*Store, 20)
+	saved := make([]bool, len(stores))
+	results := make([]error, len(stores))
+	var wg sync.WaitGroup
+	for i := range stores {
+		stores[i] = &Store{}
+		wg.Go(func() {
+			results[i] = h.Install(stores[i], func() error { saved[i] = true; return nil })
+		})
+	}
+	wg.Wait()
+	for i, err := range results {
+		if won := h.Get() == stores[i]; won != (err == nil) || won != saved[i] || (!won && !errors.Is(err, ErrInstalled)) {
+			t.Errorf("store %d: in use %v, saved %v, err %v", i, won, saved[i], err)
+		}
+	}
 }

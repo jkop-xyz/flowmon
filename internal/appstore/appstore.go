@@ -401,6 +401,8 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 // answers, so callers can skip it during an outage instead of waiting on timeouts.
 type Holder struct {
 	p atomic.Pointer[Store]
+	// installing is held while a store is installed, so only one ever is.
+	installing sync.Mutex
 
 	mu     sync.Mutex
 	health Health
@@ -427,11 +429,31 @@ func (h *Holder) Usable() *Store {
 	return s
 }
 
-// Set installs the store, which has just been opened, so it is available.
-func (h *Holder) Set(s *Store) {
+// ErrInstalled is returned by Install when the Holder has a store already.
+var ErrInstalled = errors.New("app store: one is in use already")
+
+// Install makes s, which has just been opened, the App Store for as long as the process
+// runs. When there is one already it returns ErrInstalled, and s is the caller's to close.
+// before, if given, runs once s is sure to be installed and before anyone can use it; its
+// error keeps s out and is returned.
+func (h *Holder) Install(s *Store, before func() error) error {
+	h.installing.Lock()
+	defer h.installing.Unlock()
+	if h.p.Load() != nil {
+		return ErrInstalled
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
 	h.p.Store(s)
 	h.setHealth(nil, time.Now())
+	return nil
 }
+
+// Set is Install with nothing to do before; it reports whether s was installed.
+func (h *Holder) Set(s *Store) bool { return h.Install(s, nil) == nil }
 
 // Health returns the latest health. Before setup it is unavailable without an error.
 func (h *Holder) Health() Health {

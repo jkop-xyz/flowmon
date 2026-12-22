@@ -178,11 +178,21 @@ func (c *Controller) ConfigureDatabase(ctx context.Context, token string, d Data
 	if d.Driver == appstore.SQLite && d.Path == "" {
 		d.Path = c.opts.DefaultSQLitePath
 	}
-	if err := Save(c.opts.BootstrapPath, File{Database: d}); err != nil {
+	// The choice is saved only when its store is the one installed: the App Store configured
+	// before may come back at any moment, and a restart must open the one in use now.
+	err = c.opts.Holder.Install(store, func() error {
+		if err := Save(c.opts.BootstrapPath, File{Database: d}); err != nil {
+			return fmt.Errorf("saving %s: %w", c.opts.BootstrapPath, err)
+		}
+		return nil
+	})
+	if err != nil {
 		store.Close()
-		return fmt.Errorf("saving %s: %w", c.opts.BootstrapPath, err)
+		if errors.Is(err, appstore.ErrInstalled) {
+			return ErrWrongStep
+		}
+		return err
 	}
-	c.opts.Holder.Set(store)
 	c.opts.Logger.Info("app store configured", "database", cfg.Redacted())
 	if c.opts.OnConfigured != nil {
 		c.opts.OnConfigured(store)
