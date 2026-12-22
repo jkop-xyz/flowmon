@@ -28,7 +28,7 @@ export function UserTokensSheet({ user, onClose }: { user: Account | null; onClo
 
 function UserTokens({ user }: { user: Account }) {
   const queryClient = useQueryClient()
-  const key = ["user-tokens", user.id]
+  const { queryKey: key } = userTokensQuery(user.id)
   const query = useQuery(userTokensQuery(user.id))
   const confirm = useConfirm()
   const revoke = useSaveMutation({

@@ -65,7 +65,7 @@ function SSOForm({ settings }: { settings: SSOSettings }) {
   const save = useSaveMutation({
     mutationFn: () => saveSSOSettings({ ...form, scopes: form.scopes.split(/[\s,]+/).filter(Boolean) }),
     onSuccess: (next) => {
-      queryClient.setQueryData(["sso-settings"], next)
+      queryClient.setQueryData(ssoSettingsQuery().queryKey, next)
       queryClient.invalidateQueries({ queryKey: roots.signInMethods })
       queryClient.invalidateQueries({ queryKey: roots.mySSO })
       setForm((f) => ({ ...f, clientSecret: "" }))

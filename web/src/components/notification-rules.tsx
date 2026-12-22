@@ -269,11 +269,11 @@ export function RulesTab() {
   const mine = useQuery(userNotificationsQuery(myNotifications))
   const setMine = async (mutedRules: string[]) => {
     const m = await myNotifications.save({ mutedRules })
-    queryClient.setQueryData(["my-notifications"], m)
+    queryClient.setQueryData(userNotificationsQuery(myNotifications).queryKey, m)
     return m
   }
   // Both saves wait for the one before, and read the cache when they run: two quick clicks both land.
-  const mineNow = () => queryClient.getQueryData<UserNotifications>(["my-notifications"])?.mutedRules ?? []
+  const mineNow = () => queryClient.getQueryData(userNotificationsQuery(myNotifications).queryKey)?.mutedRules ?? []
   const withTold = (rule: string, told: boolean) => {
     const muted = mineNow().filter((r) => r !== rule)
     return setMine(told ? muted : [...muted, rule])

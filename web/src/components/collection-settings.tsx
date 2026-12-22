@@ -24,7 +24,7 @@ function useSave(name: string, feedback: { failed: string; show: string }) {
   return useSaveMutation({
     mutationKey: ["settings", name],
     mutationFn: saveSettings,
-    onSuccess: (s) => client.setQueryData(["settings"], s),
+    onSuccess: (s) => client.setQueryData(settingsQuery().queryKey, s),
   }, { success: null, ...feedback })
 }
 

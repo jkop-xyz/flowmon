@@ -19,11 +19,12 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { retryGeoIP, saveGeoIP, type GeoIPDatabase, type GeoIPStatus } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import { sourceLabels, useGeoIP, usesDBIP } from "@/lib/geoip"
+import { geoIPQuery } from "@/lib/queries"
 import { useSaveMutation, type Feedback } from "@/lib/query-client"
 
 function useGeoIPMutation<A>(fn: (a: A) => Promise<GeoIPStatus>, feedback: Feedback<A, GeoIPStatus>) {
   const client = useQueryClient()
-  return useSaveMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(["geoip"], s) }, feedback)
+  return useSaveMutation({ mutationFn: fn, onSuccess: (s) => client.setQueryData(geoIPQuery().queryKey, s) }, feedback)
 }
 
 const kindLabels: Record<GeoIPDatabase["kind"], string> = { country: "Countries", asn: "ASN Owners" }

@@ -114,7 +114,7 @@ export const roots = {
   hostNames: ["host-names"],
   hostSummary: ["host-summary"],
   hostTraffic: ["host-traffic"],
-  hostRemoteIPs: ["host-remote-ips"],
+  hostPeers: ["host-peers"],
 } as const
 
 // ---------------------------------------------------------------------------------------------

@@ -16,7 +16,7 @@ export const localHostPath = (address: string, mac?: string) => (mac ? `/devices
 export function useLabelInvalidation() {
   const client = useQueryClient()
   return () => {
-    for (const key of [roots.hostLabels, roots.hostNames, roots.top, roots.hostSummary, roots.hostTraffic, roots.hostRemoteIPs]) {
+    for (const key of [roots.hostLabels, roots.hostNames, roots.top, roots.hostSummary, roots.hostTraffic, roots.hostPeers]) {
       void client.invalidateQueries({ queryKey: key })
     }
   }
