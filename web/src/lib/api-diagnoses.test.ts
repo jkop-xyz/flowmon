@@ -50,12 +50,13 @@ describe("errors parsed at the API boundary", () => {
     expect(s.stores[0].waiting).toEqual({ code: "unknown", raw: "ClickHouse is down" })
   })
 
-  it("keeps a storage test's own words as the cause of its failure", async () => {
+  it("keeps a storage test's own words as the cause of its failure, under its outcome's headline", async () => {
     answer({ outcome: "wrong-login", message: "ClickHouse refused the login." })
     expect(await testStorage({ engine: "clickhouse", values: {} })).toEqual({
       ok: false,
       diagnosis: { code: "unknown", raw: "ClickHouse refused the login." },
       cause: "ClickHouse refused the login.",
+      headline: "The server refused the login",
     })
   })
 })
