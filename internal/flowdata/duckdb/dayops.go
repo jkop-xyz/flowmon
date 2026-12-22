@@ -492,8 +492,10 @@ type dayKey struct {
 	day time.Time
 }
 
-// stageChunk is how many rows go into a staging table at once, under one hold of the write
-// lock. Each chunk is its own transaction: a checkpoint fails while one is writing.
+// stageChunk is how many rows go into a staging table at once, in a transaction of their own
+// under one hold of the write lock, so that other writes wait for one chunk at most. A
+// checkpoint fails until RewriteDay has read the day, since its snapshot is open that long,
+// and the write-ahead log grows meanwhile.
 const stageChunk = 20_000
 
 // staging holds the new rows of a day until they are swapped in: in memory while they fit
@@ -505,7 +507,7 @@ type staging struct {
 	buf   []flowdata.Row
 }
 
-// stagingMark is what the name of a staging table has between its table and its day.
+// stagingMark is what the name of a staging table has between its Table and its day.
 const stagingMark = "_replace_"
 
 // dropStagings drops the staging tables a crash left behind.
@@ -575,7 +577,9 @@ func (g *staging) create(ctx context.Context, conn *sql.Conn) error {
 	if err != nil {
 		return err
 	}
-	name := live + stagingMark + g.key.day.Format("20060102")
+	// Named after the Table, not its table: two Tables can be in one, and a store move
+	// replaces both at once.
+	name := string(g.key.t) + stagingMark + g.key.day.Format("20060102")
 	for _, q := range []string{`DROP TABLE IF EXISTS ` + name, `CREATE TABLE ` + name + ` AS SELECT * FROM ` + live + ` WHERE false`} {
 		if _, err := conn.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("staging %s: %w", live, err)
