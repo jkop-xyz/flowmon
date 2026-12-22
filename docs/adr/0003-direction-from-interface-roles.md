@@ -33,7 +33,7 @@ Interface roles are what the router itself knows.
 - Interface number 0 means the Exporter itself (no input or output interface). Such Flows are attributed to the Exporter Host, which uses the Exporter's own address rather than its current WAN IP, in both Classification Modes.
 - A Flow crossing an interface with no role, or carrying no interface numbers, is classified by address even when the Exporter classifies by interface.
 - Interface names come from the user or from Options Templates (interfaceName scoped by an interface number); SNMP follows in #10. A name the user set is never overwritten by a reported one; a different reported name is listed as a conflict.
-- Only classification changes are marked on charts. Renaming an interface doesn't change classification, because roles follow names.
+- Only classification changes are marked on charts. A name the user gives an Interface takes its role along, so a rename isn't one.
 
 ## As built (#25)
 
@@ -47,3 +47,10 @@ Interface roles are what the router itself knows.
 - Until then the role is only as stable as the number. A renumber (a reconnect or a reboot) can move it to another Interface, the same risk as a name the user set by hand. The Interfaces table says so for a WAN held only by number: "Name it, or add SNMP, so it survives a reconnect".
 - Moving a role onto a name is repeated until it succeeds: when Flowmon starts, and whenever the Exporter reports a name again. A name that already has a role of its own keeps it, and the role the number held is dropped. That choice isn't written to the classification history, which records changes made on the Exporter's page, not a role resolving a clash between two Interfaces.
 - Setup on the Exporter page begins only for an Exporter whose first step is Approve. An approved Exporter without a WAN opens in its details, with its Classification row flagged.
+
+## As built (#367)
+
+- When the user renames an Interface, the new name gets its role. Only a name another number has now is left alone: roles stay with their names then, so swapping two names after a reboot swaps the roles back.
+- The names an Interface had before the user's renames are its past names. They keep the Interface's role, also when it is changed later, so Reprocess classifies the Flows from before a rename like those after it. A past name that turns up on another number (a renumber) is that number's name again, with the role it had.
+- A name that SNMP or an Options Template replaced is no past name, because the number may have gone to another Interface. Its role stays on the old name, and the Exporter page lists the change.
+- **Finding a WAN Interface in SNMP.** The user's name isn't the one SNMP reports. The Overview's WAN load and Reconciliation look for the name SNMP or an Options Template last gave the Interface, then its own name, then its number, only among the interfaces of the SNMP source that polls that Exporter. When a renumber leaves one Interface under two WAN numbers, the newer number counts.
