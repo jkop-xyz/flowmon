@@ -50,6 +50,7 @@ func TestNotificationActivityRulesAndMutes(t *testing.T) {
 		len(page.Events[0].Deliveries) != 1 || page.Events[0].Deliveries[0].ChannelName != "Hook" || page.Events[0].Deliveries[0].State != "pending" {
 		t.Fatalf("events: %d %s", rec.Code, rec.Body)
 	}
+	dev2 := page.Events[0]
 	// A page past the first, and the problems filter (these notices are not problems).
 	rec = c.do("GET", "/api/notifications/events?limit=1&offset=1", "")
 	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || rec.Code != http.StatusOK || page.Total != 2 || len(page.Events) != 1 {
@@ -64,6 +65,14 @@ func TestNotificationActivityRulesAndMutes(t *testing.T) {
 	}
 	if rec = c.do("GET", "/api/notifications/events?from=yesterday", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad from: %d", rec.Code)
+	}
+	// Needs attention's digest of the day: a run per Device, named as Activity names it.
+	rec = c.do("GET", "/api/notifications/attention", "")
+	var digest notify.EventDigest
+	if err := json.Unmarshal(rec.Body.Bytes(), &digest); err != nil || rec.Code != http.StatusOK || digest.Events != 2 || len(digest.Runs) != 2 ||
+		digest.Runs[0].Subject != "aa:bb:cc:00:00:02" || digest.Runs[0].Count != 1 || digest.Runs[0].Title != "New Device: Dev 2" ||
+		digest.Runs[0].RuleName != dev2.RuleName || digest.Runs[0].KindLabel != dev2.KindLabel || digest.Runs[0].Problem {
+		t.Fatalf("attention: %d %s", rec.Code, rec.Body)
 	}
 
 	rec = c.do("GET", "/api/notifications/rules", "")

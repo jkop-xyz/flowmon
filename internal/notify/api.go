@@ -357,24 +357,15 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 	if err != nil {
 		return EventPage{}, err
 	}
-	rules, err := e.store.NotificationRules(ctx)
+	label, err := e.labeller(ctx)
 	if err != nil {
 		return EventPage{}, err
 	}
-	templateOf := map[string]TemplateID{}
-	for _, r := range rules {
-		templateOf[r.ID] = TemplateID(r.Template)
-	}
 	page := EventPage{Events: make([]EventView, 0, len(logged)), Total: total}
 	for _, l := range logged {
-		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, KindLabel: l.Kind, RuleName: "Deleted rule", Subject: l.Subject,
+		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, Subject: l.Subject,
 			Title: l.Title, Body: l.Body, Note: l.Note, Deliveries: []DeliveryView{}}
-		if t, ok := templateByID(templateOf[l.Rule]); ok {
-			v.RuleName = t.Name
-			if k, ok := t.kind(l.Kind); ok {
-				v.KindLabel = k.Label
-			}
-		}
+		v.RuleName, v.KindLabel = label(l.Rule, l.Kind)
 		path := pathOfLink(l.Link)
 		if path != "" {
 			v.Link = &EventLink{Label: eventLinks[l.Kind].Label, Path: path}
@@ -415,6 +406,86 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 		page.Events = append(page.Events, v)
 	}
 	return page, nil
+}
+
+// labeller returns what names a Rule and an Event kind of it: "Deleted rule" and the kind
+// itself when the Rule is gone.
+func (e *Engine) labeller(ctx context.Context) (func(rule, kind string) (ruleName, kindLabel string), error) {
+	rules, err := e.store.NotificationRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	templateOf := map[string]TemplateID{}
+	for _, r := range rules {
+		templateOf[r.ID] = TemplateID(r.Template)
+	}
+	return func(rule, kind string) (string, string) {
+		t, ok := templateByID(templateOf[rule])
+		if !ok {
+			return "Deleted rule", kind
+		}
+		if k, ok := t.kind(kind); ok {
+			return t.Name, k.Label
+		}
+		return t.Name, kind
+	}, nil
+}
+
+// EventRunView is a run of Events of one Rule, kind and subject (flowstore.EventRun).
+type EventRunView struct {
+	Rule      string    `json:"rule"`
+	RuleName  string    `json:"ruleName"`
+	Kind      string    `json:"kind"`
+	KindLabel string    `json:"kindLabel"`
+	Subject   string    `json:"subject"`
+	Title     string    `json:"title"`
+	Count     int       `json:"count"`
+	Newest    time.Time `json:"newest"`
+	Addresses int       `json:"addresses"`
+	Problem   bool      `json:"problem"`
+}
+
+// ChannelDeliveryView is a Channel's newest delivery that was sent or failed.
+type ChannelDeliveryView struct {
+	Channel   string               `json:"channel"`
+	Failed    bool                 `json:"failed"`
+	At        time.Time            `json:"at"`
+	Error     string               `json:"error,omitempty"`
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
+}
+
+// EventDigest is what Needs attention reads of the Events since a time, counted over all
+// of them (flowstore.NotificationDigest).
+type EventDigest struct {
+	Events   int                   `json:"events"`
+	Runs     []EventRunView        `json:"runs"`
+	Channels []ChannelDeliveryView `json:"channels"`
+}
+
+// Digest sums the Events since from, leaving out the kinds in exclude.
+func (e *Engine) Digest(ctx context.Context, from time.Time, exclude []string) (EventDigest, error) {
+	d, err := e.store.NotificationDigest(ctx, from, exclude)
+	if err != nil {
+		return EventDigest{}, err
+	}
+	label, err := e.labeller(ctx)
+	if err != nil {
+		return EventDigest{}, err
+	}
+	out := EventDigest{Events: d.Events, Runs: make([]EventRunView, 0, len(d.Runs)), Channels: make([]ChannelDeliveryView, 0, len(d.Channels))}
+	for _, r := range d.Runs {
+		v := EventRunView{Rule: r.Rule, Kind: r.Kind, Subject: r.Subject, Title: r.Title, Count: r.Count, Newest: r.Newest, Addresses: r.Addresses, Problem: r.Problem}
+		v.RuleName, v.KindLabel = label(r.Rule, r.Kind)
+		out.Runs = append(out.Runs, v)
+	}
+	for _, c := range d.Channels {
+		v := ChannelDeliveryView{Channel: c.Channel, Failed: c.Failed, At: c.At, Error: c.Error}
+		if c.Failed {
+			v.Diagnosis = diagnosis.Load(c.Diagnosis, c.Error)
+		}
+		out.Channels = append(out.Channels, v)
+	}
+	return out, nil
 }
 
 // MuteFor is how long a mute lasts.

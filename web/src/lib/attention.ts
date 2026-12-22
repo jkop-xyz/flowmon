@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   fetchGettingStarted,
   fetchInterfaces,
-  fetchNotificationEvents,
+  fetchEventDigest,
   fetchSettings,
   fetchStatus,
   saveGettingStarted,
@@ -13,10 +13,10 @@ import {
   type DataSource,
   type DeviceSoftware,
   type Diagnosis,
+  type EventDigest,
   type ExporterStatus,
   type InterfacesResponse,
   type ListenerStatus,
-  type NotificationEvent,
   type RouterOSOverview,
   type SecurityNotice,
 } from "@/lib/api"
@@ -25,7 +25,7 @@ import { diagnosisOf } from "@/lib/diagnosis"
 import { useExporters } from "@/lib/exporters"
 import { useConnection } from "@/hooks/use-connection"
 import { isUnreachable } from "@/lib/connection"
-import { byRuleAndKind, groupEvents, repeatedSummary } from "@/lib/event-groups"
+import { byRuleAndKind, digestRun, repeatedSummary } from "@/lib/event-groups"
 import { useSaveMutation } from "@/lib/query-client"
 import { useRouterOS } from "@/lib/overview"
 import { flowDestination } from "@/lib/receive-address"
@@ -123,8 +123,6 @@ export type AttentionItem =
       subject: string
       href: string
       count: number
-      /** The day holds more Events than were counted, so the count is of the newest. */
-      partial: boolean
     }
 
 export type AttentionKind = AttentionItem["kind"]
@@ -139,10 +137,8 @@ export type AttentionInputs = {
   interfaces: Record<string, InterfacesResponse | undefined>
   /** The Notification Channels, once they are read. */
   channels?: Channel[]
-  /** The newest of the last day's Events, newest first. */
-  events?: NotificationEvent[]
-  /** How many Events the last day holds, which is more than `events` when the newest page is full. */
-  eventsTotal?: number
+  /** The last day's Events, counted by the server. */
+  digest?: EventDigest
   /** Whether Flows arrive, once the status is read. */
   collection?: CollectionStatus
   /** When the Exporters were read, in ms: what "silent" is measured from. */
@@ -154,9 +150,6 @@ export type AttentionInputs = {
   /** What the MikroTik devices run, the newest RouterOS and MikroTik's security notices, once read. */
   routeros?: RouterOSOverview
 }
-
-/** How many of the last day's Events one request asks for: the most the API gives. */
-export const eventsWindow = 200
 
 /** The part of a query that decides whether Flowmon can speak for what it reads. */
 type QueryState = { isPending: boolean; isError: boolean; error: unknown }
@@ -206,20 +199,17 @@ function lacksWan(e: ExporterStatus, interfaces?: InterfacesResponse) {
   )
 }
 
-/** A Channel's latest message that was sent or failed, as `events` (newest first) show it. */
-export type ChannelDelivery = { failed: boolean; at: number; error?: string }
+/** A Channel's latest message that was sent or failed. */
+export type ChannelDelivery = { failed: boolean; at: number; error?: string; diagnosis?: Diagnosis }
 
-/** Each Channel's latest sent or failed delivery in `events` (newest first). */
-export function latestDeliveries(events: NotificationEvent[]) {
-  const latest = new Map<string, ChannelDelivery>()
-  for (const e of events) {
-    for (const d of e.deliveries) {
-      if ((d.state === "failed" || d.state === "sent") && !latest.has(d.channel)) {
-        latest.set(d.channel, { failed: d.state === "failed", at: new Date(e.time).getTime(), error: d.error })
-      }
-    }
-  }
-  return latest
+/** Each Channel's latest sent or failed delivery of the last day, by its id. */
+export function latestDeliveries(digest?: EventDigest) {
+  return new Map(
+    (digest?.channels ?? []).map((d): [string, ChannelDelivery] => [
+      d.channel,
+      { failed: d.failed, at: new Date(d.at).getTime(), error: d.error, diagnosis: d.diagnosis },
+    ]),
+  )
 }
 
 /**
@@ -240,14 +230,14 @@ export function channelHealth(c: Channel, delivery?: ChannelDelivery) {
     : c.problem
       ? diagnosisOf({ error: c.problem })
       : deliveryDecides
-        ? diagnosisOf({ error: delivery.error || undefined })
+        ? diagnosisOf({ diagnosis: delivery.diagnosis, error: delivery.error || undefined })
         : c.lastTest && diagnosisOf(c.lastTest)
   return { failed, by, delivery: deliveryDecides ? delivery : undefined, diagnosis }
 }
 
 /** The enabled Channels that can't deliver, by `channelHealth`. */
-function failingChannels(channels: Channel[], events: NotificationEvent[]) {
-  const latest = latestDeliveries(events)
+function failingChannels(channels: Channel[], digest?: EventDigest) {
+  const latest = latestDeliveries(digest)
   return channels.flatMap((c) => {
     if (!c.enabled) return []
     const h = channelHealth(c, latest.get(c.id))
@@ -255,11 +245,10 @@ function failingChannels(channels: Channel[], events: NotificationEvent[]) {
   })
 }
 
-/** The Events of the last day, newest first: what decides whether a Channel's latest message failed. */
-export const recentEventsQuery = {
+/** The last day's Events, counted by the server: what repeats, and each Channel's latest message. */
+export const eventDigestQuery = {
   queryKey: ["notification-events", "attention"],
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    fetchNotificationEvents({ from: new Date(Date.now() - 24 * 3600_000).toISOString(), limit: eventsWindow }, signal),
+  queryFn: ({ signal }: { signal: AbortSignal }) => fetchEventDigest(signal),
   refetchInterval: 30_000,
 }
 
@@ -269,8 +258,7 @@ export function attentionItems({
   sources,
   interfaces,
   channels = [],
-  events = [],
-  eventsTotal = 0,
+  digest,
   collection,
   now,
   unchecked = [],
@@ -342,18 +330,17 @@ export function attentionItems({
           diagnosis: diagnosisOf(s.health),
         }),
       ),
-    ...failingChannels(channels, events).map(
+    ...failingChannels(channels, digest).map(
       (c): AttentionItem => ({ kind: "channel-failing", subject: c.name, href: channelsLink, diagnosis: c.diagnosis }),
     ),
     ...routerOSItems(routeros),
     // A problem is listed above as what it is; what repeats here is the notices.
-    ...byRuleAndKind(groupEvents(events).filter((g) => !g.problem && g.events.length >= repeatedFrom)).map(
+    ...byRuleAndKind((digest?.runs ?? []).filter((r) => !r.problem && r.count >= repeatedFrom).map(digestRun)).map(
       (line): AttentionItem => ({
         kind: "events-repeated",
         subject: repeatedSummary(line),
         href: activityLink,
-        count: line.reduce((n, g) => n + g.events.length, 0),
-        partial: eventsTotal > events.length,
+        count: line.reduce((n, r) => n + r.count, 0),
       }),
     ),
   ]
@@ -433,7 +420,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     queryFn: ({ signal }) => sharedChannels.list(signal),
     refetchInterval: 60_000,
   })
-  const events = useQuery(recentEventsQuery)
+  const digest = useQuery(eventDigestQuery)
   const status = useQuery({ queryKey: ["status"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 15_000 })
   const routeros = useRouterOS()
   const { lastOkAt, unreachable } = useConnection()
@@ -442,7 +429,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     { what: "the Data Sources", href: "/sources", query: sourcesQuery },
     ...sortedByInterface.map((e, i) => ({ what: `the Interfaces of ${e.name || e.address}`, href: exporterLink(e.address), query: loaded[i] })),
     { what: "the Notification Channels", href: channelsLink, query: channels },
-    { what: "the Events of the last day", href: activityLink, query: events },
+    { what: "the Events of the last day", href: activityLink, query: digest },
     { what: "whether Flows arrive", href: "/sources", query: status },
     // It may wait seconds on MikroTik, so the rest doesn't wait for it; a failure still counts.
     { what: "what RouterOS the devices run", href: sourcesLink("snmp"), query: { ...routeros, isPending: false } },
@@ -452,8 +439,7 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     sources: sourcesQuery.data?.sources ?? [],
     interfaces: Object.fromEntries(sortedByInterface.map((e, i) => [e.address, loaded[i].data])),
     channels: channels.data,
-    events: events.data?.events,
-    eventsTotal: events.data?.total,
+    digest: digest.data,
     collection: status.data?.collection,
     now: exportersQuery.dataUpdatedAt,
     unchecked,

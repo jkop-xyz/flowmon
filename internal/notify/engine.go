@@ -66,6 +66,7 @@ type EngineStore interface {
 	NextNotificationDelivery(ctx context.Context) (time.Time, bool, error)
 	UpdateNotificationDeliveries(ctx context.Context, ds []flowstore.NotificationDelivery) error
 	NotificationEvents(ctx context.Context, q flowstore.NotificationEventQuery) ([]flowstore.LoggedEvent, int, error)
+	NotificationDigest(ctx context.Context, from time.Time, exclude []string) (flowstore.NotificationDigest, error)
 	PruneNotificationEvents(ctx context.Context, before time.Time) (int64, error)
 	NotificationMutes(ctx context.Context) ([]flowstore.NotificationMute, error)
 	PutNotificationMute(ctx context.Context, m flowstore.NotificationMute) error

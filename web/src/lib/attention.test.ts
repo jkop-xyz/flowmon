@@ -12,6 +12,7 @@ import {
   type RouterOSOverview,
   type SecurityNotice,
 } from "@/lib/api"
+import { digestOf } from "@/test/event-digest"
 import { attentionItems as items, mikrotikNotices, ofKind, readChecks, setupDone, setupSteps, type AttentionInputs } from "./attention"
 
 const now = Date.parse("2026-12-16T12:00:00Z")
@@ -199,7 +200,7 @@ const channel = (over: Partial<Channel> = {}) => ({ id: "c1", name: "Ops", enabl
 const delivery = (state: "sent" | "failed", time: string): NotificationEvent =>
   ({ id: time, time, deliveries: [{ channel: "c1", state, error: state === "failed" ? "refused" : "" }] }) as unknown as NotificationEvent
 const failing = (channels: Channel[], events: NotificationEvent[]) =>
-  ofKind(attentionItems({ exporters: [], sources: [], interfaces: {}, channels, events }), "channel-failing")
+  ofKind(attentionItems({ exporters: [], sources: [], interfaces: {}, channels, digest: digestOf(events) }), "channel-failing")
 
 describe("a failing Channel", () => {
   const failedTest = { at: "2026-12-16T10:00:00Z", ok: false, message: "403" }
@@ -222,6 +223,23 @@ describe("a failing Channel", () => {
     expect(failing([viewers], [])).toMatchObject([{ kind: "channel-failing", subject: "Ops", diagnosis: undefined }])
     expect(failing([viewers], [delivery("sent", "2026-12-16T11:00:00Z")])).toEqual([])
     expect(failing([channel({ failing: true })], [delivery("sent", "2026-12-16T11:00:00Z")])).toHaveLength(1)
+  })
+})
+
+describe("repeated Events", () => {
+  it("counts every Event of the day the server counted, past the 200 one page of the log holds", () => {
+    const run = { rule: "dns", ruleName: "DNS bypass", kind: "bypass", kindLabel: "DNS bypasses AdGuard Home", subject: "phone" }
+    const digest = {
+      events: 260,
+      runs: [
+        { ...run, title: "Phone bypasses AdGuard Home", count: 250, newest: "2026-12-16T11:59:00Z", addresses: 3, problem: false },
+        { ...run, subject: "tv", title: "TV bypasses AdGuard Home", count: 2, newest: "2026-12-16T11:00:00Z", addresses: 1, problem: false },
+      ],
+      channels: [],
+    }
+    expect(ofKind(attentionItems({ exporters: [], sources: [], interfaces: {}, digest }), "events-repeated")).toMatchObject([
+      { subject: "Phone bypassed AdGuard Home 250× to 3 addresses", count: 250 },
+    ])
   })
 })
 

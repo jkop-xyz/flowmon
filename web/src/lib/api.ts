@@ -1425,6 +1425,33 @@ export function fetchNotificationEvents(q: NotificationEventQuery, signal?: Abor
   return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
 }
 
+/** A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. */
+export type EventRun = {
+  rule: string
+  ruleName: string
+  kind: string
+  kindLabel: string
+  subject: string
+  /** The newest Event's. */
+  title: string
+  count: number
+  newest: string
+  /** How many distinct servers its DNS bypass Events name. */
+  addresses: number
+  /** An Event of it is a problem: Flows stopped, a Data Source unhealthy, or a message that failed. */
+  problem: boolean
+}
+
+/** A Channel's newest delivery that was sent or failed, at the time of its Event. */
+export type ChannelLatestDelivery = { channel: string; failed: boolean; at: string; error?: string; diagnosis?: Diagnosis }
+
+/** What Needs attention reads of the last day's Events, counted over all of them. */
+export type EventDigest = { events: number; runs: EventRun[]; channels: ChannelLatestDelivery[] }
+
+export function fetchEventDigest(signal?: AbortSignal) {
+  return getJSON<EventDigest>("/api/notifications/attention", signal)
+}
+
 /** A thing a Message Template can use, such as `.Device.Name`, with its value in the example. */
 export type MessagePlaceholder = { name: string; example: string; list?: boolean }
 

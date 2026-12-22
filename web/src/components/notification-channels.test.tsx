@@ -9,9 +9,10 @@ import { ConfirmProvider } from "@/components/confirm-dialog"
 import { ChannelsTab } from "@/components/notification-channels"
 import { ReportsTab } from "@/components/notification-reports"
 import { Toaster } from "@/components/toaster"
-import type { Channel, Report } from "@/lib/api"
+import type { Channel, NotificationEvent, Report } from "@/lib/api"
 import { createQueryClient } from "@/lib/query-client"
 import { toast } from "@/lib/toast"
+import { digestOf } from "@/test/event-digest"
 
 const fetchMock = vi.fn()
 beforeEach(() => {
@@ -95,7 +96,7 @@ function server({
         { id: "r2", name: "New Device", recipients: ["ops", "home"] },
       ])
     if (url === "/api/notifications/reports") return json(reports)
-    if (url.startsWith("/api/notifications/events")) return json({ events, total: events.length })
+    if (url === "/api/notifications/attention") return json(digestOf(events as NotificationEvent[]))
     if (url === "/api/settings") return json({ publicUrl: { value: "https://flowmon.example.net" } })
     if (url === "/api/notifications/user-email") return json({ channel: "" })
     return json([])
