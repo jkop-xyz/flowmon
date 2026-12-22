@@ -1979,7 +1979,10 @@ export type ReportRunItem = {
   channelName: string
   state: "pending" | "sent" | "failed" | "suppressed"
   attempts: number
+  /** Why a suppressed message was held back, in Flowmon's words; for a failed or pending one, the raw error behind `diagnosis`. */
   error?: string
+  /** Why a failed or pending message wasn't sent. */
+  diagnosis?: Diagnosis
   next?: string
   sentAt?: string
   user?: string

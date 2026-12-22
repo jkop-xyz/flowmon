@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
+import { Diagnosis } from "@/components/diagnosis"
 import { Status } from "@/components/status"
 import { useCan } from "@/hooks/use-can"
 import { statusWords, type Tone } from "@/lib/status"
@@ -371,7 +372,7 @@ function ReportRow({
             .map((i) => (
               <li key={`${i.channel}:${i.user ?? ""}`} className={i.state === "suppressed" ? "text-muted-foreground" : "text-destructive"}>
                 {i.channelName}: {i.state === "pending" ? "will try again" : i.state === "suppressed" ? "not sent" : "failed"}
-                {i.error ? `, ${i.error}` : ""}
+                {i.state === "suppressed" ? (i.error ? `, ${i.error}` : "") : i.diagnosis && <>. <Diagnosis diagnosis={i.diagnosis} compact /></>}
               </li>
             ))}
         </ul>

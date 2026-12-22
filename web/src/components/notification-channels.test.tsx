@@ -203,7 +203,11 @@ describe("the Reports tab", () => {
             from: hourAgo(),
             to: minuteAgo(),
             started: minuteAgo(),
-            items: [{ channel: "ops", channelName: "ops", state: "failed", attempts: 3, error: "HTTP 500" }],
+            items: [
+              { channel: "ops", channelName: "ops", state: "failed", attempts: 3, error: "HTTP 403", diagnosis: { code: "credentials_rejected", raw: "HTTP 403" } },
+              { channel: "hook", channelName: "hook", state: "pending", attempts: 1, error: "HTTP 500", diagnosis: { code: "unknown", raw: "HTTP 500" } },
+              { channel: "mail", channelName: "alice via mail", state: "suppressed", attempts: 1, error: "the user is disabled" },
+            ],
           },
         }),
         report("d", "Daily", { schedule: "Every day at 07:00" }),
@@ -214,7 +218,9 @@ describe("the Reports tab", () => {
     expect(await isOpen("Daily")).toBe(false)
     expect(await summary("Weekly")).toMatch(/^Last send failed/)
     const open = (await row("Weekly")).closest('[data-slot="collapsible"]') as HTMLElement
-    expect(within(open).getByText("ops: failed, HTTP 500")).toBeTruthy()
+    // What failed says why in words; an error with none shows its text, and a held-back message its reason.
+    const lines = within(open).getAllByRole("listitem").map((li) => li.textContent)
+    expect(lines).toEqual(["ops: failed. The login was refused", "hook: will try again. HTTP 500", "alice via mail: not sent, the user is disabled"])
   })
 
   it("opens by itself when it sends to nobody", async () => {
