@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Link, MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -160,6 +160,35 @@ describe("Sources page rows", () => {
     renderPage("/sources", [source("s2", "syslog", "NAS", "failing")])
     await userEvent.click(trigger(/^Syslog/))
     expect(isOpen(/^Syslog/)).toBe(false)
+  })
+
+  it("keeps a row closed by hand closed while its source flaps bad, good, bad", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+    const poll = (state: DataSource["health"]["state"]) =>
+      act(() => client.setQueryData(["sources"], { kinds, sources: [source("s2", "syslog", "NAS", state)] }))
+    client.setQueryData(["exporters"], collector([exporter("approved")]))
+    client.setQueryData(["session"], { username: "test", permissions: [] })
+    poll("ok")
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/sources"]}>
+          <ConfirmProvider>
+            <SourcesPage />
+          </ConfirmProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(isOpen(/^Syslog/)).toBe(false)
+    poll("failing")
+    expect(isOpen(/^Syslog/)).toBe(true)
+    await userEvent.click(trigger(/^Syslog/))
+    poll("ok")
+    poll("failing")
+    expect(isOpen(/^Syslog/)).toBe(false)
+    // A hand open still works, and the next flap doesn't close it.
+    await userEvent.click(trigger(/^Syslog/))
+    poll("ok")
+    expect(isOpen(/^Syslog/)).toBe(true)
   })
 
   it("opens the row a #kind link points at, scrolls to it and focuses it", async () => {
