@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -28,10 +29,9 @@ type proxy struct {
 	mu    sync.Mutex
 	ln    net.Listener
 	conns map[net.Conn]bool
-	// loseAnswer, when set, is a text: the next loseTimes connections that send it get no
-	// further answer, and break once the server has answered.
-	loseAnswer []byte
-	loseTimes  int
+	// The next losing connections that send marker don't hear the server's answer to it.
+	marker []byte
+	losing int
 }
 
 func newProxy(t *testing.T, v storeengine.Values) (*proxy, storeengine.Values) {
@@ -76,6 +76,20 @@ func (p *proxy) down() {
 	clear(p.conns)
 }
 
+// lose lets the server store the next insert that has marker in it, and loses its answer,
+// as many times as given.
+func (p *proxy) lose(marker string, times int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.marker, p.losing = []byte(marker), times
+}
+
+func (p *proxy) left() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.losing
+}
+
 func (p *proxy) serve(c net.Conn) {
 	defer c.Close()
 	s, err := net.Dial("tcp", p.to)
@@ -93,8 +107,8 @@ func (p *proxy) serve(c net.Conn) {
 			n, err := c.Read(buf)
 			if n > 0 {
 				p.mu.Lock()
-				if p.loseTimes > 0 && bytes.Contains(buf[:n], p.loseAnswer) {
-					p.loseTimes--
+				if p.losing > 0 && bytes.Contains(buf[:n], p.marker) {
+					p.losing--
 					close(swallow)
 				}
 				p.mu.Unlock()
@@ -197,9 +211,7 @@ func TestLostAnswerStoresTheBatchOnce(t *testing.T) {
 	q := logstore.NewQueue(logstore.NewRouter(e, quiet()), logstore.QueueOptions{Logger: quiet()})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	p.mu.Lock()
-	p.loseAnswer, p.loseTimes = []byte("7c1f-marker"), 2
-	p.mu.Unlock()
+	p.lose("7c1f-marker", 2)
 	var ls []logstore.LogLine
 	var want []string
 	for i := range 40 {
@@ -213,13 +225,61 @@ func TestLostAnswerStoresTheBatchOnce(t *testing.T) {
 	if err := q.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p.mu.Lock()
-	left := p.loseTimes
-	p.mu.Unlock()
-	if left != 0 {
+	if left := p.left(); left != 0 {
 		t.Fatalf("%d answers were not lost, so nothing was tested", left)
 	}
 	if got := messages(t, e); !slices.Equal(got, want) {
 		t.Errorf("stored %d lines, want each of the %d once: %v", len(got), len(want), got)
+	}
+}
+
+// Which failures of a real server a retry can fix.
+func TestWhichFailuresPass(t *testing.T) {
+	admin := clickhousetest.NewDatabase(t)
+	conn := clickhousetest.Open(t, admin)
+	ctx := context.Background()
+	user := clickhousetest.NewUser(t, admin, "pw")
+	db, name := admin[chconn.Database], user[chconn.User]
+	exec := func(q string) {
+		t.Helper()
+		if err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("GRANT ALL ON " + db + ".* TO " + name)
+	exec("GRANT SELECT ON system.* TO " + name)
+	p, v := newProxy(t, user)
+	e := open(t, v)
+	// Each step breaks something, and undo mends it.
+	for _, s := range []struct {
+		name            string
+		do, undo        func()
+		retry, unstored bool
+	}{
+		{"server away", p.down, p.up, true, true},
+		{"over the memory limit", func() { exec("ALTER USER " + name + " SETTINGS max_memory_usage = 1") },
+			func() { exec("ALTER USER " + name + " SETTINGS NONE") }, true, false},
+		{"answer lost", func() { p.lose("answer lost", 1) }, func() {}, true, false},
+		{"right taken away", func() { exec("REVOKE INSERT ON " + db + ".log_lines FROM " + name) },
+			func() { exec("GRANT INSERT ON " + db + ".log_lines TO " + name) }, false, true},
+		{"column gone", func() { exec("ALTER TABLE " + db + ".log_lines DROP COLUMN sender") },
+			func() { exec("ALTER TABLE " + db + ".log_lines ADD COLUMN sender String") }, false, true},
+		{"password changed", func() {
+			exec("ALTER USER " + name + " IDENTIFIED BY 'other'")
+			p.down()
+			p.up()
+		}, func() { exec("ALTER USER " + name + " IDENTIFIED BY 'pw'") }, false, true},
+		{"table gone", func() { exec("DROP TABLE " + db + ".log_lines SYNC") }, func() {}, false, true},
+	} {
+		s.do()
+		err := e.Append(ctx, []logstore.LogLine{{Time: time.Now(), Message: s.name}})
+		t.Logf("%s: %v", s.name, err)
+		if err == nil || errors.Is(err, logstore.ErrRetry) != s.retry {
+			t.Errorf("%s: err = %v, want an ErrRetry: %v", s.name, err, s.retry)
+		}
+		if s.unstored && errors.Is(err, logstore.ErrMaybeStored) {
+			t.Errorf("%s: %v, but nothing was stored", s.name, err)
+		}
+		s.undo()
 	}
 }

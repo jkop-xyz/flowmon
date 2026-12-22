@@ -298,7 +298,28 @@ var (
 	ErrBadFilter = errors.New("logstore: bad filter")
 	// ErrBadCursor means a Cursor isn't one this engine made.
 	ErrBadCursor = errors.New("logstore: bad cursor")
+	// ErrRetry means an Append failed for a reason that passes: the engine's server is
+	// unreachable, restarting or overloaded. The same batch can be appended later.
+	ErrRetry = errors.New("logstore: the engine can't store lines right now")
+	// ErrMaybeStored comes with ErrRetry when the batch, or a part of it, may have been
+	// stored all the same: the connection broke before the server's answer.
+	ErrMaybeStored = errors.New("the lines may have been stored")
 )
+
+type batchIDKey struct{}
+
+// WithBatchID names the batch of an Append. An engine that fails an Append with ErrRetry
+// stores a batch once however often it is appended with the same ID. A different batch
+// must have a different ID.
+func WithBatchID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, batchIDKey{}, id)
+}
+
+// BatchID is the ID from WithBatchID, or "".
+func BatchID(ctx context.Context) string {
+	id, _ := ctx.Value(batchIDKey{}).(string)
+	return id
+}
 
 // Engine stores Log Lines. Its days are UTC calendar days, which is what makes retention
 // and moving between engines work on whole days.
@@ -308,7 +329,9 @@ type Engine interface {
 	// Name is the engine's short name, such as "duckdb". The footer shows it.
 	Name() string
 	// Append stores a batch. Lines with no Time or a Severity out of range fail the
-	// whole batch with ErrInvalidLine and nothing is stored.
+	// whole batch with ErrInvalidLine and nothing is stored. A failure that passes is an
+	// ErrRetry; to try again, append the same batch with the same WithBatchID. After any
+	// other failure a retry can't help.
 	Append(ctx context.Context, batch []LogLine) error
 	// Search returns the lines matching f, newest first (by Time, ties by arrival),
 	// starting after page. When ctx's deadline passes it returns what it has with

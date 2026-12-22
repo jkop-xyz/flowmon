@@ -17,3 +17,11 @@ func SetMaxBuffered(n int) (restore func()) {
 	maxBuffered = n
 	return func() { maxBuffered = old }
 }
+
+// SetRetryLimits shortens the waits between tries of a failing engine and how long a
+// closing Queue goes on trying, and returns what restores them.
+func SetRetryLimits(first, most, closing time.Duration) (restore func()) {
+	f, m, c := retryFirst, retryMost, closeRetry
+	retryFirst, retryMost, closeRetry = first, most, closing
+	return func() { retryFirst, retryMost, closeRetry = f, m, c }
+}

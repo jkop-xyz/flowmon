@@ -543,7 +543,7 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 			return 0, 0, lerr
 		}
 		if b == nil {
-			if b, err = e.write.PrepareBatch(ctx, `INSERT INTO `+table+` (`+insertColumns+`)`); err != nil {
+			if b, err = e.write.PrepareBatch(insertCtx(ctx, ""), `INSERT INTO `+table+` (`+insertColumns+`)`); err != nil {
 				return 0, 0, err
 			}
 		}

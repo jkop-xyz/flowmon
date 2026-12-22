@@ -26,8 +26,7 @@ import (
 // Engine is the ClickHouse Log Store engine.
 type Engine struct {
 	// read serves queries and write serves inserts, drops, imports and deletes. They are
-	// separate pools, so a few slow reads can never starve a write of a connection: the
-	// Queue drops a batch whose Append fails.
+	// separate pools, so a few slow reads can never starve a write of a connection.
 	read, write driver.Conn
 	// db is the database name, which chconn.Open has checked is a plain identifier.
 	db string
@@ -196,6 +195,12 @@ var migrations = []func(e *Engine) []string{
 	func(e *Engine) []string {
 		return []string{fmt.Sprintf(logLinesDDL, e.table())}
 	},
+	// The table remembers the deduplication tokens of its last inserts, so a batch sent
+	// again after a lost answer is stored once (Append). An insert counts once per day it
+	// has lines of.
+	func(e *Engine) []string {
+		return []string{`ALTER TABLE ` + e.table() + ` MODIFY SETTING non_replicated_deduplication_window = 1000`}
+	},
 }
 
 func (e *Engine) migrate(ctx context.Context) error {
@@ -257,12 +262,39 @@ func appendRow(b driver.Batch, id uint64, l logstore.LogLine) error {
 		uint8(l.Severity), l.Message, fields, l.TraceID, l.SpanID)
 }
 
-// insertCtx lets one insert block span any number of days.
-func insertCtx(ctx context.Context) context.Context {
-	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_partitions_per_insert_block": 0}))
+// insertLimit is how long one insert may take. Without it, sending to a server that went
+// dark would block until the operating system gives the connection up.
+const insertLimit = time.Minute
+
+// insertCtx lets one insert block span any number of days. The server stores an insert
+// with a token once, however often it is sent. Without one it must not compare the insert
+// with earlier ones at all.
+func insertCtx(ctx context.Context, token string) context.Context {
+	s := ch.Settings{"max_partitions_per_insert_block": 0}
+	if token != "" {
+		s["insert_deduplication_token"] = token
+	} else {
+		s["insert_deduplicate"] = 0
+	}
+	return ch.Context(ctx, ch.WithSettings(s))
 }
 
-// Append stores a batch with one insert, whichever days its lines belong to.
+// appendErr marks the error of an insert that can work later. sent says the lines were
+// already on their way when it failed.
+func appendErr(err error, sent bool) error {
+	passing, untouched := chconn.Passing(err)
+	switch {
+	case !passing:
+		return err
+	case sent && !untouched:
+		return fmt.Errorf("%w (%w): %w", logstore.ErrRetry, logstore.ErrMaybeStored, err)
+	}
+	return fmt.Errorf("%w: %w", logstore.ErrRetry, err)
+}
+
+// Append stores a batch with one insert, whichever days its lines belong to. The batch ID
+// is the insert's deduplication token. A batch that is sent again gets new arrival ids,
+// which count only if the server didn't have it yet.
 func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	if len(batch) == 0 {
 		return nil
@@ -279,9 +311,11 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	if err := e.owned(); err != nil {
 		return err
 	}
-	b, err := e.write.PrepareBatch(insertCtx(ctx), `INSERT INTO `+e.table()+` (`+insertColumns+`)`)
+	ictx, cancel := context.WithTimeout(ctx, insertLimit)
+	defer cancel()
+	b, err := e.write.PrepareBatch(insertCtx(ictx, logstore.BatchID(ctx)), `INSERT INTO `+e.table()+` (`+insertColumns+`)`)
 	if err != nil {
-		return err
+		return appendErr(err, false)
 	}
 	// Ids follow the batch's order.
 	var top uint64
@@ -293,7 +327,7 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 		}
 	}
 	if err := b.Send(); err != nil {
-		return err
+		return appendErr(err, true)
 	}
 	e.committed.Store(top)
 	return nil
