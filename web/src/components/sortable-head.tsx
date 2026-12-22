@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react"
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 
 import { TableHead } from "@/components/ui/table"
 import { cn } from "@/lib/utils"
@@ -13,7 +13,8 @@ export function SortableHead<K extends string>({
   numeric,
   className,
   children,
-}: {
+  ...th
+}: Omit<ComponentProps<"th">, "children" | "onClick"> & {
   column: K
   sort: Sort<K>
   onSort: (column: K) => void
@@ -23,7 +24,7 @@ export function SortableHead<K extends string>({
 }) {
   const active = sort.key === column
   return (
-    <TableHead className={cn(numeric && "text-right", className)} aria-sort={active ? (sort.asc ? "ascending" : "descending") : "none"}>
+    <TableHead {...th} className={cn(numeric && "text-right", className)} aria-sort={active ? (sort.asc ? "ascending" : "descending") : "none"}>
       <button
         type="button"
         onClick={() => onSort(column)}

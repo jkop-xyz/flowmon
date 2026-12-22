@@ -117,7 +117,7 @@ export function ResponsiveTable<T, K extends string = never>({
           <TableRow>
             {shown.map((c) => {
               return c.sort !== undefined && sort ? (
-                <SortableHead key={c.id} column={c.sort} sort={sort.by} onSort={sort.onSort} numeric={c.numeric} className={c.th?.className}>
+                <SortableHead key={c.id} {...c.th} column={c.sort} sort={sort.by} onSort={sort.onSort} numeric={c.numeric}>
                   {c.header}
                 </SortableHead>
               ) : (

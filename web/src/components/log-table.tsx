@@ -59,7 +59,6 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
     host: useMinWidth(LG) && !compact && !hideHost,
     device: useMinWidth(XL) && !compact && lines.some((l) => l.device),
   }
-  const span = 3 + Number(cols.app) + Number(cols.host) + Number(cols.device)
   const keys = lineKeys(lines)
   // Lines of more than a day show their date.
   const withDate = lines.length > 1 && new Date(lines[0].time).getTime() - new Date(lines[lines.length - 1].time).getTime() > 12 * 3_600_000
@@ -165,7 +164,7 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
       open={(_, i) => ({ onOpen: () => toggle(keys[i]), expanded: open.has(keys[i]), panel: <LineDetail line={lines[i]} actions={actions} /> })}
       listClassName={(line) => cn("border-l-2", severityStyle[line.severityName].stripe)}
       desktopRow={(line, cells, i) => (
-        <LogRow line={line} cells={cells} span={span} expanded={open.has(keys[i])} onToggle={() => toggle(keys[i])} actions={actions} />
+        <LogRow line={line} cells={cells} span={cells.length} expanded={open.has(keys[i])} onToggle={() => toggle(keys[i])} actions={actions} />
       )}
     />
   )
