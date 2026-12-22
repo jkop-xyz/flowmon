@@ -20,6 +20,7 @@ import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
 import { useHostName } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { useSaveMutation } from "@/lib/query-client"
+import { pivotSearch } from "@/lib/tabs"
 
 export function LocalHostPage() {
   const host = useParams()["*"] ?? ""
@@ -45,7 +46,7 @@ function LocalHostFacts({ host, name }: { host: string; name?: HostName }) {
     origin = (
       <span>
         Named by the Host Label on{" "}
-        <Link to={{ pathname: hostPath(name.label.prefix), search }} className="font-mono underline underline-offset-4">
+        <Link to={hostPath(name.label.prefix) + pivotSearch(search)} className="font-mono underline underline-offset-4">
           {name.label.prefix}
         </Link>
       </span>
@@ -148,7 +149,7 @@ function DeviceOfAddress({ address }: { address: string }) {
   return (
     <span className="text-sm">
       Device:{" "}
-      <Link to={{ pathname: `/devices/${d.mac}`, search }} className="font-mono text-ident underline underline-offset-4">
+      <Link to={`/devices/${d.mac}` + pivotSearch(search)} className="font-mono text-ident underline underline-offset-4">
         {d.mac}
       </Link>
       {d.vendor && <span className="text-muted-foreground"> · {d.vendor}</span>}

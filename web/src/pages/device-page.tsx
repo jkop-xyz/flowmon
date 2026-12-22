@@ -104,7 +104,7 @@ function DeviceFacts({ mac, query, openMerged }: { mac: string; query: DeviceQue
   return (
     <>
       {addresses[0] && (
-        <Link to={{ pathname: hostPath(addresses[0].address), search }} className="font-mono text-ident text-foreground underline-offset-4 hover:underline">
+        <Link to={hostPath(addresses[0].address) + pivotSearch(search)} className="font-mono text-ident text-foreground underline-offset-4 hover:underline">
           {addresses[0].address}
         </Link>
       )}
@@ -246,7 +246,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
             {query.data.neighbors.map((n) => (
               <span key={`${n.source}/${n.address}`} className="text-muted-foreground">
                 In the neighbor table of{" "}
-                <Link to={{ pathname: `/snmp/${encodeURIComponent(n.source)}`, search }} className="text-foreground underline underline-offset-4">
+                <Link to={`/snmp/${encodeURIComponent(n.source)}` + pivotSearch(search)} className="text-foreground underline underline-offset-4">
                   {n.sourceName ?? n.source}
                 </Link>
                 {n.interface && (
@@ -263,7 +263,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         {query.data?.mergedInto && (
           <p className="text-sm">
             This MAC address now counts as the Device{" "}
-            <Link to={{ pathname: `/devices/${query.data.mergedInto}`, search }} className="font-mono underline underline-offset-4">
+            <Link to={`/devices/${query.data.mergedInto}` + pivotSearch(search)} className="font-mono underline underline-offset-4">
               {query.data.mergedInto}
             </Link>
             .
@@ -272,7 +272,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         {named && current && (
           <p className="text-xs text-muted-foreground">
             Named after its current address,{" "}
-            <Link to={{ pathname: hostPath(current), search }} className="font-mono underline underline-offset-4">
+            <Link to={hostPath(current) + pivotSearch(search)} className="font-mono underline underline-offset-4">
               {current}
             </Link>
             .
