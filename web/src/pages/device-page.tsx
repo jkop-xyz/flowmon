@@ -13,6 +13,7 @@ import { logCountLabel, useDeviceLogCount } from "@/lib/log-counts"
 import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
+import { useDraft } from "@/hooks/use-draft"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -382,6 +383,7 @@ function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPe
 function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; onDone: () => void }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(label ?? "")
+  const cancel = useDraft({ name })
   const save = useSaveMutation({
     mutationFn: (next: string) => setDeviceLabel(mac, next),
     onSuccess: () => {
@@ -420,7 +422,7 @@ function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; 
             Remove name
           </Button>
         )}
-        <Button type="button" variant="ghost" onClick={onDone}>
+        <Button type="button" variant="ghost" onClick={cancel}>
           Cancel
         </Button>
         <Button type="submit" disabled={save.isPending || !name.trim()}>
@@ -439,6 +441,7 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
   const canLabel = useCan("labels:write")
   const queryClient = useQueryClient()
   const [other, setOther] = useState("")
+  useDraft({ other })
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["device"] })
     void queryClient.invalidateQueries({ queryKey: ["top"] })

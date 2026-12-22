@@ -63,3 +63,34 @@ describe("feedback rule", () => {
     }
   })
 })
+
+/** The body of `function name(` in the source files: from its line to the first line that is only `}`. */
+function componentBody(name: string) {
+  for (const f of files) {
+    const at = f.text.search(new RegExp(`^(?:export )?function ${name}\\(`, "m"))
+    if (at >= 0) return f.text.slice(at, f.text.indexOf("\n}\n", at))
+  }
+}
+
+/**
+ * The GuardedSheets whose form never reports its draft, by file and `thing`: such a sheet closes
+ * on Escape and throws typed text away without asking. A form inside a sheet is a component it
+ * renders directly, other than the Sheet parts.
+ */
+export function unguardedSheets() {
+  return files.flatMap((f) =>
+    [...f.text.matchAll(/<GuardedSheet\b[^]*?<\/GuardedSheet>/g)]
+      .filter(([block]) => {
+        const parts = [...block.matchAll(/<([A-Z]\w*)/g)].map((m) => m[1]).filter((n) => !/^(?:GuardedSheet|Sheet\w*)$/.test(n))
+        return !parts.some((n) => /\buseDraft\(/.test(componentBody(n) ?? ""))
+      })
+      .map(([block]) => `${f.name}: ${/\bthing="([^"]+)"/.exec(block)?.[1] ?? block.slice(0, 60)}`),
+  )
+}
+
+describe("a sheet that edits something", () => {
+  it("asks before Escape throws a draft away: every GuardedSheet's form calls useDraft", () => {
+    expect(files.some((f) => f.text.includes("<GuardedSheet"))).toBe(true)
+    expect(unguardedSheets()).toEqual([])
+  })
+})

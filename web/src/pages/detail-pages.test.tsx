@@ -329,3 +329,17 @@ describe("the ⋯ menu", () => {
     expect(await screen.findByRole("button", { name: "Add label" })).toBeTruthy()
   })
 })
+
+describe("a sheet with a typed name", () => {
+  it.each([
+    { name: "a Device", path: "/devices/aa:bb:cc:dd:ee:ff", button: "Name it", field: "Name", thing: "Device name" },
+    { name: "a Local Host", path: "/hosts/192.0.2.7", button: "Add label", field: "Name", thing: "Host Label" },
+  ])("on $name asks before Escape throws it away", async ({ path, button, field, thing }) => {
+    const user = userEvent.setup()
+    renderAt(path)
+    await user.click(await screen.findByRole("button", { name: button }))
+    await user.type(await screen.findByLabelText(field), "Kitchen")
+    await user.keyboard("{Escape}")
+    expect(await screen.findByText(`Discard this ${thing}?`)).toBeTruthy()
+  })
+})

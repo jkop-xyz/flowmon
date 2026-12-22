@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react"
 import { Field, FormActions, FormError } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useDraft } from "@/hooks/use-draft"
 import { createHostLabel, updateHostLabel, type HostLabel } from "@/lib/api"
 import { useLabelInvalidation } from "@/lib/hosts"
 import { useSaveMutation } from "@/lib/query-client"
@@ -11,6 +12,7 @@ import { useSaveMutation } from "@/lib/query-client"
 export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix?: string; onDone: () => void }) {
   const [name, setName] = useState(label?.name ?? "")
   const [target, setTarget] = useState(label?.prefix ?? prefix ?? "")
+  const cancel = useDraft({ name, target }, onDone)
   const invalidate = useLabelInvalidation()
   const save = useSaveMutation({
     mutationFn: () => {
@@ -56,7 +58,7 @@ export function LabelForm({ label, prefix, onDone }: { label?: HostLabel; prefix
       </div>
       <FormError error={save.error} />
       <FormActions>
-        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
+        <Button type="button" size="sm" variant="ghost" onClick={cancel}>
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={save.isPending || !name.trim() || !target.trim()}>
