@@ -1,4 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query"
+import { useEffect, useSyncExternalStore } from "react"
 
 import { fetchHostNames, fetchReverseDNS, type DataSource, type DeviceRef, type HostName, type SourceKind } from "@/lib/api"
 import { useDeviceLabelState } from "@/lib/devices"
@@ -44,6 +45,52 @@ export function bestName(found: HostName | undefined, labels: Record<string, str
     pick(answer, "answer") ??
     (pending ? undefined : pick(device?.vendor && `${device.vendor} device`, "vendor")) ?? { pending, device }
   )
+}
+
+/**
+ * How an address shows: `lead` first, then `second`, quieter. A name that only guesses from the
+ * vendor never leads, since a home holds many "Apple device"s: the address does, the guess after
+ * it. A real name leads, with the address after it when `withAddress`.
+ */
+export type ShownName = { lead: string; leadIsAddress: boolean; second?: string }
+
+export function shownName(found: AddressName, address: string, withAddress: boolean): ShownName {
+  if (!found.name) return { lead: address, leadIsAddress: true }
+  if (found.source === "vendor") return { lead: address, leadIsAddress: true, second: found.name }
+  return { lead: found.name, leadIsAddress: false, second: withAddress ? address : undefined }
+}
+
+// The names on screen, each with the addresses that show it and how many times.
+const onScreen = new Map<string, Map<string, number>>()
+const watchers = new Set<() => void>()
+const changed = () => watchers.forEach((w) => w())
+
+function show(name: string, address: string) {
+  const addresses = onScreen.get(name) ?? new Map<string, number>()
+  onScreen.set(name, addresses.set(address, (addresses.get(address) ?? 0) + 1))
+  changed()
+  return () => {
+    const n = addresses.get(address)! - 1
+    if (n > 0) addresses.set(address, n)
+    else addresses.delete(address)
+    if (addresses.size === 0) onScreen.delete(name)
+    changed()
+  }
+}
+
+const watch = (w: () => void) => {
+  watchers.add(w)
+  return () => void watchers.delete(w)
+}
+
+/**
+ * Marks `name` as shown for `address` while the component is mounted, and says whether another
+ * address on screen shows the same name. Two rows that read the same then each show their
+ * address, wherever they are.
+ */
+export function useSharedName(name: string | undefined, address: string): boolean {
+  useEffect(() => (name ? show(name, address) : undefined), [name, address])
+  return useSyncExternalStore(watch, () => !!name && (onScreen.get(name)?.size ?? 0) > 1)
 }
 
 /**

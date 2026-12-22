@@ -111,6 +111,7 @@ describe("the Flow Explorer on a phone", () => {
     expect(said[0]).toContain("2.7 MiB")
     expect(said[1]).toContain("192.0.2.44")
     expect(said[1]).toContain("443/tcp")
+    expect(said[2]).toBe("192.0.2.44:47126 → 198.51.100.20:443")
   })
 
   it("opens a Flow with a tap on its row", async () => {
@@ -188,7 +189,7 @@ describe("the Flow Explorer on a desktop", () => {
     expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull()
   })
 
-  it("draws each Flow on one line, with its day's date once above them", async () => {
+  it("draws each Flow with both ends' addresses and ports, with its day's date once above them", async () => {
     renderExplorer()
     const table = await screen.findByRole("table")
     const [, ...body] = within(table).getAllByRole("row")
@@ -197,8 +198,10 @@ describe("the Flow Explorer on a desktop", () => {
     expect(within(body[0]).getAllByRole("cell")).toHaveLength(1)
     for (const row of body.slice(1)) {
       expect(row.textContent).not.toContain("2026")
-      expect(row.textContent).not.toContain("port 47126")
+      expect(row.textContent).toContain("192.0.2.44 port 47126")
     }
+    expect(body[1].textContent).toContain("198.51.100.20 port 443")
+    expect(body[2].textContent).toContain("198.51.100.30 port 443")
   })
 
   it("groups by Peer over the same filters, and a group opens its Flows", async () => {
