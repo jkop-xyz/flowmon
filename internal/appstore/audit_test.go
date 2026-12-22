@@ -36,6 +36,7 @@ func TestAuditAppendFilterAndPage(t *testing.T) {
 			"percent is plain":    {AuditFilter{Target: "%"}, 0},
 			"from is inclusive":   {AuditFilter{From: base.Add(time.Hour)}, 2},
 			"to is exclusive":     {AuditFilter{To: base.Add(time.Hour)}, 1},
+			"changes only":        {AuditFilter{Changes: true}, 2},
 		} {
 			if got, err := s.ListAudit(ctx, tc.f); err != nil || len(got) != tc.want {
 				t.Errorf("%s: %d entries, %v; want %d", name, len(got), err, tc.want)

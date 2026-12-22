@@ -83,7 +83,7 @@ function renderAt(path: string, permissions = admin, lastAudit: unknown = null) 
   client.setQueryData(["geoip"], geoip)
   client.setQueryData(["sso-settings"], sso)
   client.setQueryData(["users"], users)
-  client.setQueryData(["audit", "last"], lastAudit)
+  client.setQueryData(["audit", "last-change"], lastAudit)
   client.setQueryData(["user-service-names"], { names: [] })
   render(
     <QueryClientProvider client={client}>
@@ -153,11 +153,10 @@ describe("the Settings page", () => {
     expect(screen.getByText("A page of its own")).toBeTruthy()
   })
 
-  it("calls the newest audit entry an entry, since a sign-in is one too", () => {
-    renderAt("/settings", admin, { id: "1", at: new Date().toISOString(), username: "ann", clientIp: "192.0.2.9", action: "auth login", outcome: "ok" })
+  it("says when something last changed, from the server's list of changes", () => {
+    renderAt("/settings", admin, { id: "1", at: new Date().toISOString(), username: "ann", clientIp: "192.0.2.9", action: "users:admin create", outcome: "ok" })
     const audit = screen.getByRole("link", { name: "Audit log" }).closest("div")!
-    expect(audit.textContent).toMatch(/Last entry/)
-    expect(audit.textContent).not.toMatch(/change/i)
+    expect(audit.textContent).toMatch(/Last change/)
   })
 
   it("shows a Viewer the values with no way to change them and no Access or System", () => {

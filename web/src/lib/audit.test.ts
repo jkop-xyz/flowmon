@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { actionLabel, auditQuery, emptyAuditFilters, targetLink } from "@/lib/audit"
+import { actionLabel, auditQuery, emptyAuditFilters, fetchLastAuditChange, targetLink } from "@/lib/audit"
 
 describe("auditQuery", () => {
   const now = Date.parse("2026-12-07T12:00:00Z")
@@ -31,5 +31,16 @@ describe("targetLink", () => {
     expect(targetLink({ targetKind: "users", target: "pat" })).toBe("/settings/users")
     expect(targetLink({ targetKind: "sources", target: "x" })).toBeUndefined()
     expect(targetLink({ targetKind: "devices" })).toBeUndefined()
+  })
+})
+
+describe("fetchLastAuditChange", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("asks the server for changes only, so a sign-in isn't the last change", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ entries: [], hasMore: false, retentionDays: 90 })))
+    vi.stubGlobal("fetch", fetch)
+    expect(await fetchLastAuditChange()).toBeNull()
+    expect(String((fetch.mock.calls[0] as unknown[])[0])).toBe("/api/audit?kind=change&limit=1")
   })
 })

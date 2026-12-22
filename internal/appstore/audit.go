@@ -45,9 +45,15 @@ type AuditFilter struct {
 	Action, Target string
 	// From is inclusive, To exclusive; zero means unbounded.
 	From, To time.Time
-	Limit    int
-	Offset   int
+	// Changes keeps only entries that changed something: no sign-in or sign-out, and no
+	// request that failed.
+	Changes bool
+	Limit   int
+	Offset  int
 }
+
+// SessionActions are the entries about signing in and out, which change nothing.
+var SessionActions = []string{"auth login", "auth logout", "auth 2fa required", "auth 2fa failed"}
 
 const auditColumns = `id, occurred_at, user_id, username, token_id, token_name, client_ip, action, target_kind, target, summary, outcome`
 
@@ -89,6 +95,13 @@ func (f AuditFilter) where() (string, []any) {
 	if !f.To.IsZero() {
 		conds = append(conds, `occurred_at < ?`)
 		args = append(args, f.To.UnixMilli())
+	}
+	if f.Changes {
+		conds = append(conds, `outcome = ? AND action NOT IN (`+strings.TrimSuffix(strings.Repeat("?, ", len(SessionActions)), ", ")+`)`)
+		args = append(args, AuditOK)
+		for _, a := range SessionActions {
+			args = append(args, a)
+		}
 	}
 	if len(conds) == 0 {
 		return "", nil

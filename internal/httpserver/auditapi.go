@@ -38,10 +38,18 @@ func toAuditJSON(e appstore.AuditEntry) auditEntryJSON {
 		Action: e.Action, TargetKind: e.TargetKind, Target: e.Target, Summary: e.Summary, Outcome: e.Outcome}
 }
 
-// auditFilter reads user, action, target, from and to (RFC 3339) from the query.
+// auditFilter reads user, action, target, from and to (RFC 3339), and kind=change for only
+// the entries that changed something, from the query.
 func auditFilter(r *http.Request) (appstore.AuditFilter, string) {
 	v := r.URL.Query()
 	f := appstore.AuditFilter{Username: strings.TrimSpace(v.Get("user")), Action: strings.TrimSpace(v.Get("action")), Target: strings.TrimSpace(v.Get("target"))}
+	switch v.Get("kind") {
+	case "":
+	case "change":
+		f.Changes = true
+	default:
+		return f, "kind must be change"
+	}
 	var err error
 	if s := v.Get("from"); s != "" {
 		if f.From, err = time.Parse(time.RFC3339, s); err != nil {
