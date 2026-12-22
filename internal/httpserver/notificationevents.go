@@ -125,7 +125,7 @@ func registerNotificationLog(rt *router, opts Options) {
 		if !seesChannelDetails(r) {
 			for i := range page.Events {
 				for j := range page.Events[i].Deliveries {
-					page.Events[i].Deliveries[j].Error = ""
+					page.Events[i].Deliveries[j].Error, page.Events[i].Deliveries[j].Diagnosis = "", nil
 				}
 			}
 		}

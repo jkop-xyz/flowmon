@@ -1163,6 +1163,8 @@ export type DiagnosisCode =
   | "tls"
   | "unreachable"
   | "no_lines"
+  | "secrets_unreadable"
+  | "unknown_kind"
   | "unknown"
 
 export type Diagnosis = {
@@ -1372,6 +1374,8 @@ export type NotificationDelivery = {
   next?: string
   sentAt?: string
   error?: string
+  /** The error classified when it happened; one from before 2.8.1 reads as unknown. */
+  diagnosis?: Diagnosis
   /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
   reason?: string
   /** The id of the Event whose message carried this one, when it was batched. */
@@ -1397,6 +1401,8 @@ export type NotificationEvent = {
   moreLinks?: { label: string; path: string }[]
   /** Set when the message isn't the usual one, such as when the Rule's own template failed. */
   note?: string
+  /** The error a Data Source failing Event reports, as it was classified when it happened. */
+  diagnosis?: Diagnosis
   deliveries: NotificationDelivery[]
 }
 

@@ -12,6 +12,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -33,6 +34,10 @@ type Event struct {
 	Time time.Time
 	// Data is the typed value the kind's message is written from.
 	Data any
+	// Diagnosis is the error the Event reports, classified where it happened, such as a
+	// Data Source's; nil for none. The log keeps it, so the Event keeps its diagnosis
+	// after the error is gone.
+	Diagnosis *diagnosis.Diagnosis
 	// Hold, when set, records the Event as suppressed for this reason instead of sending
 	// it, and it doesn't count toward the cooldown: ReasonLearning for something a new install
 	// hasn't had time to learn is normal, or a detector's own reason.
@@ -282,6 +287,9 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	}
 	rec := flowstore.NotificationEvent{ID: id, At: at, Rule: rule.ID, Kind: ev.Kind, Subject: ev.Subject, Title: title, Body: body, Link: link,
 		Payload: string(payload), Note: note}
+	if ev.Diagnosis != nil {
+		rec.Diagnosis = ev.Diagnosis.Stored()
+	}
 
 	muted, err := e.isMuted(ctx, ev.Subject, now)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -299,7 +300,10 @@ type DeliveryView struct {
 	Next     *time.Time `json:"next,omitempty"`
 	SentAt   *time.Time `json:"sentAt,omitempty"`
 	Error    string     `json:"error,omitempty"`
-	Reason   string     `json:"reason,omitempty"`
+	// Diagnosis is Error classified when it happened; one stored before diagnoses were is
+	// classified from its text.
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
+	Reason    string               `json:"reason,omitempty"`
 	// Batched says the message was sent with another Event's, which has the id Batch.
 	Batch string `json:"batch,omitempty"`
 	// User is the id of the user the message was for, when a user was named; the Channel
@@ -325,8 +329,12 @@ type EventView struct {
 	MoreLinks []EventLink `json:"moreLinks,omitempty"`
 	// Note says how the message was written when that isn't the usual way, such as that the
 	// Rule's own Message Template failed.
-	Note       string         `json:"note,omitempty"`
-	Deliveries []DeliveryView `json:"deliveries"`
+	Note string `json:"note,omitempty"`
+	// Diagnosis is the error the Event reports, as it was classified when it happened: a
+	// Data Source failing Event's. Absent for an Event that reports none, or one logged
+	// before diagnoses were kept.
+	Diagnosis  *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
+	Deliveries []DeliveryView       `json:"deliveries"`
 }
 
 // EventPage is a page of the log.
@@ -372,8 +380,14 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 			v.Link = &EventLink{Label: eventLinks[l.Kind].Label, Path: path}
 		}
 		v.MoreLinks = moreLinks(l.Kind, l.At, path, who)
+		if l.Diagnosis != "" {
+			var reported struct{ Error string }
+			_ = json.Unmarshal([]byte(l.Payload), &reported)
+			v.Diagnosis = diagnosis.Load(l.Diagnosis, reported.Error)
+		}
 		for _, d := range l.Deliveries {
-			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error, Reason: d.Reason, User: d.User}
+			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error,
+				Diagnosis: diagnosis.Load(d.Diagnosis, d.Error), Reason: d.Reason, User: d.User}
 			if d.User != "" {
 				dv.ChannelName = book.label(d.User, chans[d.Channel])
 			} else if dv.ChannelName == "" {

@@ -175,27 +175,39 @@ func (m *Manager) Load(ctx context.Context) error {
 		src := Source{ID: d.ID, Kind: d.Kind, Name: d.Name, Enabled: d.Enabled, Created: d.Created}
 		e := &entry{src: src}
 		k, known := m.kinds[d.Kind]
-		var problem string
+		var problem *loadProblem
 		switch {
 		case !known:
-			src.Enabled, problem = false, fmt.Sprintf("This version of Flowmon doesn't know %q data sources.", d.Kind)
+			src.Enabled, problem = false, &loadProblem{diagnosis.UnknownKind, fmt.Sprintf("This version of Flowmon doesn't know %q data sources.", d.Kind)}
 		default:
 			if src.Settings, err = m.open(k, d.Settings); err != nil {
-				src.Enabled, problem = false, "Its passwords can't be decrypted (secret.key changed). Enter them again."
+				src.Enabled, problem = false, &loadProblem{diagnosis.SecretsUnreadable, "Its passwords can't be decrypted (secret.key changed). Enter them again."}
 				m.sourceLogger(d.Kind).Error("data source secrets can't be decrypted; it is off until they are entered again", "source", d.ID, "err", err)
 			}
 		}
 		e.src = src
 		e.health = m.idle(src)
-		if problem != "" {
+		if problem != nil {
 			t := m.now()
-			e.health.State, e.health.Error, e.health.LastError = StateFailing, problem, &t
-			e.health.Diagnosis = diagnosis.Of(errors.New(problem))
+			e.health.State, e.health.Error, e.health.LastError = StateFailing, problem.text, &t
+			e.health.Diagnosis = diagnosis.Of(problem)
+			if problem.code == diagnosis.UnknownKind {
+				e.health.Diagnosis.Params = map[string]string{"kind": d.Kind}
+			}
 		}
 		m.entries[d.ID] = e
 	}
 	return nil
 }
+
+// loadProblem is why a stored Source can't run as it is, worded by Flowmon.
+type loadProblem struct {
+	code diagnosis.Code
+	text string
+}
+
+func (p *loadProblem) Error() string                 { return p.text }
+func (p *loadProblem) DiagnosisCode() diagnosis.Code { return p.code }
 
 // Start runs every enabled Source until ctx ends. Sources changed later start and stop
 // as they change.

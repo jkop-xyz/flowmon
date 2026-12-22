@@ -41,6 +41,9 @@ type NotificationEvent struct {
 	// Note says something about how the message was written, such as that the user's
 	// Message Template failed and the built-in one was used. Empty for nothing to say.
 	Note string
+	// Diagnosis is the error the Event reports, classified when it was born, as JSON
+	// {code, params, raw}; empty for an Event that reports none, or one stored before.
+	Diagnosis string
 }
 
 // Delivery states.
@@ -67,6 +70,9 @@ type NotificationDelivery struct {
 	// SentAt is when a sent delivery was sent.
 	SentAt time.Time
 	Error  string
+	// Diagnosis is Error classified when it happened, as JSON {code, params}; empty
+	// without an error, and for a delivery stored before diagnoses were.
+	Diagnosis string
 	// Reason says why a delivery was suppressed.
 	Reason string
 	Batch  string
@@ -191,9 +197,9 @@ func (s *Store) AddNotificationEvent(ctx context.Context, e NotificationEvent, d
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `INSERT INTO notification_events (id, occurred, rule, kind, subject, title, body, link, payload, counted, note)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		e.ID, e.At.UTC(), e.Rule, e.Kind, e.Subject, e.Title, e.Body, e.Link, e.Payload, e.Counted, e.Note)
+	res, err := tx.ExecContext(ctx, `INSERT INTO notification_events (id, occurred, rule, kind, subject, title, body, link, payload, counted, note, diagnosis)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		e.ID, e.At.UTC(), e.Rule, e.Kind, e.Subject, e.Title, e.Body, e.Link, e.Payload, e.Counted, e.Note, e.Diagnosis)
 	if err != nil {
 		return err
 	}
@@ -208,9 +214,9 @@ func (s *Store) AddNotificationEvent(ctx context.Context, e NotificationEvent, d
 		if !d.SentAt.IsZero() {
 			sent = d.SentAt.UTC()
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_deliveries (event, channel, user_id, state, attempts, next_attempt, sent_at, error, reason, batch)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			d.Event, d.Channel, d.User, d.State, d.Attempts, next, sent, d.Error, d.Reason, d.Batch); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO notification_deliveries (event, channel, user_id, state, attempts, next_attempt, sent_at, error, diagnosis, reason, batch)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			d.Event, d.Channel, d.User, d.State, d.Attempts, next, sent, d.Error, d.Diagnosis, d.Reason, d.Batch); err != nil {
 			return err
 		}
 	}
@@ -323,8 +329,8 @@ func (s *Store) UpdateNotificationDeliveries(ctx context.Context, ds []Notificat
 		if !d.SentAt.IsZero() {
 			sent = d.SentAt.UTC()
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state = ?, attempts = ?, next_attempt = ?, sent_at = ?, error = ?, reason = ?
-			WHERE event = ? AND channel = ? AND user_id = ?`, d.State, d.Attempts, next, sent, d.Error, d.Reason, d.Event, d.Channel, d.User); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state = ?, attempts = ?, next_attempt = ?, sent_at = ?, error = ?, diagnosis = ?, reason = ?
+			WHERE event = ? AND channel = ? AND user_id = ?`, d.State, d.Attempts, next, sent, d.Error, d.Diagnosis, d.Reason, d.Event, d.Channel, d.User); err != nil {
 			return err
 		}
 	}
@@ -394,7 +400,7 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, occurred, rule, kind, subject, title, body, link, payload, counted, note FROM notification_events`+cond+
+	rows, err := s.db.QueryContext(ctx, `SELECT id, occurred, rule, kind, subject, title, body, link, payload, counted, note, diagnosis FROM notification_events`+cond+
 		fmt.Sprintf(` ORDER BY occurred DESC, rowid DESC LIMIT %d OFFSET %d`, limit, max(q.Offset, 0)), args...)
 	if err != nil {
 		return nil, 0, err
@@ -405,7 +411,7 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	var ids []any
 	for rows.Next() {
 		var e LoggedEvent
-		if err := rows.Scan(&e.ID, &e.At, &e.Rule, &e.Kind, &e.Subject, &e.Title, &e.Body, &e.Link, &e.Payload, &e.Counted, &e.Note); err != nil {
+		if err := rows.Scan(&e.ID, &e.At, &e.Rule, &e.Kind, &e.Subject, &e.Title, &e.Body, &e.Link, &e.Payload, &e.Counted, &e.Note, &e.Diagnosis); err != nil {
 			return nil, 0, err
 		}
 		e.At = e.At.UTC()
@@ -420,7 +426,7 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	if len(ids) == 0 {
 		return out, total, nil
 	}
-	drows, err := s.db.QueryContext(ctx, `SELECT event, channel, user_id, state, attempts, next_attempt, sent_at, error, reason, batch FROM notification_deliveries
+	drows, err := s.db.QueryContext(ctx, `SELECT event, channel, user_id, state, attempts, next_attempt, sent_at, error, diagnosis, reason, batch FROM notification_deliveries
 		WHERE event IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY channel, user_id`, ids...)
 	if err != nil {
 		return nil, 0, err
@@ -429,7 +435,7 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	for drows.Next() {
 		var d NotificationDelivery
 		var next, sent sql.NullTime
-		if err := drows.Scan(&d.Event, &d.Channel, &d.User, &d.State, &d.Attempts, &next, &sent, &d.Error, &d.Reason, &d.Batch); err != nil {
+		if err := drows.Scan(&d.Event, &d.Channel, &d.User, &d.State, &d.Attempts, &next, &sent, &d.Error, &d.Diagnosis, &d.Reason, &d.Batch); err != nil {
 			return nil, 0, err
 		}
 		d.Next, d.SentAt = next.Time.UTC(), sent.Time.UTC()

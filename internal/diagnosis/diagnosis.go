@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -42,6 +43,10 @@ const (
 	Unreachable Code = "unreachable"
 	// NoLines: a Source that senders push to heard nothing for "minutes".
 	NoLines Code = "no_lines"
+	// SecretsUnreadable: stored passwords can't be decrypted, because secret.key changed.
+	SecretsUnreadable Code = "secrets_unreadable"
+	// UnknownKind: "kind", a kind of Data Source this version of Flowmon doesn't have.
+	UnknownKind Code = "unknown_kind"
 	// Unknown is anything else. The UI shows the raw text.
 	Unknown Code = "unknown"
 )
@@ -69,6 +74,31 @@ func Of(err error) *Diagnosis {
 	}
 	d := Classify(err)
 	return &d
+}
+
+// stored is the part of a Diagnosis a store keeps beside the error's text.
+type stored struct {
+	Code   Code              `json:"code"`
+	Params map[string]string `json:"params,omitempty"`
+}
+
+// Stored is d as a store keeps it beside the error's text: its code and params as JSON.
+func (d Diagnosis) Stored() string {
+	b, _ := json.Marshal(stored{d.Code, d.Params})
+	return string(b)
+}
+
+// Load is the Diagnosis of raw that Stored kept, or nil for no error. A row stored before
+// diagnoses were, or one that can't be read, has only its text, and is classified from it.
+func Load(kept, raw string) *Diagnosis {
+	if raw == "" && kept == "" {
+		return nil
+	}
+	var st stored
+	if kept == "" || json.Unmarshal([]byte(kept), &st) != nil || st.Code == "" {
+		return Of(errors.New(raw))
+	}
+	return &Diagnosis{Code: st.Code, Params: st.Params, Raw: raw}
 }
 
 // Classify says what err is. It never fails: an error it doesn't know is Unknown.

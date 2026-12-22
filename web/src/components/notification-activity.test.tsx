@@ -162,6 +162,31 @@ describe("Activity", () => {
     expect(screen.queryByRole("group")).toBeNull()
   })
 
+  it("says the diagnosis logged with the Event after the source is healthy again", async () => {
+    sources = [{ id: "s1", kind: "syslog", name: "Old AP", enabled: true, settings: {}, health: { state: "ok", since: "" } }]
+    const diagnosis = { code: "port_in_use" as const, params: { proto: "udp", port: "5514" }, raw: clash }
+    events = [event(1, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Old AP is failing", body: `Syslog source "Old AP" can't be read: ${clash}`, diagnosis })]
+    renderActivity()
+    expect(await screen.findByText(`Syslog source "Old AP" can't be read.`)).toBeTruthy()
+    expect(screen.getByRole("group", { name: "UDP port 5514 is already in use" })).toBeTruthy()
+  })
+
+  it("says why a delivery failed in words, and the raw text for an error it can't read", async () => {
+    const refused = "Post \"http://192.0.2.9/hook\": dial tcp 192.0.2.9:80: connect: connection refused"
+    events = [
+      event(1, {
+        deliveries: [
+          { channel: "c1", channelName: "Hook", state: "failed", attempts: 4, error: refused, diagnosis: { code: "connection_refused", params: { host: "192.0.2.9", port: "80" }, raw: refused } },
+          { channel: "c2", channelName: "Old", state: "failed", attempts: 4, error: "sink says no" },
+        ],
+      }),
+    ]
+    renderActivity()
+    expect(await screen.findByText("Nothing answers at 192.0.2.9:80")).toBeTruthy()
+    expect(screen.getByText("sink says no")).toBeTruthy()
+    expect(screen.queryByText(refused)).toBeNull()
+  })
+
   it("names a Device as every page does: the address first when the name is only the vendor's guess", async () => {
     const mac = "02:00:00:00:00:07"
     devices = { [mac]: { mac, vendor: "Espressif", addresses: [{ address: "192.168.88.51", firstSeen: "", lastSeen: "" }] } }
