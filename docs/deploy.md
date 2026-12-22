@@ -38,7 +38,7 @@ The Quadlet declares its own health check (`HealthCmd=flowmon healthcheck`), bec
 
 ## Stopping
 
-When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
+When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
 
 ## Why host networking
 

@@ -74,7 +74,7 @@ Turn on `FLOWMON_CLICKHOUSE_TLS=true` (Settings has the same switch) and use the
 
 ## When ClickHouse goes away
 
-**The Log Store.** Lines that arrive while the server restarts or can't be reached wait in Flowmon's memory, up to 100,000 lines or about 128 MiB, and are stored when it is back. After that log senders are told to keep theirs. Stopping Flowmon meanwhile loses what waits. [Logs](logs.md#when-the-log-store-is-down) has the details.
+**The Log Store.** Lines that arrive while the server restarts, can't be reached or refuses them wait in Flowmon's memory, up to 100,000 lines or about 128 MiB, and are stored when it is back. After that log senders are told to keep theirs. Stopping Flowmon meanwhile loses what waits. [Logs](logs.md#when-the-log-store-is-down) has the details.
 
 ## Moving Flow Data
 

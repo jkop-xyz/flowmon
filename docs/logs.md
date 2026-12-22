@@ -109,15 +109,31 @@ Every log Data Source has a **Quiet after** setting, 30 minutes unless changed: 
 
 ## When the Log Store is down
 
-This matters when the Log Store is on [ClickHouse](clickhouse.md), whose server can restart or be unreachable while Flowmon runs.
+This matters most when the Log Store is on [ClickHouse](clickhouse.md), whose server can restart, be unreachable or refuse lines while Flowmon runs.
 
-- Flowmon keeps the lines it has accepted in its write queue, in memory, and tries again until ClickHouse takes them: after a quarter of a second at first, then up to every five seconds. Each line is then stored once, also when the connection broke after ClickHouse had stored it.
-- The queue holds 100,000 lines or about 128 MiB of them, whichever comes first. When it is full, nothing more is accepted. OTLP and journal senders get `503` and keep their lines, TCP and TLS syslog senders are slowed down, and UDP syslog lines are lost and counted, because UDP can't be told to wait. Flowmon's own records are then kept in memory only.
-- A banner says that the Log Store isn't taking lines. The **Log Store** row under Settings → Storage has the reason and how many lines wait, and `/metrics` has `flowmon_logstore_queue_length`.
-- An overloaded server, one out of disk space and a read-only one are waited for in the same way. Lines ClickHouse refuses for a reason that waiting doesn't mend, such as a missing right, a changed password or a dropped table, are dropped, counted as **Failed** in that row, and logged.
-- Lines in the queue are lost when Flowmon stops. If the Log Store is down at that moment, Flowmon tries for three more seconds, then logs how many lines it lost. If Flowmon is killed or crashes, it can't log that. So start ClickHouse again before you restart Flowmon.
+- Flowmon keeps the lines it has accepted in its write queue, in memory, and tries again until the Log Store takes them: after a quarter of a second at first, then up to every five seconds. The reason makes no difference: a server that is down or overloaded, a full disk, a missing right, a changed password and a missing table are all waited for. Each line is then stored once, also when the connection broke after ClickHouse had stored it.
+- The queue holds 100,000 lines or about 128 MiB of them, whichever comes first. When it is full, nothing more is accepted, and what happens to new lines depends on the sender (below).
+- A banner says that the Log Store isn't taking lines. The **Log Store** row under Settings → Storage has the reason and how many lines wait, and `/metrics` has `flowmon_logstore_queue_length`. A server that hangs is reported after about five seconds.
+- Lines go to the Log Store at most 5,000 or about 8 MiB at a time. If the server keeps refusing a batch, for example because its memory limit is too low, Flowmon sends smaller ones.
+- A line is dropped only if it can't be stored: its time is outside the years 1900 to 2299, or the server keeps refusing it alone while other lines go in. It is counted as **Failed** in that row and logged. While the server refuses every line, all of them wait.
+- If another Flowmon takes over the ClickHouse database, this one accepts no more log lines and keeps the ones that wait. Restart it once the other one is stopped.
+- Lines in the queue are lost when Flowmon stops. If the Log Store is down at that moment, Flowmon tries for three more seconds (up to ten if the server hangs), then logs how many lines it lost, while it goes on writing the last Flows. Its own records from then on go to its standard output only. If Flowmon is killed or crashes, it can't log that. So start ClickHouse again before you restart Flowmon.
 
-With the built-in DuckDB there is no server to lose. If a write to its file fails, for example because the disk is full, those lines are dropped, counted as **Failed** and logged.
+With the built-in DuckDB there is no server to lose. If a write to its file fails, for example because the disk is full, the lines wait in the same way.
+
+### What senders see
+
+A mistake such as a revoked right can stop the Log Store for days. Flowmon's memory stays bounded, so once the queue is full the lines are up to the senders:
+
+| Sender | While the queue is full |
+|---|---|
+| OTLP | Gets `503` with `Retry-After` and keeps its lines as far as its own buffer and retry limit allow. After that it drops them, on its side. |
+| Journal | Gets `503`. The lines stay in the journal, and the uploader sends them later, unless journald has deleted them by then to stay within its size limit. |
+| Syslog over TCP or TLS | Flowmon stops reading, so the sender stalls. One with a queue of its own, such as rsyslog with a disk queue, loses nothing until that is full. **One without a queue can block the program that writes the log**, until the Log Store works again or the Data Source is disabled. |
+| Syslog over UDP | The lines are lost and counted on the Data Source's row. UDP can't be told to wait. |
+| Flowmon itself | Its own records are kept in memory only. |
+
+So give a TCP syslog sender a queue, and watch for the banner. Correct the cause on the ClickHouse server if you can: the lines that wait are then stored. A new password or address in Flowmon's own settings needs a restart, which loses them.
 
 ## Journal (Podman servers and systemd hosts)
 
@@ -228,7 +244,7 @@ Restart Docker. New containers then log with `CONTAINER_NAME` and `CONTAINER_ID`
 - While Flowmon is stopped, the uploader gets connection errors, keeps its place, and sends everything when Flowmon is back.
 - A request can legitimately be a whole backlog, because the uploader sends all it hasn't sent in one request, and after a failure it starts again with entries Flowmon already has. Flowmon reads it as it streams in and queues it a thousand lines at a time (or 8 MiB). Each read that brings bytes gives the request 30 more seconds, as long as it arrives at 64 KiB/s (about half a megabit) or faster, so a slow link still gets a resend across but a trickle is cut off. A request that brings more than 1 GiB of new entries is answered `413` after the first 1 GiB is stored, and the next attempt carries on.
 - Entries without a `__CURSOR` can't be deduplicated, are always stored, and don't count towards that limit.
-- Known limit: an entry counts as stored once the write queue has it, and the uploader is then told `202`. The queue is in memory, so an entry in it is lost if Flowmon stops before the Log Store has taken it, or if the Log Store refuses it for good. [When the Log Store is down](#when-the-log-store-is-down) has the details.
+- Known limit: an entry counts as stored once the write queue has it, and the uploader is then told `202`. The queue is in memory, so an entry in it is lost if Flowmon stops before the Log Store has taken it, or if it is one the Log Store can't store. [When the Log Store is down](#when-the-log-store-is-down) has the details.
 
 ### Check it works
 
