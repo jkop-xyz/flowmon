@@ -57,7 +57,7 @@ Forgot the admin password? Run `docker exec -it flowmon flowmon admin reset-pass
 - Receives IPFIX, NetFlow v9 and NetFlow v5 over UDP, including biflows (RFC 5103) and sampled exports, which are scaled up and marked as estimates.
 - Gives every Flow a Direction (inbound, outbound, internal or transit) from the router's Interface Roles or your Local Networks. [Internal Exporters](docs/internal-exporters.md), such as a hypervisor, add the traffic the router can't see without counting anything twice.
 - The Overview shows bandwidth, the Devices and domains using the line right now, and the line's load from the router's own counters. A world map and top lists show countries, ASN Owners, Remote IPs and Service Ports, also for ranges older than raw retention.
-- The Flow Explorer filters, sorts and pages raw Flows, and it shows every field each Flow arrived with.
+- The Flow Explorer filters, sorts and pages raw Flows, groups them by Local Host, Peer, Service or Exporter with sums, and shows every field each Flow arrived with.
 - Finds each Flow's Device from the MAC addresses in the record, with vendor names from the IEEE registries. A Device keeps its name when its address changes, and Private Addresses that rotate can be merged into one Device. Host Labels name an address or a whole prefix, such as the `/64` of an IPv6 network.
 - Gives each Remote IP its country and ASN Owner from GeoIP, its reverse DNS name, and its registration details from RDAP. Domain Attribution matches Flows to the domains that were looked up.
 - Collects AdGuard Home's query log: every lookup, which Device asked, and what was blocked.
