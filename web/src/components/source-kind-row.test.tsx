@@ -2,7 +2,7 @@
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query"
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MemoryRouter } from "react-router"
+import { Link, MemoryRouter, Route, Routes } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
@@ -42,21 +42,39 @@ let sources: DataSource[]
 let puts: { id: string; body: SourceInput }[]
 /** What GET /api/sources waits for before it answers. */
 let onGet: () => Promise<unknown>
+/** What a save waits for before the server stores it. */
+let onSave: () => Promise<unknown>
+/** Holds the saves from now on until the returned function is called. */
+function holdSaves() {
+  let release = () => {}
+  const held = new Promise<void>((ok) => (release = ok))
+  onSave = () => held
+  return release
+}
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
 beforeEach(() => {
   puts = []
   onGet = async () => {}
+  onSave = async () => {}
   Element.prototype.scrollIntoView = vi.fn()
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && url === "/api/sources") {
+        const body = JSON.parse(String(init.body)) as SourceInput
+        await onSave()
+        const { password: _, ...settings } = body.settings
+        sources = [...sources, source("made", body.name, { ...body, settings })]
+        return json(sources.at(-1))
+      }
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as SourceInput
         const id = String(url).split("/").pop()!
+        await onSave()
         puts.push({ id, body })
         const { password, ...settings } = body.settings
         const saved = { ...sources.find((s) => s.id === id)!, ...body, settings }
@@ -89,7 +107,11 @@ async function show(...given: DataSource[]) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[`/sources?adguard=${given[0].id}`]}>
         <ConfirmProvider>
-          <SourcesPage />
+          <Link to="/flows">Flows</Link>
+          <Routes>
+            <Route path="/sources" element={<SourcesPage />} />
+            <Route path="/flows" element={<p>Flows page</p>} />
+          </Routes>
         </ConfirmProvider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -102,6 +124,10 @@ const replace = async (el: HTMLInputElement, text: string) => {
   await userEvent.type(el, text)
 }
 const save = (id: string) => userEvent.click(within(input(id, "name").closest("form")!).getByRole("button", { name: "Save" }))
+/** A save ends with the focus on the kind's row. Before that, it would move away from what is typed. */
+const saved = () => waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^AdGuard Home/ })))
+/** Long enough for an answer to be drawn, and for the focus to move if it is going to. */
+const settle = () => act(() => new Promise((r) => setTimeout(r, 60)))
 const poll = (change?: (s: DataSource[]) => DataSource[]) =>
   act(async () => {
     if (change) sources = change(sources)
@@ -117,11 +143,91 @@ describe("a Data Source's form", () => {
     await replace(input("a", "url"), "http://192.0.2.99")
     await save("a")
     await waitFor(() => expect(puts).toHaveLength(1))
-    await waitFor(() => expect(input("a", "url").value).toBe("http://192.0.2.99"))
+    await saved()
+    expect(input("a", "url").value).toBe("http://192.0.2.99")
     await replace(input("a", "name"), "Alpha 2")
     await save("a")
     await waitFor(() => expect(puts).toHaveLength(2))
     expect(puts[1].body).toMatchObject({ name: "Alpha 2", settings: { url: "http://192.0.2.99" } })
+  })
+
+  it("keeps what is typed while a save is under way, with the focus in it, for the next save", async () => {
+    await show(source("a", "Alpha"))
+    const release = holdSaves()
+    await replace(input("a", "url"), "http://192.0.2.99")
+    await replace(input("a", "name"), "Alpha 2")
+    await save("a")
+    await replace(input("a", "interval"), "60")
+    // Back to how it was before the save is a change to what is being saved.
+    await replace(input("a", "name"), "Alpha")
+    release()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await settle()
+    expect(puts[0].body).toMatchObject({ name: "Alpha 2", settings: { url: "http://192.0.2.99", interval: "15" } })
+    expect([input("a", "name").value, input("a", "url").value, input("a", "interval").value]).toEqual(["Alpha", "http://192.0.2.99", "60"])
+    expect(document.activeElement).toBe(input("a", "name"))
+    await save("a")
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(puts[1].body).toMatchObject({ name: "Alpha", settings: { url: "http://192.0.2.99", interval: "60" } })
+  })
+
+  it("carries what is typed while a new source is being added into that source's form", async () => {
+    await show(source("a", "Alpha"))
+    await userEvent.click(screen.getByRole("button", { name: /^Add/ }))
+    await waitFor(() => expect(input("new", "url")).toBeTruthy())
+    await settle()
+    const release = holdSaves()
+    await replace(input("new", "name"), "Beta")
+    await userEvent.type(input("new", "url"), "http://192.0.2.2")
+    await userEvent.click(within(input("new", "name").closest("form")!).getByRole("button", { name: "Add" }))
+    await replace(input("new", "interval"), "60")
+    await userEvent.click(input("a", "name"))
+    release()
+    await waitFor(() => expect(input("made", "interval")).toBeTruthy())
+    expect(input("new", "name")).toBeNull()
+    expect([input("made", "name").value, input("made", "url").value, input("made", "interval").value]).toEqual(["Beta", "http://192.0.2.2", "60"])
+    expect(sources.at(-1)!.settings.interval).toBe("")
+    await saved()
+    await userEvent.click(within(input("made", "name").closest("form")!).getByRole("button", { name: "Cancel" }))
+    expect(input("made", "interval").value).toBe(sources.at(-1)!.settings.interval)
+  })
+
+  it("sends what a poll brought for a field whose typed text was taken back", async () => {
+    await show(source("a", "Alpha"))
+    await userEvent.type(input("a", "name"), "x")
+    await poll((all) => all.map((s) => ({ ...s, name: "Renamed" })))
+    await userEvent.type(input("a", "name"), "{Backspace}")
+    expect(input("a", "name").value).toBe("Renamed")
+    await replace(input("a", "interval"), "60")
+    await save("a")
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body).toMatchObject({ name: "Renamed", settings: { interval: "60" } })
+  })
+
+  it("doesn't bring back someone who left the page while it was saving", async () => {
+    await show(source("a", "Alpha"))
+    const release = holdSaves()
+    await replace(input("a", "name"), "Alpha 2")
+    await save("a")
+    await userEvent.click(screen.getByRole("link", { name: "Flows" }))
+    release()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await settle()
+    expect(screen.getByText("Flows page")).toBeTruthy()
+  })
+
+  it("doesn't take the focus from another form when its save is done", async () => {
+    await show(source("a", "Alpha"), source("b", "Beta"))
+    await userEvent.click(screen.getByRole("button", { name: /^Beta/ }))
+    const release = holdSaves()
+    await replace(input("a", "name"), "Alpha 2")
+    await save("a")
+    await userEvent.click(input("b", "name"))
+    release()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await settle()
+    expect(input("a", "name").value).toBe("Alpha 2")
+    expect(document.activeElement).toBe(input("b", "name"))
   })
 
   it("never keeps a secret an answer carried in the cache", async () => {

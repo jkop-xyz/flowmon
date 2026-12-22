@@ -1,13 +1,13 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { Activity, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
 import { Diagnosis, TestOutcome } from "@/components/diagnosis"
 import { KindEnabled, KindFields, KindName } from "@/components/kind-form"
-import { fixField, useKindForm } from "@/lib/kind-form"
+import { fixField, useKindForm, type KindDraft } from "@/lib/kind-form"
 import { focusField, type DiagnosisFixes } from "@/lib/diagnosis"
 import { FormActions, FormError, Section, TimeAgo } from "@/components/page"
 import { NamedStatus, Status } from "@/components/status"
@@ -84,7 +84,12 @@ export function SourceKindRow({
   // By source: a new number remounts its form, which resets it (Cancel, saving). Closing the row does
   // not, and the forms of other sources keep what was typed in them.
   const [resets, setResets] = useState<Record<string, number>>({})
-  const reset = (id: string) => setResets((old) => ({ ...old, [id]: (old[id] ?? 0) + 1 }))
+  const reset = (id: string) => {
+    setResets((old) => ({ ...old, [id]: (old[id] ?? 0) + 1 }))
+    setCarried(undefined)
+  }
+  // What was typed into the add form while it was saving, for the form of the source it made.
+  const [carried, setCarried] = useState<{ id: string; draft: KindDraft }>()
   // A key Flowmon just made is shown once, then forgotten.
   const [issued, setIssued] = useState<{ id: string; name: string; key: string }>()
   const picked = params.get(kind.name)
@@ -125,7 +130,11 @@ export function SourceKindRow({
           <SourceForm
             kind={kind}
             fill={fillsOf(params)}
-            onDone={(saved) => pick(saved?.id ?? null)}
+            onSaved={(saved, { unsent, here }) => {
+              setCarried(unsent && { id: saved.id, draft: unsent })
+              // Carried text is brought into view, wherever the person is by now.
+              pick(here || unsent ? saved.id : null)
+            }}
             onIssued={showIssued}
             onCancel={() => pick(null)}
           />
@@ -164,10 +173,14 @@ export function SourceKindRow({
                     key={`${s.id}/${resets[s.id] ?? 0}`}
                     kind={kind}
                     source={s}
-                    onDone={(saved) => {
-                      pick(saved?.id ?? null)
+                    draft={carried?.id === s.id ? carried.draft : undefined}
+                    onSaved={(saved, { unsent, here }) => {
+                      // With more typed meanwhile, the form stays as it is, and so does the focus.
+                      if (unsent) return
+                      if (here) pick(saved.id)
                       reset(s.id)
                     }}
+                    onDeleted={() => picked === s.id && pick(null)}
                     onIssued={showIssued}
                     onCancel={() => reset(s.id)}
                   />
@@ -279,7 +292,9 @@ function SourceForm({
   kind,
   source,
   fill = {},
-  onDone,
+  draft,
+  onSaved,
+  onDeleted,
   onIssued,
   onCancel,
 }: {
@@ -287,27 +302,41 @@ function SourceForm({
   source?: DataSource
   /** Values a link filled in for a new source, by field key. */
   fill?: Record<string, string>
-  /** After saving (with what was saved) or deleting. */
-  onDone: (saved?: DataSource) => void
+  /** Unsaved changes the form begins with. */
+  draft?: KindDraft
+  /**
+   * After saving, while the form is still on the page: what was changed since it was sent, and
+   * whether the person is still `here` (not in another field or form).
+   */
+  onSaved: (saved: DataSource, at: { unsent?: KindDraft; here: boolean }) => void
+  onDeleted?: () => void
   /** After adding or rotating made a key, which only this answer has. */
   onIssued: (saved: DataSource) => void
   onCancel?: () => void
 }) {
   const queryClient = useQueryClient()
   const id = (k: string) => `source-${source?.id ?? "new"}-${k}`
-  const form = useKindForm({ fields: kind.fields, stored: source, fill, defaultName: kind.title, thing: "Data Source", id })
-  const { name } = form
+  const form = useKindForm({ fields: kind.fields, stored: source, fill, draft, defaultName: kind.title, thing: "Data Source", id })
   // A Data Source's secrets go in its settings, where an empty one keeps what is stored.
-  const input = (): SourceInput => ({ kind: kind.name, name, enabled: form.enabled, settings: form.values })
+  const input = (): SourceInput => ({ kind: kind.name, name: form.name, enabled: form.enabled, settings: form.values })
+  const root = useRef<HTMLFormElement>(null)
   const save = useSaveMutation({
-    mutationFn: () => (source ? updateSource(source.id, input()) : createSource(input())),
-    onSuccess: (next) => {
+    mutationFn: (sent: { input: SourceInput; draft: KindDraft }) =>
+      source ? updateSource(source.id, sent.input) : createSource(sent.input),
+    onSuccess: (next, sent) => {
       refreshSources(queryClient, next)
       void queryClient.invalidateQueries({ queryKey: roots.domains })
       onIssued(next)
-      onDone(next)
+      if (!root.current) return
+      const unsent = form.unsent(sent.draft, next)
+      if (unsent) {
+        form.keep(unsent)
+        test.reset()
+      }
+      const at = document.activeElement
+      onSaved(next, { unsent, here: !at || at === document.body || root.current.contains(at) })
     },
-  }, { success: source ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Data Source" })
+  }, { success: (_sent, next) => `${next.name} ${source ? "saved" : "added"}.`, failed: "Couldn't save the Data Source" })
   const rotate = useSaveMutation({
     mutationFn: () => rotateSource(source!.id),
     onSuccess: (next) => {
@@ -319,18 +348,18 @@ function SourceForm({
     mutationFn: () => deleteSource(source!.id),
     onSuccess: () => {
       refreshSources(queryClient)
-      onDone()
+      if (root.current) onDeleted?.()
     },
   }, { success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" })
   const confirm = useConfirm()
   const test = useMutation({ mutationFn: () => testSource({ ...input(), id: source?.id }) })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (form.validate()) save.mutate()
+    if (form.validate()) save.mutate({ input: input(), draft: form.draft })
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+    <form ref={root} onSubmit={submit} noValidate className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <KindName form={form} />
         <KindFields form={form} />

@@ -67,6 +67,17 @@ describe("a kind form", () => {
     expect(JSON.stringify(result.current.draft)).toBe(clean)
   })
 
+  it("turns a switch the way it was clicked, also back to how it was before a poll changed it", () => {
+    const { result, rerender } = renderHook(
+      (s: typeof stored) => useKindForm({ fields, stored: s, defaultName: "New", thing: "Channel", id: (k) => k }),
+      { initialProps: stored },
+    )
+    act(() => result.current.setEnabled(false))
+    rerender({ ...stored, enabled: false })
+    act(() => result.current.setEnabled(true))
+    expect(result.current.enabled).toBe(true)
+  })
+
   it("keeps what a link filled in for a new one after the link leaves the address", () => {
     const { result, rerender } = renderHook(
       (fill: Record<string, string>) => useKindForm({ fields, fill, defaultName: "New", thing: "Data Source", id: (k) => k }),

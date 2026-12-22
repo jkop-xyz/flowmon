@@ -1,6 +1,7 @@
 import { useState } from "react"
 
 import type { FixSetting } from "@/lib/diagnosis"
+import { changed, choose, leftAfter, shown, typeText, type Edits } from "@/lib/edits"
 import { missing, useFieldErrors } from "@/lib/field-errors"
 
 /** One setting of a kind of Data Source or Channel; the form is drawn from these. */
@@ -28,6 +29,12 @@ export type KindField = {
 /** What is stored of the thing the form edits: secrets are only named in `secretsSet`. */
 type Stored = { name: string; enabled: boolean; settings: Record<string, string>; secretsSet: string[] }
 
+/**
+ * Everything the person changed in the form and hasn't saved: values by field key, with the name
+ * under "name" and the switch under "enabled", and the stored secrets to remove.
+ */
+export type KindDraft = { edits: Edits<string>; cleared: string[] }
+
 /** A field's value as it decides where the thing connects, so "https://a/" and "https://a" are one place. */
 function endpointText(f: KindField, v = "") {
   if (f.type === "url") return v.trim().replace(/\/+$/, "")
@@ -45,6 +52,7 @@ export function useKindForm({
   fields,
   stored,
   fill = {},
+  draft: given = { edits: {}, cleared: [] },
   defaultName,
   thing,
   id,
@@ -53,6 +61,8 @@ export function useKindForm({
   stored?: Stored
   /** Values a link filled in for a new one, by field key. */
   fill?: Record<string, string>
+  /** Unsaved changes to begin with, carried over from another form. */
+  draft?: KindDraft
   defaultName: string
   thing: string
   /** The id of a field's input, by key; "name" is the name's. */
@@ -64,21 +74,21 @@ export function useKindForm({
     name: defaultName,
     settings: Object.fromEntries(fields.map((f) => [f.key, fill[f.key] ?? f.default ?? ""])),
   }))
-  const saved = {
-    name: stored?.name ?? initial.name,
-    enabled: stored?.enabled ?? true,
-    values: Object.fromEntries(
-      fields.map((f) => [f.key, f.type === "secret" ? "" : (stored?.settings[f.key] ?? initial.settings[f.key])]),
+  const savedAs = (of?: Stored): Record<string, string> => ({
+    ...Object.fromEntries(
+      fields.map((f) => [f.key, f.type === "secret" ? "" : (of?.settings[f.key] ?? initial.settings[f.key])]),
     ),
-  }
+    name: of?.name ?? initial.name,
+    enabled: String(of?.enabled ?? true),
+  })
+  const saved = savedAs(stored)
   // Only what the person changed. The rest shows what is stored now, so a poll or another save
   // reaches the form, and saving never puts an old value back.
-  const [edits, setEdits] = useState<{ name?: string; enabled?: boolean; values: Record<string, string> }>({ values: {} })
-  const name = edits.name ?? saved.name
-  const enabled = edits.enabled ?? saved.enabled
-  const values: Record<string, string> = { ...saved.values, ...edits.values }
-  // Stored secrets the form removes when it saves.
-  const [cleared, setCleared] = useState<string[]>([])
+  const [draft, setDraft] = useState(given)
+  const { cleared } = draft
+  const { name, enabled, ...values } = shown(draft.edits, saved)
+  const edit = (change: typeof typeText, key: string, v: string) =>
+    setDraft((old) => ({ ...old, edits: change(old.edits, saved, key, v) }))
   const moved =
     !!stored &&
     fields.some((f) => f.endpoint && endpointText(f, values[f.key]) !== endpointText(f, stored.settings[f.key]))
@@ -98,27 +108,38 @@ export function useKindForm({
     name,
     setName: (v: string) => {
       clear("name")
-      setEdits((old) => ({ ...old, name: v === saved.name ? undefined : v }))
+      edit(typeText, "name", v)
     },
-    enabled,
-    setEnabled: (v: boolean) => setEdits((old) => ({ ...old, enabled: v === saved.enabled ? undefined : v })),
+    enabled: enabled === "true",
+    setEnabled: (v: boolean) => edit(choose, "enabled", String(v)),
     values,
     set: (key: string, v: string) => {
       clear(key)
-      setEdits((old) => {
-        const { [key]: _was, ...others } = old.values
-        return { ...old, values: v === saved.values[key] ? others : { ...others, [key]: v } }
-      })
+      const { type } = fields.find((f) => f.key === key)!
+      edit(type === "bool" || type === "select" ? choose : typeText, key, v)
     },
     cleared,
     toggleCleared: (key: string) =>
-      setCleared((old) => (old.includes(key) ? old.filter((k) => k !== key) : [...old, key])),
+      setDraft(({ edits, cleared: old }) => ({
+        edits,
+        cleared: old.includes(key) ? old.filter((k) => k !== key) : [...old, key],
+      })),
     moved,
     isStored,
     off,
     errors,
-    /** What a draft guard compares. */
-    draft: { ...edits, cleared },
+    /** What a draft guard compares, and what a save hands to `unsent`. */
+    draft: { edits: changed(draft.edits, saved), cleared },
+    /** What the person changed after `sent` went out, once that is saved as `now`; undefined when nothing. */
+    unsent: (sent: KindDraft, now: Stored): KindDraft | undefined => {
+      const left = {
+        edits: leftAfter(draft.edits, sent.edits, savedAs(now)),
+        cleared: cleared.filter((key) => !sent.cleared.includes(key)),
+      }
+      return Object.keys(left.edits).length + left.cleared.length > 0 ? left : undefined
+    },
+    /** Goes on with only `left` unsaved. */
+    keep: (left: KindDraft) => setDraft(left),
     /** Marks the fields left empty; false while any is. */
     validate: () =>
       check({

@@ -48,9 +48,12 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
   const [editing, setEditing] = useState<string | null>(null)
   // The setting a fix opened the sheet at.
   const [focus, setFocus] = useState<FixSetting>()
+  // Counts the sheet's openings, so each starts afresh.
+  const [opening, setOpening] = useState(0)
   const edit = (id: string | null, at?: FixSetting) => {
     setEditing(id)
     setFocus(at)
+    setOpening((n) => n + 1)
   }
   const refresh = (saved?: Channel) => {
     if (saved) queryClient.setQueryData(key, (old) => old && { ...old, channels: withSaved(old.channels, saved)! })
@@ -136,7 +139,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
         title={self ? "Your Channels" : `${n.username}'s Channels`}
         description={<>Visible only to {self ? "you" : "them"} and to admins.</>}
         hint={<>A Rule that names {who} sends to each one that is on.</>}
-        action={<AddButton noun="Channel" onClick={() => setEditing("new")} />}
+        action={<AddButton noun="Channel" onClick={() => edit("new")} />}
       >
         {n.channels.length === 0 ? (
           <p className="text-sm text-muted-foreground">None yet. Add an ntfy topic or a webhook, then send it a test message.</p>
@@ -231,7 +234,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
       </Section>
 
       <ChannelSheet
-        key={editing ?? "closed"}
+        key={opening}
         api={api.channels}
         kinds={n.kinds}
         channel={edited}
@@ -239,6 +242,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
         focus={focus}
         onClose={() => edit(null)}
         onSaved={refresh}
+        onAdded={setEditing}
       />
     </div>
   )

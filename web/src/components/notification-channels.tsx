@@ -1,14 +1,14 @@
 import { eventDigestQuery } from "@/lib/queries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, CircleCheck, Send, Trash2 } from "lucide-react"
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { Diagnosis, TestOutcome } from "@/components/diagnosis"
 import { KindEnabled, KindFields, KindName } from "@/components/kind-form"
-import { fixField, useKindForm } from "@/lib/kind-form"
+import { fixField, useKindForm, type KindDraft } from "@/lib/kind-form"
 import { Status } from "@/components/status"
 import { focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
@@ -61,9 +61,12 @@ export function ChannelsTab() {
   const [editing, setEditing] = useState<string | null>(null)
   // The setting a fix opened the sheet at.
   const [focus, setFocus] = useState<FixSetting>()
+  // Counts the sheet's openings, so each starts afresh.
+  const [opening, setOpening] = useState(0)
   const edit = (id: string | null, at?: FixSetting) => {
     setEditing(id)
     setFocus(at)
+    setOpening((n) => n + 1)
   }
   const refresh = (saved?: Channel) => {
     const { queryKey } = notificationChannelsQuery()
@@ -107,7 +110,7 @@ export function ChannelsTab() {
         description="Where messages go."
         hintLabel="Channels"
         hint="Each Channel has its own Send test button, so you know it works before a Rule needs it."
-        action={canChannels && <AddButton noun="Channel" onClick={() => setEditing("new")} />}
+        action={canChannels && <AddButton noun="Channel" onClick={() => edit("new")} />}
       />
       {publicUrlMissing && (
         <p className="text-sm text-muted-foreground">
@@ -122,7 +125,7 @@ export function ChannelsTab() {
         <EmptyState
           icon={Bell}
           title="No Channels yet"
-          action={canChannels && <AddButton noun="Channel" onClick={() => setEditing("new")} />}
+          action={canChannels && <AddButton noun="Channel" onClick={() => edit("new")} />}
         >
           <p>Add an ntfy topic or a webhook, then send it a test message.</p>
         </EmptyState>
@@ -152,7 +155,7 @@ export function ChannelsTab() {
         <UserEmailChannel channels={channels.data} />
       </WriteGate>
       <ChannelSheet
-        key={editing ?? "closed"}
+        key={opening}
         api={sharedChannels}
         kinds={kinds.data}
         channel={editChannel}
@@ -160,6 +163,7 @@ export function ChannelsTab() {
         focus={focus}
         onClose={() => edit(null)}
         onSaved={refresh}
+        onAdded={setEditing}
       />
     </div>
   )
@@ -343,6 +347,7 @@ export function ChannelSheet({
   focus,
   onClose,
   onSaved,
+  onAdded,
 }: {
   api: ChannelApi
   kinds: ChannelKind[]
@@ -353,6 +358,8 @@ export function ChannelSheet({
   onClose: () => void
   /** After saving (with what was saved) or deleting. */
   onSaved: (saved?: Channel) => void
+  /** After adding a Channel while more was typed: the sheet stays, and edits the Channel with this id. */
+  onAdded: (id: string) => void
 }) {
   const [kindName, setKindName] = useState(channel?.kind ?? kinds[0]?.kind ?? "")
   const kind = kinds.find((k) => k.kind === kindName)
@@ -384,6 +391,7 @@ export function ChannelSheet({
             onKind={setKindName}
             onClose={onClose}
             onSaved={onSaved}
+            onAdded={onAdded}
           />
         )}
       </SheetContent>
@@ -399,6 +407,7 @@ function ChannelForm({
   onKind,
   onClose,
   onSaved,
+  onAdded,
 }: {
   api: ChannelApi
   kinds: ChannelKind[]
@@ -408,10 +417,11 @@ function ChannelForm({
   onClose: () => void
   /** After saving (with what was saved) or deleting. */
   onSaved: (saved?: Channel) => void
+  /** After adding a Channel while more was typed: the sheet stays, and edits the Channel with this id. */
+  onAdded: (id: string) => void
 }) {
   const id = (k: string) => `channel-${channel?.id ?? "new"}-${k}`
   const form = useKindForm({ fields: kind.fields, stored: channel, defaultName: kind.name, thing: "Channel", id })
-  const { name } = form
   // A Channel's secrets go apart from its settings: a typed one replaces what is stored, an empty
   // one removes it, and one left out is kept.
   const input = (): ChannelInput => {
@@ -423,32 +433,40 @@ function ChannelForm({
       else if (form.cleared.includes(f.key)) secrets[f.key] = ""
       else if (v.trim()) secrets[f.key] = v
     }
-    return { kind: kind.kind, name, enabled: form.enabled, settings, secrets }
+    return { kind: kind.kind, name: form.name, enabled: form.enabled, settings, secrets }
   }
   const confirm = useConfirm()
+  const root = useRef<HTMLFormElement>(null)
   const save = useSaveMutation({
-    mutationFn: () => (channel ? api.update(channel.id, input()) : api.create(input())),
-    onSuccess: (saved) => {
+    mutationFn: (sent: { input: ChannelInput; draft: KindDraft }) =>
+      channel ? api.update(channel.id, sent.input) : api.create(sent.input),
+    onSuccess: (saved, sent) => {
       onSaved(saved)
-      onClose()
+      // The sheet was closed meanwhile, and another may be open.
+      if (!root.current) return
+      const unsent = form.unsent(sent.draft, saved)
+      if (!unsent) return onClose()
+      form.keep(unsent)
+      test.reset()
+      if (!channel) onAdded(saved.id)
     },
-  }, { success: channel ? `${name.trim()} saved.` : `${name.trim()} added.`, failed: "Couldn't save the Channel" })
+  }, { success: (_sent, saved) => `${saved.name} ${channel ? "saved" : "added"}.`, failed: "Couldn't save the Channel" })
   const remove = useSaveMutation({
     mutationFn: () => api.remove(channel!.id),
     onSuccess: () => {
       onSaved()
-      onClose()
+      if (root.current) onClose()
     },
   }, { success: `${channel?.name} deleted.`, failed: "Couldn't delete the Channel" })
   const cancel = useDraft(form.draft)
   const test = useMutation({ mutationFn: () => api.testInput({ ...input(), id: channel?.id }) })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (form.validate()) save.mutate()
+    if (form.validate()) save.mutate({ input: input(), draft: form.draft })
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
+    <form ref={root} onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
         {!channel && (
           <Field id={id("kind")} label="Kind">
