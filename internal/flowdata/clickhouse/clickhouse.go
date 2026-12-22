@@ -191,7 +191,8 @@ func (s *Store) migrations() [][]string {
 	for _, t := range []string{"iface_minute", "iface_hour", "health_minute", "health_hour"} {
 		two = append(two, `ALTER TABLE `+s.qual(t)+` MODIFY SETTING `+dedup)
 	}
-	return [][]string{one, two}
+	// Migration 3 adds DNS Names (see dnsnames.go).
+	return [][]string{one, two, s.dnsNamesMigration()}
 }
 
 func (s *Store) migrate(ctx context.Context) error {

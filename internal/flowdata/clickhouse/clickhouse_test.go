@@ -55,7 +55,7 @@ func TestOneOwnerAndMigrations(t *testing.T) {
 	if _, err := Open(ctx, v); !errors.Is(err, ErrInUse) {
 		t.Fatalf("a second Open: %v", err)
 	}
-	if n, err := a.SchemaVersion(ctx); err != nil || n != 2 {
+	if n, err := a.SchemaVersion(ctx); err != nil || n != len(a.migrations()) {
 		t.Fatalf("version %d %v", n, err)
 	}
 	a.Close()

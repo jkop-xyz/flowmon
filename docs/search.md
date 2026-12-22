@@ -12,7 +12,7 @@ Arrow keys move, Enter opens the highlighted result, Esc closes. The first resul
 | Any other IP | Its Remote IP page, with the ASN Owner and country in the result line |
 | A MAC address | Its Device. `aa:bb:cc:dd:ee:ff`, `aa-bb-cc-dd-ee-ff`, `aabb.ccdd.eeff`, `aabbccddeeff`, either case |
 | A network such as `192.168.88.0/24` | The Flow Explorer filtered to it. A network outside your Local Networks works for IPv4 only |
-| Anything else | Devices (name, the name pages guess from the vendor such as "Google device", vendor, MAC or an address they used), Local Hosts (Host Labels and known reverse DNS names), Exporters, Data Sources, domains and ASN Owners. Domains are the Registrable Domains Local Hosts exchanged traffic with, and, for three characters or more, the names DNS Data Sources logged lookups of in the last week; each opens its Domain page. Each list shows five, domains eight; "Show all" opens the Devices or Local Hosts list filtered by the text |
+| Anything else | Devices (name, the name pages guess from the vendor such as "Google device", vendor, MAC or an address they used), Local Hosts (Host Labels and known reverse DNS names), Exporters, Data Sources, domains and ASN Owners. Domains are the Registrable Domains Local Hosts exchanged traffic with, and, for three characters or more, the names DNS Data Sources logged lookups of in the last week (counted by UTC day, so up to eight days); each opens its Domain page. Each list shows five, domains eight; "Show all" opens the Devices or Local Hosts list filtered by the text |
 
 An address may carry a port (`192.0.2.7:443`, `[2001:db8::1]:443`).
 

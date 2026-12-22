@@ -211,8 +211,9 @@ func (s *Store) buildDayTopBeforeDrop(ctx context.Context, day time.Time) error 
 	return s.buildTopRemote(ctx, p)
 }
 
-// dropTable drops a raw day or Rollup table and removes it from its catalog.
-func (s *Store) dropTable(ctx context.Context, name, catalog string) error {
+// dropTable drops a raw day or Rollup table, and the tables also that go with it, and
+// removes it from its catalog.
+func (s *Store) dropTable(ctx context.Context, name, catalog string, also ...string) error {
 	s.file.Lock()
 	err := func() error {
 		tx, err := s.db.BeginTx(ctx, nil)
@@ -220,8 +221,10 @@ func (s *Store) dropTable(ctx context.Context, name, catalog string) error {
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS `+name); err != nil {
-			return err
+		for _, t := range append([]string{name}, also...) {
+			if _, err := tx.ExecContext(ctx, `DROP TABLE IF EXISTS `+t); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+catalog+` WHERE table_name = ?`, name); err != nil {
 			return err

@@ -276,16 +276,17 @@ func (s *Store) SearchDomains(ctx context.Context, needle string, limit int) ([]
 	return out, rows.Err()
 }
 
-// SearchDNSNames returns up to limit names looked up since since that contain needle.
+// SearchDNSNames returns up to limit names looked up since since that contain needle, from
+// the DNS Names. They count by the UTC day: since counts from the start of its day.
 func (s *Store) SearchDNSNames(ctx context.Context, needle string, since time.Time, limit int) ([]flowdata.DNSNameHit, error) {
 	var a args
-	n, from := strings.ToLower(needle), since.UTC()
-	dns := s.table(specByTable[flowdata.TableDNS])
-	// A row counts for its name, and for its Registrable Domain when that is another name.
-	q := `SELECT v, count() AS c, countIf(blocked) FROM (
-			SELECT name AS v, blocked FROM ` + dns + ` WHERE time >= ` + a.add(from) + ` AND position(name, ` + a.add(n) + `) > 0
+	n, from := strings.ToLower(needle), since.UTC().Format(time.DateOnly)
+	names := s.qual(tblDNSNames)
+	// A name counts for itself, and for its Registrable Domain when that is another name.
+	q := `SELECT v, sum(lookups) AS c, sum(blocked) FROM (
+			SELECT name AS v, lookups, blocked FROM ` + names + ` WHERE day >= toDate(` + a.add(from) + `) AND position(name, ` + a.add(n) + `) > 0
 			UNION ALL
-			SELECT registrable AS v, blocked FROM ` + dns + ` WHERE time >= ` + a.add(from) + ` AND registrable != name AND position(registrable, ` + a.add(n) + `) > 0)
+			SELECT registrable AS v, lookups, blocked FROM ` + names + ` WHERE day >= toDate(` + a.add(from) + `) AND registrable != name AND position(registrable, ` + a.add(n) + `) > 0)
 		WHERE v != '' GROUP BY v
 		ORDER BY v = ` + a.add(n) + ` DESC, startsWith(v, ` + a.add(n) + `) DESC, c DESC, v LIMIT ` + strconv.Itoa(max(limit, 0))
 	rows, err := s.read.Query(s.rctx(ctx), q, []any(a)...)
