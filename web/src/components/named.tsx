@@ -277,10 +277,18 @@ export function PlainAddress({ value }: { value: string }) {
  * A name with its address beside it, quieter; a vendor's guess goes after the address. For a
  * list whose rows often share a name, such as a vendor's.
  */
-export function NameWithAddress({ address, found }: { address: string; found: Pick<AddressName, "name" | "source"> }) {
+export function NameWithAddress({
+  address,
+  found,
+  className,
+}: {
+  address: string
+  found: Pick<AddressName, "name" | "source">
+  className?: string
+}) {
   const shown = shownName({ ...found, pending: false }, address, true)
   return (
-    <span className="block min-w-0 truncate">
+    <span className={cn("block min-w-0 truncate", className)}>
       <NameParts shown={shown} />
     </span>
   )

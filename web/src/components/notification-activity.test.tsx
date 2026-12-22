@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { ConfirmProvider } from "@/components/confirm-dialog"
 import { ActivityFeed } from "@/components/notification-activity"
 import type { NotificationEvent } from "@/lib/api"
 
@@ -32,6 +33,12 @@ let events = [
 const all = events
 const requested: string[] = []
 
+const clash = "listen udp :5514: bind: address already in use"
+let sources: unknown[] = []
+/** Devices by MAC, as /api/devices/<mac> answers. */
+let devices: Record<string, unknown> = {}
+let hostNames: Record<string, unknown> = {}
+
 /** What the server does with `problems`, `limit` and `offset`. */
 function serve(url: string) {
   const q = new URL(url, "http://x").searchParams
@@ -43,6 +50,9 @@ function serve(url: string) {
 beforeEach(() => {
   events = all
   requested.length = 0
+  sources = []
+  devices = {}
+  hostNames = {}
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
@@ -52,6 +62,12 @@ beforeEach(() => {
         return json(serve(url))
       }
       if (url.includes("/rules") || url.includes("/mutes")) return json([])
+      if (url.startsWith("/api/sources")) return json({ kinds: [], sources })
+      if (url.startsWith("/api/devices/")) {
+        const device = devices[decodeURIComponent(url.slice("/api/devices/".length))]
+        return device ? json(device) : new Response("{}", { status: 404 })
+      }
+      if (url.startsWith("/api/host-names")) return json({ names: hostNames })
       return json({ labels: {} })
     }),
   )
@@ -66,7 +82,9 @@ function renderActivity() {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ActivityFeed />
+        <ConfirmProvider>
+          <ActivityFeed />
+        </ConfirmProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -123,5 +141,34 @@ describe("Activity", () => {
     expect(grown).toBe(group)
     expect(grown.getAttribute("aria-expanded")).toBe("true")
     expect(document.activeElement).toBe(grown)
+  })
+
+  it("says a failing Data Source's error as its diagnosis while the source still fails with it", async () => {
+    const health = { state: "failing", since: "", error: clash, diagnosis: { code: "port_in_use", params: { proto: "udp", port: "5514" }, raw: clash } }
+    sources = [{ id: "s1", kind: "syslog", name: "Old AP", enabled: true, settings: {}, health }]
+    events = [event(1, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Old AP is failing", body: `Syslog source "Old AP" can't be read: ${clash}` })]
+    renderActivity()
+    expect(await screen.findByText(`Syslog source "Old AP" can't be read.`)).toBeTruthy()
+    expect(screen.getByRole("group", { name: "UDP port 5514 is already in use" })).toBeTruthy()
+    // The raw error is still there, behind Technical details.
+    expect(screen.getByText(clash).closest("details")).toBeTruthy()
+  })
+
+  it("keeps the message as it was once the source fails with another error", async () => {
+    sources = [{ id: "s1", kind: "syslog", name: "Old AP", enabled: true, settings: {}, health: { state: "failing", since: "", error: "timeout", diagnosis: { code: "timeout", raw: "timeout" } } }]
+    events = [event(1, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Old AP is failing", body: `Syslog source "Old AP" can't be read: ${clash}` })]
+    renderActivity()
+    expect(await screen.findByText(`Syslog source "Old AP" can't be read: ${clash}`)).toBeTruthy()
+    expect(screen.queryByRole("group")).toBeNull()
+  })
+
+  it("names a Device as every page does: the address first when the name is only the vendor's guess", async () => {
+    const mac = "02:00:00:00:00:07"
+    devices = { [mac]: { mac, vendor: "Espressif", addresses: [{ address: "192.168.88.51", firstSeen: "", lastSeen: "" }] } }
+    hostNames = { "192.168.88.51": { status: "none", device: { mac, vendor: "Espressif" } } }
+    events = [event(1, { subject: mac, link: { label: "Device", path: `/devices/${mac}` } })]
+    renderActivity()
+    const link = await screen.findByRole("link", { name: /^192\.168\.88\.51 Espressif device$/ })
+    expect(link.getAttribute("href")).toBe(`/devices/${mac}`)
   })
 })
