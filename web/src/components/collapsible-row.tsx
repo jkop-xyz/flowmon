@@ -181,7 +181,7 @@ export function CollapsibleRow({
         )}
       >
         {Heading ? (
-          <Heading aria-labelledby={`${names}-title`} className="contents">
+          <Heading aria-labelledby={`${names}-title`} className="flex min-w-0 flex-1">
             {trigger}
           </Heading>
         ) : (

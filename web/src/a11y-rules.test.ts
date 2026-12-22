@@ -46,7 +46,31 @@ const unreachableScrollBoxes = (text: string) =>
     (tag) => !/^<(?:Tabs\.List|TabsList|nav)\b/.test(tag) && !(/\btabIndex=/.test(tag) && /\baria-label(?:ledby)?=/.test(tag)),
   )
 
+/**
+ * Opening tags that a screen reader has to see, a heading or anything with a role or a name, but
+ * that say `display: contents`: older Safari drops such an element from the accessibility tree.
+ */
+const contentsLandmarks = (text: string) =>
+  openingTags(text, "contents").filter(
+    (tag) =>
+      /\bclassName=(?:"|\{?[^>]*["'`])[^"'`]*(?<![\w-])contents(?![\w-])/.test(tag) &&
+      (/^<(?:h[1-6]|Heading)\b/.test(tag) || /\b(?:role|aria-label|aria-labelledby)=/.test(tag)),
+  )
+
 describe("accessibility rules", () => {
+  it("tells an element a screen reader needs from one it can skip, when it says display: contents", () => {
+    expect(contentsLandmarks('<Heading aria-labelledby={id} className="contents">')).toHaveLength(1)
+    expect(contentsLandmarks('<h3 className="contents">')).toHaveLength(1)
+    expect(contentsLandmarks('<div role="group" className={cn("contents", x)}>')).toHaveLength(1)
+    expect(contentsLandmarks('<div key={label} className="contents">')).toEqual([])
+    expect(contentsLandmarks('<h3 className="flex min-w-0 flex-1">')).toEqual([])
+  })
+
+  it("keeps every heading and named element in the accessibility tree: none says display: contents", () => {
+    const wrong = files.flatMap((f) => contentsLandmarks(f.text).map((tag) => `${f.name}: ${tag}`))
+    expect(wrong).toEqual([])
+  })
+
   it("tells a scroll box the keyboard can reach from one it can't", () => {
     expect(unreachableScrollBoxes('<div className="overflow-x-auto">')).toHaveLength(1)
     expect(unreachableScrollBoxes('<div tabIndex={0} className="overflow-x-auto">')).toHaveLength(1)
