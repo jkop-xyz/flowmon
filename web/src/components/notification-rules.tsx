@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ListChecks, MessageSquareText, Pencil, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Link } from "react-router"
+import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
@@ -297,28 +297,21 @@ export function RulesTab() {
   // A Rule's id while its message is edited.
   const [editingMessage, setEditingMessage] = useState<string | null>(null)
   const refresh = () => void queryClient.invalidateQueries({ queryKey: rulesKey })
-  // The Rule just added: its row opens, comes into view with focus on it, and is marked for a moment.
+  // The Rule just added: the address points at its row, which opens, comes into view with focus on
+  // it, and is marked for a moment.
+  const navigate = useNavigate()
+  const { search } = useLocation()
   const [arrived, setArrived] = useState<string | null>(null)
   const added = (rule: NotificationRule) => {
     queryClient.setQueryData<NotificationRule[]>(rulesKey, (old) => (old?.some((r) => r.id === rule.id) ? old : [...(old ?? []), rule]))
     setArrived(rule.id)
+    navigate({ search, hash: `#${ruleRowId(rule.id)}` }, { replace: true })
     refresh()
   }
   useEffect(() => {
     if (!arrived) return
-    // Held here: the timers can outlive the page they were set on (a test's teardown removes the global).
-    const doc = document
-    // A frame later, so the closing sheet has let go of focus and finds it moved on purpose.
-    const frame = requestAnimationFrame(() => {
-      const row = doc.getElementById(ruleRowId(arrived))
-      row?.querySelector<HTMLElement>('[data-slot="collapsible-trigger"]')?.focus({ preventScroll: true })
-      row?.scrollIntoView?.({ block: "start", behavior: "smooth" })
-    })
     const timer = setTimeout(() => setArrived(null), 2500)
-    return () => {
-      cancelAnimationFrame(frame)
-      clearTimeout(timer)
-    }
+    return () => clearTimeout(timer)
   }, [arrived])
   const canWrite = useCan("rules:write")
   const confirm = useConfirm()

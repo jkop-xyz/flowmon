@@ -1,11 +1,12 @@
 import { ChevronRight } from "lucide-react"
 import { useId, useState, type ReactNode } from "react"
-import { Link, useLocation } from "react-router"
+import { Link, useLocation, useNavigate } from "react-router"
 
 import { DocsLink, InfoHint, type DocsTarget } from "@/components/info-hint"
+import { useArrival } from "@/hooks/use-arrival"
 import { RowTitleContext } from "@/hooks/use-row-title"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { hashTargets, rowOpen, type RowChoice } from "@/lib/rows"
+import { decodeHash, hashTargets, rowOpen, type RowChoice } from "@/lib/rows"
 import { cn } from "@/lib/utils"
 
 /**
@@ -78,7 +79,9 @@ type RowHinted =
  * Nothing is remembered past the visit.
  *
  * The whole row opens and closes it, except the action. `id` is the row's anchor: a link to
- * `#id` opens the row (and `holds` claims the links to things inside it).
+ * `#id` opens the row, brings it into view and focuses it (and `holds` claims the links to things
+ * inside it). Opening it by hand writes `#id` in the address, so a reload or a shared link opens it
+ * again; closing it clears that.
  */
 export function CollapsibleRow({
   id,
@@ -119,8 +122,18 @@ export function CollapsibleRow({
   heading?: "h2" | "h3"
   children?: ReactNode
 } & RowHinted) {
-  const { hash, key } = useLocation()
+  const { hash, key, search, state } = useLocation()
+  const navigate = useNavigate()
   const hashed = hashTargets(hash, id, holds)
+  // A navigation this row made as it was opened by hand carries its token: the row is in view and
+  // focused already. A new token per visit, so a reload of that address still brings the row in.
+  const [token] = useState(() => Math.random().toString(36).slice(2))
+  const own = id !== undefined && decodeHash(hash) === `#${id}`
+  useArrival(id, own && (state as { row?: string } | null)?.row !== token, key)
+  const writeAnchor = (next: boolean) => {
+    if (id === undefined || (next ? own : !hashed)) return
+    navigate({ search, hash: next ? `#${id}` : "" }, { replace: true, state: { row: token }, preventScrollReset: true })
+  }
   const [choice, setChoice] = useState<RowChoice>(null)
   // A navigation to the row's hash opens it, also after it was closed by hand and also
   // when the hash is the same. A pick (`targeted`) opens it only as it starts pointing at the row,
@@ -181,6 +194,7 @@ export function CollapsibleRow({
       onOpenChange={(next) => {
         setChoice(next)
         if (!next) setClosedByHand(true)
+        writeAnchor(next)
       }}
       className={cn("scroll-mt-4 border-b transition-colors duration-700 last:border-b-0", highlight && "bg-info/10")}
     >
