@@ -1418,8 +1418,7 @@ export type NotificationDelivery = {
   attempts: number
   next?: string
   sentAt?: string
-  error?: string
-  /** The error classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
+  /** Why the last try failed, as classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
   diagnosis?: Diagnosis
   /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
   reason?: string
@@ -1462,10 +1461,19 @@ export type NotificationEventQuery = {
   offset?: number
 }
 
-export function fetchNotificationEvents(q: NotificationEventQuery, signal?: AbortSignal) {
+type NotificationDeliveryWire = NotificationDelivery & { error?: string }
+export type NotificationEventWire = Omit<NotificationEvent, "deliveries"> & { deliveries: NotificationDeliveryWire[] }
+
+const parseEvent = ({ deliveries, ...e }: NotificationEventWire): NotificationEvent => ({
+  ...e,
+  deliveries: deliveries.map(({ error, ...d }) => ({ ...d, diagnosis: diagnosisOf({ diagnosis: d.diagnosis, error }) })),
+})
+
+export async function fetchNotificationEvents(q: NotificationEventQuery, signal?: AbortSignal) {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) params.set(k, v === true ? "1" : String(v))
-  return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
+  const { events, total } = await getJSON<{ events: NotificationEventWire[]; total: number }>(`/api/notifications/events?${params}`, signal)
+  return { events: events.map(parseEvent), total }
 }
 
 /** A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. */

@@ -1,15 +1,16 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
-import { BellRing, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
+import { BellRing, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
 import { Link, useSearchParams } from "react-router"
 
+import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { Diagnosis } from "@/components/diagnosis"
 import { LocalHostName, NameWithAddress } from "@/components/named"
 import { Refreshing } from "@/components/refreshing"
 import { MuteButton } from "@/components/notification-mute"
 import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
+import { Status, StatusDots } from "@/components/status"
 import { Button } from "@/components/ui/button"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
@@ -18,10 +19,10 @@ import {
   type NotificationEvent,
 } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
-import { diagnosisOf } from "@/lib/diagnosis"
 import { groupEvents, groupSummary, type EventGroup } from "@/lib/event-groups"
 import { muteEnds, useMutes } from "@/lib/mutes"
 import { useSources } from "@/lib/sources"
+import type { Tone } from "@/lib/status"
 import { useTimeRange } from "@/lib/time-range"
 import { activityEventsQuery, deviceQuery, notificationRulesQuery } from "@/lib/queries"
 
@@ -50,6 +51,32 @@ function DeviceName({ mac }: { mac: string }) {
 }
 
 /**
+ * An Event's title or message with its Device named as every page names it. The server writes
+ * a Device without a name as "<vendor> <MAC>" ("Google 3c:5a:b4:00:00:34"), which stays the same
+ * in a message sent out; here that part reads as DeviceName does ("192.168.88.50 Google device").
+ */
+function EventText({ text, subject }: { text: string; subject: string }) {
+  if (!macPattern.test(subject) || !text.includes(subject)) return text
+  return <WithDeviceName text={text} mac={subject} />
+}
+
+function WithDeviceName({ text, mac }: { text: string; mac: string }) {
+  const device = useQuery(deviceQuery(mac))
+  // Until the Device is in, its vendor isn't known, so the text stays as the server wrote it.
+  if (device.isPending) return text
+  const vendor = device.data?.vendor
+  const label = vendor && text.includes(`${vendor} ${mac}`) ? `${vendor} ${mac}` : mac
+  const at = text.indexOf(label)
+  return (
+    <>
+      {text.slice(0, at)}
+      <DeviceName mac={mac} />
+      {text.slice(at + label.length)}
+    </>
+  )
+}
+
+/**
  * The diagnosis of a Data Source failing Event: the one logged with it, or for an Event logged
  * before 2.8.0, the sources list's while that source still fails with the error the Event names.
  * The message then says it in words, with the raw error behind Technical details, instead of
@@ -74,8 +101,26 @@ const reasons: Record<string, string> = {
 }
 
 /** Why a delivery failed: its diagnosis's headline, or the error's own text when it has none. */
-function DeliveryError({ d }: { d: NotificationDelivery }) {
-  return <Diagnosis diagnosis={diagnosisOf(d)!} compact className="break-words text-destructive" />
+function DeliveryError({ diagnosis }: { diagnosis: DiagnosisData }) {
+  return <Diagnosis diagnosis={diagnosis} compact className="break-words text-destructive" />
+}
+
+const deliveryTone: Record<NotificationDelivery["state"], Tone> = { sent: "ok", failed: "failing", pending: "warning", suppressed: "idle" }
+
+/** What became of messages, in a word: any that failed say so first, then any still waiting. */
+function deliveryWord(deliveries: NotificationDelivery[]): { tone: Tone; word: string } {
+  if (deliveries.length === 0) return { tone: "idle", word: "No Channel" }
+  const failed = deliveries.filter((d) => d.state === "failed").length
+  if (failed > 0) return { tone: "failing", word: `${failed} failed` }
+  if (deliveries.some((d) => d.state === "pending")) return { tone: "warning", word: "Waiting" }
+  if (deliveries.every((d) => d.state === "suppressed")) return { tone: "idle", word: "Not sent" }
+  return { tone: "ok", word: "Sent" }
+}
+
+/** An Event's deliveries on its row: a dot per Channel, and a word for all of them. */
+function DeliveryDots({ deliveries }: { deliveries: NotificationDelivery[] }) {
+  const { tone, word } = deliveryWord(deliveries)
+  return <StatusDots tones={deliveries.map((d) => deliveryTone[d.state])} tone={tone} label={word} />
 }
 
 /** One Channel's outcome for an Event, in a line. */
@@ -92,9 +137,9 @@ function Delivery({ d, now }: { d: NotificationDelivery; now: number }) {
       text = (
         <>
           failed after {d.attempts} {d.attempts === 1 ? "try" : "tries"}
-          {d.error ? (
+          {d.diagnosis ? (
             <>
-              : <DeliveryError d={d} />
+              : <DeliveryError diagnosis={d.diagnosis} />
             </>
           ) : null}
         </>
@@ -109,9 +154,9 @@ function Delivery({ d, now }: { d: NotificationDelivery; now: number }) {
         <>
           waiting
           {d.next ? <>, next try <TimeUntil iso={d.next} now={now} /></> : null}
-          {d.error ? (
+          {d.diagnosis ? (
             <>
-              ; last try failed: <DeliveryError d={d} />
+              ; last try failed: <DeliveryError diagnosis={d.diagnosis} />
             </>
           ) : null}
         </>
@@ -132,12 +177,32 @@ function TimeUntil({ iso, now }: { iso: string; now: number }) {
   return <>in {minutes} {minutes === 1 ? "minute" : "minutes"}</>
 }
 
-function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; labels: Record<string, string> }) {
+/**
+ * One Event as a row: its title, then its kind and time, and a dot for each Channel its message
+ * went to. Open, it shows the message, what failed and why, its links and each delivery.
+ */
+function EventRow({ e, now, labels, size }: { e: NotificationEvent; now: number; labels: Record<string, string>; size?: "sm" }) {
+  const muted = useMutes()[e.subject]
+  return (
+    <CollapsibleRow
+      size={size}
+      title={<EventText text={e.title} subject={e.subject} />}
+      subtitle={
+        <>
+          {e.kindLabel} · <TimeAgo iso={e.time} now={now} />
+          {muted && <span title={`Muted ${muteEnds(muted)}`}> · Muted</span>}
+        </>
+      }
+      summary={<DeliveryDots deliveries={e.deliveries} />}
+    >
+      <EventBody e={e} now={now} labels={labels} />
+    </CollapsibleRow>
+  )
+}
+
+function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labels: Record<string, string> }) {
   const [params, setParams] = useSearchParams()
-  const mutes = useMutes()
   const isDevice = macPattern.test(e.subject)
-  const name = subjectName(e.subject, labels)
-  const muted = mutes[e.subject]
   const diagnosed = useSourceDiagnosis(e)
   // A Device's own link reads as its name, as the row did before Events had links.
   const namedLink = isDevice && e.link?.label === "Device"
@@ -148,99 +213,67 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
       return next
     })
   return (
-    <li className="flex flex-col gap-2 rounded-lg border p-4">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{e.title}</span>
-            <Badge variant="secondary">{e.kindLabel}</Badge>
-            {muted && (
-              <Badge variant="outline" title={`Muted ${muteEnds(muted)}`}>
-                Muted
-              </Badge>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            <TimeAgo iso={e.time} now={now} />
-            {e.link && (
-              <>
-                {" · "}
-                <Link to={e.link.path} className="underline underline-offset-4">
-                  {namedLink ? <DeviceName mac={e.subject} /> : e.link.label}
-                </Link>
-              </>
-            )}
-            {e.moreLinks?.map((l) => (
-              <span key={l.path}>
-                {" · "}
-                <Link to={l.path} className="underline underline-offset-4">
-                  {l.label}
-                </Link>
-              </span>
-            ))}
-            {isDevice && (
-              <>
-                {!namedLink && (
-                  <>
-                    {" · "}
-                    <DeviceName mac={e.subject} />
-                  </>
-                )}
-                {params.get("device") !== e.subject && (
-                  <button type="button" className="ml-2 underline underline-offset-4 hover:text-foreground" onClick={filterTo}>
-                    Only this Device
-                  </button>
-                )}
-              </>
-            )}
-          </p>
-        </div>
-        {isDevice && <MuteButton subject={e.subject} name={name} compact />}
-      </div>
-      <p className="whitespace-pre-line break-words text-sm">{diagnosed ? diagnosed.lead : e.body}</p>
+    <>
+      <p className="whitespace-pre-line break-words text-sm">
+        <EventText text={diagnosed ? diagnosed.lead : e.body} subject={e.subject} />
+      </p>
       {diagnosed && <Diagnosis diagnosis={diagnosed.diagnosis} />}
       {e.note && <p className="break-words text-sm text-warning-foreground">{e.note}</p>}
+      {(e.link || e.moreLinks?.length || isDevice) && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+          {e.link && (
+            <Link to={e.link.path} className="underline underline-offset-4">
+              {namedLink ? <DeviceName mac={e.subject} /> : e.link.label}
+            </Link>
+          )}
+          {e.moreLinks?.map((l) => (
+            <Link key={l.path} to={l.path} className="underline underline-offset-4">
+              {l.label}
+            </Link>
+          ))}
+          {isDevice && !namedLink && <DeviceName mac={e.subject} />}
+          {isDevice && params.get("device") !== e.subject && (
+            <button type="button" className="underline underline-offset-4 hover:text-foreground" onClick={filterTo}>
+              Only this Device
+            </button>
+          )}
+          {isDevice && <MuteButton subject={e.subject} name={subjectName(e.subject, labels)} compact />}
+        </p>
+      )}
       {e.deliveries.length === 0 ? (
         <p className="text-sm text-muted-foreground">No Channel was told: the Rule has no Recipients.</p>
       ) : (
-        <ul className="flex flex-col gap-1">
+        <ul aria-label="Deliveries" className="flex flex-col gap-1">
           {e.deliveries.map((d) => (
             <Delivery key={d.channel} d={d} now={now} />
           ))}
         </ul>
       )}
-    </li>
+    </>
   )
 }
 
-/** Repeats of one Event as one line ("Phone bypassed AdGuard Home 42× to 15 addresses"), opening to the list. */
+/** Repeats of one Event as one row ("Phone bypassed AdGuard Home 42× to 15 addresses"), opening to a row for each. */
 function GroupRow({ g, now, labels }: { g: EventGroup; now: number; labels: Record<string, string> }) {
   const [latest] = g.events
   const oldest = g.events[g.events.length - 1]
+  const { tone, word } = deliveryWord(g.events.flatMap((e) => e.deliveries))
   return (
-    <li>
-      <Collapsible className="rounded-lg border">
-        <CollapsibleTrigger className="group/group flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-4 text-left">
-          <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">{groupSummary(g)}</span>
-              <Badge variant="secondary">{latest.kindLabel}</Badge>
-            </span>
-            <span className="text-sm text-muted-foreground">
-              <TimeAgo iso={oldest.time} now={now} /> to <TimeAgo iso={latest.time} now={now} />
-            </span>
-          </span>
-          <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/group:rotate-90" />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <ul className="flex flex-col gap-3 px-4 pb-4">
-            {g.events.map((e) => (
-              <EventRow key={e.id} e={e} now={now} labels={labels} />
-            ))}
-          </ul>
-        </CollapsibleContent>
-      </Collapsible>
-    </li>
+    <CollapsibleRow
+      title={<EventText text={groupSummary(g)} subject={latest.subject} />}
+      subtitle={
+        <>
+          {latest.kindLabel} · <TimeAgo iso={oldest.time} now={now} /> to <TimeAgo iso={latest.time} now={now} />
+        </>
+      }
+      summary={<Status tone={tone} label={word} />}
+    >
+      <RowList>
+        {g.events.map((e) => (
+          <EventRow key={e.id} e={e} now={now} labels={labels} size="sm" />
+        ))}
+      </RowList>
+    </CollapsibleRow>
   )
 }
 
@@ -318,7 +351,7 @@ export function ActivityFeed() {
       ) : (
         <>
           <Refreshing loading={events.isPlaceholderData}>
-            <ul className="flex flex-col gap-3">
+            <RowList>
               {groups.map((g) =>
                 g.events.length === 1 ? (
                   <EventRow key={g.events[0].id} e={g.events[0]} now={events.dataUpdatedAt} labels={labels} />
@@ -327,7 +360,7 @@ export function ActivityFeed() {
                   <GroupRow key={`${g.key}:${g.events[g.events.length - 1].id}`} g={g} now={events.dataUpdatedAt} labels={labels} />
                 ),
               )}
-            </ul>
+            </RowList>
           </Refreshing>
           <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
             <span>

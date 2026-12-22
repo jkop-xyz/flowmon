@@ -1,11 +1,11 @@
-import type { ChannelLatestDelivery, EventDigest, EventRun, NotificationEvent } from "@/lib/api"
+import type { ChannelLatestDelivery, EventDigest, EventRun, NotificationEvent, NotificationEventWire } from "@/lib/api"
 import { groupEvents, runOf } from "@/lib/event-groups"
 
 /**
  * The digest the server gives of these Events (newest first, as the log lists them), for tests
  * that describe the day as Events: their runs, and each Channel's newest sent or failed delivery.
  */
-export function digestOf(events: NotificationEvent[]): EventDigest {
+export function digestOf(events: (NotificationEvent | NotificationEventWire)[]): EventDigest {
   const runs = groupEvents(events).map((g): EventRun => {
     const [latest] = g.events
     const { rule, kind, kindLabel, title, count, addresses } = runOf(g)
@@ -30,7 +30,7 @@ export function digestOf(events: NotificationEvent[]): EventDigest {
           channel: d.channel,
           failed: d.state === "failed",
           at: e.time,
-          error: d.error || undefined,
+          error: ("error" in d && d.error) || undefined,
           diagnosis: d.diagnosis,
         })
   return { events: events.length, runs, channels: [...channels.values()] }
