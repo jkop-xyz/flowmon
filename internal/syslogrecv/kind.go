@@ -144,23 +144,30 @@ func parseConfig(s datasource.Settings) (config, error) {
 	if c.allow, err = ParseAllowlist(s[FieldAllow]); err != nil {
 		return c, &datasource.InvalidError{Field: FieldAllow, Msg: err.Error()}
 	}
-	if c.udpPort, err = port(FieldUDPPort, DefaultUDPPort); err != nil {
-		return c, err
+	// A listener that is off keeps what was entered for it unchecked: its fields are disabled.
+	if c.udp {
+		if c.udpPort, err = port(FieldUDPPort, DefaultUDPPort); err != nil {
+			return c, err
+		}
 	}
-	if c.tcpPort, err = port(FieldTCPPort, DefaultTCPPort); err != nil {
-		return c, err
+	if c.tcp {
+		if c.tcpPort, err = port(FieldTCPPort, DefaultTCPPort); err != nil {
+			return c, err
+		}
 	}
-	if c.tlsPort, err = port(FieldTLSPort, DefaultTLSPort); err != nil {
-		return c, err
+	if c.tls {
+		if c.tlsPort, err = port(FieldTLSPort, DefaultTLSPort); err != nil {
+			return c, err
+		}
+		if (c.tlsCert == "") != (c.tlsKey == "") {
+			return c, &datasource.InvalidError{Field: FieldTLSKey, Msg: "set both the certificate file and the key file, or neither."}
+		}
 	}
 	if !c.udp && !c.tcp && !c.tls {
 		return c, &datasource.InvalidError{Msg: "switch on at least one of UDP, TCP and TLS."}
 	}
 	if c.tcp && c.tls && c.tcpPort == c.tlsPort {
 		return c, &datasource.InvalidError{Field: FieldTLSPort, Msg: "TCP and TLS can't share a port."}
-	}
-	if (c.tlsCert == "") != (c.tlsKey == "") {
-		return c, &datasource.InvalidError{Field: FieldTLSKey, Msg: "set both the certificate file and the key file, or neither."}
 	}
 	rate, err := strconv.Atoi(get(FieldRate, strconv.Itoa(DefaultRate)))
 	if err != nil || rate < 1 {
