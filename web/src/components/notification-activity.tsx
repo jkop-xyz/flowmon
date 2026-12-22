@@ -53,7 +53,7 @@ function DeviceName({ mac }: { mac: string }) {
 
 /**
  * The diagnosis of a Data Source failing Event: the one logged with it, or for an Event logged
- * before 2.8.1, the sources list's while that source still fails with the error the Event names.
+ * before 2.8.0, the sources list's while that source still fails with the error the Event names.
  * The message then says it in words, with the raw error behind Technical details, instead of
  * ending on the raw error.
  */

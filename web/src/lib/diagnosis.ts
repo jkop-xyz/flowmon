@@ -111,7 +111,7 @@ const words: Record<DiagnosisData["code"], (p: Record<string, string>, raw: stri
     fixes: ["credentials"],
   }),
   unknown_kind: (p) => ({
-    headline: `This version of Flowmon doesn't know ${p.kind ? `"${p.kind}"` : "this kind of"} sources`,
+    headline: `This version of Flowmon doesn't know ${p.kind ? `"${p.kind}" sources` : "this kind of source"}`,
     cause: "A newer Flowmon added it, so it is off. Upgrade Flowmon, or delete it.",
     fixes: [],
   }),

@@ -193,12 +193,13 @@ func (s searcher) address(ctx context.Context, a netip.Addr) ([]searchGroup, err
 	if err != nil {
 		return nil, err
 	}
-	near, err := s.devicesStartingWith(ctx, a, len(devices) > 0)
+	exact := len(devices) > 0
+	near, err := s.devicesStartingWith(ctx, a)
 	if err != nil {
 		return nil, err
 	}
 	devices = append(devices, near.results...)
-	hosts, err := s.hostsStartingWith(ctx, a, near.addresses, len(devices) > 0)
+	hosts, err := s.hostsStartingWith(ctx, a, near.addresses, exact)
 	if err != nil {
 		return nil, err
 	}
@@ -223,8 +224,8 @@ type nearDevices struct {
 }
 
 // devicesStartingWith finds the Devices whose newest address starts with a as text, nearest
-// first. exact says a has Devices of its own, which come before these.
-func (s searcher) devicesStartingWith(ctx context.Context, a netip.Addr, exact bool) (nearDevices, error) {
+// first.
+func (s searcher) devicesStartingWith(ctx context.Context, a netip.Addr) (nearDevices, error) {
 	out := nearDevices{addresses: map[netip.Addr]bool{}}
 	if s.store == nil {
 		return out, nil

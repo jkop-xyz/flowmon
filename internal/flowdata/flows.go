@@ -132,8 +132,8 @@ const MaxFlowGroups = 500
 // MaxPeerGroupRange is the most of a range that Flows summed by Peer cover: the groups are
 // counted from MaxPeerGroupRange before its end. Their cost grows with the number of
 // distinct Peers, which grows with the range: over 3.5M Flows with a Peer each, 7 days
-// took about 95 ms and 30 days 455 ms. It is the default raw retention, so it cuts a
-// range only where raw Flows are kept longer.
+// took about 95 ms and 30 days 455 ms. It matches the default raw retention, but retention
+// keeps whole days, so any longer range is cut by up to a day even at the default.
 const MaxPeerGroupRange = 7 * 24 * time.Hour
 
 // ErrUnknownGroup is returned for an unsupported FlowGroupBy.

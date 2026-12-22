@@ -383,6 +383,7 @@ func TestAuditChangesLeaveOutSignIns(t *testing.T) {
 	if w := s.admin.do("POST", "/api/auth/logout", ""); w.Code != http.StatusOK {
 		t.Fatalf("logout: %d", w.Code)
 	}
+	s.now = s.now.Add(time.Second)
 	s.admin, _ = s.login("admin", goodPassword)
 
 	if all := auditEntries(t, s.admin, ""); all[0].Action != "auth login" {

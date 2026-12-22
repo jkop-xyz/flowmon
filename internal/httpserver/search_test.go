@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -474,6 +475,19 @@ func TestSearchAddressOffersTheAddressesThatStartWithIt(t *testing.T) {
 	got = searchFor(t, h, "192.168.88.9")
 	if !equal(got.paths(), []string{"/hosts/192.168.88.9"}) || !strings.Contains(got.Groups[0].Results[0].Detail, "no traffic") {
 		t.Errorf("an address with nothing at it: %+v", got)
+	}
+}
+
+// A Device at an address that only starts with the searched one doesn't hide the Local Host
+// at the searched address itself.
+func TestSearchAddressKeepsItsOwnLocalHostBesideNearDevices(t *testing.T) {
+	store := fakeSearchStore{
+		devices: []flowstore.SearchableDevice{{MAC: mustMAC("3c:5a:b4:00:00:50"), Address: netip.MustParseAddr("192.168.88.50")}},
+		hosts:   []string{"192.168.88.5", "192.168.88.50"},
+	}
+	h := New(Options{UI: builtUI, Search: store, SearchData: store})
+	if got := searchFor(t, h, "192.168.88.5").paths(); !slices.Contains(got, "/hosts/192.168.88.5") {
+		t.Errorf("192.168.88.5 offers %v, want its own Local Host among them", got)
 	}
 }
 

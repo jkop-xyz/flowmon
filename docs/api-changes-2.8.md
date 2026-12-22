@@ -223,7 +223,7 @@ It appears on these routes:
 
 A failed delivery to a Channel gives only `credentials_rejected` (the far end answered `401` or `403`) or `unknown`.
 
-A diagnosis is kept with the error when it happens, in Flow Store schema 35. An Event or delivery stored before then has a diagnosis made from its text, which is `unknown`. On `GET /api/notifications/events`, a delivery's `diagnosis` is cleared together with its `error` for a user who can't change Channels or Rules.
+A diagnosis is kept with the error when it happens, in Flow Store schema 35. A delivery stored before then gets a diagnosis made from its text, which is `unknown`. An Event stored before then has no `diagnosis`. On `GET /api/notifications/events`, a delivery's `diagnosis` is cleared together with its `error` for a user who can't change Channels or Rules.
 
 ### `failing` and `testedAt` on `GET /api/notifications/channels`
 
