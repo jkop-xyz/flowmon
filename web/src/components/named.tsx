@@ -1,5 +1,7 @@
 import type { ReactNode } from "react"
-import { Link, useLocation } from "react-router"
+import { Link, useLocation, type To } from "react-router"
+
+import { useRowLink } from "@/components/row-link"
 
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -76,7 +78,7 @@ function AddressLink({
   tight,
   className,
 }: {
-  to: { pathname: string; search: string }
+  to: To
   address: string
   /** Shown with the address, "192.0.2.5 port 443". */
   port?: number
@@ -166,11 +168,13 @@ export function NamedHost({
 }) {
   const location = useLocation()
   const found = useLocalName(address, { device, dnsOnly })
+  const row = useRowLink()
+  if (row === "plain") return <LocalHostName address={address} device={device} dnsOnly={dnsOnly} />
   const mac = found.device?.mac
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
       <AddressLink
-        to={{ pathname: localHostPath(address, mac), search: search ?? pivotSearch(location.search) }}
+        to={row?.to ?? { pathname: localHostPath(address, mac), search: search ?? pivotSearch(location.search) }}
         address={address}
         port={port}
         found={found}
@@ -209,9 +213,11 @@ export function NamedRemote({
 }) {
   const location = useLocation()
   const found = useRemoteName(address, answer)
+  const row = useRowLink()
+  if (row === "plain") return <RemoteName address={address} answer={answer} />
   const link = (
     <AddressLink
-      to={{ pathname: `/remote/${address}`, search: search ?? pivotSearch(location.search) }}
+      to={row?.to ?? { pathname: `/remote/${address}`, search: search ?? pivotSearch(location.search) }}
       address={address}
       port={port}
       found={found}
@@ -233,6 +239,7 @@ export function NamedRemote({
 /** An Exporter by its name, with its address in the tooltip (focus opens it), linking to its page. One without a name shows its address. */
 export function NamedExporter({ address, className }: { address: string; className?: string }) {
   const { name } = useExporterName(address)
+  if (useRowLink() === "plain") return <span className={cn(!name && "font-mono text-ident", className)}>{name ?? address}</span>
   const link = (
     <Link
       to={exporterPath(address)}
@@ -252,8 +259,9 @@ export function NamedExporter({ address, className }: { address: string; classNa
  */
 export function NamedSource({ id, among, className }: { id: string; among?: string[]; className?: string }) {
   const { text, source, kind, loading } = useSourceName(id, among)
+  const plain = useRowLink() === "plain"
   if (loading) return <NamePending what="Loading" className={className} />
-  if (!source) return <span className={cn(id !== flowmonSource && "text-muted-foreground", className)}>{text}</span>
+  if (!source || plain) return <span className={cn(!source && id !== flowmonSource && "text-muted-foreground", className)}>{text}</span>
   const content: ReactNode = kind ? (
     <>
       {source.name} <span className="text-muted-foreground">({kind.title})</span>

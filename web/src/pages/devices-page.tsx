@@ -5,24 +5,23 @@ import { Link, useLocation, useSearchParams } from "react-router"
 
 import { LabelForm } from "@/components/host-label-form"
 import { AddButton } from "@/components/add-button"
-import { BytesCells, BytesHeads, BytesInOut, type BytesColumn } from "@/components/bytes-table"
-import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
-import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
+import { bytesColumns, type BytesColumn } from "@/components/bytes-table"
+import { NamedHost, PlainAddress } from "@/components/named"
+import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
-import { SortableHead } from "@/components/sortable-head"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { Input } from "@/components/ui/input"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { TableCell, TableRow } from "@/components/ui/table"
 import { fetchQuietDevices, createHostLabel, deleteHostLabel, fetchTop, type HostLabel } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { bytesOf, formatBytes } from "@/lib/format"
+import { bytesOf } from "@/lib/format"
 import { hostPath, useHostLabels, useLabelInvalidation, localHostPath } from "@/lib/hosts"
 import { useLocalNames } from "@/lib/names"
 import { macMatches, useDeviceLabels } from "@/lib/devices"
-import { sortRows, useSort, listSort, bytesSortColumns } from "@/lib/sort"
+import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
 import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 import { useSaveMutation } from "@/lib/query-client"
@@ -97,6 +96,8 @@ export function LocalHostsPage() {
     (i) => (sort.key === "host" ? ((i.mac && deviceLabels[i.mac]) || names[i.host ?? ""]?.name || i.host) : bytesOf(i, sort.key)),
     sort.asc,
   )
+  const rows = [...shown.map((it) => ({ it, quiet: false as const })), ...quietShown.map((d) => ({ d, quiet: true as const }))]
+  const bytes = bytesColumns((r: (typeof rows)[number]) => (r.quiet ? undefined : r.it))
 
   return (
     <Page refreshing={query.isPlaceholderData || quiet.isPlaceholderData}>
@@ -148,89 +149,74 @@ export function LocalHostsPage() {
         ) : (
           <ResponsiveTable
             label={dimension === "devices" ? "Devices" : "Local Hosts"}
-            rows={[...shown.map((it) => ({ it, quiet: false as const })), ...quietShown.map((d) => ({ d, quiet: true as const }))]}
+            rows={rows}
             rowKey={(r) => (r.quiet ? `quiet/${r.d.mac}` : `${r.it.mac}/${r.it.host}`)}
-            listRow={(r): ListRow => {
-              if (r.quiet) {
-                const device = { mac: r.d.mac, vendor: r.d.vendor, privateMac: r.d.privateMac }
-                return {
-                  title: <LocalHostName address={r.d.address} device={device} />,
-                  detail: (
-                    <>
-                      No traffic seen · <TimeAgo iso={r.d.lastSeen} now={quiet.dataUpdatedAt} />
-                    </>
+            columns={[
+              {
+                id: "host",
+                header: dimension === "devices" ? "Device" : "Local Host",
+                sort: "host",
+                className: "max-w-80",
+                cell: (r) =>
+                  r.quiet ? (
+                    <NamedHost address={r.d.address} device={{ mac: r.d.mac, vendor: r.d.vendor, privateMac: r.d.privateMac }} />
+                  ) : (
+                    <NamedHost
+                      address={r.it.host ?? ""}
+                      exporterHost={r.it.localIsExporterHost}
+                      addresses={r.it.addresses}
+                      device={r.it.mac ? { mac: r.it.mac, vendor: r.it.vendor, privateMac: r.it.privateMac } : undefined}
+                    />
                   ),
-                  to: localHostPath(r.d.address, r.d.mac) + pivotSearch(search),
-                }
-              }
-              const { it } = r
-              const host = it.host ?? ""
-              const device = it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac } : undefined
-              return {
-                title: <LocalHostName address={host} device={device} />,
-                value: formatBytes(it.totalBytes),
-                detail: (
-                  <>
-                    {it.vendor ?? <PlainAddress value={host} />} · <BytesInOut item={it} />
-                    {dimension === "devices" && it.lastSeen && (
-                      <>
-                        {" · "}
-                        <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />
-                      </>
-                    )}
-                  </>
-                ),
-                to: localHostPath(host, it.mac ?? names[host]?.device?.mac) + pivotSearch(search),
-              }
-            }}
-            sort={listSort(sort, onSort, { host: dimension === "devices" ? "Device" : "Local Host", ...bytesSortColumns })}
-            head={
-              <TableRow>
-                <SortableHead column="host" sort={sort} onSort={onSort}>
-                  {dimension === "devices" ? "Device" : "Local Host"}
-                </SortableHead>
-                {dimension === "devices" && <TableHead className="w-32">Last seen</TableHead>}
-                <BytesHeads sort={sort} onSort={onSort} />
-              </TableRow>
-            }
-          >
-            {shown.map((it) => (
-              <TableRow key={`${it.mac}/${it.host}`}>
-                <TableCell className="max-w-80">
-                  <NamedHost
-                    address={it.host ?? ""}
-                    exporterHost={it.localIsExporterHost}
-                    addresses={it.addresses}
-                    device={
-                      it.mac ? { mac: it.mac, vendor: it.vendor, privateMac: it.privateMac } : undefined
-                    }
-                  />
-                </TableCell>
-                {dimension === "devices" && (
-                  <TableCell className="text-sm text-muted-foreground">
-                    {it.lastSeen ? <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} /> : "–"}
+                phone: "title",
+              },
+              {
+                id: "who",
+                header: "Vendor",
+                desktop: false,
+                cell: (r) => (r.quiet ? "No traffic seen" : (r.it.vendor ?? <PlainAddress value={r.it.host ?? ""} />)),
+                phone: "detail",
+              },
+              bytes.inOut,
+              dimension === "devices" && {
+                id: "last-seen",
+                header: "Last seen",
+                th: { className: "w-32" },
+                className: "text-sm text-muted-foreground",
+                cell: (r) =>
+                  r.quiet ? (
+                    <TimeAgo iso={r.d.lastSeen} now={quiet.dataUpdatedAt} />
+                  ) : r.it.lastSeen ? (
+                    <TimeAgo iso={r.it.lastSeen} now={query.dataUpdatedAt} />
+                  ) : (
+                    "–"
+                  ),
+                phone: { slot: "detail", cell: (r) => (r.quiet ? <TimeAgo iso={r.d.lastSeen} now={quiet.dataUpdatedAt} /> : r.it.lastSeen && <TimeAgo iso={r.it.lastSeen} now={query.dataUpdatedAt} />) },
+              },
+              bytes.received,
+              bytes.sent,
+              bytes.total,
+            ]}
+            sort={{ by: sort, onSort }}
+            open={(r) => ({
+              to: r.quiet
+                ? localHostPath(r.d.address, r.d.mac) + pivotSearch(search)
+                : localHostPath(r.it.host ?? "", r.it.mac ?? names[r.it.host ?? ""]?.device?.mac) + pivotSearch(search),
+            })}
+            desktopRow={(r, cells) =>
+              r.quiet ? (
+                // A quiet Device has no bytes: one cell says why, where the three byte columns are.
+                <TableRow>
+                  {cells.slice(0, -3)}
+                  <TableCell colSpan={3} className="text-right text-sm text-muted-foreground">
+                    No traffic seen, only on the network
                   </TableCell>
-                )}
-                <BytesCells item={it} />
-              </TableRow>
-            ))}
-            {quietShown.map((d) => (
-              <TableRow key={`quiet/${d.mac}`}>
-                <TableCell className="max-w-80">
-                  <NamedHost
-                    address={d.address}
-                    device={{ mac: d.mac, vendor: d.vendor, privateMac: d.privateMac }}
-                  />
-                </TableCell>
-                <TableCell className="text-sm text-muted-foreground">
-                  <TimeAgo iso={d.lastSeen} now={quiet.dataUpdatedAt} />
-                </TableCell>
-                <TableCell colSpan={3} className="text-right text-sm text-muted-foreground">
-                  No traffic seen, only on the network
-                </TableCell>
-              </TableRow>
-            ))}
-          </ResponsiveTable>
+                </TableRow>
+              ) : (
+                <TableRow>{cells}</TableRow>
+              )
+            }
+          />
         )}
       </Section>
       <HostLabelsCard />
@@ -245,6 +231,9 @@ function HostLabelsCard() {
   const [adding, setAdding] = useState(false)
   const { search } = useLocation()
   const opens = useOpenRows()
+  // The Host Label whose row is the form that changes it, on a desktop.
+  const [editing, setEditing] = useState<string>()
+  const labelTo = (l: HostLabel) => hostPath(l.prefix) + search
   const [sort, onSort] = useSort<"name" | "prefix" | "changed">({ key: "name", asc: true }, ["name", "prefix"])
   const rows = sortRows(
     labels.data?.labels ?? [],
@@ -282,69 +271,51 @@ function HostLabelsCard() {
           label="Host Labels"
           rows={rows}
           rowKey={(l) => l.id}
-          listRow={(l) => ({
-            title: l.name,
-            detail: (
-              <>
-                <span className="font-mono text-ident">{l.prefix}</span> · <TimeAgo iso={l.updatedAt} now={labels.dataUpdatedAt} />
-              </>
-            ),
-            ...(canLabel ? opens(l.id, <LabelPanel label={l} />) : { to: hostPath(l.prefix) + search }),
-          })}
-          sort={listSort(sort, onSort, { name: "Name", prefix: "Address or prefix", changed: "Changed" })}
-          head={
-            <TableRow>
-              <SortableHead column="name" sort={sort} onSort={onSort}>
-                Name
-              </SortableHead>
-              <SortableHead column="prefix" sort={sort} onSort={onSort}>
-                Address or prefix
-              </SortableHead>
-              <SortableHead column="changed" sort={sort} onSort={onSort}>
-                Changed
-              </SortableHead>
-              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
-            </TableRow>
+          columns={[
+            { id: "name", header: "Name", sort: "name", className: "max-w-64 truncate", td: (l) => ({ title: l.name }), cell: (l) => l.name, phone: "title" },
+            {
+              id: "prefix",
+              header: "Address or prefix",
+              sort: "prefix",
+              cell: (l) => (
+                <Link to={labelTo(l)} className="font-mono text-ident underline-offset-4 hover:underline">
+                  {l.prefix}
+                </Link>
+              ),
+              phone: { slot: "detail", cell: (l) => <span className="font-mono text-ident">{l.prefix}</span> },
+            },
+            {
+              id: "changed",
+              header: "Changed",
+              sort: "changed",
+              className: "text-muted-foreground",
+              cell: (l) => <TimeAgo iso={l.updatedAt} now={labels.dataUpdatedAt} />,
+              phone: "detail",
+            },
+            {
+              id: "actions",
+              header: <span className="sr-only">Actions</span>,
+              th: { className: "w-0" },
+              cell: (l) => <LabelActions label={l} onEdit={() => setEditing(l.id)} />,
+              phone: "hidden",
+            },
+          ]}
+          sort={{ by: sort, onSort }}
+          open={(l) => (canLabel ? opens(l.id, <LabelPanel label={l} />) : { to: labelTo(l) })}
+          desktopRow={(l, cells) =>
+            editing === l.id ? (
+              <TableRow>
+                <TableCell colSpan={cells.length}>
+                  <LabelForm label={l} onDone={() => setEditing(undefined)} />
+                </TableCell>
+              </TableRow>
+            ) : (
+              <TableRow>{cells}</TableRow>
+            )
           }
-        >
-          {rows.map((l) => (
-            <LabelRow key={l.id} label={l} now={labels.dataUpdatedAt} />
-          ))}
-        </ResponsiveTable>
+        />
       )}
     </Section>
-  )
-}
-
-function LabelRow({ label, now }: { label: HostLabel; now: number }) {
-  const { search } = useLocation()
-  const [editing, setEditing] = useState(false)
-  if (editing) {
-    return (
-      <TableRow>
-        <TableCell colSpan={4}>
-          <LabelForm label={label} onDone={() => setEditing(false)} />
-        </TableCell>
-      </TableRow>
-    )
-  }
-  return (
-    <TableRow>
-      <TableCell className="max-w-64 truncate" title={label.name}>
-        {label.name}
-      </TableCell>
-      <TableCell>
-        <Link to={{ pathname: hostPath(label.prefix), search }} className="font-mono text-ident underline-offset-4 hover:underline">
-          {label.prefix}
-        </Link>
-      </TableCell>
-      <TableCell className="text-muted-foreground">
-        <TimeAgo iso={label.updatedAt} now={now} />
-      </TableCell>
-      <TableCell>
-        <LabelActions label={label} onEdit={() => setEditing(true)} />
-      </TableCell>
-    </TableRow>
   )
 }
 
