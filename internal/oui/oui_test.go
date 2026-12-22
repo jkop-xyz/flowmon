@@ -18,9 +18,10 @@ func TestVendor(t *testing.T) {
 		"48:a9:8a:01:02:03": "Routerboard.com", // MA-L
 		"b8:27:eb:aa:bb:cc": "Raspberry Pi Foundation",
 		"f0:d2:f1:00:00:01": "Amazon Technologies",
-		"e4:95:6e:00:00:00": "SMC Networks", // an MA-M block in a subdivided MA-L block
-		"de:ad:be:ef:00:01": "",             // locally administered
-		"01:00:5e:00:00:fb": "",             // multicast
+		"e4:95:6e:00:00:00": "SMC Networks",       // an MA-M block in a subdivided MA-L block
+		"00:1b:c5:00:00:01": "Converging Systems", // an MA-S block in a subdivided MA-L block that has no MA-M blocks
+		"de:ad:be:ef:00:01": "",                   // locally administered
+		"01:00:5e:00:00:fb": "",                   // multicast
 		"00:00:00:00:00:00": "XEROX",
 	} {
 		if got := Vendor(mac(in)); got != want {
@@ -32,24 +33,35 @@ func TestVendor(t *testing.T) {
 	}
 }
 
+// In every block IEEE subdivided, an address outside each MA-M and MA-S block listed in it
+// has no known vendor: the MA-L entry names IEEE, not who uses the address. Each block's
+// first such address is checked, so the result doesn't hang on map order.
 func TestSubdividedBlockWithoutItsSmallBlockIsUnknown(t *testing.T) {
 	load.Do(loadTable)
+	checked := 0
 	for k, name := range blocks {
 		if k.bits != 24 || name != subdivided {
 			continue
 		}
-		for nibble := uint64(0); nibble < 16; nibble++ {
-			if _, ok := blocks[blockKey{28, k.value<<4 | nibble}]; ok {
+		for low := uint64(0); low < 1<<12; low++ {
+			ma36 := k.value<<12 | low
+			_, inMAS := blocks[blockKey{36, ma36}]
+			_, inMAM := blocks[blockKey{28, ma36 >> 8}]
+			if inMAS || inMAM {
 				continue
 			}
-			m := net.HardwareAddr{byte(k.value >> 16), byte(k.value >> 8), byte(k.value), byte(nibble << 4), 0, 1}
+			v := ma36<<12 | 0x001
+			m := net.HardwareAddr{byte(v >> 40), byte(v >> 32), byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}
 			if got := Vendor(m); got != "" {
-				t.Errorf("Vendor(%s) = %q; want unknown, not the block IEEE subdivided", m, got)
+				t.Errorf("Vendor(%s) = %q; want unknown, not a block it isn't in", m, got)
 			}
-			return
+			checked++
+			break
 		}
 	}
-	t.Skip("every subdivided block is fully assigned")
+	if checked == 0 {
+		t.Fatal("no subdivided block has an address outside its smaller blocks")
+	}
 }
 
 func TestLongestBlockWins(t *testing.T) {

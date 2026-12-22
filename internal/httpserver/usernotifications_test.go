@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/notify"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
@@ -265,7 +266,7 @@ func TestSharedChannelSettingsNeedRulesOrChannelsWrite(t *testing.T) {
 	const reply = "far end reply: 403 token expired"
 	failed := []notify.DeliveryView{{Channel: "c1", ChannelName: "Ops", State: "failed", Error: reply}}
 	log := fakeLog{page: notify.EventPage{Events: []notify.EventView{{ID: "e1", Deliveries: failed}}, Total: 1}}
-	reports := fakeReports{list: []notify.ReportView{{ID: "r1", LastRun: &notify.RunView{Items: []notify.RunItem{{Channel: "c1", State: "failed", Error: reply}}}}}}
+	reports := fakeReports{list: []notify.ReportView{{ID: "r1", LastRun: &notify.RunView{Items: []notify.RunItem{{Channel: "c1", State: "failed", Error: reply, Diagnosis: &diagnosis.Diagnosis{Code: diagnosis.Unknown, Raw: reply}}}}}}}
 	s := newNotifyServer(t, func(o *Options) { o.NotificationLog, o.Reports = log, reports })
 	far, _ := hook(t)
 	w := s.admin.do("POST", "/api/notifications/channels", channelBody("Ops", far+"/hooks/path-token"))

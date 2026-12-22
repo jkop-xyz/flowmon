@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { ActivityFeed } from "@/components/notification-activity"
-import type { NotificationEvent } from "@/lib/api"
+import type { NotificationEventWire } from "@/lib/api"
 
-const event = (n: number, over: Partial<NotificationEvent> = {}): NotificationEvent => ({
+/** An Event as the server sends it. */
+const event = (n: number, over: Partial<NotificationEventWire> = {}): NotificationEventWire => ({
   id: `e${n}`,
   time: new Date(Date.now() - n * 60_000).toISOString(),
   rule: "dns_bypass",
@@ -91,20 +92,76 @@ function renderActivity() {
   return client
 }
 
+/** An Event's row, by its title; closed rows hide what is in them. */
+const row = (name: string | RegExp) => screen.findByRole("button", { name })
+async function open(name: string | RegExp) {
+  const trigger = await row(name)
+  if (trigger.getAttribute("aria-expanded") !== "true") await userEvent.click(trigger)
+  return trigger.closest<HTMLElement>("[data-slot=collapsible]")!
+}
+
 describe("Activity", () => {
-  it("groups repeats of one Rule and subject into a line that expands to the list", async () => {
+  it("groups repeats of one Rule and subject into a row that opens to a row for each", async () => {
     renderActivity()
-    const group = await screen.findByRole("button", { name: /Phone bypassed AdGuard Home 3× to 3 addresses/ })
-    expect(screen.queryByText(/sent DNS to 198.51.100.2/)).toBeNull()
+    const group = await row(/Phone bypassed AdGuard Home 3× to 3 addresses/)
+    expect(group.getAttribute("aria-expanded")).toBe("false")
     await userEvent.click(group)
+    expect(screen.getAllByRole("button", { name: "Phone bypasses AdGuard Home" })).toHaveLength(3)
+    expect(screen.queryByText(/sent DNS to 198.51.100.2/)).toBeNull()
+    await userEvent.click(screen.getAllByRole("button", { name: "Phone bypasses AdGuard Home" })[1])
     expect(screen.getByText(/sent DNS to 198.51.100.2/)).toBeTruthy()
-    // The failing Data Source is one Event, so it stays a card of its own.
-    expect(screen.getByText("Old AP is failing")).toBeTruthy()
+    // The failing Data Source is one Event, so it is a row of its own.
+    expect(await row("Old AP is failing")).toBeTruthy()
+  })
+
+  it("shows an Event as a closed row: its title, its kind and time, and a dot per Channel", async () => {
+    events = [
+      event(5, {
+        title: "Laptop bypasses AdGuard Home",
+        deliveries: [
+          { channel: "c1", channelName: "Gotify", state: "sent", attempts: 1, sentAt: new Date().toISOString() },
+          { channel: "c2", channelName: "Hook", state: "failed", attempts: 4, error: "sink says no" },
+        ],
+      }),
+    ]
+    renderActivity()
+    const trigger = await row("Laptop bypasses AdGuard Home")
+    expect(trigger.getAttribute("aria-expanded")).toBe("false")
+    // What the row says while closed: kind, time and what became of the message.
+    const said = trigger.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" | ")
+    expect(said).toBe("DNS bypasses AdGuard Home · 5 minutes ago | 1 failed")
+    const dots = within(trigger).getByText("1 failed").previousElementSibling!
+    expect(dots.children).toHaveLength(2)
+    expect(screen.queryByText(/sent DNS to/)).toBeNull()
+    expect(screen.queryByText("Gotify")).toBeNull()
+  })
+
+  const delivery = (state: "sent" | "failed" | "pending" | "suppressed", n: number) => ({ channel: `c${n}`, channelName: `Channel ${n}`, state, attempts: 1 })
+  it.each([
+    ["2 failed", ["sent", "failed", "pending", "suppressed", "failed"]],
+    ["Waiting", ["sent", "pending", "suppressed"]],
+    ["Not sent", ["suppressed", "suppressed"]],
+    ["No Channel", []],
+    ["Sent", ["sent", "suppressed"]],
+  ] as const)("sums up what became of the messages as %s: failures first, then any still waiting", async (word, states) => {
+    events = [event(5, { title: "Laptop bypasses AdGuard Home", deliveries: states.map(delivery) })]
+    renderActivity()
+    const trigger = await row("Laptop bypasses AdGuard Home")
+    expect(within(trigger).getByText(word)).toBeTruthy()
+  })
+
+  it("opens to the message and each delivery", async () => {
+    events = [event(1, { deliveries: [{ channel: "c1", channelName: "Gotify", state: "sent", attempts: 1, sentAt: new Date().toISOString() }] })]
+    renderActivity()
+    const opened = await open("Phone bypasses AdGuard Home")
+    expect(within(opened).getByText(/Phone sent DNS to 198.51.100.1 instead of AdGuard Home/)).toBeTruthy()
+    const deliveries = within(opened).getByRole("list", { name: "Deliveries" })
+    expect(deliveries.textContent).toContain("Gotify sent")
   })
 
   it("keeps only the problems with the filter on", async () => {
     renderActivity()
-    await screen.findByText("Old AP is failing")
+    await row("Old AP is failing")
     await userEvent.click(screen.getByRole("switch", { name: "Problems only" }))
     expect(screen.getByText("Old AP is failing")).toBeTruthy()
     expect(screen.queryByText(/bypassed AdGuard Home/)).toBeNull()
@@ -112,7 +169,7 @@ describe("Activity", () => {
 
   it("asks the server for the problems, not the newest page filtered here", async () => {
     renderActivity()
-    await screen.findByText("Old AP is failing")
+    await row("Old AP is failing")
     await userEvent.click(screen.getByRole("switch", { name: "Problems only" }))
     await screen.findByText("1 of 1 problems")
     expect(requested.at(-1)).toContain("problems=1")
@@ -148,6 +205,7 @@ describe("Activity", () => {
     sources = [{ id: "s1", kind: "syslog", name: "Old AP", enabled: true, settings: {}, health }]
     events = [event(1, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Old AP is failing", body: `Syslog source "Old AP" can't be read: ${clash}` })]
     renderActivity()
+    await open("Old AP is failing")
     expect(await screen.findByText(`Syslog source "Old AP" can't be read.`)).toBeTruthy()
     expect(screen.getByRole("group", { name: "UDP port 5514 is already in use" })).toBeTruthy()
     // The raw error is still there, behind Technical details.
@@ -158,6 +216,7 @@ describe("Activity", () => {
     sources = [{ id: "s1", kind: "syslog", name: "Old AP", enabled: true, settings: {}, health: { state: "failing", since: "", error: "timeout", diagnosis: { code: "timeout", raw: "timeout" } } }]
     events = [event(1, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Old AP is failing", body: `Syslog source "Old AP" can't be read: ${clash}` })]
     renderActivity()
+    await open("Old AP is failing")
     expect(await screen.findByText(`Syslog source "Old AP" can't be read: ${clash}`)).toBeTruthy()
     expect(screen.queryByRole("group")).toBeNull()
   })
@@ -167,6 +226,7 @@ describe("Activity", () => {
     const diagnosis = { code: "port_in_use" as const, params: { proto: "udp", port: "5514" }, raw: clash }
     events = [event(1, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Old AP is failing", body: `Syslog source "Old AP" can't be read: ${clash}`, diagnosis })]
     renderActivity()
+    await open("Old AP is failing")
     expect(await screen.findByText(`Syslog source "Old AP" can't be read.`)).toBeTruthy()
     expect(screen.getByRole("group", { name: "UDP port 5514 is already in use" })).toBeTruthy()
   })
@@ -182,6 +242,9 @@ describe("Activity", () => {
       }),
     ]
     renderActivity()
+    expect(await row("Phone bypasses AdGuard Home")).toBeTruthy()
+    expect(screen.getByText("2 failed")).toBeTruthy()
+    await open("Phone bypasses AdGuard Home")
     expect(await screen.findByText("Nothing answers at 192.0.2.9:80")).toBeTruthy()
     expect(screen.getByText("sink says no")).toBeTruthy()
     expect(screen.queryByText(refused)).toBeNull()
@@ -193,7 +256,30 @@ describe("Activity", () => {
     hostNames = { "192.168.88.51": { status: "none", device: { mac, vendor: "Espressif" } } }
     events = [event(1, { subject: mac, link: { label: "Device", path: `/devices/${mac}` } })]
     renderActivity()
+    await open("Phone bypasses AdGuard Home")
     const link = await screen.findByRole("link", { name: /^192\.168\.88\.51 Espressif device$/ })
     expect(link.getAttribute("href")).toBe(`/devices/${mac}`)
+  })
+
+  it("names an unnamed Device in the title and message as every page does, not as '<vendor> <MAC>'", async () => {
+    const mac = "02:00:00:00:00:07"
+    devices = { [mac]: { mac, vendor: "Espressif", addresses: [{ address: "192.168.88.51", firstSeen: "", lastSeen: "" }] } }
+    hostNames = { "192.168.88.51": { status: "none", device: { mac, vendor: "Espressif" } } }
+    events = [
+      event(1, {
+        rule: "new_device",
+        kind: "new",
+        kindLabel: "New Device",
+        subject: mac,
+        title: `New Device: Espressif ${mac}`,
+        body: `Espressif ${mac} appeared on your network with the address 192.168.88.51.`,
+      }),
+    ]
+    renderActivity()
+    const opened = await open("New Device: 192.168.88.51 Espressif device")
+    expect(within(opened).getByText(/appeared on your network/).textContent).toBe(
+      "192.168.88.51 Espressif device appeared on your network with the address 192.168.88.51.",
+    )
+    expect(screen.queryByText(new RegExp(`Espressif ${mac}`))).toBeNull()
   })
 })

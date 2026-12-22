@@ -214,6 +214,20 @@ describe("Getting started", () => {
 })
 
 describe("Needs attention", () => {
+  it("lays a row out for a phone: the status and the buttons on line one, the words under them at full width", () => {
+    renderBlock({ dismissed: true, exporters: [exporter("198.51.100.1", "pending", { name: "edge-router" })] })
+    const [row] = screen.getAllByRole("listitem")
+    const words = within(row).getByText(/is waiting for approval/).closest("p")!
+    const status = within(row).getByText("Waiting").parentElement!
+    const buttons = within(row).getByRole("button", { name: "Approve" }).parentElement!
+    // No fixed status column below sm, which pushed the buttons under it.
+    expect(status.className.split(" ")).not.toContain("w-24")
+    expect(status.className).toContain("sm:w-24")
+    expect(words.className).toContain("max-sm:order-last")
+    expect(words.className).toContain("max-sm:basis-full")
+    expect(buttons.className).toContain("max-sm:ml-auto")
+  })
+
   it("lists a row with its fix for every kind of problem", () => {
     renderBlock({
       dismissed: true,

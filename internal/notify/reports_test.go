@@ -13,6 +13,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
@@ -275,6 +276,35 @@ func TestReportRetriesAFailedSend(t *testing.T) {
 	}
 	views, _ = r.rep.List(ctx)
 	if it := views[0].LastRun.Items[0]; it.State != "sent" || it.Attempts != 2 {
+		t.Errorf("after the retry: %+v", it)
+	}
+}
+
+// A Report's failed message keeps its diagnosis, as a delivery of an Event does, so the
+// Reports tab can say why in words and not as the far end's raw answer.
+func TestReportKeepsTheDiagnosisOfAFailedSend(t *testing.T) {
+	ctx := context.Background()
+	r := newReportRig(t, time.Date(2026, 12, 7, 7, 0, 0, 0, time.UTC), time.UTC)
+	r.sink.status = 403
+	if _, err := r.rep.Create(ctx, r.input()); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Advance(90 * time.Minute)
+	_ = r.rep.Check(ctx, r.clock.Now())
+	r.rep = r.restart(time.UTC) // the diagnosis is stored, not made again from the text
+	views, _ := r.rep.List(ctx)
+	it := views[0].LastRun.Items[0]
+	if it.State != "pending" || it.Diagnosis == nil || it.Diagnosis.Code != diagnosis.CredentialsRejected || it.Diagnosis.Raw != it.Error {
+		t.Fatalf("after a 403: %+v, diagnosis %+v", it, it.Diagnosis)
+	}
+	r.sink.mu.Lock()
+	r.sink.status = 200
+	r.sink.mu.Unlock()
+	r.clock.Advance(time.Hour)
+	_ = r.rep.Check(ctx, r.clock.Now())
+	_ = r.rep.Check(ctx, r.clock.Now())
+	views, _ = r.rep.List(ctx)
+	if it := views[0].LastRun.Items[0]; it.State != "sent" || it.Diagnosis != nil {
 		t.Errorf("after the retry: %+v", it)
 	}
 }

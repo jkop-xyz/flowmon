@@ -25,7 +25,7 @@ import {
   UsageNowCard,
 } from "@/components/overview-network"
 import { WANLoadCard } from "@/components/wan-load-card"
-import { lineShare, useNetworkOverview, useRouterOS } from "@/lib/overview"
+import { countLabel, lineShare, useNetworkOverview, useRouterOS } from "@/lib/overview"
 import { RouterOSCard, SecurityNoticesCard } from "@/components/routeros-cards"
 import { DBIPAttribution } from "@/components/geoip"
 import { useGeoIP, usesDBIP } from "@/lib/geoip"
@@ -473,10 +473,9 @@ function Figures({ wan }: { wan?: WANLoad }) {
   const bytes = (key: "inboundBps" | "outboundBps") =>
     bandwidth.data &&
     formatBytes(bandwidth.data.result.points.reduce((n, p) => n + (p[key] * bandwidth.data.result.stepSeconds) / 8, 0))
-  const remoteCount = remotes.data && formatNumber(remotes.data.result.count)
   const d = dns.data?.dnsSources ? dns.data.result : undefined
   const devices = hosts.data && formatNumber(hosts.data.result.count)
-  const remoteLabel = remotes.data?.result.approximate ? `at least ${remoteCount}` : remoteCount
+  const remoteLabel = remotes.data && countLabel(remotes.data.result)
   const figures: ReactNode[] = []
   if (wan) {
     // The load now leads; the range's traffic shares one tile, as do its counts.

@@ -53,7 +53,7 @@ function AccountRow({ profile, now }: { profile: Profile; now: number }) {
   const save = useSaveMutation({
     mutationFn: () => saveEmail(email.trim()),
     onSuccess: (r) => {
-      queryClient.setQueryData(["profile"], r)
+      queryClient.setQueryData(profileQuery().queryKey, r)
       setEmail(r.profile.email)
     },
   }, { success: "Email saved.", failed: "Couldn't save the email" })

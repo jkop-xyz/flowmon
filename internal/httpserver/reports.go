@@ -61,7 +61,7 @@ func registerReports(rt *router, opts Options) {
 			for _, rep := range list {
 				if rep.LastRun != nil {
 					for i := range rep.LastRun.Items {
-						rep.LastRun.Items[i].Error = ""
+						rep.LastRun.Items[i].Error, rep.LastRun.Items[i].Diagnosis = "", nil
 					}
 				}
 			}

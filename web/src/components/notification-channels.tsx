@@ -525,12 +525,12 @@ function UserEmailChannel({ channels }: { channels: Channel[] }) {
   const chosen = useQuery(userEmailChannelQuery())
   const save = useSaveMutation({
     mutationFn: (channel: string) => saveUserEmailChannel(channel),
-    onSuccess: (r) => queryClient.setQueryData(["user-email-channel"], r),
+    onSuccess: (r) => queryClient.setQueryData(userEmailChannelQuery().queryKey, r),
   }, {
     success: (c) => (c ? "Users' email goes through that Channel." : "Users get no email."),
     undo: async () => {
       const r = await saveUserEmailChannel(chosen.data?.channel ?? "")
-      queryClient.setQueryData(["user-email-channel"], r)
+      queryClient.setQueryData(userEmailChannelQuery().queryKey, r)
     },
     failed: "Couldn't save that",
     show: "user-email-channel",

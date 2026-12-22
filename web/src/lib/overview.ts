@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 
+import { formatNumber } from "@/lib/format"
 import { useTimeRange } from "@/lib/time-range"
 import { networkOverviewQuery, routerOSQuery, usageNowQuery } from "@/lib/queries"
 
@@ -18,6 +19,11 @@ export function useUsageNow() {
 /** What each SNMP device runs, the newest RouterOS, and MikroTik's security notices. */
 export function useRouterOS() {
   return useQuery(routerOSQuery())
+}
+
+/** A count that may be cut short: an approximate one is a floor, "at least 120", but none at all is "0", not "at least 0". */
+export function countLabel({ count, approximate }: { count: number; approximate?: boolean }) {
+  return approximate && count > 0 ? `at least ${formatNumber(count)}` : formatNumber(count)
 }
 
 /** How full a line is, 0 to 1 and more; undefined without a line speed. */

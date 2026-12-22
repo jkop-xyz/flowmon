@@ -26,9 +26,6 @@ import {
 import { inputOf, target } from "@/lib/channels"
 import { notificationReportsQuery, notificationRulesQuery, userNotificationsQuery } from "@/lib/queries"
 
-/** The query that holds a user's notification settings: yours is shared with the Rules tab. */
-const keyOf = (api: UserNotificationsApi) => (api.base === myNotifications.base ? ["my-notifications"] : ["user-notifications", api.base])
-
 /** The muted Rules with `rule` told or muted, the rest as they are. */
 function told(now: UserNotifications, rule: string, on: boolean) {
   const muted = now.mutedRules.filter((m) => m !== rule)
@@ -43,7 +40,7 @@ function told(now: UserNotifications, rule: string, on: boolean) {
  */
 export function UserNotificationsPanel({ api, self }: { api: UserNotificationsApi; self: boolean }) {
   const queryClient = useQueryClient()
-  const key = keyOf(api)
+  const { queryKey: key } = userNotificationsQuery(api)
   const query = useQuery(userNotificationsQuery(api))
   const rules = useQuery(notificationRulesQuery())
   // "new", a Channel's id, or nothing for a closed sheet.

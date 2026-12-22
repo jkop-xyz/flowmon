@@ -14,19 +14,23 @@ import { ofKind, useAttention, type AttentionItem } from "@/lib/attention"
 import { clockTime, formatBytes, formatSeconds } from "@/lib/format"
 import { statusQuery } from "@/lib/queries"
 
-/** Warnings above every page: the App Store is down, Flows stopped arriving, or the Flow Store outgrew its cap. */
+/** Warnings above the pages: the App Store is down, Flows stopped arriving, the Flow Store outgrew its cap, or a router waits for approval (on Sources). */
 export function StatusBanners() {
   const query = useQuery(statusQuery())
   const { appStore, collection, flowStore } = query.data ?? {}
   const now = query.dataUpdatedAt
   const waiting = ofKind(useAttention(), "exporter-waiting")
+  const { pathname } = useLocation()
   // The Overview says the same in its Needs attention block (with the Approve button for a waiting router).
-  const onOverview = useLocation().pathname === "/"
+  const onOverview = pathname === "/"
+  // A waiting router shows on Sources, where it is approved; the Overview has it in Needs attention,
+  // and the sidebar's Sources badge counts it on every other page.
+  const onSources = pathname === "/sources"
   const { lastOkAt, unreachable } = useConnection()
   return (
     <>
       {unreachable && <ConnectionBanner lastOkAt={lastOkAt} />}
-      {waiting.length > 0 && !onOverview && <WaitingBanner waiting={waiting} />}
+      {waiting.length > 0 && onSources && <WaitingBanner waiting={waiting} />}
       {collection?.quiet && !onOverview && <QuietBanner c={collection} now={now} />}
       {appStore?.configured && !appStore.available && <AppStoreBanner store={appStore} now={now} />}
       {flowStore?.overCap && <OverCapBanner s={flowStore} />}

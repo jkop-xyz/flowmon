@@ -349,7 +349,7 @@ function TwoFactorPolicy() {
   const save = useSaveMutation({
     mutationFn: (value: TwoFactorRequirement) => saveTwoFactorPolicy(value),
     onSuccess: (r) => {
-      queryClient.setQueryData(["two-factor-policy"], r)
+      queryClient.setQueryData(twoFactorPolicyQuery().queryKey, r)
       void queryClient.invalidateQueries({ queryKey: roots.session })
     },
   }, { success: "Two-factor requirement saved.", failed: "Couldn't save the two-factor requirement", show: "two-factor-policy" })

@@ -5,8 +5,8 @@ import { MemoryRouter } from "react-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
-import { Diagnosis } from "@/components/diagnosis"
-import type { Diagnosis as DiagnosisData, DiagnosisCode } from "@/lib/api"
+import { Diagnosis, TestOutcome } from "@/components/diagnosis"
+import { testStorage, type Diagnosis as DiagnosisData, type DiagnosisCode } from "@/lib/api"
 import type { DiagnosisFixes } from "@/lib/diagnosis"
 
 afterEach(cleanup)
@@ -124,5 +124,34 @@ describe("Diagnosis", () => {
     )
     expect(screen.getByText("Couldn't reach 127.0.0.1:9000. Check the host and port.")).toBeTruthy()
     expect(screen.getByText(/connect: connection refused/).closest("details")).toBeTruthy()
+  })
+
+  it.each([
+    ["too-old", "ClickHouse 22.3.1 is too old. Flowmon needs 23.8 or newer.", "The server is too old"],
+    ["missing-right", 'The user "flowmon" can sign in but isn\'t allowed to create a table. Grant it CREATE TABLE.', "The user is missing a right"],
+    ["failed", "The saved password can't be decrypted (secret.key changed). Add the connection again.", "The test failed"],
+  ])("says a %s storage test with no diagnosis once, under a headline of its own", async (outcome, message, headline) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ outcome, message }), { status: 200 })))
+    try {
+      const answer = await testStorage({ engine: "clickhouse", values: {} })
+      render(
+        <MemoryRouter>
+          <ConfirmProvider>
+            <TestOutcome answer={answer} />
+          </ConfirmProvider>
+        </MemoryRouter>,
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(screen.getByRole("group", { name: headline })).toBeTruthy()
+    expect(screen.getAllByText(message)).toHaveLength(1)
+    expect(screen.queryByText("Technical details")).toBeNull()
+    expect(screen.queryByText("Something went wrong")).toBeNull()
+  })
+
+  it("keeps Technical details for a diagnosis the producer worded itself", () => {
+    show({ code: "unknown", raw: "code: 497, user lacks SELECT" }, undefined, "The user can't read the table.")
+    expect(screen.getByText("Technical details")).toBeTruthy()
   })
 })

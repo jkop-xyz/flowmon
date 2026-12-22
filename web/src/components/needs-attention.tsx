@@ -258,10 +258,11 @@ function Problems({ items, exporters, now }: { items: AttentionItem[]; exporters
           const waiting = item.kind === "exporter-waiting" ? exporters.find((e) => e.address === item.address) : undefined
           const { tone, label } = rowStatus(item)
           return (
+            // On a phone the status and the buttons share line one, and the words take the full width under them.
             <li key={`${item.kind}:${item.href}:${item.subject}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-              <Status tone={tone} label={label} className="w-24 shrink-0" />
-              <p className="min-w-48 flex-1 text-sm break-words">{describe(item, now)}</p>
-              <div className="flex items-center gap-2">
+              <Status tone={tone} label={label} className="shrink-0 sm:w-24" />
+              <p className="min-w-48 flex-1 text-sm break-words max-sm:order-last max-sm:basis-full">{describe(item, now)}</p>
+              <div className="flex items-center gap-2 max-sm:ml-auto">
                 {item.kind !== "unreachable" && (
                   <Button asChild size="sm" variant="outline">
                     {isExternal(item.href) ? (

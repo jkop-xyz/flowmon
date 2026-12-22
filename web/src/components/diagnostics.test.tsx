@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { SystemLogSettings } from "@/components/system-log-level"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { RequireAccess } from "@/components/require-access"
 import { DiagnosticsSettings } from "@/pages/settings-page"
 import type { Permission } from "@/lib/auth"
 import type { SystemLogLevel, SystemLogLevelQuery } from "@/lib/system-logs"
@@ -86,16 +87,18 @@ describe("the Diagnostics address", () => {
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={["/settings/diagnostics"]}>
           <Routes>
-            <Route path="/settings/diagnostics" element={<DiagnosticsSettings />} />
-            <Route path="/settings" element={<p>Settings home</p>} />
+            <Route element={<RequireAccess />}>
+              <Route path="/settings/diagnostics" element={<DiagnosticsSettings />} />
+            </Route>
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
     )
   }
 
-  it("sends anyone without system:logs to Settings", () => {
+  it("tells anyone without system:logs they have no access, not that the page is missing", () => {
     at(["read", "logs:read", "settings:write"])
-    expect(screen.getByText("Settings home")).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "You don't have access to Diagnostics" })).toBeTruthy()
+    expect(screen.queryByText(/Page not found/)).toBeNull()
   })
 })

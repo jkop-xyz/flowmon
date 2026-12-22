@@ -149,7 +149,7 @@ function InterfacesEditor({
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<ClassificationMode>(data.classificationMode)
   const [roles, setRoles] = useState(() => startingRoles(data, setup))
-  const refresh = (next: InterfacesResponse) => queryClient.setQueryData(["interfaces", address], next)
+  const refresh = (next: InterfacesResponse) => queryClient.setQueryData(interfacesQuery(address).queryKey, next)
   const rowProps = (i: InterfaceView): RowProps => ({
     address,
     iface: i,

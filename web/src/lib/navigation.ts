@@ -160,11 +160,31 @@ export function visibleNavItems(permissions: readonly Permission[], items: reado
   return items.filter((i) => permissions.includes(i.permission))
 }
 
-/** Whether these permissions open a path: the sidebar item it belongs to must be one they see. Paths outside every item stay open (the not-found page). */
-export function canOpenPath(pathname: string, permissions: readonly Permission[], items: readonly NavItem[] = navItems): boolean {
+/** Pages inside an item's area that ask for more than the item does: the Settings pages for Admins. */
+const gatedPages: Record<string, PageAccess> = {
+  "/settings/users": { title: "Users", permission: "users:admin" },
+  "/settings/audit": { title: "the Audit log", permission: "users:admin" },
+  "/settings/diagnostics": { title: "Diagnostics", permission: "system:logs" },
+}
+
+/** What a page is called in "You don't have access to …", and what opening it takes. */
+export type PageAccess = { title: string; permission: Permission }
+
+/**
+ * What it takes to open a path: its own page's permission, else that of the sidebar item it
+ * belongs to. Undefined for a path outside every item, which stays open (the not-found page).
+ */
+export function pageAccess(path: string, items: readonly NavItem[] = navItems): PageAccess | undefined {
+  const pathname = routePath(path)
+  if (Object.hasOwn(gatedPages, pathname)) return gatedPages[pathname]
   const activePath = routeMeta(pathname).activePath
-  const item = items.find((i) => i.path === activePath || i.path === pathname)
-  return !item || permissions.includes(item.permission)
+  return items.find((i) => i.path === activePath || i.path === pathname)
+}
+
+/** Whether these permissions open a path. */
+export function canOpenPath(pathname: string, permissions: readonly Permission[], items: readonly NavItem[] = navItems): boolean {
+  const access = pageAccess(pathname, items)
+  return !access || permissions.includes(access.permission)
 }
 
 export type RouteMeta = {
@@ -178,8 +198,14 @@ export type RouteMeta = {
   parent?: { path: string; title: string }
 }
 
+/** A path as the router matches it, which ignores case and trailing slashes: "/Settings/Users/" is "/settings/users". */
+export function routePath(pathname: string): string {
+  return pathname.replace(/\/+$/, "").toLowerCase() || "/"
+}
+
 /** Title, active sidebar item and filters for any path, including ones not in the sidebar. */
-export function routeMeta(pathname: string): RouteMeta {
+export function routeMeta(path: string): RouteMeta {
+  const pathname = routePath(path)
   // The guide is the Setup guides item's page, under its own name.
   if (pathname === guidesPath) return { ...within(guidesPath), title: "MikroTik setup guide", filters: none }
   const item = navItems.find((i) => i.path === pathname)
@@ -221,7 +247,7 @@ export const notificationTabs = { rules: "Rules", reports: "Reports", channels: 
  */
 export function documentTitle(pathname: string, subject?: string): string {
   const meta = routeMeta(pathname)
-  const [, area, page = ""] = pathname.split("/")
+  const [, area, page = ""] = routePath(pathname).split("/")
   const within = (names: Record<string, string>, parent: string) => (names[page] ? [names[page], parent] : [parent])
   const parts =
     area === "settings" ? within(settingsPages, "Settings")

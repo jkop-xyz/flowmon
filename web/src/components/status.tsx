@@ -50,6 +50,20 @@ export function Status({
   )
 }
 
+/** Several things' states in one line: a dot for each, then one word for all of them, such as what became of an Event's message on each Channel. */
+export function StatusDots({ tones, tone, label, className }: { tones: Tone[]; tone: Tone; label: ReactNode; className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 text-sm sm:whitespace-nowrap", words[tone], className)}>
+      <span aria-hidden className="flex gap-0.5">
+        {tones.map((t, i) => (
+          <span key={i} className={cn("size-2 shrink-0 rounded-full", dot[t])} />
+        ))}
+      </span>
+      <span>{label}</span>
+    </span>
+  )
+}
+
 /** The dot and word for one of the shared names, such as "healthy". */
 export function NamedStatus({ status, detail, className }: { status: StatusName; detail?: ReactNode; className?: string }) {
   const { tone, word } = statusWords[status]

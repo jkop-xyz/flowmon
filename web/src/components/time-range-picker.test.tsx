@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import { act, cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, useLocation, useNavigate } from "react-router"
@@ -267,6 +267,32 @@ describe("the connection pill", () => {
     pill("?from=2026-12-16T08:00:00Z&to=2026-12-16T09:00:00Z")
     expect(screen.queryByTitle(/^Live/)).toBeNull()
     expect(screen.getByTitle("Fixed window")).toBeTruthy()
+  })
+
+  it("is a bare dot where its words are hidden: the frame shows from the width its words do", () => {
+    pill("?range=1h")
+    const frame = screen.getByTitle(/^Live/).firstElementChild as HTMLElement
+    const drawsFrame = frame.className.split(" ").filter((c) => /^(rounded|border|px-|py-)/.test(c.replace(/^\w+:/, "")))
+    expect(drawsFrame.length).toBeGreaterThan(0)
+    expect(drawsFrame.filter((c) => !c.startsWith("xl:"))).toEqual([])
+    expect(screen.getByText(/^Live/).className).toContain("xl:not-sr-only")
+  })
+
+  it("keeps its frame and words down to phone width in an outage, and says where the data is from", () => {
+    onlineManager.setOnline(false)
+    try {
+      pill("?range=1h")
+      const words = screen.getByText(/^Reconnecting · data from /)
+      expect(words.className).toContain("sm:not-sr-only")
+      expect(words.className).not.toContain("xl:")
+      const frame = screen.getByTitle(/^Reconnecting/).firstElementChild as HTMLElement
+      const drawsFrame = frame.className.split(" ").filter((c) => /^(rounded|border|px-|py-)/.test(c.replace(/^\w+:/, "")))
+      expect(drawsFrame.length).toBeGreaterThan(0)
+      expect(drawsFrame.filter((c) => !c.startsWith("sm:"))).toEqual([])
+      expect(screen.queryByTitle(/^Live/)).toBeNull()
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 
   it("stays live on a page with no time range, whatever the address says", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Permission } from "@/lib/auth"
-import { canOpenPath, navGroups, navItems, routeMeta, visibleNavItems, type NavItem } from "@/lib/navigation"
+import { canOpenPath, navGroups, navItems, routeMeta, routePath, visibleNavItems, type NavItem } from "@/lib/navigation"
 
 /** What each role holds, as internal/auth/permission.go grants it. */
 const rolePermissions: Record<"viewer" | "operator" | "admin", Permission[]> = {
@@ -16,7 +16,7 @@ const insideArea: Record<string, string> = {
   "/remote": "/remote/192.0.2.1",
   "/sources": "/snmp/router-1",
   "/notifications": "/notifications/rules",
-  "/settings": "/settings/users",
+  "/settings": "/settings/retention",
 }
 
 const pathsOf = (item: NavItem) => [item.path, ...(insideArea[item.path] ? [insideArea[item.path]] : [])]
@@ -58,7 +58,30 @@ describe("navigation permissions", () => {
     const titles = (perms: Permission[]) => visibleNavItems(perms).map((i) => i.title)
     for (const perms of [rolePermissions.viewer, rolePermissions.operator, rolePermissions.admin]) expect(titles(perms)).not.toContain("System logs")
     expect(routeMeta("/settings/diagnostics")).toMatchObject({ title: "Diagnostics", activePath: "/settings", parent: { path: "/settings" }, filters: { timeRange: true } })
-    expect(canOpenPath("/settings/diagnostics", rolePermissions.operator)).toBe(true)
+  })
+
+  it("keeps the Admins' Settings pages to Admins, whom the Settings item alone doesn't make", () => {
+    for (const path of ["/settings/users", "/settings/audit", "/settings/diagnostics"]) {
+      expect(canOpenPath(path, rolePermissions.viewer), path).toBe(false)
+      expect(canOpenPath(path, rolePermissions.operator), path).toBe(false)
+      expect(canOpenPath(path, rolePermissions.admin), path).toBe(true)
+    }
+    expect(canOpenPath("/settings", rolePermissions.viewer)).toBe(true)
+  })
+
+  it.each(["/settings/users/", "/Settings/Users", "/SETTINGS/AUDIT//", "/settings/diagnostics/", "/LOGS", "/logs/"])(
+    "gates %s as the router opens it, ignoring case and trailing slashes, and highlights the same sidebar item",
+    (path) => {
+      expect(canOpenPath(path, rolePermissions.viewer)).toBe(false)
+      expect(routeMeta(path).activePath).toBe(routeMeta(routePath(path)).activePath)
+      expect(routeMeta(path).activePath).not.toBe("")
+    },
+  )
+
+  it("keeps the root as /", () => {
+    expect(routePath("/")).toBe("/")
+    expect(routePath("//")).toBe("/")
+    expect(routeMeta("/").activePath).toBe("/")
   })
 
   it("keeps the order of the groups: Activity after Overview, Setup guides last in Manage", () => {

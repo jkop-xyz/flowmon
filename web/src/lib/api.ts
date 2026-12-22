@@ -1182,9 +1182,11 @@ export type Diagnosis = {
 
 /**
  * The answer to a Test: what it found, or why it failed. A failure is only a diagnosis, so the raw
- * error text reaches the page only through <Diagnosis>. `cause` is the producer's own words for it.
+ * error text reaches the page only through <Diagnosis>. `cause` and `headline` are the producer's own words for it.
  */
-export type TestAnswer = { ok: true; message: string } | { ok: false; diagnosis: Diagnosis; cause?: string }
+export type TestAnswer =
+  | { ok: true; message: string }
+  | { ok: false; diagnosis: Diagnosis; cause?: string; headline?: string }
 
 /** A Test's answer as the server sends it. */
 type TestAnswerWire = { ok: boolean; message: string; diagnosis?: Diagnosis }
@@ -1418,8 +1420,7 @@ export type NotificationDelivery = {
   attempts: number
   next?: string
   sentAt?: string
-  error?: string
-  /** The error classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
+  /** Why the last try failed, as classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
   diagnosis?: Diagnosis
   /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
   reason?: string
@@ -1462,10 +1463,19 @@ export type NotificationEventQuery = {
   offset?: number
 }
 
-export function fetchNotificationEvents(q: NotificationEventQuery, signal?: AbortSignal) {
+type NotificationDeliveryWire = NotificationDelivery & { error?: string }
+export type NotificationEventWire = Omit<NotificationEvent, "deliveries"> & { deliveries: NotificationDeliveryWire[] }
+
+const parseEvent = ({ deliveries, ...e }: NotificationEventWire): NotificationEvent => ({
+  ...e,
+  deliveries: deliveries.map(({ error, ...d }) => ({ ...d, diagnosis: diagnosisOf({ diagnosis: d.diagnosis, error }) })),
+})
+
+export async function fetchNotificationEvents(q: NotificationEventQuery, signal?: AbortSignal) {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "" && v !== false) params.set(k, v === true ? "1" : String(v))
-  return getJSON<{ events: NotificationEvent[]; total: number }>(`/api/notifications/events?${params}`, signal)
+  const { events, total } = await getJSON<{ events: NotificationEventWire[]; total: number }>(`/api/notifications/events?${params}`, signal)
+  return { events: events.map(parseEvent), total }
 }
 
 /** A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. */
@@ -1969,7 +1979,10 @@ export type ReportRunItem = {
   channelName: string
   state: "pending" | "sent" | "failed" | "suppressed"
   attempts: number
+  /** Why a suppressed message was held back, in Flowmon's words; for a failed or pending one, the raw error behind `diagnosis`. */
   error?: string
+  /** Why a failed or pending message wasn't sent. */
+  diagnosis?: Diagnosis
   next?: string
   sentAt?: string
   user?: string
@@ -2096,5 +2109,14 @@ export async function removeStorageConnection(id: string) {
 export async function testStorage(c: { id?: string; engine: string; values: Record<string, string> }): Promise<TestAnswer> {
   const { outcome, message, diagnosis } = await postJSON<StorageTestWire>("/api/storage/test", c)
   if (outcome === "ok") return { ok: true, message }
-  return { ok: false, diagnosis: diagnosisOf({ diagnosis, message })!, cause: message }
+  return { ok: false, diagnosis: diagnosisOf({ diagnosis, message })!, cause: message, headline: diagnosis ? undefined : storageHeadlines[outcome] }
+}
+
+/** A failed storage test's headline when the server gave only a message, such as a server that is too old. */
+const storageHeadlines: Record<Exclude<StorageTestWire["outcome"], "ok">, string> = {
+  unreachable: "Can't reach the server",
+  "wrong-login": "The server refused the login",
+  "missing-right": "The user is missing a right",
+  "too-old": "The server is too old",
+  failed: "The test failed",
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"github.com/jkop-xyz/flowmon/internal/flowstore"
 )
 
@@ -138,12 +139,17 @@ type RunItem struct {
 	Channel     string `json:"channel"`
 	ChannelName string `json:"channelName"`
 	// User is the id of the user the message was for, when a user was named.
-	User     string     `json:"user,omitempty"`
-	State    string     `json:"state"`
-	Attempts int        `json:"attempts"`
-	Error    string     `json:"error,omitempty"`
-	Next     *time.Time `json:"next,omitempty"`
-	SentAt   *time.Time `json:"sentAt,omitempty"`
+	User     string `json:"user,omitempty"`
+	State    string `json:"state"`
+	Attempts int    `json:"attempts"`
+	// Error is why a failed or pending message wasn't sent, or why a suppressed one was
+	// held back, in Flowmon's words.
+	Error string `json:"error,omitempty"`
+	// Diagnosis is a failed or pending message's Error, classified when it happened; one
+	// stored before diagnoses were is classified from its text.
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
+	Next      *time.Time           `json:"next,omitempty"`
+	SentAt    *time.Time           `json:"sentAt,omitempty"`
 }
 
 // RunView is the last time a Report was sent.
@@ -181,6 +187,8 @@ type runItem struct {
 	Next     int64  `json:"n,omitempty"`
 	Sent     int64  `json:"t,omitempty"`
 	Error    string `json:"e,omitempty"`
+	// Diagnosis is Error classified, as diagnosis.Stored keeps it; empty for none.
+	Diagnosis string `json:"d,omitempty"`
 }
 
 type runState struct {
@@ -406,6 +414,9 @@ func (r *Reports) view(ctx context.Context, s flowstore.NotificationReport, stat
 		rv := &RunView{From: time.Unix(run.From, 0).UTC(), To: time.Unix(run.To, 0).UTC(), Started: time.Unix(run.Started, 0).UTC(), Items: []RunItem{}}
 		for _, it := range run.Items {
 			ri := RunItem{Channel: it.Channel, ChannelName: chans[it.Channel].Name, User: it.User, State: it.State, Attempts: it.Attempts, Error: it.Error}
+			if it.State != flowstore.DeliverySuppressed {
+				ri.Diagnosis = diagnosis.Load(it.Diagnosis, it.Error)
+			}
 			if it.User != "" {
 				ri.ChannelName = book.label(it.User, chans[it.Channel])
 			} else if ri.ChannelName == "" {
@@ -541,16 +552,16 @@ func (r *Reports) sendDue(ctx context.Context, d reportDef, run *runState, now t
 		}
 		switch {
 		case skip != "":
-			it.State, it.Error, it.Next = flowstore.DeliverySuppressed, skip, 0
+			it.State, it.Error, it.Diagnosis, it.Next = flowstore.DeliverySuppressed, skip, "", 0
 			r.logger.Info("report for a user not sent", "report", d.ID, "user", it.User, "reason", skip)
 		case serr == nil:
-			it.State, it.Sent, it.Error, it.Next = flowstore.DeliverySent, now.Unix(), "", 0
+			it.State, it.Sent, it.Error, it.Diagnosis, it.Next = flowstore.DeliverySent, now.Unix(), "", "", 0
 			r.logger.Info("report sent", "report", d.ID, "name", d.Name, "channel", it.Channel)
 		case permanent(serr) || it.Attempts > len(r.backoff):
-			it.State, it.Error, it.Next = flowstore.DeliveryFailed, truncate(serr.Error()), 0
+			it.State, it.Error, it.Diagnosis, it.Next = flowstore.DeliveryFailed, truncate(serr.Error()), diagnosis.Classify(serr).Stored(), 0
 			r.logger.Warn("report failed", "report", d.ID, "channel", it.Channel, "attempts", it.Attempts, "err", serr)
 		default:
-			it.Error, it.Next = truncate(serr.Error()), now.Add(r.backoff[it.Attempts-1]).Unix()
+			it.Error, it.Diagnosis, it.Next = truncate(serr.Error()), diagnosis.Classify(serr).Stored(), now.Add(r.backoff[it.Attempts-1]).Unix()
 			r.logger.Warn("report not sent; will try again", "report", d.ID, "channel", it.Channel, "attempts", it.Attempts, "err", serr)
 		}
 	}
