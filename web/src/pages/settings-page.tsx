@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query"
 import type { ReactNode } from "react"
-import { Navigate } from "react-router"
 
 import { AppStoreRow } from "@/components/app-store-card"
 import { AuditLogCard } from "@/components/audit-log-card"
@@ -137,37 +136,28 @@ function DiagnosticsLinkRow() {
   )
 }
 
-/** Users are for admins; anyone else who opens the address lands on Settings. */
+/** Users, for Admins (RequireAccess keeps anyone else out). */
 export function UsersSettings() {
-  const allowed = useCan("users:admin")
-  return allowed ? (
+  return (
     <Page>
       <UsersCard />
     </Page>
-  ) : (
-    <Navigate to="/settings" replace />
   )
 }
 
-/** Flowmon's own logs are for Admins (`system:logs`); anyone else who opens the address lands on Settings. */
+/** Flowmon's own logs, for Admins (`system:logs`). */
 export function DiagnosticsSettings() {
-  const allowed = useCan("system:logs")
-  return allowed ? (
+  return (
     <Page>
       <Diagnostics />
     </Page>
-  ) : (
-    <Navigate to="/settings" replace />
   )
 }
 
 export function AuditSettings() {
-  const allowed = useCan("users:admin")
-  return allowed ? (
+  return (
     <Page>
       <AuditLogCard />
     </Page>
-  ) : (
-    <Navigate to="/settings" replace />
   )
 }

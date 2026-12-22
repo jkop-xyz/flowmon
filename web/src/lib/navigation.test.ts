@@ -16,7 +16,7 @@ const insideArea: Record<string, string> = {
   "/remote": "/remote/192.0.2.1",
   "/sources": "/snmp/router-1",
   "/notifications": "/notifications/rules",
-  "/settings": "/settings/users",
+  "/settings": "/settings/retention",
 }
 
 const pathsOf = (item: NavItem) => [item.path, ...(insideArea[item.path] ? [insideArea[item.path]] : [])]
@@ -58,7 +58,15 @@ describe("navigation permissions", () => {
     const titles = (perms: Permission[]) => visibleNavItems(perms).map((i) => i.title)
     for (const perms of [rolePermissions.viewer, rolePermissions.operator, rolePermissions.admin]) expect(titles(perms)).not.toContain("System logs")
     expect(routeMeta("/settings/diagnostics")).toMatchObject({ title: "Diagnostics", activePath: "/settings", parent: { path: "/settings" }, filters: { timeRange: true } })
-    expect(canOpenPath("/settings/diagnostics", rolePermissions.operator)).toBe(true)
+  })
+
+  it("keeps the Admins' Settings pages to Admins, whom the Settings item alone doesn't make", () => {
+    for (const path of ["/settings/users", "/settings/audit", "/settings/diagnostics"]) {
+      expect(canOpenPath(path, rolePermissions.viewer), path).toBe(false)
+      expect(canOpenPath(path, rolePermissions.operator), path).toBe(false)
+      expect(canOpenPath(path, rolePermissions.admin), path).toBe(true)
+    }
+    expect(canOpenPath("/settings", rolePermissions.viewer)).toBe(true)
   })
 
   it("keeps the order of the groups: Activity after Overview, Setup guides last in Manage", () => {
