@@ -157,7 +157,8 @@ func (u *upload) flush() bool {
 
 	start := time.Now()
 	for {
-		n, size, err := u.store(batch)
+		last := time.Since(start) >= u.k.opts.FullWait
+		n, size, err := u.store(batch, last)
 		if err == nil {
 			if n > 0 {
 				u.src.Received(n)
@@ -173,23 +174,23 @@ func (u *upload) flush() bool {
 			return false
 		}
 		var full *logstore.FullError
-		wait := u.k.opts.FullWait - time.Since(start)
-		if !errors.As(err, &full) || wait <= 0 {
+		if !errors.As(err, &full) || last {
 			u.refuse(err)
 			return false
 		}
 		select {
 		case <-u.ctx.Done():
 			return false
-		case <-time.After(min(full.RetryAfter, fullStep, wait)):
+		case <-time.After(min(full.RetryAfter, fullStep, max(0, u.k.opts.FullWait-time.Since(start)))):
 		}
 	}
 }
 
 // store queues the entries of batch that aren't stored yet, and returns how many it queued
 // and the wire bytes of those that have a cursor (the others can't be told from a resend, so
-// they don't count towards the request's limit).
-func (u *upload) store(batch []queued) (int, int64, error) {
+// they don't count towards the request's limit). Unless it is the last try, entries that find
+// no room are not counted as refused.
+func (u *upload) store(batch []queued, last bool) (int, int64, error) {
 	if err := u.seen.lock(u.ctx); err != nil {
 		return 0, 0, err
 	}
@@ -208,7 +209,13 @@ func (u *upload) store(batch []queued) (int, int64, error) {
 	if len(lines) == 0 {
 		return 0, 0, nil
 	}
-	if err := u.k.opts.Sink.Append(u.src.ID, lines); err != nil {
+	queue := u.k.opts.Sink.Append
+	if !last {
+		queue = func(source string, lines []logstore.LogLine) error {
+			return logreceive.Offer(u.k.opts.Sink, source, lines)
+		}
+	}
+	if err := queue(u.src.ID, lines); err != nil {
 		return 0, 0, err
 	}
 	for _, q := range batch {

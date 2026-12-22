@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/logreceive"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -572,4 +574,48 @@ func TestSourceStaysFailingWhileAListenerIsDown(t *testing.T) {
 	if rep.ok != 0 || len(rep.failed) == 0 {
 		t.Errorf("Succeeded %d times, Failed %d times while a listener is down", rep.ok, len(rep.failed))
 	}
+}
+
+// A TCP sender that waits while the queue is full loses nothing, and its lines are not counted
+// as refused.
+func TestTCPSenderThatWaitsIsNotRefused(t *testing.T) {
+	port := freePort(t)
+	e := &heldEngine{held: true}
+	q := logstore.NewQueue(e, logstore.QueueOptions{Capacity: 1000, Logger: slog.New(slog.DiscardHandler)})
+	defer q.Close(context.Background())
+	startWith(t, Options{Sink: logreceive.RedactingSink(q), DataDir: t.TempDir()}, settings(datasource.Settings{FieldTCP: "true", FieldTCPPort: strconv.Itoa(port)}))
+	if err := q.Append("other", make([]logstore.LogLine, 900)); err != nil {
+		t.Fatal(err)
+	}
+	c := dialTCP(t, port)
+	defer c.Close()
+	for i := range 300 {
+		fmt.Fprintf(c, "<14>Dec  9 10:15:01 host app[1]: line %d\n", i)
+	}
+	time.Sleep(time.Second)
+	e.mu.Lock()
+	e.held = false
+	e.mu.Unlock()
+	eventually(t, "all stored", func() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.stored == 1200 })
+	if got := q.Counts()["src"]; got != (logstore.SourceCounts{Accepted: 300}) {
+		t.Errorf("counts = %+v, want 300 accepted", got)
+	}
+}
+
+// heldEngine takes no lines while held.
+type heldEngine struct {
+	logstore.Engine
+	mu     sync.Mutex
+	held   bool
+	stored int
+}
+
+func (e *heldEngine) Append(_ context.Context, b []logstore.LogLine) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.held {
+		return logstore.ErrNoAnswer
+	}
+	e.stored += len(b)
+	return nil
 }

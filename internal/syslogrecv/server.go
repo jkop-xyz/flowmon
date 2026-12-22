@@ -672,10 +672,10 @@ func sleep(ctx context.Context, d time.Duration) bool {
 }
 
 // appendWaiting queues lines, waiting while the queue is full. It returns false once the
-// Source is stopping or the queue is closed.
+// Source is stopping or the queue is closed: the lines then get one last try.
 func (s *server) appendWaiting(ctx context.Context, lines []logstore.LogLine) bool {
 	for {
-		err := s.sink.Append(s.id, lines)
+		err := logreceive.Offer(s.sink, s.id, lines)
 		var full *logstore.FullError
 		switch {
 		case err == nil:
@@ -684,6 +684,9 @@ func (s *server) appendWaiting(ctx context.Context, lines []logstore.LogLine) bo
 		case errors.As(err, &full):
 			s.stalledAt.Store(s.now().UnixNano())
 			if !sleep(ctx, min(full.RetryAfter, fullStep)) {
+				if s.sink.Append(s.id, lines) == nil {
+					s.accepted.Add(int64(len(lines)))
+				}
 				return false
 			}
 		case errors.Is(err, logstore.ErrClosed):

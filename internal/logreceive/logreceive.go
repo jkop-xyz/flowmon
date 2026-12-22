@@ -30,6 +30,18 @@ type Sink interface {
 	Append(source string, lines []logstore.LogLine) error
 }
 
+// Offer appends lines to sink for a sender that keeps them and tries again itself while the
+// queue is full, so that waiting isn't counted as lines refused. One that gives up makes
+// its last try with Append.
+func Offer(sink Sink, source string, lines []logstore.LogLine) error {
+	if o, ok := sink.(interface {
+		Offer(source string, lines []logstore.LogLine) error
+	}); ok {
+		return o.Offer(source, lines)
+	}
+	return sink.Append(source, lines)
+}
+
 // keyPattern matches a Data Source key as Flowmon makes them: "flm_" and 43 URL-safe base64
 // characters. It takes 20 or more, so a key cut short is caught too, and needs the start of
 // the text or a character that can't be part of a word before "flm_", so names such as
@@ -57,6 +69,13 @@ func (s redactingSink) Append(source string, lines []logstore.LogLine) error {
 		redactLine(&lines[i])
 	}
 	return s.next.Append(source, lines)
+}
+
+func (s redactingSink) Offer(source string, lines []logstore.LogLine) error {
+	for i := range lines {
+		redactLine(&lines[i])
+	}
+	return Offer(s.next, source, lines)
 }
 
 func redactLine(l *logstore.LogLine) {
