@@ -98,7 +98,13 @@ function PreviewPane({ preview }: { preview: ReportPreview }) {
       {view === "email" ? (
         <iframe title="Email preview" sandbox="" srcDoc={preview.html} className="h-[28rem] w-full rounded-lg border bg-white" />
       ) : (
-        <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/40 p-3 text-xs">{preview.markdown}</pre>
+        <pre
+          tabIndex={0}
+          aria-label="Chat preview"
+          className="max-h-[28rem] overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/40 p-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {preview.markdown}
+        </pre>
       )}
     </div>
   )

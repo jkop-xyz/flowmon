@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
 import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { useCan } from "@/hooks/use-can"
+import { useOpenRows } from "@/hooks/use-open-rows"
 import {
   actionLabel,
   auditExportURL,
@@ -61,6 +62,7 @@ export function AuditLogCard() {
     getNextPageParam: (last, pages) => (last.hasMore ? pages.reduce((n, p) => n + p.entries.length, 0) : undefined),
   })
   const entries = query.data?.pages.flatMap((p) => p.entries) ?? []
+  const opens = useOpenRows()
   const retentionDays = query.data?.pages[0]?.retentionDays
 
   const search = (e: FormEvent) => {
@@ -71,8 +73,9 @@ export function AuditLogCard() {
   const set = <K extends keyof AuditFilters>(key: K, value: AuditFilters[K]) => setDraft((d) => ({ ...d, [key]: value }))
 
   return (
+    // The page's own title says Audit log, so the section has none.
     <Section
-      title="Audit log"
+      hintLabel="the audit log"
       description="Every change made through Flowmon, each sign-in and each failed one."
       hint="It shows who did it, from where, and what changed. Secret values are never recorded."
       className="gap-4"
@@ -138,7 +141,7 @@ export function AuditLogCard() {
           label="Audit log"
           rows={entries}
           rowKey={(e) => String(e.id)}
-          listRow={(e) => auditListRow(e, query.dataUpdatedAt)}
+          listRow={(e) => auditListRow(e, query.dataUpdatedAt, opens)}
           head={
             <TableRow>
               <TableHead>When</TableHead>
@@ -166,10 +169,13 @@ export function AuditLogCard() {
   )
 }
 
-/** An entry on a phone: the action and when, then who and its target, then what changed. */
-function auditListRow(e: AuditEntry, now: number): ListRow {
+/**
+ * An entry on a phone: the action and when, then who and its target, then what changed, cut to
+ * three lines. It opens in place to all of what changed, where it came from and a link to its target.
+ */
+function auditListRow(e: AuditEntry, now: number, opens: ReturnType<typeof useOpenRows>): ListRow {
   const link = targetLink(e)
-  const row = {
+  return {
     title: (
       <>
         {actionLabel(e.action)}
@@ -179,8 +185,24 @@ function auditListRow(e: AuditEntry, now: number): ListRow {
     value: <TimeAgo iso={e.at} now={now} />,
     detail: [e.username || "unknown", e.tokenName && `token "${e.tokenName}"`, e.target ?? e.targetKind].filter(Boolean).join(" · "),
     body: e.summary ? <span className="text-muted-foreground">{e.summary}</span> : undefined,
+    ...opens(
+      e.id,
+      e.summary || e.clientIp || link ? (
+        <div className="flex flex-col gap-1 text-sm">
+          {e.clientIp && (
+            <span>
+              From <span className="font-mono">{e.clientIp}</span>
+            </span>
+          )}
+          {link && (
+            <Link to={link} className="self-start font-mono text-ident underline-offset-4 hover:underline">
+              {e.target}
+            </Link>
+          )}
+        </div>
+      ) : null,
+    ),
   }
-  return link ? { ...row, to: link } : row
 }
 
 function AuditRow({ entry: e, now }: { entry: AuditEntry; now: number }) {

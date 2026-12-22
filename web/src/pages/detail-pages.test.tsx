@@ -219,6 +219,18 @@ describe("?tab=", () => {
   })
 })
 
+describe("a link to another detail page", () => {
+  it("leaves this page's tab behind: a Device on Talked to opens its Local Host on its first tab", async () => {
+    const user = userEvent.setup()
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=talked-to&range=7d")
+    expect((await tab(/^Talked to/)).getAttribute("aria-selected")).toBe("true")
+    const [address] = await screen.findAllByRole("link", { name: "192.0.2.7" })
+    await user.click(address)
+    await waitFor(() => expect(where()).toBe("/hosts/192.0.2.7?range=7d"))
+    expect((await tab(/^Activity/)).getAttribute("aria-selected")).toBe("true")
+  })
+})
+
 describe("a #hash", () => {
   it("opens the tab of that name and becomes ?tab=", async () => {
     renderAt("/hosts/192.0.2.7#talked-to")
@@ -327,5 +339,19 @@ describe("the ⋯ menu", () => {
   it("lets an operator add a label to a Local Host", async () => {
     renderAt("/hosts/192.0.2.7")
     expect(await screen.findByRole("button", { name: "Add label" })).toBeTruthy()
+  })
+})
+
+describe("a sheet with a typed name", () => {
+  it.each([
+    { name: "a Device", path: "/devices/aa:bb:cc:dd:ee:ff", button: "Name it", field: "Name", thing: "Device name" },
+    { name: "a Local Host", path: "/hosts/192.0.2.7", button: "Add label", field: "Name", thing: "Host Label" },
+  ])("on $name asks before Escape throws it away", async ({ path, button, field, thing }) => {
+    const user = userEvent.setup()
+    renderAt(path)
+    await user.click(await screen.findByRole("button", { name: button }))
+    await user.type(await screen.findByLabelText(field), "Kitchen")
+    await user.keyboard("{Escape}")
+    expect(await screen.findByText(`Discard this ${thing}?`)).toBeTruthy()
   })
 })

@@ -517,7 +517,7 @@ func registerLogCount(rt *router, lr logRoutes, lim LogSearchLimits, opts Option
 			}
 			return err
 		})
-		if logEngineError(w, opts, "log count", err) {
+		if logEngineError(w, r, opts, "log count", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, logCountJSON{Count: n, CutShort: append(cutShortList(cut, searched), q.cut...)})

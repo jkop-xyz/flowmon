@@ -2,6 +2,8 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { BellRing, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
 import { Link, useSearchParams } from "react-router"
 
+import { Diagnosis } from "@/components/diagnosis"
+import { LocalHostName, NameWithAddress } from "@/components/named"
 import { Refreshing } from "@/components/refreshing"
 import { MuteButton } from "@/components/notification-mute"
 import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -11,23 +13,58 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
+  fetchDevice,
   fetchNotificationEvents,
   fetchNotificationRules,
+  type Diagnosis as DiagnosisData,
   type NotificationDelivery,
   type NotificationEvent,
 } from "@/lib/api"
 import { useDeviceLabels } from "@/lib/devices"
 import { groupEvents, groupSummary, type EventGroup } from "@/lib/event-groups"
 import { muteEnds, useMutes } from "@/lib/mutes"
+import { useSources } from "@/lib/sources"
 import { pollEvery, resolveRange, useTimeRange } from "@/lib/time-range"
 
 const pageSize = 200
 const macPattern = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/
 
-/** What an Event is about, for people: a Device's label, or the MAC; "Flows" for collection. */
+/** What an Event is about, in plain text for a button's words: a Device's label, or the MAC; "Flows" for collection. */
 function subjectName(subject: string, labels: Record<string, string>) {
   if (subject === "collection") return "Flows"
   return labels[subject] ?? subject
+}
+
+/**
+ * A Device by its best name, as every page names it: from the address it used last, so a name
+ * that is only the vendor's guess comes after the address. One with no address yet is its label,
+ * else its MAC with the guess after it.
+ */
+function DeviceName({ mac }: { mac: string }) {
+  const device = useQuery({ queryKey: ["device", mac], queryFn: ({ signal }) => fetchDevice(mac, signal), staleTime: 60_000 })
+  const labels = useDeviceLabels()
+  const address = device.data?.addresses[0]?.address
+  const ref = { mac, vendor: device.data?.vendor, privateMac: device.data?.privateMac }
+  if (address) return <LocalHostName address={address} device={ref} />
+  if (labels[mac]) return <span title={mac}>{labels[mac]}</span>
+  return <NameWithAddress address={mac} found={ref.vendor ? { name: `${ref.vendor} device`, source: "vendor" } : {}} className="inline" />
+}
+
+/**
+ * The diagnosis of a Data Source failing Event, from the sources list, while that source still
+ * fails with the error the Event names. The message then says it in words, with the raw error
+ * behind Technical details, instead of ending on the raw error.
+ */
+function useSourceDiagnosis(e: NotificationEvent): { lead: string; diagnosis: DiagnosisData } | undefined {
+  const sources = useSources()
+  if (e.rule !== "source_unhealthy" || e.kind !== "unhealthy") return undefined
+  const health = sources.data?.sources.find((s) => s.id === e.subject)?.health
+  // Only the raw error the Event ends on is compared; the diagnosis is what shows.
+  const failing = health?.state === "failing" ? health.diagnosis : undefined
+  if (!failing || !e.body.includes(failing.raw)) return undefined
+  // The built-in message ends ": <error>"; a message of the Rule's own keeps its words.
+  const tail = `: ${failing.raw}`
+  return { lead: e.body.endsWith(tail) ? `${e.body.slice(0, -tail.length)}.` : e.body, diagnosis: failing }
 }
 
 const reasons: Record<string, string> = {
@@ -88,6 +125,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
   const isDevice = macPattern.test(e.subject)
   const name = subjectName(e.subject, labels)
   const muted = mutes[e.subject]
+  const diagnosed = useSourceDiagnosis(e)
   // A Device's own link reads as its name, as the row did before Events had links.
   const namedLink = isDevice && e.link?.label === "Device"
   const filterTo = () =>
@@ -115,7 +153,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
               <>
                 {" · "}
                 <Link to={e.link.path} className="underline underline-offset-4">
-                  {namedLink ? name : e.link.label}
+                  {namedLink ? <DeviceName mac={e.subject} /> : e.link.label}
                 </Link>
               </>
             )}
@@ -132,7 +170,7 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
                 {!namedLink && (
                   <>
                     {" · "}
-                    {name}
+                    <DeviceName mac={e.subject} />
                   </>
                 )}
                 {params.get("device") !== e.subject && (
@@ -146,7 +184,8 @@ function EventRow({ e, now, labels }: { e: NotificationEvent; now: number; label
         </div>
         {isDevice && <MuteButton subject={e.subject} name={name} compact />}
       </div>
-      <p className="whitespace-pre-line break-words text-sm">{e.body}</p>
+      <p className="whitespace-pre-line break-words text-sm">{diagnosed ? diagnosed.lead : e.body}</p>
+      {diagnosed && <Diagnosis diagnosis={diagnosed.diagnosis} />}
       {e.note && <p className="break-words text-sm text-warning-foreground">{e.note}</p>}
       {e.deliveries.length === 0 ? (
         <p className="text-sm text-muted-foreground">No Channel was told: the Rule has no Recipients.</p>
@@ -260,7 +299,7 @@ export function ActivityFeed() {
         </label>
         {device && (
           <Badge variant="secondary" className="h-7 gap-2 pl-3">
-            Device: {subjectName(device, labels)}
+            Device: <DeviceName mac={device} />
             <button type="button" aria-label="Show every Device" className="rounded-full p-0.5 hover:bg-background/60" onClick={() => setParam("device", "")}>
               <X />
             </button>

@@ -123,7 +123,7 @@ function AuditLinkRow() {
           <SettingValue>
             {query.data ? (
               <>
-                Last change <TimeAgo iso={query.data.at} now={query.dataUpdatedAt} />
+                Last entry <TimeAgo iso={query.data.at} now={query.dataUpdatedAt} />
               </>
             ) : (
               "Nothing recorded yet"

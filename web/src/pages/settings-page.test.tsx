@@ -76,14 +76,14 @@ function Where() {
   return <output aria-label="where">{pathname + hash}</output>
 }
 
-function renderAt(path: string, permissions = admin) {
+function renderAt(path: string, permissions = admin, lastAudit: unknown = null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(["session"], { username: "ann", permissions })
   client.setQueryData(["settings"], settings)
   client.setQueryData(["geoip"], geoip)
   client.setQueryData(["sso-settings"], sso)
   client.setQueryData(["users"], users)
-  client.setQueryData(["audit", "last"], null)
+  client.setQueryData(["audit", "last"], lastAudit)
   client.setQueryData(["user-service-names"], { names: [] })
   render(
     <QueryClientProvider client={client}>
@@ -151,6 +151,13 @@ describe("the Settings page", () => {
     await userEvent.click(screen.getByRole("link", { name: "Users" }))
     expect(screen.getByLabelText("where").textContent).toBe("/settings/users")
     expect(screen.getByText("A page of its own")).toBeTruthy()
+  })
+
+  it("calls the newest audit entry an entry, since a sign-in is one too", () => {
+    renderAt("/settings", admin, { id: "1", at: new Date().toISOString(), username: "ann", clientIp: "192.0.2.9", action: "auth login", outcome: "ok" })
+    const audit = screen.getByRole("link", { name: "Audit log" }).closest("div")!
+    expect(audit.textContent).toMatch(/Last entry/)
+    expect(audit.textContent).not.toMatch(/change/i)
   })
 
   it("shows a Viewer the values with no way to change them and no Access or System", () => {

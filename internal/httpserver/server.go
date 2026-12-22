@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	chproto "github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
@@ -210,7 +211,7 @@ func build(opts Options) (http.Handler, *router) {
 			return
 		}
 		res, err := opts.Flows.Bandwidth(r.Context(), q)
-		if queryError(w, opts.Logger, "bandwidth", err) {
+		if queryError(w, r, opts.Logger, "bandwidth", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts),
@@ -248,7 +249,7 @@ func build(opts Options) (http.Handler, *router) {
 		}
 		if q.Dimension == flowdata.TopDevices {
 			var err error
-			if q.Devices, err = deviceState(r.Context(), opts); queryError(w, opts.Logger, "top", err) {
+			if q.Devices, err = deviceState(r.Context(), opts); queryError(w, r, opts.Logger, "top", err) {
 				return
 			}
 		}
@@ -257,7 +258,7 @@ func build(opts Options) (http.Handler, *router) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "dimension must be hosts, devices, remotes, protocols, ports, countries or asns"})
 			return
 		}
-		if queryError(w, opts.Logger, "top", err) {
+		if queryError(w, r, opts.Logger, "top", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
@@ -321,13 +322,13 @@ func incompleteFrom(opts Options) time.Time {
 }
 
 // queryError writes the response for a failed query and reports whether there was one.
-func queryError(w http.ResponseWriter, logger *slog.Logger, what string, err error) bool {
+func queryError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, what string, err error) bool {
 	switch {
 	case err == nil:
 		return false
 	case errors.Is(err, flowdata.ErrInvalidRange):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the time range must be positive and at most 2 years"})
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, context.Canceled), r.Context().Err() != nil && clickhouseCanceled(err):
 		// The client went away (a new keystroke in search, a page left): nothing failed, and no one reads the answer.
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "canceled"})
 	default:
@@ -336,6 +337,16 @@ func queryError(w http.ResponseWriter, logger *slog.Logger, what string, err err
 	}
 	return true
 }
+
+// clickhouseCanceled reports whether ClickHouse answered that it cancelled the query. A cancel can arrive this way
+// instead of as context.Canceled.
+func clickhouseCanceled(err error) bool {
+	var ex *chproto.Exception
+	return errors.As(err, &ex) && ex.Code == chQueryWasCancelled
+}
+
+// chQueryWasCancelled is ClickHouse's QUERY_WAS_CANCELLED exception code.
+const chQueryWasCancelled = 394
 
 // bandwidthQuery reads from, to (RFC 3339, default the last hour), exporter and points.
 func bandwidthQuery(r *http.Request, now time.Time) (flowdata.BandwidthQuery, error) {

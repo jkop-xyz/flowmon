@@ -203,8 +203,9 @@ export function UsersCard() {
     </div>
   )
   return (
+    // The page's own title says Users, so the section has none.
     <Section
-      title="Users"
+      hintLabel="Users"
       description="Who can sign in to Flowmon."
       hint="A new user gets a one-time password and chooses their own at first sign-in."
       action={form === null && (

@@ -96,7 +96,7 @@ func registerRemote(rt *router, opts Options) {
 			return
 		}
 		res, err := ro.Store.TopRemoteIPs(r.Context(), q)
-		if queryError(w, opts.Logger, "remote IPs", err) {
+		if queryError(w, r, opts.Logger, "remote IPs", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
@@ -114,7 +114,7 @@ func registerRemote(rt *router, opts Options) {
 			return
 		}
 		d, err := ro.Store.RemoteIP(r.Context(), ip, q)
-		if queryError(w, opts.Logger, "remote IP", err) {
+		if queryError(w, r, opts.Logger, "remote IP", err) {
 			return
 		}
 		out := remoteDetail{RemoteDetail: d}

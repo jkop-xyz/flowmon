@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { NamedExporter, NamedHost, NamedRemote, NamedSource } from "@/components/named"
+import { LocalHostName, NamedExporter, NamedHost, NamedRemote, NamedSource } from "@/components/named"
 import type { HostName } from "@/lib/api"
 import { expectNoInternalIds } from "@/test/no-internal-ids"
 
@@ -29,8 +29,10 @@ function serve({ hosts = {}, remotes = {}, labels = {} }: { hosts?: Record<strin
 
 const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices", enabled: true, settings: {}, created: "", secretsSet: [], locked: false, health: { state: "ok", since: "" } }
 
+let client: QueryClient | undefined
+
 function renderWith(ui: ReactNode, at = "/") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["exporters"], { exporters: [{ address: "192.0.2.1", name: "edge-router" }, { address: "192.0.2.2", name: "" }] })
   client.setQueryData(["sources"], { kinds: [{ name: "syslog", title: "Syslog", category: "logs", description: "", fields: [] }], sources: [syslog] })
   return render(
@@ -80,7 +82,7 @@ describe("NamedHost", () => {
     expect(dns.getAttribute("href")).toBe("/hosts/192.0.2.22")
   })
 
-  it("falls back to the Device's vendor, then to the bare address", async () => {
+  it("leads with the address when the name is only the Device's vendor, then the bare address", async () => {
     serve({
       hosts: {
         "192.0.2.23": { status: "none", device: { mac, vendor: "Acme" } },
@@ -93,7 +95,8 @@ describe("NamedHost", () => {
         <NamedHost address="192.0.2.24" />
       </>,
     )
-    expect(await screen.findByRole("link", { name: "Acme device, 192.0.2.23" })).toBeTruthy()
+    const guess = await screen.findByRole("link", { name: "192.0.2.23, Acme device" })
+    expect(guess.firstElementChild!.textContent).toBe("192.0.2.23")
     const bare = await screen.findByRole("link", { name: "192.0.2.24" })
     expect(bare.getAttribute("href")).toBe("/hosts/192.0.2.24")
     expect(screen.queryByText("Resolving")).toBeNull()
@@ -125,6 +128,51 @@ describe("NamedHost", () => {
     await userEvent.tab()
     expect(link).toBe(document.activeElement)
     expect((await screen.findByRole("tooltip")).textContent).toContain("192.0.2.40")
+  })
+
+  it("leads with the address on one line too when the name is only a vendor's guess", async () => {
+    serve({ hosts: { "192.0.2.43": { status: "none", device: { mac, vendor: "Acme" } } } })
+    renderWith(
+      <>
+        <NamedHost address="192.0.2.43" tight />
+        <LocalHostName address="192.0.2.43" />
+      </>,
+    )
+    const link = await screen.findByRole("link", { name: "192.0.2.43, Acme device" })
+    expect(link.textContent).toBe("192.0.2.43 Acme device")
+    await waitFor(() => expect(screen.getAllByText("192.0.2.43")).toHaveLength(2))
+    expect(screen.getAllByText("Acme device")).toHaveLength(2)
+  })
+
+  it("shows the address with each of two names that read the same, wherever they are on screen", async () => {
+    serve({
+      hosts: {
+        "192.0.2.44": { name: "iPhone", source: "dns", status: "resolved" },
+        "192.0.2.45": { name: "iPhone", source: "dns", status: "resolved" },
+        "192.0.2.46": { name: "nas.lan", source: "dns", status: "resolved" },
+      },
+    })
+    const { rerender } = renderWith(
+      <>
+        <NamedHost address="192.0.2.44" tight />
+        <LocalHostName address="192.0.2.45" />
+        <NamedHost address="192.0.2.46" tight />
+      </>,
+    )
+    const first = await screen.findByRole("link", { name: "iPhone, 192.0.2.44" })
+    await waitFor(() => expect(first.textContent).toBe("iPhone 192.0.2.44"))
+    expect(screen.getByText("192.0.2.45")).toBeTruthy()
+    expect(screen.getByRole("link", { name: "nas.lan, 192.0.2.46" }).textContent).toBe("nas.lan")
+
+    // Alone on screen again, the name needs no address.
+    rerender(
+      <QueryClientProvider client={client!}>
+        <MemoryRouter>
+          <NamedHost address="192.0.2.44" tight />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getByRole("link", { name: "iPhone, 192.0.2.44" }).textContent).toBe("iPhone"))
   })
 
   it("leaves the Device out when asked to, so a Device's own page doesn't link to itself", async () => {

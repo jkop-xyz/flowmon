@@ -236,7 +236,7 @@ func registerFlows(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, bad.Error())
 			return
 		}
-		if queryError(w, opts.Logger, "flows", err) {
+		if queryError(w, r, opts.Logger, "flows", err) {
 			return
 		}
 		page, err := opts.Explorer.Flows(r.Context(), q)
@@ -244,7 +244,7 @@ func registerFlows(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, "sort must be end, start, bytes, packets or duration")
 			return
 		}
-		if queryError(w, opts.Logger, "flows", err) {
+		if queryError(w, r, opts.Logger, "flows", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {
@@ -263,7 +263,7 @@ func registerFlows(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, bad.Error())
 			return
 		}
-		if queryError(w, opts.Logger, "flow groups", err) {
+		if queryError(w, r, opts.Logger, "flow groups", err) {
 			return
 		}
 		if q.Limit > flowdata.MaxFlowGroups {
@@ -275,7 +275,7 @@ func registerFlows(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, "by must be host, peer, service or exporter")
 			return
 		}
-		if queryError(w, opts.Logger, "flow groups", err) {
+		if queryError(w, r, opts.Logger, "flow groups", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {
@@ -292,7 +292,7 @@ func registerFlows(rt *router, opts Options) {
 			errorJSON(w, http.StatusNotFound, "that Flow isn't stored any more")
 			return
 		}
-		if queryError(w, opts.Logger, "flow", err) {
+		if queryError(w, r, opts.Logger, "flow", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, d)

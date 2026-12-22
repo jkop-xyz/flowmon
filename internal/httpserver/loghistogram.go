@@ -104,7 +104,7 @@ func registerLogHistogram(rt *router, lr logRoutes, lim LogSearchLimits, opts Op
 			}
 			return err
 		})
-		if logEngineError(w, opts, "log histogram", err) {
+		if logEngineError(w, r, opts, "log histogram", err) {
 			return
 		}
 		out := logHistogramJSON{From: first, To: to, Step: int64(step / time.Second), Series: []logSeverityCountsJSON{},

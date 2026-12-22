@@ -6,7 +6,16 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { exporterPath } from "@/lib/anchors"
 import { localHostPath } from "@/lib/hosts"
 import { flowmonSource } from "@/lib/logs"
-import { useExporterName, useLocalName, useRemoteName, useSourceName, type AddressName } from "@/lib/names"
+import {
+  shownName,
+  useExporterName,
+  useLocalName,
+  useRemoteName,
+  useSharedName,
+  useSourceName,
+  type AddressName,
+  type ShownName,
+} from "@/lib/names"
 import { sourcesLink } from "@/lib/sources"
 import { pivotSearch } from "@/lib/tabs"
 import { cn } from "@/lib/utils"
@@ -40,14 +49,28 @@ function Tip({ text, children }: { text: string; children: ReactNode }) {
   )
 }
 
+/** The lead and the quieter second part of a shown name, inline, so a truncating parent cuts both. */
+function NameParts({ shown }: { shown: ShownName }) {
+  const lead = shown.leadIsAddress ? <span className="font-mono text-ident">{shown.lead}</span> : shown.lead
+  if (!shown.second) return lead
+  return (
+    <>
+      {lead}{" "}
+      <span className={cn("font-normal text-muted-foreground", !shown.leadIsAddress && "font-mono text-ident")}>{shown.second}</span>
+    </>
+  )
+}
+
 /**
  * An address as a link: its name with the address under it in a quieter style, or, `tight`,
- * the name alone with the address in its tooltip (which keyboard focus opens). The accessible
- * name holds both.
+ * on one line, the name alone with the address in its tooltip (which keyboard focus opens).
+ * A vendor's guess never leads: the address does. A tight name that another address on screen
+ * also shows keeps its address beside it. The accessible name holds both.
  */
 function AddressLink({
   to,
   address,
+  port,
   found,
   detail,
   tight,
@@ -55,32 +78,35 @@ function AddressLink({
 }: {
   to: { pathname: string; search: string }
   address: string
+  /** Shown with the address, "192.0.2.5 port 443". */
+  port?: number
   found: AddressName
   /** Said after the address: "3 addresses". */
   detail?: string
   tight?: boolean
   className?: string
 }) {
-  const addressLine = detail ? `${address} · ${detail}` : address
-  const name = found.name
+  const at = port ? `${address} port ${port}` : address
+  const addressLine = detail ? `${at} · ${detail}` : at
+  const guess = found.source === "vendor" ? found.name : undefined
+  const name = guess ? undefined : found.name
+  const shared = useSharedName(name, address)
+  const label = name ? `${name}, ${addressLine}` : guess ? `${addressLine}, ${guess}` : undefined
   if (tight) {
+    const shown = shownName(found, at, shared)
     const link = (
       <Link
         to={to}
-        aria-label={name ? `${name}, ${addressLine}` : undefined}
-        className={cn("block truncate underline-offset-4 hover:underline", !name && "font-mono text-ident", className)}
+        aria-label={label}
+        className={cn("block truncate underline-offset-4 hover:underline", !found.name && "font-mono text-ident", className)}
       >
-        {name ?? address}
+        {found.name ? <NameParts shown={shown} /> : at}
       </Link>
     )
-    return name ? <Tip text={`${name} · ${addressLine}`}>{link}</Tip> : link
+    return found.name ? <Tip text={name ? `${name} · ${addressLine}` : `${addressLine} · ${guess}`}>{link}</Tip> : link
   }
   return (
-    <Link
-      to={to}
-      aria-label={name ? `${name}, ${addressLine}` : undefined}
-      className={cn("flex min-w-0 flex-col underline-offset-4 hover:underline", className)}
-    >
+    <Link to={to} aria-label={label} className={cn("flex min-w-0 flex-col underline-offset-4 hover:underline", className)}>
       {name ? (
         <>
           <span className="truncate text-sm" title={name}>
@@ -92,10 +118,10 @@ function AddressLink({
         </>
       ) : (
         <>
-          <span className="truncate font-mono text-ident" title={address}>
-            {address}
+          <span className="truncate font-mono text-ident" title={found.device ? `${at} · ${found.device.mac}` : at}>
+            {at}
           </span>
-          {detail && <span className="truncate text-xs text-muted-foreground">{detail}</span>}
+          {(guess || detail) && <span className="truncate text-xs text-muted-foreground">{[guess, detail].filter(Boolean).join(" · ")}</span>}
           {found.pending && <NamePending what="Resolving" />}
         </>
       )}
@@ -111,6 +137,7 @@ const addressCount = (n?: number) => (n ? `${n} ${n === 1 ? "address" : "address
  */
 export function NamedHost({
   address,
+  port,
   device,
   dnsOnly,
   exporterHost,
@@ -120,6 +147,8 @@ export function NamedHost({
   className,
 }: {
   address: string
+  /** The port of a Flow's end, shown with the address. */
+  port?: number
   /**
    * The Device the row stands for, when it is listed by Device; else the one that used the
    * address last. `null` leaves the Device out: a list on that Device's own page.
@@ -143,6 +172,7 @@ export function NamedHost({
       <AddressLink
         to={{ pathname: localHostPath(address, mac), search: search ?? pivotSearch(location.search) }}
         address={address}
+        port={port}
         found={found}
         detail={addressCount(addresses)}
         tight={tight}
@@ -163,12 +193,15 @@ export function NamedHost({
  */
 export function NamedRemote({
   address,
+  port,
   answer,
   tight,
   search,
   className,
 }: {
   address: string
+  /** The port of a Flow's end, shown with the address. */
+  port?: number
   answer?: string
   tight?: boolean
   search?: string
@@ -180,6 +213,7 @@ export function NamedRemote({
     <AddressLink
       to={{ pathname: `/remote/${address}`, search: search ?? pivotSearch(location.search) }}
       address={address}
+      port={port}
       found={found}
       tight={tight}
       className={className}
@@ -239,6 +273,44 @@ export function PlainAddress({ value }: { value: string }) {
   return <span className="font-mono text-ident">{value}</span>
 }
 
+/**
+ * A name with its address beside it, quieter; a vendor's guess goes after the address. For a
+ * list whose rows often share a name, such as a vendor's.
+ */
+export function NameWithAddress({
+  address,
+  found,
+  className,
+}: {
+  address: string
+  found: Pick<AddressName, "name" | "source">
+  className?: string
+}) {
+  const shown = shownName({ ...found, pending: false }, address, true)
+  return (
+    <span className={cn("block min-w-0 truncate", className)}>
+      <NameParts shown={shown} />
+    </span>
+  )
+}
+
+/**
+ * A best name in plain text, for a list row whose whole row is the link or button: the name
+ * alone with the address in its title, or the address first when the name is a vendor's guess,
+ * and both when another address on screen shows the same name.
+ */
+function PlainName({ address, found }: { address: string; found: AddressName }) {
+  const guess = found.source === "vendor"
+  const shared = useSharedName(guess ? undefined : found.name, address)
+  if (!found.name) return <PlainAddress value={address} />
+  if (!guess && !shared) return <span title={address}>{found.name}</span>
+  return (
+    <span title={`${address} · ${found.name}`}>
+      <NameParts shown={shownName(found, address, shared)} />
+    </span>
+  )
+}
+
 /** A Local Host's best name in plain text, else its address: NamedHost for a list row. */
 export function LocalHostName({
   address,
@@ -249,12 +321,10 @@ export function LocalHostName({
   device?: { mac: string; vendor?: string; privateMac?: boolean } | null
   dnsOnly?: boolean
 }) {
-  const name = useLocalName(address, { device, dnsOnly }).name
-  return name ? <span title={address}>{name}</span> : <PlainAddress value={address} />
+  return <PlainName address={address} found={useLocalName(address, { device, dnsOnly })} />
 }
 
 /** A Remote IP's best name in plain text, else its address: NamedRemote for a list row. */
 export function RemoteName({ address, answer }: { address: string; answer?: string }) {
-  const name = useRemoteName(address, answer).name
-  return name ? <span title={address}>{name}</span> : <PlainAddress value={address} />
+  return <PlainName address={address} found={useRemoteName(address, answer)} />
 }

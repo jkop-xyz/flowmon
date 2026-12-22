@@ -123,7 +123,7 @@ func registerSearch(rt *router, opts Options) {
 		if q.Text != "" {
 			s := searcher{opts: opts, store: opts.Search, data: opts.SearchData}
 			var err error
-			if resp.Groups, err = s.run(r.Context(), q); queryError(w, opts.Logger, "search", err) {
+			if resp.Groups, err = s.run(r.Context(), q); queryError(w, r, opts.Logger, "search", err) {
 				return
 			}
 		}

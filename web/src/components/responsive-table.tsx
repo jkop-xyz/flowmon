@@ -25,21 +25,21 @@ export type ListRow = {
   value?: ReactNode
   /** Line two, cut to one line. */
   detail?: ReactNode
-  /** Under line two, wrapped in full, such as a log line's message. */
+  /** Under line two, such as a log line's message: cut to three lines until the row is open. */
   body?: ReactNode
   /** On the row itself, such as a severity stripe. */
   className?: string
 } & ListRowOpens
 
 /**
- * What a tap anywhere on the row does: follow `to`, call `onOpen`, or, with `expanded`, open
- * the row in place to show `panel` under it. A row with none of them opens nothing and has no
- * chevron; only such a row may hold `controls` (form fields, buttons), which the row's
- * stretched link or button would cover.
+ * What a tap anywhere on the row does: follow `to`, call `onOpen` (`opensDialog` when that opens
+ * a dialog or sheet), or, with `expanded`, open the row in place to show `panel` under it. A row
+ * with none of them opens nothing and has no chevron; only such a row may hold `controls` (form
+ * fields, buttons), which the row's stretched link or button would cover.
  */
 export type ListRowOpens =
   | { to: string; onOpen?: never; expanded?: never; panel?: never; controls?: never }
-  | { onOpen: () => void; pressed?: boolean; to?: never; expanded?: never; panel?: never; controls?: never }
+  | { onOpen: () => void; pressed?: boolean; opensDialog?: true; to?: never; expanded?: never; panel?: never; controls?: never }
   | { onOpen: () => void; expanded: boolean; panel: ReactNode; to?: never; controls?: never }
   | { to?: never; onOpen?: never; expanded?: never; panel?: never; controls?: ReactNode }
 
@@ -115,7 +115,16 @@ function ListItem({ row }: { row: ListRow }) {
         {title}
       </Link>
     ) : row.onOpen ? (
-      <button type="button" data-row-trigger aria-expanded={row.expanded} aria-pressed={"pressed" in row ? row.pressed : undefined} aria-describedby={describedBy} onClick={row.onOpen} className={stretched}>
+      <button
+        type="button"
+        data-row-trigger
+        aria-expanded={row.expanded}
+        aria-pressed={"pressed" in row ? row.pressed : undefined}
+        aria-haspopup={"opensDialog" in row && row.opensDialog ? "dialog" : undefined}
+        aria-describedby={describedBy}
+        onClick={row.onOpen}
+        className={stretched}
+      >
         {title}
       </button>
     ) : (
@@ -133,8 +142,9 @@ function ListItem({ row }: { row: ListRow }) {
             </span>
           )}
           {row.body != null && (
-            // An open row's text sits above the stretched button, so it can be selected and copied.
-            <p id={`${id}-body`} className={cn("text-sm break-words whitespace-pre-wrap", row.expanded && "relative z-10")}>
+            // A closed row's text is cut to three lines; an open row's sits above the stretched
+            // button, so it can be selected and copied.
+            <p id={`${id}-body`} className={cn("text-sm break-words whitespace-pre-wrap", row.expanded ? "relative z-10" : "line-clamp-3")}>
               {row.body}
             </p>
           )}

@@ -31,6 +31,7 @@ const flow: FlowItem = {
   domain: "www.fabrikam.example",
 }
 const other: FlowItem = { ...flow, id: "f2", peer: "198.51.100.30", dst: "198.51.100.30", bytes: 1024, domain: undefined }
+let inbound: FlowItem | undefined
 
 const grouped: FlowGroupPage = {
   groups: [
@@ -57,7 +58,7 @@ function renderExplorer(at = "/flows") {
     // A Flow's detail isn't what is checked here.
     if (url.startsWith("/api/flows/")) return Promise.resolve(new Response(JSON.stringify({ error: "not in this test" }), { status: 404 }))
     const body = url.startsWith("/api/flows?")
-      ? { items: [flow, other], total: 2 }
+      ? { items: inbound ? [flow, other, inbound] : [flow, other], total: inbound ? 3 : 2 }
       : url.startsWith("/api/exporters/options")
         ? []
         : { names: {} }
@@ -78,6 +79,7 @@ function renderExplorer(at = "/flows") {
 }
 
 beforeEach(() => {
+  inbound = undefined
   vi.stubGlobal("fetch", fetchMock.mockReset())
   Element.prototype.scrollIntoView = () => {}
   Element.prototype.hasPointerCapture = () => false
@@ -106,10 +108,22 @@ describe("the Flow Explorer on a phone", () => {
     const [first] = within(list).getAllByRole("listitem")
     const button = within(first).getByRole("button")
     expect(button.textContent).toBe("Outbound: www.fabrikam.example")
+    expect(button.getAttribute("aria-haspopup")).toBe("dialog")
     const said = button.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent)
     expect(said[0]).toContain("2.7 MiB")
     expect(said[1]).toContain("192.0.2.44")
     expect(said[1]).toContain("443/tcp")
+    expect(said[2]).toBe("192.0.2.44:47126 → 198.51.100.20:443")
+  })
+
+  it("draws an inbound Flow's ends from the peer to the Local Host, by the Local Host's own address", async () => {
+    // Behind NAT the Exporter may report the router's WAN address as the destination.
+    inbound = { ...flow, id: "f3", direction: "inbound", src: "198.51.100.20", srcPort: 443, dst: "203.0.113.7", dstPort: 40000, localPort: 47126 }
+    renderExplorer()
+    const list = await screen.findByRole("list", { name: "Flows" })
+    const button = within(within(list).getAllByRole("listitem")[2]).getByRole("button")
+    const said = button.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent)
+    expect(said[2]).toBe("198.51.100.20:443 → 192.0.2.44:47126")
   })
 
   it("opens a Flow with a tap on its row", async () => {
@@ -187,7 +201,7 @@ describe("the Flow Explorer on a desktop", () => {
     expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull()
   })
 
-  it("draws each Flow on one line, with its day's date once above them", async () => {
+  it("draws each Flow with both ends' addresses and ports, with its day's date once above them", async () => {
     renderExplorer()
     const table = await screen.findByRole("table")
     const [, ...body] = within(table).getAllByRole("row")
@@ -196,8 +210,10 @@ describe("the Flow Explorer on a desktop", () => {
     expect(within(body[0]).getAllByRole("cell")).toHaveLength(1)
     for (const row of body.slice(1)) {
       expect(row.textContent).not.toContain("2026")
-      expect(row.textContent).not.toContain("port 47126")
+      expect(row.textContent).toContain("192.0.2.44 port 47126")
     }
+    expect(body[1].textContent).toContain("198.51.100.20 port 443")
+    expect(body[2].textContent).toContain("198.51.100.30 port 443")
   })
 
   it("groups by Peer over the same filters, and a group opens its Flows", async () => {
@@ -222,7 +238,8 @@ describe("the Flow Explorer on a desktop", () => {
     const user = userEvent.setup()
     renderExplorer()
     const table = await screen.findByRole("table")
-    const [open] = within(table).getAllByRole("button", { name: /^Open the Flow that ended / })
+    const [open] = within(table).getAllByRole("button", { name: /^Flow that ended / })
+    expect(open.getAttribute("aria-haspopup")).toBe("dialog")
     open.focus()
     await user.keyboard("{Enter}")
     await waitFor(() => expect(query().get("flow")).toBe("f1"))

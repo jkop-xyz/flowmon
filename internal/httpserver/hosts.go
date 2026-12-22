@@ -184,7 +184,7 @@ func registerHosts(rt *router, opts Options) {
 			return flowdata.HostQuery{}, false
 		}
 		merged, err := mergedMACs(r.Context(), opts, mac)
-		if queryError(w, opts.Logger, "hosts", err) {
+		if queryError(w, r, opts.Logger, "hosts", err) {
 			return flowdata.HostQuery{}, false
 		}
 		return flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To, Exporter: bq.Exporter,
@@ -196,7 +196,7 @@ func registerHosts(rt *router, opts Options) {
 			return
 		}
 		res, err := ho.Store.HostDetail(r.Context(), q)
-		if queryError(w, opts.Logger, "local host", err) {
+		if queryError(w, r, opts.Logger, "local host", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
@@ -207,7 +207,7 @@ func registerHosts(rt *router, opts Options) {
 			return
 		}
 		res, err := ho.Store.HostTraffic(r.Context(), q)
-		if queryError(w, opts.Logger, "local host traffic", err) {
+		if queryError(w, r, opts.Logger, "local host traffic", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
@@ -224,13 +224,13 @@ func registerHosts(rt *router, opts Options) {
 		pq := flowdata.PeersQuery{From: q.From, To: q.To, Exporter: q.Exporter, Device: q.MAC, DeviceMACs: q.MACs}
 		if q.MAC == "" {
 			addrs, err := ho.Store.HostAddresses(r.Context(), q)
-			if queryError(w, opts.Logger, "local host addresses", err) {
+			if queryError(w, r, opts.Logger, "local host addresses", err) {
 				return
 			}
 			pq.LocalHosts = addrs
 		}
 		res, err := ho.Store.HostPeers(r.Context(), pq)
-		if queryError(w, opts.Logger, "local host peers", err) {
+		if queryError(w, r, opts.Logger, "local host peers", err) {
 			return
 		}
 		if !res.Exact {
@@ -257,7 +257,7 @@ func registerHosts(rt *router, opts Options) {
 			limit = n
 		}
 		addrs, err := ho.Store.HostAddresses(r.Context(), q)
-		if queryError(w, opts.Logger, "local host addresses", err) {
+		if queryError(w, r, opts.Logger, "local host addresses", err) {
 			return
 		}
 		rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs, Limit: limit, Now: opts.Now()}
@@ -265,7 +265,7 @@ func registerHosts(rt *router, opts Options) {
 			return
 		}
 		res, err := ho.Store.TopRemoteIPs(r.Context(), rq)
-		if queryError(w, opts.Logger, "local host remote IPs", err) {
+		if queryError(w, r, opts.Logger, "local host remote IPs", err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
@@ -280,18 +280,18 @@ func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flow
 	addrs := pq.LocalHosts
 	if q.MAC != "" {
 		var err error
-		if addrs, err = ho.Store.HostAddresses(r.Context(), q); queryError(w, opts.Logger, "local host addresses", err) {
+		if addrs, err = ho.Store.HostAddresses(r.Context(), q); queryError(w, r, opts.Logger, "local host addresses", err) {
 			return res, false
 		}
 	}
 	remote, err := ho.Store.TopRemoteIPs(r.Context(), flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs,
 		Limit: peerListRows, Now: opts.Now()})
-	if queryError(w, opts.Logger, "local host remote IPs", err) {
+	if queryError(w, r, opts.Logger, "local host remote IPs", err) {
 		return res, false
 	}
 	q.Limit = peerListRows
 	detail, err := ho.Store.HostDetail(r.Context(), q)
-	if queryError(w, opts.Logger, "local host", err) {
+	if queryError(w, r, opts.Logger, "local host", err) {
 		return res, false
 	}
 	for _, it := range remote.Items {

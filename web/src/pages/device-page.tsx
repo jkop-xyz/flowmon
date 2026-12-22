@@ -13,6 +13,7 @@ import { logCountLabel, useDeviceLogCount } from "@/lib/log-counts"
 import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
+import { useDraft } from "@/hooks/use-draft"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -103,7 +104,7 @@ function DeviceFacts({ mac, query, openMerged }: { mac: string; query: DeviceQue
   return (
     <>
       {addresses[0] && (
-        <Link to={{ pathname: hostPath(addresses[0].address), search }} className="font-mono text-ident text-foreground underline-offset-4 hover:underline">
+        <Link to={hostPath(addresses[0].address) + pivotSearch(search)} className="font-mono text-ident text-foreground underline-offset-4 hover:underline">
           {addresses[0].address}
         </Link>
       )}
@@ -245,7 +246,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
             {query.data.neighbors.map((n) => (
               <span key={`${n.source}/${n.address}`} className="text-muted-foreground">
                 In the neighbor table of{" "}
-                <Link to={{ pathname: `/snmp/${encodeURIComponent(n.source)}`, search }} className="text-foreground underline underline-offset-4">
+                <Link to={`/snmp/${encodeURIComponent(n.source)}` + pivotSearch(search)} className="text-foreground underline underline-offset-4">
                   {n.sourceName ?? n.source}
                 </Link>
                 {n.interface && (
@@ -262,7 +263,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         {query.data?.mergedInto && (
           <p className="text-sm">
             This MAC address now counts as the Device{" "}
-            <Link to={{ pathname: `/devices/${query.data.mergedInto}`, search }} className="font-mono underline underline-offset-4">
+            <Link to={`/devices/${query.data.mergedInto}` + pivotSearch(search)} className="font-mono underline underline-offset-4">
               {query.data.mergedInto}
             </Link>
             .
@@ -271,7 +272,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         {named && current && (
           <p className="text-xs text-muted-foreground">
             Named after its current address,{" "}
-            <Link to={{ pathname: hostPath(current), search }} className="font-mono underline underline-offset-4">
+            <Link to={hostPath(current) + pivotSearch(search)} className="font-mono underline underline-offset-4">
               {current}
             </Link>
             .
@@ -382,6 +383,7 @@ function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPe
 function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; onDone: () => void }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(label ?? "")
+  const cancel = useDraft({ name })
   const save = useSaveMutation({
     mutationFn: (next: string) => setDeviceLabel(mac, next),
     onSuccess: () => {
@@ -420,7 +422,7 @@ function DeviceLabelForm({ mac, label, onDone }: { mac: string; label?: string; 
             Remove name
           </Button>
         )}
-        <Button type="button" variant="ghost" onClick={onDone}>
+        <Button type="button" variant="ghost" onClick={cancel}>
           Cancel
         </Button>
         <Button type="submit" disabled={save.isPending || !name.trim()}>
@@ -439,6 +441,7 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
   const canLabel = useCan("labels:write")
   const queryClient = useQueryClient()
   const [other, setOther] = useState("")
+  useDraft({ other })
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["device"] })
     void queryClient.invalidateQueries({ queryKey: ["top"] })

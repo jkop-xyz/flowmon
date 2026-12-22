@@ -48,13 +48,23 @@ function formatDuration(start: string, end: string) {
   return `${Math.floor(ms / 60_000)} m ${Math.round((ms % 60_000) / 1000)} s`
 }
 
+/** An address with its port, "192.0.2.5:443" or "[2001:db8::5]:443"; a Flow without ports (ICMP) has the address alone. */
+function addressPort(address: string, port: number) {
+  if (!port) return address
+  return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`
+}
+
 /**
- * One end of a Flow, on one line. The Service column names the port that matters; the
- * Flow's sheet has both.
+ * One end of a Flow: its name over its address and port, which always show, since Flows of
+ * one Host often differ only there. The Service column names the port that matters.
  */
-function Endpoint({ address, children }: { address?: string; children?: ReactNode }) {
+function Endpoint({ address, port = 0, children }: { address?: string; port?: number; children?: ReactNode }) {
   // A width limit lets long Host Names truncate (full name on hover) instead of widening the table.
-  return <div className="max-w-44 min-w-0">{children ?? <span className="block truncate font-mono text-ident">{address}</span>}</div>
+  return (
+    <div className="max-w-52 min-w-0">
+      {children ?? <span className="block truncate font-mono text-ident">{port ? `${address} port ${port}` : address}</span>}
+    </div>
+  )
 }
 
 /** byDay: the rows are in time order, so a divider row carries each day's date and a row only its time. */
@@ -90,7 +100,8 @@ const columns: ColumnDef<FlowItem>[] = [
           type="button"
           data-open-flow
           className={`${className} rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring`}
-          aria-label={`Open the Flow that ended ${formatDateTime(row.original.end)}`}
+          aria-haspopup="dialog"
+          aria-label={`Flow that ended ${formatDateTime(row.original.end)}`}
           onClick={(e) => {
             e.stopPropagation()
             onSelect(row.original)
@@ -108,10 +119,10 @@ const columns: ColumnDef<FlowItem>[] = [
     enableSorting: false,
     cell: ({ row }) => {
       const f = row.original
-      if (!f.localHost) return <Endpoint address={f.src} />
+      if (!f.localHost) return <Endpoint address={f.src} port={f.srcPort} />
       return (
         <Endpoint>
-          <NamedHost address={f.localHost} exporterHost={f.localIsExporterHost} tight />
+          <NamedHost address={f.localHost} port={f.localPort} exporterHost={f.localIsExporterHost} />
         </Endpoint>
       )
     },
@@ -122,10 +133,14 @@ const columns: ColumnDef<FlowItem>[] = [
     enableSorting: false,
     cell: ({ row }) => {
       const f = row.original
-      if (!f.peer) return <Endpoint address={f.dst} />
+      if (!f.peer) return <Endpoint address={f.dst} port={f.dstPort} />
       return (
         <Endpoint>
-          {f.direction === "internal" ? <NamedHost address={f.peer} tight /> : <NamedRemote address={f.peer} answer={f.domain} tight />}
+          {f.direction === "internal" ? (
+            <NamedHost address={f.peer} port={f.peerPort} />
+          ) : (
+            <NamedRemote address={f.peer} port={f.peerPort} answer={f.domain} />
+          )}
         </Endpoint>
       )
     },
@@ -319,8 +334,9 @@ export function FlowTable({
 
 /**
  * A Flow on a phone: the peer and the bytes on line one, the Local Host and the service on
- * line two, with when it ended under the bytes. Without the peer (on the peer's own page) the
- * Local Host leads. A tap opens it like a click on its table row.
+ * line two, with when it ended under the bytes, and both ends' addresses and ports under that.
+ * Without the peer (on the peer's own page) the Local Host leads. A tap opens it like a click
+ * on its table row.
  */
 function flowListRow(
   f: FlowItem,
@@ -362,8 +378,17 @@ function flowListRow(
     ) : (
       service
     ),
+    body: <span className="font-mono text-xs text-muted-foreground">{endsLine(f)}</span>,
   }
-  return onSelect ? { ...row, onOpen: () => onSelect(f) } : row
+  return onSelect ? { ...row, onOpen: () => onSelect(f), opensDialog: true } : row
+}
+
+/** Both ends of a Flow with their ports, the way the traffic went: the Local Host's own address, not one NAT gave it. */
+function endsLine(f: FlowItem) {
+  if (!f.localHost || !f.peer) return `${addressPort(f.src, f.srcPort)} → ${addressPort(f.dst, f.dstPort)}`
+  const local = addressPort(f.localHost, f.localPort)
+  const peer = addressPort(f.peer, f.peerPort)
+  return f.direction === "inbound" ? `${peer} → ${local}` : `${local} → ${peer}`
 }
 
 /** When a Flow ended: the time, with the date before it when that isn't today. */

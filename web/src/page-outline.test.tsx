@@ -11,7 +11,7 @@ import { DevicePage } from "@/pages/device-page"
 import { LocalHostPage } from "@/pages/host-pages"
 import { ExporterPage } from "@/pages/exporter-page"
 import { ProfilePage } from "@/pages/profile-page"
-import { SettingsPage } from "@/pages/settings-page"
+import { AuditSettings, DiagnosticsSettings, SettingsPage, UsersSettings } from "@/pages/settings-page"
 
 const everything: Permission[] = [
   "read", "settings:write", "labels:write", "users:admin", "exporters:write", "sources:write", "logs:read", "system:logs",
@@ -55,6 +55,9 @@ function renderAt(path: string) {
               <Route path="/sources/exporters/:address" element={<ExporterPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/settings/users" element={<UsersSettings />} />
+              <Route path="/settings/audit" element={<AuditSettings />} />
+              <Route path="/settings/diagnostics" element={<DiagnosticsSettings />} />
             </Routes>
           </ConfirmProvider>
         </TooltipProvider>
@@ -65,13 +68,21 @@ function renderAt(path: string) {
 
 const levels = () => screen.getAllByRole("heading").map((h) => Number(h.tagName.slice(1)))
 
-describe.each([
+const pages = [
   ["a Device", "/devices/aa:bb:cc:dd:ee:ff"],
   ["a Local Host", "/hosts/192.0.2.7"],
   ["an Exporter", "/sources/exporters/198.51.100.1"],
   ["the Profile", "/profile"],
   ["the Settings page", "/settings"],
-])("the outline of %s", (_name, path) => {
+]
+/** Pages of one part: a title and the part, with few headings. */
+const parts = [
+  ["Users", "/settings/users"],
+  ["the Audit log", "/settings/audit"],
+  ["Diagnostics", "/settings/diagnostics"],
+]
+
+describe.each(pages)("the outline of %s", (_name, path) => {
   it("has one h1 and no skipped level", async () => {
     renderAt(path)
     await screen.findAllByRole("heading", { level: 1 })
@@ -79,5 +90,14 @@ describe.each([
     expect(all.filter((l) => l === 1)).toHaveLength(1)
     expect(all.length).toBeGreaterThan(2) // more than the title: the cards are drawn
     all.slice(1).forEach((level, i) => expect(level, `h${level} after h${all[i]}`).toBeLessThanOrEqual(all[i] + 1))
+  })
+})
+
+describe.each([...pages, ...parts])("the title of %s", (_name, path) => {
+  it("says its title once: no heading under the h1 repeats it", async () => {
+    renderAt(path)
+    const [title] = await screen.findAllByRole("heading", { level: 1 })
+    const name = title.textContent?.trim()
+    expect(screen.getAllByRole("heading").filter((h) => h !== title && h.textContent?.trim() === name).map((h) => h.outerHTML)).toEqual([])
   })
 })
