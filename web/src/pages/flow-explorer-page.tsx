@@ -254,6 +254,11 @@ export function FlowExplorerPage() {
             available.
           </p>
         )}
+        {group && groups.data?.cappedFrom && (
+          <p className="text-xs text-muted-foreground">
+            Peers are summed over the last 7 days of this time range, from {formatDateTime(groups.data.cappedFrom)}.
+          </p>
+        )}
       </Section>
       <FlowDetailSheet id={selected} onClose={() => update({ flow: undefined })} />
     </Page>

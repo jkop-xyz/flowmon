@@ -739,6 +739,8 @@ export type FlowGroupPage = {
   /** How many groups there are: more than `groups` when capped. */
   total: number
   rawFrom?: string
+  /** Set when by=peer counted only the last 7 days of a longer range: from here. */
+  cappedFrom?: string
   hostMatch?: FlowPage["hostMatch"]
 }
 

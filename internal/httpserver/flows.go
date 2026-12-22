@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
@@ -270,13 +271,23 @@ func registerFlows(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, fmt.Sprintf("limit must be at most %d", flowdata.MaxFlowGroups))
 			return
 		}
-		page, err := opts.Explorer.FlowGroups(r.Context(), q, flowdata.FlowGroupBy(r.URL.Query().Get("by")))
+		by := flowdata.FlowGroupBy(r.URL.Query().Get("by"))
+		var capped time.Time
+		if by == flowdata.GroupPeer && q.To.Sub(q.From) > flowdata.MaxPeerGroupRange {
+			q.From = q.To.Add(-flowdata.MaxPeerGroupRange)
+			capped = q.From
+		}
+		page, err := opts.Explorer.FlowGroups(r.Context(), q, by)
 		if errors.Is(err, flowdata.ErrUnknownGroup) {
 			errorJSON(w, http.StatusBadRequest, "by must be host, peer, service or exporter")
 			return
 		}
 		if queryError(w, r, opts.Logger, "flow groups", err) {
 			return
+		}
+		// The cap left something out only when older raw Flows are kept.
+		if !capped.IsZero() && page.RawFrom != nil && page.RawFrom.Before(capped) {
+			page.CappedFrom = &capped
 		}
 		writeJSON(w, http.StatusOK, struct {
 			flowdata.FlowGroupPage
