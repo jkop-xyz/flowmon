@@ -13,7 +13,6 @@ import { formatBytes } from "@/lib/format"
 import type { Tone } from "@/lib/status"
 import { engineName } from "@/lib/stores"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 
 /** How big the Log Store is, what its disk budget did, and what each Data Source sent, as a row. It opens by itself when it needs a look. */
 export function LogStoreRow() {
@@ -177,35 +176,33 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
             label="Log lines by Data Source"
             rows={info.sources}
             rowKey={(s) => s.source}
-            listRow={(s) => ({
-              title: <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />,
-              value: `${s.accepted.toLocaleString()} accepted`,
-              detail: `${s.refused.toLocaleString()} refused · ${s.failed.toLocaleString()} failed`,
-            })}
-            head={
-              <TableRow>
-                <TableHead>Data Source</TableHead>
-                <TableHead className="text-right">Accepted</TableHead>
-                <TableHead className="text-right" title="Turned away because the write queue was full; the sender retries.">
-                  Refused
-                </TableHead>
-                <TableHead className="text-right" title="Accepted but the Log Store couldn't write them.">
-                  Failed
-                </TableHead>
-              </TableRow>
-            }
-          >
-            {info.sources.map((s) => (
-              <TableRow key={s.source}>
-                <TableCell>
-                  <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />
-                </TableCell>
-                <TableCell className="text-right tabular-nums">{s.accepted.toLocaleString()}</TableCell>
-                <TableCell className="text-right tabular-nums">{s.refused.toLocaleString()}</TableCell>
-                <TableCell className="text-right tabular-nums">{s.failed.toLocaleString()}</TableCell>
-              </TableRow>
-            ))}
-          </ResponsiveTable>
+            columns={[
+              { id: "source", header: "Data Source", cell: (s) => <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />, phone: "title" },
+              {
+                id: "accepted",
+                header: "Accepted",
+                numeric: true,
+                cell: (s) => s.accepted.toLocaleString(),
+                phone: { slot: "value", cell: (s) => `${s.accepted.toLocaleString()} accepted` },
+              },
+              {
+                id: "refused",
+                header: "Refused",
+                numeric: true,
+                th: { title: "Turned away because the write queue was full; the sender retries." },
+                cell: (s) => s.refused.toLocaleString(),
+                phone: { slot: "detail", cell: (s) => `${s.refused.toLocaleString()} refused` },
+              },
+              {
+                id: "failed",
+                header: "Failed",
+                numeric: true,
+                th: { title: "Accepted but the Log Store couldn't write them." },
+                cell: (s) => s.failed.toLocaleString(),
+                phone: { slot: "detail", cell: (s) => `${s.failed.toLocaleString()} failed` },
+              },
+            ]}
+          />
         )}
         <p className="text-xs text-muted-foreground">
           Write queue: {info.queue.queued.toLocaleString()} of {info.queue.capacity.toLocaleString()} lines waiting. When it's

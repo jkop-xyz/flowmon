@@ -10,7 +10,7 @@ import { GuardedSheet } from "@/components/guarded-sheet"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { logCountLabel, useDeviceLogCount } from "@/lib/log-counts"
-import { LocalHostName, NamedHost, PlainAddress } from "@/components/named"
+import { NamedHost, PlainAddress } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { useDraft } from "@/hooks/use-draft"
@@ -23,7 +23,6 @@ import { useCan } from "@/hooks/use-can"
 import { useHostTabs } from "@/pages/host-tabs"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchDevice, fetchFirstSeen, setDeviceLabel, mergeDevice, splitDevice, type Device, type FirstSeen } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { formatNumber } from "@/lib/format"
@@ -207,38 +206,19 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
             label="Addresses"
             rows={addresses}
             rowKey={(a) => a.address}
-            listRow={(a) => ({
-              title: <LocalHostName address={a.address} device={null} />,
-              value: <TimeAgo iso={a.lastSeen} now={query.dataUpdatedAt} />,
-              detail: (
-                <>
-                  <PlainAddress value={a.address} /> · first seen <TimeAgo iso={a.firstSeen} now={query.dataUpdatedAt} />
-                </>
-              ),
-              to: hostPath(a.address) + pivotSearch(search),
-            })}
-            head={
-              <TableRow>
-                <TableHead>Address</TableHead>
-                <TableHead>First seen</TableHead>
-                <TableHead>Last seen</TableHead>
-              </TableRow>
-            }
-          >
-            {addresses.map((a) => (
-              <TableRow key={a.address}>
-                <TableCell className="max-w-72">
-                  <NamedHost address={a.address} device={null} />
-                </TableCell>
-                <TableCell>
-                  <TimeAgo iso={a.firstSeen} now={query.dataUpdatedAt} />
-                </TableCell>
-                <TableCell>
-                  <TimeAgo iso={a.lastSeen} now={query.dataUpdatedAt} />
-                </TableCell>
-              </TableRow>
-            ))}
-          </ResponsiveTable>
+            columns={[
+              { id: "address", header: "Address", className: "max-w-72", cell: (a) => <NamedHost address={a.address} device={null} />, phone: "title" },
+              { id: "plain", header: "Address", desktop: false, cell: (a) => <PlainAddress value={a.address} />, phone: "detail" },
+              {
+                id: "first",
+                header: "First seen",
+                cell: (a) => <TimeAgo iso={a.firstSeen} now={query.dataUpdatedAt} />,
+                phone: { slot: "detail", cell: (a) => <>first seen <TimeAgo iso={a.firstSeen} now={query.dataUpdatedAt} /></> },
+              },
+              { id: "last", header: "Last seen", cell: (a) => <TimeAgo iso={a.lastSeen} now={query.dataUpdatedAt} />, phone: "value" },
+            ]}
+            open={(a) => ({ to: hostPath(a.address) + pivotSearch(search) })}
+          />
         )}
         {query.data?.neighbors && query.data.neighbors.length > 0 && (
           <div className="flex flex-col gap-1 text-sm">
@@ -333,40 +313,35 @@ function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPe
               label="First seen"
               rows={shown}
               rowKey={(it) => `${it.dimension}/${it.value}`}
-              listRow={(it) => ({
-                title: firstSeenName(it),
-                value: <TimeAgo iso={it.firstSeen} now={query.dataUpdatedAt} />,
-                detail: (
-                  <>
-                    {firstSeenKinds[it.dimension]} · last <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />
-                  </>
-                ),
-              })}
-              head={
-                <TableRow>
-                  <TableHead>What</TableHead>
-                  <TableHead>First seen</TableHead>
-                  <TableHead>Last seen</TableHead>
-                </TableRow>
-              }
-            >
-              {shown.map((it) => (
-                <TableRow key={`${it.dimension}/${it.value}`}>
-                  <TableCell>
+              columns={[
+                {
+                  id: "what",
+                  header: "What",
+                  cell: (it) => (
                     <div className="flex min-w-0 items-baseline gap-2">
                       <span className="w-40 shrink-0 text-xs text-muted-foreground">{firstSeenKinds[it.dimension]}</span>
                       <span className="truncate font-medium">{firstSeenName(it)}</span>
                     </div>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <TimeAgo iso={it.firstSeen} now={query.dataUpdatedAt} />
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </ResponsiveTable>
+                  ),
+                  phone: { slot: "title", cell: (it) => firstSeenName(it) },
+                },
+                { id: "kind", header: "Kind", desktop: false, cell: (it) => firstSeenKinds[it.dimension], phone: "detail" },
+                {
+                  id: "first",
+                  header: "First seen",
+                  className: "whitespace-nowrap",
+                  cell: (it) => <TimeAgo iso={it.firstSeen} now={query.dataUpdatedAt} />,
+                  phone: "value",
+                },
+                {
+                  id: "last",
+                  header: "Last seen",
+                  className: "whitespace-nowrap",
+                  cell: (it) => <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} />,
+                  phone: { slot: "detail", cell: (it) => <>last <TimeAgo iso={it.lastSeen} now={query.dataUpdatedAt} /></> },
+                },
+              ]}
+            />
             {items.length > firstSeenCollapsed && (
               <Button type="button" size="sm" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
                 {all ? "Show fewer" : `Show all ${items.length}`}
@@ -476,47 +451,40 @@ function MergedMACs({ mac, merged, now }: { mac: string; merged: NonNullable<Dev
           label="Also counted as this Device"
           rows={merged}
           rowKey={(m) => m.mac}
-          listRow={(m) => ({
-            title: <span className="font-mono text-ident">{m.mac}</span>,
-            value: <TimeAgo iso={m.mergedAt} now={now} />,
-            detail: mergeReason(m.reason),
-            ...opens(
+          columns={[
+            {
+              id: "mac",
+              header: "Also counted as this Device",
+              className: "font-mono text-ident",
+              cell: (m) => m.mac,
+              phone: { slot: "title", cell: (m) => <span className="font-mono text-ident">{m.mac}</span> },
+            },
+            { id: "why", header: "Why", className: "text-sm", cell: (m) => mergeReason(m.reason), phone: "detail" },
+            { id: "since", header: "Since", cell: (m) => <TimeAgo iso={m.mergedAt} now={now} />, phone: "value" },
+            {
+              id: "actions",
+              header: <span className="sr-only">Actions</span>,
+              className: "text-right",
+              cell: (m) =>
+                canLabel && (
+                  <Button size="sm" variant="ghost" disabled={split.isPending} onClick={() => split.mutate(m.mac)}>
+                    Undo
+                  </Button>
+                ),
+              phone: "hidden",
+            },
+          ]}
+          open={(m) =>
+            opens(
               m.mac,
               canLabel && (
                 <Button size="sm" variant="outline" disabled={split.isPending} onClick={() => split.mutate(m.mac)}>
                   Undo the merge
                 </Button>
               ),
-            ),
-          })}
-          head={
-            <TableRow>
-              <TableHead>Also counted as this Device</TableHead>
-              <TableHead>Why</TableHead>
-              <TableHead>Since</TableHead>
-              <TableHead><span className="sr-only">Actions</span></TableHead>
-            </TableRow>
+            )
           }
-        >
-          {merged.map((m) => (
-            <TableRow key={m.mac}>
-              <TableCell className="font-mono text-ident">{m.mac}</TableCell>
-              <TableCell className="text-sm">
-                {mergeReason(m.reason)}
-              </TableCell>
-              <TableCell>
-                <TimeAgo iso={m.mergedAt} now={now} />
-              </TableCell>
-              <TableCell className="text-right">
-                {canLabel && (
-                  <Button size="sm" variant="ghost" disabled={split.isPending} onClick={() => split.mutate(m.mac)}>
-                    Undo
-                  </Button>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </ResponsiveTable>
+        />
       )}
       {canLabel && (
         <form noValidate onSubmit={submit} className="flex flex-wrap items-end gap-2">

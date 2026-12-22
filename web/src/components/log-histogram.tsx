@@ -7,7 +7,7 @@ import { Refreshing } from "@/components/refreshing"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { WindowPopover } from "@/components/window-popover"
 import { useChartSelection } from "@/hooks/use-chart-selection"
-import { useIsMobile } from "@/hooks/use-mobile"
+import { SM, useMinWidth } from "@/hooks/use-min-width"
 import type { Extent } from "@/lib/chart-selection"
 import { formatDateTime, formatNumber, formatSeconds, formatTick, niceTicks, timeTicks } from "@/lib/format"
 import {
@@ -60,7 +60,8 @@ export function LogHistogram({
   onSeverity: (severity: SeverityName | "") => void
 }) {
   const { range } = useTimeRange()
-  const mobile = useIsMobile()
+  // A phone, where Logs lists its lines as rows, gets the narrow chart too.
+  const mobile = !useMinWidth(SM)
   const box = useRef<HTMLDivElement>(null)
   const filters = logQuery(view, undefined, hideOwn).toString()
   const histogram = useQuery({

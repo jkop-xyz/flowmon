@@ -1,22 +1,21 @@
 import type { UseQueryResult } from "@tanstack/react-query"
 import { Link, useLocation, useSearchParams } from "react-router"
 
-import { BytesCells, BytesHeads, BytesInOut, type BytesColumn } from "@/components/bytes-table"
+import { BytesInOut, bytesColumns, type BytesColumn } from "@/components/bytes-table"
 import { LocalHostName, NamedHost, NamedRemote, RemoteName } from "@/components/named"
-import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
+import { ResponsiveTable, type Column as TableColumn } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { ServicePort } from "@/components/service-port"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { useCan } from "@/hooks/use-can"
 import type { HostPeers, WithIncomplete } from "@/lib/api"
 import { countryName } from "@/lib/countries"
-import { formatBytes, formatNumber } from "@/lib/format"
+import { formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
-import { sortRows, useSort, listSort, bytesSortColumns } from "@/lib/sort"
+import { sortRows, useSort } from "@/lib/sort"
 import {
   canFilterByPeer,
   flowsPivot,
@@ -132,64 +131,47 @@ function PeersTable({ host, result, by }: { host: string; result: HostPeers; by:
       label={by === "peer" ? "Peers" : "Services"}
       rows={groups}
       rowKey={(g) => g.key}
-      listRow={(g) => ({
-        ...(by === "peer" ? peerLine(g, names, result.exact) : serviceLine(g, names)),
-        value: formatBytes(g.totalBytes),
-        ...opens(g.key, <PhonePivots host={host} g={g} search={search} canLogs={canLogs} />),
-      })}
-      sort={listSort(sort, onSort, bytesSortColumns)}
-      head={
-        by === "peer" ? (
-          <TableRow>
-            <TableHead>Peer</TableHead>
-            <TableHead>{result.exact ? "Services" : "Service"}</TableHead>
-            <TableHead>Country</TableHead>
-            <BytesHeads sort={sort} onSort={onSort} />
-            <TableHead aria-label="Open in" />
-          </TableRow>
-        ) : (
-          <TableRow>
-            <TableHead>Service</TableHead>
-            <TableHead>Peers</TableHead>
-            <BytesHeads sort={sort} onSort={onSort} />
-            <TableHead aria-label="Open in" />
-          </TableRow>
-        )
-      }
-    >
-      {groups.map((g) => (
-        <TableRow key={g.key}>
-          {by === "peer" ? (
-            <PeerCells g={g} names={names} exact={result.exact} />
-          ) : (
-            <ServiceCells g={g} names={names} />
-          )}
-          <BytesCells item={g} />
-          <TableCell className="whitespace-nowrap text-right">
-            <Pivots host={host} g={g} search={search} canLogs={canLogs} />
-          </TableCell>
-        </TableRow>
-      ))}
-    </ResponsiveTable>
+      columns={[
+        ...(by === "peer" ? peerColumns(names, result.exact) : serviceColumns(names)),
+        bytes.received,
+        bytes.sent,
+        bytes.total,
+        {
+          id: "pivots",
+          header: null,
+          th: { "aria-label": "Open in" },
+          className: "whitespace-nowrap text-right",
+          cell: (g) => <Pivots host={host} g={g} search={search} canLogs={canLogs} />,
+          phone: "hidden",
+        },
+      ]}
+      sort={{ by: sort, onSort }}
+      open={(g) => opens(g.key, <PhonePivots host={host} g={g} search={search} canLogs={canLogs} />)}
+    />
   )
 }
 
 type Names = ReturnType<typeof useServiceNames>
 
-function PeerCells({ g, names, exact }: { g: PeerGroup; names: Names; exact: boolean }) {
-  const peer = g.peer ?? ""
-  const shown = g.rows.slice(0, SHOWN_SERVICES)
-  return (
-    <>
-      <TableCell className="max-w-64">
-        {g.kind === "local" ? (
-          <NamedHost address={peer} addresses={g.rows[0]?.addresses} />
-        ) : (
-          <NamedRemote address={peer} />
-        )}
-      </TableCell>
-      <TableCell className="max-w-72">
-        {exact ? (
+const bytes = bytesColumns((g: PeerGroup) => g)
+
+/** A Peer per row; a phone shows its name, then where it is, what it used and the bytes each way. */
+function peerColumns(names: Names, exact: boolean): TableColumn<PeerGroup, Column>[] {
+  return [
+    {
+      id: "peer",
+      header: "Peer",
+      className: "max-w-64",
+      cell: (g) => (g.kind === "local" ? <NamedHost address={g.peer ?? ""} addresses={g.rows[0]?.addresses} /> : <NamedRemote address={g.peer ?? ""} />),
+      phone: "title",
+    },
+    {
+      id: "services",
+      header: exact ? "Services" : "Service",
+      className: "max-w-72",
+      cell: (g) => {
+        const shown = g.rows.slice(0, SHOWN_SERVICES)
+        return exact ? (
           <div className="flex flex-wrap items-baseline gap-x-3">
             {shown.map((r) => (
               <ServicePort
@@ -199,89 +181,83 @@ function PeerCells({ g, names, exact }: { g: PeerGroup; names: Names; exact: boo
                 name={names[serviceKey(r.protocol, r.servicePort)]}
               />
             ))}
-            {g.rows.length > shown.length && (
-              <span className="text-muted-foreground">+ {g.rows.length - shown.length} more</span>
-            )}
+            {g.rows.length > shown.length && <span className="text-muted-foreground">+ {g.rows.length - shown.length} more</span>}
           </div>
         ) : (
           <span className="text-muted-foreground">Any</span>
-        )}
-      </TableCell>
-      <TableCell>
-        {g.country ? (
+        )
+      },
+      phone: "hidden",
+    },
+    {
+      id: "country",
+      header: "Country",
+      cell: (g) =>
+        g.country ? (
           <span title={countryName(g.country)}>{g.country}</span>
         ) : (
           <span className="text-muted-foreground">{g.kind === "local" ? "Local" : "Unknown"}</span>
-        )}
-      </TableCell>
-    </>
-  )
+        ),
+      phone: "hidden",
+    },
+    {
+      id: "about",
+      header: "Where, what and bytes",
+      desktop: false,
+      cell: (g) => {
+        const first = g.rows[0]
+        return (
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0">{g.country ?? (g.kind === "local" ? "Local" : "Unknown")}</span>
+            {exact && first && (
+              <>
+                <span aria-hidden>·</span>
+                <ServicePort protocol={first.protocol} port={first.servicePort} name={names[serviceKey(first.protocol, first.servicePort)]} />
+                {g.rows.length > 1 && <span className="shrink-0">+ {g.rows.length - 1}</span>}
+              </>
+            )}
+            <span aria-hidden>·</span>
+            <BytesInOut item={g} />
+          </span>
+        )
+      },
+      phone: "detail",
+    },
+  ]
 }
 
-function ServiceCells({ g, names }: { g: PeerGroup; names: Names }) {
-  const top = g.rows[0]
-  return (
-    <>
-      <TableCell className="max-w-72">
-        <ServicePort
-          protocol={g.protocol ?? 0}
-          port={g.servicePort ?? 0}
-          name={names[serviceKey(g.protocol ?? 0, g.servicePort ?? 0)]}
-        />
-      </TableCell>
-      <TableCell className="max-w-64">
+/** A service per row; a phone shows the service, then its busiest Peer and the bytes each way. */
+function serviceColumns(names: Names): TableColumn<PeerGroup, Column>[] {
+  const service = (g: PeerGroup) => (
+    <ServicePort protocol={g.protocol ?? 0} port={g.servicePort ?? 0} name={names[serviceKey(g.protocol ?? 0, g.servicePort ?? 0)]} />
+  )
+  return [
+    { id: "service", header: "Service", className: "max-w-72", cell: service, phone: "title" },
+    {
+      id: "peers",
+      header: "Peers",
+      className: "max-w-64",
+      cell: (g) => (
         <div className="flex min-w-0 items-center gap-2">
-          {top.kind === "local" ? (
-            <NamedHost address={top.peer} tight />
-          ) : (
-            <NamedRemote address={top.peer} tight />
-          )}
+          {g.rows[0].kind === "local" ? <NamedHost address={g.rows[0].peer} tight /> : <NamedRemote address={g.rows[0].peer} tight />}
           {g.rows.length > 1 && <span className="shrink-0 text-muted-foreground">+ {g.rows.length - 1} more</span>}
         </div>
-      </TableCell>
-    </>
-  )
-}
-
-/** A Peer on a phone: its name, then where it is, what it used and the bytes each way. */
-function peerLine(g: PeerGroup, names: Names, exact: boolean): Pick<ListRow, "title" | "detail"> {
-  const peer = g.peer ?? ""
-  const first = g.rows[0]
-  return {
-    title: g.kind === "local" ? <LocalHostName address={peer} /> : <RemoteName address={peer} />,
-    detail: (
-      <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="shrink-0">{g.country ?? (g.kind === "local" ? "Local" : "Unknown")}</span>
-        {exact && first && (
-          <>
-            <span aria-hidden>·</span>
-            <ServicePort protocol={first.protocol} port={first.servicePort} name={names[serviceKey(first.protocol, first.servicePort)]} />
+      ),
+      phone: {
+        slot: "detail",
+        cell: (g) => (
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="min-w-0 truncate">
+              {g.rows[0].kind === "local" ? <LocalHostName address={g.rows[0].peer} /> : <RemoteName address={g.rows[0].peer} />}
+            </span>
             {g.rows.length > 1 && <span className="shrink-0">+ {g.rows.length - 1}</span>}
-          </>
-        )}
-        <span aria-hidden>·</span>
-        <BytesInOut item={g} />
-      </span>
-    ),
-  }
-}
-
-/** A service on a phone: the service, then its busiest Peer and the bytes each way. */
-function serviceLine(g: PeerGroup, names: Names): Pick<ListRow, "title" | "detail"> {
-  const top = g.rows[0]
-  return {
-    title: <ServicePort protocol={g.protocol ?? 0} port={g.servicePort ?? 0} name={names[serviceKey(g.protocol ?? 0, g.servicePort ?? 0)]} />,
-    detail: (
-      <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="min-w-0 truncate">
-          {top.kind === "local" ? <LocalHostName address={top.peer} /> : <RemoteName address={top.peer} />}
-        </span>
-        {g.rows.length > 1 && <span className="shrink-0">+ {g.rows.length - 1}</span>}
-        <span aria-hidden>·</span>
-        <BytesInOut item={g} />
-      </span>
-    ),
-  }
+            <span aria-hidden>·</span>
+            <BytesInOut item={g} />
+          </span>
+        ),
+      },
+    },
+  ]
 }
 
 /** An opened row on a phone: the Peer's own page, then Flows and Logs. */

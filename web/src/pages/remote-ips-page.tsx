@@ -4,21 +4,18 @@ import { useState, type FormEvent } from "react"
 import { useNavigate, useLocation } from "react-router"
 
 import { EstimateMark, EstimateNote } from "@/components/estimate"
-import { SortableHead } from "@/components/sortable-head"
 import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
-import { NamedRemote, RemoteName } from "@/components/named"
+import { NamedRemote } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { CoverageNote, DBIPNote } from "@/components/remote"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { TableCell, TableRow } from "@/components/ui/table"
 import { fetchRemoteIPs, type RemoteSort } from "@/lib/api"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
-import { listSort, sortRows, useSort } from "@/lib/sort"
+import { sortRows, useSort } from "@/lib/sort"
 import { pivotSearch } from "@/lib/tabs"
-import { cn } from "@/lib/utils"
 import { resolveRange, useTimeRange, pollEvery } from "@/lib/time-range"
 
 /** Accepts an address and opens its page. */
@@ -62,6 +59,13 @@ type RemoteColumn = "ip" | "country" | "asn" | RemoteSort
 
 /** Received and Sent make way below `lg`, where Total holds both and the table would scroll sideways. */
 const wideOnly = "hidden lg:table-cell"
+
+/** Bytes, marked when they are an estimate. */
+const estimated = (it: { estimatedBytes?: number }, bytes: number) => (
+  <>
+    {it.estimatedBytes ? <EstimateMark /> : null} {formatBytes(bytes)}
+  </>
+)
 const remoteTextColumns = ["ip", "country", "asn"] as const
 
 export function RemoteIPsPage() {
@@ -88,11 +92,6 @@ export function RemoteIPsPage() {
         sort.asc,
       )
   const { search } = useLocation()
-  const head = (column: RemoteColumn, label: string, numeric = false, className?: string) => (
-    <SortableHead column={column} sort={sort} onSort={onSort} numeric={numeric} className={className}>
-      {label}
-    </SortableHead>
-  )
 
   return (
     <Page refreshing={query.isPlaceholderData}>
@@ -112,65 +111,33 @@ export function RemoteIPsPage() {
             label="Remote IPs"
             rows={items}
             rowKey={(it) => it.remoteIp}
-            listRow={(it) => ({
-              title: <RemoteName address={it.remoteIp} />,
-              value: (
-                <>
-                  <span>
-                    {it.estimatedBytes ? <EstimateMark /> : null} {formatBytes(it.totalBytes)}
-                  </span>
-                  <span className="text-xs text-muted-foreground">{formatNumber(Math.round(it.flows))} Flows</span>
-                </>
-              ),
-              detail: [countryLabel(it.country), asnLabel(it)].filter(Boolean).join(" · "),
-              to: `/remote/${it.remoteIp}` + pivotSearch(search),
-            })}
-            sort={listSort(sort, onSort, {
-              total: "Total",
-              received: "Received",
-              sent: "Sent",
-              flows: "Flows",
-              hosts: "Local Hosts",
-              ip: "Remote IP",
-              country: "Country",
-              asn: "ASN Owner",
-            })}
-            head={
-              <TableRow>
-                {head("ip", "Remote IP")}
-                {head("country", "Country")}
-                {head("asn", "ASN Owner")}
-                {head("received", "Received", true, wideOnly)}
-                {head("sent", "Sent", true, wideOnly)}
-                {head("total", "Total", true)}
-                {head("flows", "Flows", true)}
-                {head("hosts", "Local Hosts", true)}
-              </TableRow>
-            }
-          >
-            {items.map((it) => (
-              <TableRow key={it.remoteIp}>
-                <TableCell className="max-w-56">
-                  <NamedRemote address={it.remoteIp} />
-                </TableCell>
-                <TableCell>{countryLabel(it.country)}</TableCell>
-                <TableCell className="max-w-52 truncate" title={asnLabel(it)}>
-                  {asnLabel(it)}
-                </TableCell>
-                <TableCell className={cn("text-right tabular-nums", wideOnly)}>
-                  {it.estimatedBytes ? <EstimateMark /> : null} {formatBytes(it.receivedBytes)}
-                </TableCell>
-                <TableCell className={cn("text-right tabular-nums", wideOnly)}>
-                  {it.estimatedBytes ? <EstimateMark /> : null} {formatBytes(it.sentBytes)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {it.estimatedBytes ? <EstimateMark /> : null} {formatBytes(it.totalBytes)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">{formatNumber(Math.round(it.flows))}</TableCell>
-                <TableCell className="text-right tabular-nums">{it.localHosts}</TableCell>
-              </TableRow>
-            ))}
-          </ResponsiveTable>
+            columns={[
+              { id: "ip", header: "Remote IP", sort: "ip", className: "max-w-56", cell: (it) => <NamedRemote address={it.remoteIp} />, phone: "title" },
+              { id: "country", header: "Country", sort: "country", cell: (it) => countryLabel(it.country), phone: "detail" },
+              { id: "asn", header: "ASN Owner", sort: "asn", className: "max-w-52 truncate", td: (it) => ({ title: asnLabel(it) }), cell: (it) => asnLabel(it), phone: "detail" },
+              { id: "received", header: "Received", sort: "received", numeric: true, th: { className: wideOnly }, className: wideOnly, cell: (it) => estimated(it, it.receivedBytes), phone: "hidden" },
+              { id: "sent", header: "Sent", sort: "sent", numeric: true, th: { className: wideOnly }, className: wideOnly, cell: (it) => estimated(it, it.sentBytes), phone: "hidden" },
+              {
+                id: "total",
+                header: "Total",
+                sort: "total",
+                numeric: true,
+                cell: (it) => estimated(it, it.totalBytes),
+                phone: { slot: "value", cell: (it) => <span>{estimated(it, it.totalBytes)}</span> },
+              },
+              {
+                id: "flows",
+                header: "Flows",
+                sort: "flows",
+                numeric: true,
+                cell: (it) => formatNumber(Math.round(it.flows)),
+                phone: { slot: "value", cell: (it) => <span className="text-xs text-muted-foreground">{formatNumber(Math.round(it.flows))} Flows</span> },
+              },
+              { id: "hosts", header: "Local Hosts", sort: "hosts", numeric: true, cell: (it) => it.localHosts, phone: "hidden" },
+            ]}
+            sort={{ by: sort, onSort }}
+            open={(it) => ({ to: `/remote/${it.remoteIp}` + pivotSearch(search) })}
+          />
         )}
         {query.data && (
           <>

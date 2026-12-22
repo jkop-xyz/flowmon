@@ -4,7 +4,7 @@ import type { ReactNode } from "react"
 import { Link, useLocation, useParams } from "react-router"
 
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
-import { LocalHostName, NamedHost, NamedRemote, PlainAddress, RemoteName } from "@/components/named"
+import { NamedHost, NamedRemote, PlainAddress } from "@/components/named"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { RowTitleLink } from "@/components/row-link"
 import { fetchDNSServers, type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
 import { dnsColors } from "@/lib/chart-colors"
 import { sourcesLink } from "@/lib/sources"
@@ -111,90 +111,75 @@ function NameTable({
       label={label}
       rows={names}
       rowKey={(n) => n.name}
-      listRow={(n) => ({
-        title: <span className="font-mono text-ident">{n.name}</span>,
-        value: formatNumber(n.queries),
-        detail:
-          [blockedColumn && `${formatNumber(n.blocked)} blocked`, hostsColumn && `${formatNumber(n.clients)} Local Hosts`]
-            .filter(Boolean)
-            .join(" · ") || undefined,
-        to: `/dns/${encodeURIComponent(n.name)}` + search,
-      })}
-      head={
-        <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead className="text-right">Lookups</TableHead>
-          {blockedColumn && <TableHead className="text-right">Blocked</TableHead>}
-          {hostsColumn && <TableHead className="text-right">Local Hosts</TableHead>}
-        </TableRow>
-      }
-    >
-      {names.map((n) => (
-        <TableRow key={n.name}>
-          <TableCell className="max-w-72">
-            <Link
-              to={{
-                pathname: `/dns/${encodeURIComponent(n.name)}`,
-                search,
-              }}
-              className="block truncate font-mono text-ident underline-offset-4 hover:underline"
-              title={`${n.name}, last looked up ${formatDateTime(n.last)}`}
-            >
+      columns={[
+        {
+          id: "name",
+          header: "Name",
+          className: "max-w-72",
+          cell: (n) => (
+            <RowTitleLink className="block truncate font-mono text-ident" title={`${n.name}, last looked up ${formatDateTime(n.last)}`}>
               {n.name}
-            </Link>
-          </TableCell>
-          <TableCell className="text-right tabular-nums">{formatNumber(n.queries)}</TableCell>
-          {blockedColumn && <TableCell className="text-right tabular-nums">{formatNumber(n.blocked)}</TableCell>}
-          {hostsColumn && <TableCell className="text-right tabular-nums">{formatNumber(n.clients)}</TableCell>}
-        </TableRow>
-      ))}
-
-    </ResponsiveTable>
+            </RowTitleLink>
+          ),
+          phone: { slot: "title", cell: (n) => <span className="font-mono text-ident">{n.name}</span> },
+        },
+        { id: "lookups", header: "Lookups", numeric: true, cell: (n) => formatNumber(n.queries), phone: "value" },
+        blockedColumn && {
+          id: "blocked",
+          header: "Blocked",
+          numeric: true,
+          cell: (n) => formatNumber(n.blocked),
+          phone: { slot: "detail", cell: (n) => `${formatNumber(n.blocked)} blocked` },
+        },
+        hostsColumn && {
+          id: "hosts",
+          header: "Local Hosts",
+          numeric: true,
+          cell: (n) => formatNumber(n.clients),
+          phone: { slot: "detail", cell: (n) => `${formatNumber(n.clients)} Local Hosts` },
+        },
+      ]}
+      open={(n) => ({ to: `/dns/${encodeURIComponent(n.name)}` + search })}
+    />
   )
 }
 
 function ClientTable({ clients }: { clients: DNSClient[] }) {
   const { search } = useLocation()
   const names = useLocalNames(clients.map((c) => c.client))
+  // AdGuard Home's own name for a client, when Flowmon has none.
+  const adGuardName = (c: DNSClient) => (!names[c.client]?.name && c.clientName) || undefined
   if (clients.length === 0) return <p className="text-sm text-muted-foreground">No lookups in this time range.</p>
   return (
     <ResponsiveTable
       label="Local Hosts"
       rows={clients}
       rowKey={(c) => c.client}
-      listRow={(c) => ({
-        title: <LocalHostName address={c.client} />,
-        value: formatNumber(c.queries),
-        detail: [
-          `${formatNumber(c.blocked)} blocked`,
-          c.clientName && !names[c.client]?.name && `AdGuard Home: ${c.clientName}`,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        to: localHostPath(c.client, names[c.client]?.device?.mac) + pivotSearch(search),
-      })}
-      head={
-        <TableRow>
-          <TableHead>Local Host</TableHead>
-          <TableHead className="text-right">Lookups</TableHead>
-          <TableHead className="text-right">Blocked</TableHead>
-        </TableRow>
-      }
-    >
-      {clients.map((c) => (
-        <TableRow key={c.client}>
-          <TableCell className="max-w-64">
-            <NamedHost address={c.client} />
-            {c.clientName && !names[c.client]?.name && (
-              <span className="block truncate text-xs text-muted-foreground">AdGuard Home: {c.clientName}</span>
-            )}
-          </TableCell>
-          <TableCell className="text-right tabular-nums">{formatNumber(c.queries)}</TableCell>
-          <TableCell className="text-right tabular-nums">{formatNumber(c.blocked)}</TableCell>
-        </TableRow>
-      ))}
-
-    </ResponsiveTable>
+      columns={[
+        {
+          id: "host",
+          header: "Local Host",
+          className: "max-w-64",
+          cell: (c) => (
+            <>
+              <NamedHost address={c.client} />
+              {adGuardName(c) && <span className="block truncate text-xs text-muted-foreground">AdGuard Home: {adGuardName(c)}</span>}
+            </>
+          ),
+          phone: { slot: "title", cell: (c) => <NamedHost address={c.client} /> },
+        },
+        { id: "lookups", header: "Lookups", numeric: true, cell: (c) => formatNumber(c.queries), phone: "value" },
+        {
+          id: "blocked",
+          header: "Blocked",
+          numeric: true,
+          cell: (c) => formatNumber(c.blocked),
+          phone: { slot: "detail", cell: (c) => `${formatNumber(c.blocked)} blocked` },
+        },
+        { id: "adguard", header: "AdGuard Home", desktop: false, cell: (c) => adGuardName(c) && `AdGuard Home: ${adGuardName(c)}`, phone: "detail" },
+      ]}
+      open={(c) => ({ to: localHostPath(c.client, names[c.client]?.device?.mac) + pivotSearch(search) })}
+    />
   )
 }
 
@@ -298,32 +283,32 @@ export function DNSPage() {
               label="Upstreams"
               rows={s.upstreams}
               rowKey={(u) => u.upstream}
-              listRow={(u) => ({
-                title: <span className="font-mono text-ident">{upstreamHost(u.upstream)}</span>,
-                value: `${u.avgMs.toFixed(1)} ms`,
-                detail: `${formatNumber(u.queries)} lookups · 95th percentile ${u.p95Ms.toFixed(1)} ms`,
-              })}
-              head={
-                <TableRow>
-                  <TableHead>Upstream</TableHead>
-                  <TableHead className="text-right">Lookups</TableHead>
-                  <TableHead className="text-right">Average</TableHead>
-                  <TableHead className="text-right">95th percentile</TableHead>
-                </TableRow>
-              }
-            >
-              {s.upstreams.map((u) => (
-                <TableRow key={u.upstream}>
-                  <TableCell className="max-w-56 truncate font-mono text-ident" title={u.upstream}>
-                    {upstreamHost(u.upstream)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">{formatNumber(u.queries)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{u.avgMs.toFixed(1)} ms</TableCell>
-                  <TableCell className="text-right tabular-nums">{u.p95Ms.toFixed(1)} ms</TableCell>
-                </TableRow>
-              ))}
-
-            </ResponsiveTable>
+              columns={[
+                {
+                  id: "upstream",
+                  header: "Upstream",
+                  className: "max-w-56 truncate font-mono text-ident",
+                  td: (u) => ({ title: u.upstream }),
+                  cell: (u) => upstreamHost(u.upstream),
+                  phone: { slot: "title", cell: (u) => <span className="font-mono text-ident">{upstreamHost(u.upstream)}</span> },
+                },
+                {
+                  id: "lookups",
+                  header: "Lookups",
+                  numeric: true,
+                  cell: (u) => formatNumber(u.queries),
+                  phone: { slot: "detail", cell: (u) => `${formatNumber(u.queries)} lookups` },
+                },
+                { id: "average", header: "Average", numeric: true, cell: (u) => `${u.avgMs.toFixed(1)} ms`, phone: "value" },
+                {
+                  id: "p95",
+                  header: "95th percentile",
+                  numeric: true,
+                  cell: (u) => `${u.p95Ms.toFixed(1)} ms`,
+                  phone: { slot: "detail", cell: (u) => `95th percentile ${u.p95Ms.toFixed(1)} ms` },
+                },
+              ]}
+            />
           )}
         </Tile>
       </div>
@@ -390,37 +375,19 @@ export function DNSDomainPage() {
                   label="Answers"
                   rows={answers}
                   rowKey={(a) => a.address}
-                  listRow={(a) => ({
-                    title: <RemoteName address={a.address} />,
-                    value: formatNumber(a.queries),
-                    detail: (
-                      <>
-                        <PlainAddress value={a.address} /> · last <TimeAgo iso={a.last} now={query.dataUpdatedAt} />
-                      </>
-                    ),
-                    to: `/remote/${a.address}` + pivotSearch(search),
-                  })}
-                  head={
-                    <TableRow>
-                      <TableHead>Address</TableHead>
-                      <TableHead className="text-right">Lookups</TableHead>
-                      <TableHead>Last</TableHead>
-                    </TableRow>
-                  }
-                >
-                  {answers.map((a) => (
-                    <TableRow key={a.address}>
-                      <TableCell>
-                        <NamedRemote address={a.address} />
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{formatNumber(a.queries)}</TableCell>
-                      <TableCell>
-                        <TimeAgo iso={a.last} now={query.dataUpdatedAt} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-
-                </ResponsiveTable>
+                  columns={[
+                    { id: "address", header: "Address", cell: (a) => <NamedRemote address={a.address} />, phone: "title" },
+                    { id: "plain", header: "Address", desktop: false, cell: (a) => <PlainAddress value={a.address} />, phone: "detail" },
+                    { id: "lookups", header: "Lookups", numeric: true, cell: (a) => formatNumber(a.queries), phone: "value" },
+                    {
+                      id: "last",
+                      header: "Last",
+                      cell: (a) => <TimeAgo iso={a.last} now={query.dataUpdatedAt} />,
+                      phone: { slot: "detail", cell: (a) => <>last <TimeAgo iso={a.last} now={query.dataUpdatedAt} /></> },
+                    },
+                  ]}
+                  open={(a) => ({ to: `/remote/${a.address}` + pivotSearch(search) })}
+                />
               )}
             </Tile>
           ),
@@ -487,34 +454,31 @@ function DNSServers({ host }: { host: string }) {
         label="DNS servers"
         rows={servers}
         rowKey={(s) => `${s.server}/${s.port}`}
-        listRow={(s) => ({
-          title: <span className="font-mono text-ident">{s.server}</span>,
-          value: serverKinds[s.kind],
-          detail: `${s.port === 853 ? "DNS over TLS" : "DNS"} · ${formatNumber(s.flows)} Flows`,
-        })}
-        head={
-          <TableRow>
-            <TableHead>Server</TableHead>
-            <TableHead>Protocol</TableHead>
-            <TableHead className="text-right">Flows</TableHead>
-            <TableHead>Is</TableHead>
-          </TableRow>
-        }
-      >
-        {servers.map((s) => (
-          <TableRow key={`${s.server}/${s.port}`}>
-            <TableCell className="font-mono text-ident" title={`Last ${formatDateTime(s.last)}`}>
-              {s.server}
-            </TableCell>
-            <TableCell>{s.port === 853 ? "DNS over TLS" : "DNS"}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatNumber(s.flows)}</TableCell>
-            <TableCell>
-              <Badge variant="secondary">{serverKinds[s.kind]}</Badge>
-            </TableCell>
-          </TableRow>
-        ))}
-
-      </ResponsiveTable>
+        columns={[
+          {
+            id: "server",
+            header: "Server",
+            className: "font-mono text-ident",
+            td: (s) => ({ title: `Last ${formatDateTime(s.last)}` }),
+            cell: (s) => s.server,
+            phone: { slot: "title", cell: (s) => <span className="font-mono text-ident">{s.server}</span> },
+          },
+          { id: "protocol", header: "Protocol", cell: (s) => (s.port === 853 ? "DNS over TLS" : "DNS"), phone: "detail" },
+          {
+            id: "flows",
+            header: "Flows",
+            numeric: true,
+            cell: (s) => formatNumber(s.flows),
+            phone: { slot: "detail", cell: (s) => `${formatNumber(s.flows)} Flows` },
+          },
+          {
+            id: "is",
+            header: "Is",
+            cell: (s) => <Badge variant="secondary">{serverKinds[s.kind]}</Badge>,
+            phone: { slot: "value", cell: (s) => serverKinds[s.kind] },
+          },
+        ]}
+      />
     </div>
   )
 }

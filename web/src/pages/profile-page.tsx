@@ -16,7 +16,6 @@ import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { endOtherSessions, endSession, fetchProfile, fetchSessions, roleLabel, saveEmail, type Profile } from "@/lib/users"
 import { useSaveMutation } from "@/lib/query-client"
 
@@ -193,54 +192,56 @@ function SessionsRow() {
           label="Sessions"
           rows={sessions}
           rowKey={(s) => String(s.id)}
-          listRow={(s) => ({
-            title: (
-              <>
-                {s.browser}
-                {s.current && <span className="font-normal text-muted-foreground"> · this session</span>}
-              </>
-            ),
-            value: <TimeAgo iso={s.lastSeenAt} now={query.dataUpdatedAt} />,
-            detail: (
-              <>
-                <span className="font-mono">{s.clientIp || "—"}</span> · started <TimeAgo iso={s.createdAt} now={query.dataUpdatedAt} />
-              </>
-            ),
-            ...opens(String(s.id), !s.current && endButton(s)),
-          })}
-          head={
-            <TableRow>
-              <TableHead>Browser</TableHead>
-              <TableHead>Address</TableHead>
-              <TableHead>Started</TableHead>
-              <TableHead>Last seen</TableHead>
-              <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
-            </TableRow>
-          }
-        >
-          {sessions.map((s) => (
-            <TableRow key={s.id}>
-              <TableCell className="whitespace-nowrap font-medium">
-                {s.browser}
-                {s.current && (
-                  <Badge variant="secondary" className="ml-2">
-                    This session
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell className="font-mono text-ident">{s.clientIp || "—"}</TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                <TimeAgo iso={s.createdAt} now={query.dataUpdatedAt} />
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
-                <TimeAgo iso={s.lastSeenAt} now={query.dataUpdatedAt} />
-              </TableCell>
-              <TableCell>
-                {!s.current && endButton(s)}
-              </TableCell>
-            </TableRow>
-          ))}
-        </ResponsiveTable>
+          columns={[
+            {
+              id: "browser",
+              header: "Browser",
+              className: "whitespace-nowrap font-medium",
+              cell: (s) => (
+                <>
+                  {s.browser}
+                  {s.current && (
+                    <Badge variant="secondary" className="ml-2">
+                      This session
+                    </Badge>
+                  )}
+                </>
+              ),
+              phone: {
+                slot: "title",
+                cell: (s) => (
+                  <>
+                    {s.browser}
+                    {s.current && <span className="font-normal text-muted-foreground"> · this session</span>}
+                  </>
+                ),
+              },
+            },
+            {
+              id: "address",
+              header: "Address",
+              className: "font-mono text-ident",
+              cell: (s) => s.clientIp || "—",
+              phone: { slot: "detail", cell: (s) => <span className="font-mono">{s.clientIp || "—"}</span> },
+            },
+            {
+              id: "started",
+              header: "Started",
+              className: "whitespace-nowrap text-muted-foreground",
+              cell: (s) => <TimeAgo iso={s.createdAt} now={query.dataUpdatedAt} />,
+              phone: { slot: "detail", cell: (s) => <>started <TimeAgo iso={s.createdAt} now={query.dataUpdatedAt} /></> },
+            },
+            {
+              id: "last-seen",
+              header: "Last seen",
+              className: "whitespace-nowrap text-muted-foreground",
+              cell: (s) => <TimeAgo iso={s.lastSeenAt} now={query.dataUpdatedAt} />,
+              phone: "value",
+            },
+            { id: "actions", header: <span className="sr-only">Actions</span>, th: { className: "w-0" }, cell: (s) => !s.current && endButton(s), phone: "hidden" },
+          ]}
+          open={(s) => opens(String(s.id), !s.current && endButton(s))}
+        />
       )}
       <FormError error={end.error ?? endOthers.error} />
     </CollapsibleRow>

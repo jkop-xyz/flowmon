@@ -8,8 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { ResponsiveTable, type ListRow } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
+import { ResponsiveTable } from "@/components/responsive-table"
 import { useCan } from "@/hooks/use-can"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import {
@@ -20,7 +19,6 @@ import {
   fetchAudit,
   saveAuditRetention,
   targetLink,
-  type AuditEntry,
   type AuditFilters,
   type AuditLinkState,
   type AuditRange,
@@ -141,21 +139,105 @@ export function AuditLogCard() {
           label="Audit log"
           rows={entries}
           rowKey={(e) => String(e.id)}
-          listRow={(e) => auditListRow(e, query.dataUpdatedAt, opens)}
-          head={
-            <TableRow>
-              <TableHead>When</TableHead>
-              <TableHead>Who</TableHead>
-              <TableHead>Action</TableHead>
-              <TableHead>Target</TableHead>
-              <TableHead>What changed</TableHead>
-            </TableRow>
-          }
-        >
-          {entries.map((e) => (
-            <AuditRow key={e.id} entry={e} now={query.dataUpdatedAt} />
-          ))}
-        </ResponsiveTable>
+          columns={[
+            {
+              id: "when",
+              header: "When",
+              className: "whitespace-nowrap text-muted-foreground",
+              cell: (e) => <TimeAgo iso={e.at} now={query.dataUpdatedAt} />,
+              phone: "value",
+            },
+            {
+              id: "who",
+              header: "Who",
+              cell: (e) => (
+                <div className="flex flex-col">
+                  <span className="font-medium">{e.username || "unknown"}</span>
+                  <span className="font-mono text-xs text-muted-foreground">{e.clientIp}</span>
+                  {e.tokenName && (
+                    <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <KeyRound className="size-3" />
+                      token "{e.tokenName}"
+                    </span>
+                  )}
+                </div>
+              ),
+              phone: { slot: "detail", cell: (e) => [e.username || "unknown", e.tokenName && `token "${e.tokenName}"`].filter(Boolean).join(" · ") },
+            },
+            {
+              id: "action",
+              header: "Action",
+              className: "whitespace-nowrap",
+              cell: (e) => (
+                <>
+                  {actionLabel(e.action)}
+                  {e.outcome === "failed" && (
+                    <Badge variant="destructive" className="ml-2">
+                      Failed
+                    </Badge>
+                  )}
+                </>
+              ),
+              phone: {
+                slot: "title",
+                cell: (e) => (
+                  <>
+                    {actionLabel(e.action)}
+                    {e.outcome === "failed" && <span className="text-destructive"> · Failed</span>}
+                  </>
+                ),
+              },
+            },
+            {
+              id: "target",
+              header: "Target",
+              className: "max-w-56 break-all",
+              cell: (e) => {
+                const link = targetLink(e)
+                return e.target ? (
+                  link ? (
+                    <Link to={link} className="font-mono text-ident underline-offset-4 hover:underline">
+                      {e.target}
+                    </Link>
+                  ) : (
+                    <span className="font-mono text-ident">{e.target}</span>
+                  )
+                ) : (
+                  <span className="text-muted-foreground">{e.targetKind ?? ""}</span>
+                )
+              },
+              phone: { slot: "detail", cell: (e) => e.target ?? e.targetKind },
+            },
+            {
+              id: "summary",
+              header: "What changed",
+              className: "min-w-48 text-muted-foreground",
+              cell: (e) => e.summary,
+              phone: { slot: "body", cell: (e) => e.summary && <span className="text-muted-foreground">{e.summary}</span> },
+            },
+          ]}
+          // A phone's row opens in place to all of what changed, where it came from and a link to its target.
+          open={(e) => {
+            const link = targetLink(e)
+            return opens(
+              e.id,
+              e.summary || e.clientIp || link ? (
+                <div className="flex flex-col gap-1 text-sm">
+                  {e.clientIp && (
+                    <span>
+                      From <span className="font-mono">{e.clientIp}</span>
+                    </span>
+                  )}
+                  {link && (
+                    <Link to={link} className="self-start font-mono text-ident underline-offset-4 hover:underline">
+                      {e.target}
+                    </Link>
+                  )}
+                </div>
+              ) : null,
+            )
+          }}
+        />
       )}
       {query.hasNextPage && (
         <div>
@@ -166,87 +248,6 @@ export function AuditLogCard() {
       )}
       {retentionDays !== undefined && <RetentionLine days={retentionDays} />}
     </Section>
-  )
-}
-
-/**
- * An entry on a phone: the action and when, then who and its target, then what changed, cut to
- * three lines. It opens in place to all of what changed, where it came from and a link to its target.
- */
-function auditListRow(e: AuditEntry, now: number, opens: ReturnType<typeof useOpenRows>): ListRow {
-  const link = targetLink(e)
-  return {
-    title: (
-      <>
-        {actionLabel(e.action)}
-        {e.outcome === "failed" && <span className="text-destructive"> · Failed</span>}
-      </>
-    ),
-    value: <TimeAgo iso={e.at} now={now} />,
-    detail: [e.username || "unknown", e.tokenName && `token "${e.tokenName}"`, e.target ?? e.targetKind].filter(Boolean).join(" · "),
-    body: e.summary ? <span className="text-muted-foreground">{e.summary}</span> : undefined,
-    ...opens(
-      e.id,
-      e.summary || e.clientIp || link ? (
-        <div className="flex flex-col gap-1 text-sm">
-          {e.clientIp && (
-            <span>
-              From <span className="font-mono">{e.clientIp}</span>
-            </span>
-          )}
-          {link && (
-            <Link to={link} className="self-start font-mono text-ident underline-offset-4 hover:underline">
-              {e.target}
-            </Link>
-          )}
-        </div>
-      ) : null,
-    ),
-  }
-}
-
-function AuditRow({ entry: e, now }: { entry: AuditEntry; now: number }) {
-  const link = targetLink(e)
-  return (
-    <TableRow>
-      <TableCell className="whitespace-nowrap text-muted-foreground">
-        <TimeAgo iso={e.at} now={now} />
-      </TableCell>
-      <TableCell>
-        <div className="flex flex-col">
-          <span className="font-medium">{e.username || "unknown"}</span>
-          <span className="font-mono text-xs text-muted-foreground">{e.clientIp}</span>
-          {e.tokenName && (
-            <span className="flex items-center gap-1 text-xs text-muted-foreground">
-              <KeyRound className="size-3" />
-              token "{e.tokenName}"
-            </span>
-          )}
-        </div>
-      </TableCell>
-      <TableCell className="whitespace-nowrap">
-        {actionLabel(e.action)}
-        {e.outcome === "failed" && (
-          <Badge variant="destructive" className="ml-2">
-            Failed
-          </Badge>
-        )}
-      </TableCell>
-      <TableCell className="max-w-56 break-all">
-        {e.target ? (
-          link ? (
-            <Link to={link} className="font-mono text-ident underline-offset-4 hover:underline">
-              {e.target}
-            </Link>
-          ) : (
-            <span className="font-mono text-ident">{e.target}</span>
-          )
-        ) : (
-          <span className="text-muted-foreground">{e.targetKind ?? ""}</span>
-        )}
-      </TableCell>
-      <TableCell className="min-w-48 text-muted-foreground">{e.summary}</TableCell>
-    </TableRow>
   )
 }
 

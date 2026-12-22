@@ -7,7 +7,6 @@ import { diagnosisOf } from "@/lib/diagnosis"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { fetchReconciliation, fetchSNMP, type ReconDirection, type SNMPView } from "@/lib/api"
 import { sourcesLink } from "@/lib/sources"
 import { formatBytes, formatHour } from "@/lib/format"
@@ -134,39 +133,35 @@ function ReconciliationTable({ address }: { address: string }) {
                   label={`${i.name}: interface vs Flows`}
                   rows={recentHours(i.hours)}
                   rowKey={(h) => h.hour}
-                  listRow={(h) => ({
-                    title: <span className="tabular-nums">{formatHour(h.hour)}</span>,
-                    detail: (
-                      <>
-                        In <Cell d={h.in} threshold={data.thresholds.gap} />
-                      </>
-                    ),
-                    body: (
-                      <span className="text-muted-foreground">
-                        Out <Cell d={h.out} threshold={data.thresholds.gap} />
-                      </span>
-                    ),
-                  })}
-                  head={
-                    <TableRow>
-                      <TableHead>{i.name} · hour</TableHead>
-                      <TableHead>In: interface vs Flows</TableHead>
-                      <TableHead>Out: interface vs Flows</TableHead>
-                    </TableRow>
-                  }
-                >
-                  {recentHours(i.hours).map((h) => (
-                    <TableRow key={h.hour}>
-                      <TableCell className="tabular-nums">{formatHour(h.hour)}</TableCell>
-                      <TableCell>
-                        <Cell d={h.in} threshold={data.thresholds.gap} />
-                      </TableCell>
-                      <TableCell>
-                        <Cell d={h.out} threshold={data.thresholds.gap} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </ResponsiveTable>
+                  columns={[
+                    {
+                      id: "hour",
+                      header: `${i.name} · hour`,
+                      className: "tabular-nums",
+                      cell: (h) => formatHour(h.hour),
+                      phone: { slot: "title", cell: (h) => <span className="tabular-nums">{formatHour(h.hour)}</span> },
+                    },
+                    {
+                      id: "in",
+                      header: "In: interface vs Flows",
+                      cell: (h) => <Cell d={h.in} threshold={data.thresholds.gap} />,
+                      phone: { slot: "detail", cell: (h) => <>In <Cell d={h.in} threshold={data.thresholds.gap} /></> },
+                    },
+                    {
+                      id: "out",
+                      header: "Out: interface vs Flows",
+                      cell: (h) => <Cell d={h.out} threshold={data.thresholds.gap} />,
+                      phone: {
+                        slot: "body",
+                        cell: (h) => (
+                          <span className="text-muted-foreground">
+                            Out <Cell d={h.out} threshold={data.thresholds.gap} />
+                          </span>
+                        ),
+                      },
+                    },
+                  ]}
+                />
               )}
             </div>
           ))}

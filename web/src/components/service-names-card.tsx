@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { deleteServiceName, fetchServiceNames, setServiceName, type UserServiceName } from "@/lib/api"
 import { serviceKey } from "@/lib/services"
 import { useSaveMutation } from "@/lib/query-client"
@@ -114,40 +113,33 @@ export function ServiceNamesRow() {
             label="Service names"
             rows={names}
             rowKey={(n) => serviceKey(n.protocol, n.port)}
-            listRow={(n) => ({
-              title: n.name,
-              value: <span className="font-mono text-ident">{portLabel(n)}</span>,
-              detail: (
-                <>
-                  IANA: {n.ianaName ?? "—"} · changed <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
-                </>
-              ),
-              ...opens(serviceKey(n.protocol, n.port), actions(n)),
-            })}
-            head={
-              <TableRow>
-                <TableHead>Port</TableHead>
-                <TableHead>Your name</TableHead>
-                <TableHead>IANA name</TableHead>
-                <TableHead>Changed</TableHead>
-                <TableHead className="w-0"><span className="sr-only">Actions</span></TableHead>
-              </TableRow>
-            }
-          >
-            {names.map((n) => (
-                <TableRow key={serviceKey(n.protocol, n.port)}>
-                  <TableCell className="font-mono text-ident">{portLabel(n)}</TableCell>
-                  <TableCell className="max-w-48 truncate" title={n.name}>
-                    {n.name}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{n.ianaName ?? "—"}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />
-                  </TableCell>
-                  <TableCell>{actions(n)}</TableCell>
-                </TableRow>
-            ))}
-          </ResponsiveTable>
+            columns={[
+              {
+                id: "port",
+                header: "Port",
+                className: "font-mono text-ident",
+                cell: (n) => portLabel(n),
+                phone: { slot: "value", cell: (n) => <span className="font-mono text-ident">{portLabel(n)}</span> },
+              },
+              { id: "name", header: "Your name", className: "max-w-48 truncate", td: (n) => ({ title: n.name }), cell: (n) => n.name, phone: "title" },
+              {
+                id: "iana",
+                header: "IANA name",
+                className: "text-muted-foreground",
+                cell: (n) => n.ianaName ?? "—",
+                phone: { slot: "detail", cell: (n) => `IANA: ${n.ianaName ?? "—"}` },
+              },
+              {
+                id: "changed",
+                header: "Changed",
+                className: "text-muted-foreground",
+                cell: (n) => <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} />,
+                phone: { slot: "detail", cell: (n) => <>changed <TimeAgo iso={n.updatedAt} now={query.dataUpdatedAt} /></> },
+              },
+              { id: "actions", header: <span className="sr-only">Actions</span>, th: { className: "w-0" }, cell: (n) => actions(n), phone: "hidden" },
+            ]}
+            open={(n) => opens(serviceKey(n.protocol, n.port), actions(n))}
+          />
         )}
         <FormError error={remove.error} />
       </WriteGate>

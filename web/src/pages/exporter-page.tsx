@@ -28,7 +28,6 @@ import { AlertTriangle, Cable, ChevronRight, Info } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ResponsiveTable } from "@/components/responsive-table"
-import { TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { type DeviationStatus, type ExporterStatus, type Finding, type TemplateStatus, type TimingStatus } from "@/lib/api"
 
 const deviationLabels: Record<string, string> = {
@@ -365,37 +364,22 @@ function Deviations({ deviations, now }: { deviations: DeviationStatus[]; now: n
         label="Deviations and drops"
         rows={deviations}
         rowKey={(d) => d.kind}
-        listRow={(d) => ({
-          title: deviationLabel(d.kind),
-          value: formatNumber(d.count),
-          detail: (
-            <>
-              <TimeAgo iso={d.lastSeen} now={now} /> · {d.lastDetail}
-            </>
-          ),
-        })}
-        head={
-          <TableRow>
-            <TableHead>Kind</TableHead>
-            <TableHead className="text-right">Count</TableHead>
-            <TableHead>Last detail</TableHead>
-            <TableHead>Last seen</TableHead>
-          </TableRow>
-        }
-      >
-        {deviations.map((d) => (
-          <TableRow key={d.kind}>
-            <TableCell className="font-medium">{deviationLabel(d.kind)}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatNumber(d.count)}</TableCell>
-            <TableCell className="max-w-md truncate text-muted-foreground" title={d.lastDetail}>
-              {d.lastDetail}
-            </TableCell>
-            <TableCell className="text-muted-foreground">
-              <TimeAgo iso={d.lastSeen} now={now} />
-            </TableCell>
-          </TableRow>
-        ))}
-      </ResponsiveTable>
+        columns={[
+          { id: "kind", header: "Kind", className: "font-medium", cell: (d) => deviationLabel(d.kind), phone: "title" },
+          { id: "count", header: "Count", numeric: true, cell: (d) => formatNumber(d.count), phone: "value" },
+          // A phone says when first, then what.
+          { id: "seen", header: "Last seen", desktop: false, cell: (d) => <TimeAgo iso={d.lastSeen} now={now} />, phone: "detail" },
+          {
+            id: "detail",
+            header: "Last detail",
+            className: "max-w-md truncate text-muted-foreground",
+            td: (d) => ({ title: d.lastDetail }),
+            cell: (d) => d.lastDetail,
+            phone: "detail",
+          },
+          { id: "last-seen", header: "Last seen", className: "text-muted-foreground", cell: (d) => <TimeAgo iso={d.lastSeen} now={now} />, phone: "hidden" },
+        ]}
+      />
     </Section>
   )
 }
@@ -440,46 +424,57 @@ function TemplateRow({ template, now }: { template: TemplateStatus; now: number 
           label="Fields"
           rows={template.fields}
           rowKey={(_, i) => String(i)}
-          listRow={(f, i) => ({
-            title: (
-              <>
-                <span className="font-normal text-muted-foreground tabular-nums">{i + 1}</span>{" "}
-                <span className="font-mono text-ident">{f.name}</span>
-                {f.scope && " · Scope"}
-              </>
-            ),
-            value: f.variable ? "variable" : `${f.length} B`,
-            detail: `${f.enterprise ? `${f.enterprise}/${f.id}` : f.id} · ${f.type || "unknown"}`,
-          })}
-          head={
-            <TableRow>
-              <TableHead className="w-10">#</TableHead>
-              <TableHead>Field</TableHead>
-              <TableHead>Element</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead className="text-right">Length</TableHead>
-            </TableRow>
-          }
-        >
-          {template.fields.map((f, i) => (
-            <TableRow key={i}>
-              <TableCell className="text-muted-foreground tabular-nums">{i + 1}</TableCell>
-              <TableCell className="font-mono text-ident">
-                {f.name}
-                {f.scope && (
-                  <Badge variant="outline" className="ml-2">
-                    Scope
-                  </Badge>
-                )}
-              </TableCell>
-              <TableCell className="text-muted-foreground tabular-nums">
-                {f.enterprise ? `${f.enterprise}/${f.id}` : f.id}
-              </TableCell>
-              <TableCell className="text-muted-foreground">{f.type || "unknown"}</TableCell>
-              <TableCell className="text-right tabular-nums">{f.variable ? "variable" : `${f.length} B`}</TableCell>
-            </TableRow>
-          ))}
-        </ResponsiveTable>
+          columns={[
+            {
+              id: "index",
+              header: "#",
+              th: { className: "w-10" },
+              className: "text-muted-foreground tabular-nums",
+              cell: (_, i) => i + 1,
+              phone: {
+                slot: "title",
+                cell: (_, i) => (
+                  <>
+                    <span className="font-normal text-muted-foreground tabular-nums">{i + 1}</span>{" "}
+                  </>
+                ),
+              },
+            },
+            {
+              id: "field",
+              header: "Field",
+              className: "font-mono text-ident",
+              cell: (f) => (
+                <>
+                  {f.name}
+                  {f.scope && (
+                    <Badge variant="outline" className="ml-2">
+                      Scope
+                    </Badge>
+                  )}
+                </>
+              ),
+              phone: {
+                slot: "title",
+                cell: (f) => (
+                  <>
+                    <span className="font-mono text-ident">{f.name}</span>
+                    {f.scope && " · Scope"}
+                  </>
+                ),
+              },
+            },
+            {
+              id: "element",
+              header: "Element",
+              className: "text-muted-foreground tabular-nums",
+              cell: (f) => (f.enterprise ? `${f.enterprise}/${f.id}` : f.id),
+              phone: "detail",
+            },
+            { id: "type", header: "Type", className: "text-muted-foreground", cell: (f) => f.type || "unknown", phone: "detail" },
+            { id: "length", header: "Length", numeric: true, cell: (f) => (f.variable ? "variable" : `${f.length} B`), phone: "value" },
+          ]}
+        />
       </CollapsibleContent>
     </Collapsible>
   )
