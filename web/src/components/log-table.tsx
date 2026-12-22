@@ -38,9 +38,10 @@ function lineKeys(lines: LogLine[]): string[] {
   })
 }
 
-export function SeverityBadge({ line }: { line: LogLine }) {
+/** `fit` sizes it to its word, for a phone's line; a table's column keeps every badge one width. */
+export function SeverityBadge({ line, fit }: { line: LogLine; fit?: boolean }) {
   return (
-    <Badge variant="outline" className={cn("w-[4.75rem] justify-start", severityStyle[line.severityName].badge)}>
+    <Badge variant="outline" className={cn(fit ? "w-auto" : "w-[4.75rem]", "justify-start", severityStyle[line.severityName].badge)}>
       {line.severityName}
     </Badge>
   )
@@ -78,16 +79,17 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
       columns={[
         {
           // One line for the facts on a phone, as the mockup has it: time and severity, then where the line came from.
-          // Where it came from is never cut: too long for the line, it wraps under the time.
+          // Where it came from is never cut: too long for the line, it wraps under the time. The time is
+          // small and the badge its word's width, so a usual "host · app" fits on the line.
           id: "summary",
           header: "Line",
           desktop: false,
           cell: (line) => (
             <span className="flex flex-wrap items-center gap-x-2 whitespace-normal">
-              <span className="shrink-0 tabular-nums" title={formatDateTime(line.time)}>
+              <span className="shrink-0 text-sm tabular-nums" title={formatDateTime(line.time)}>
                 {formatLogTime(line.time, withDate)}
               </span>
-              <SeverityBadge line={line} />
+              <SeverityBadge line={line} fit />
               <span className="ml-auto min-w-0 text-sm font-normal break-words text-muted-foreground">
                 {[!compact && !hideHost && line.host, lineOrigin(line)].filter(Boolean).join(" · ")}
               </span>
