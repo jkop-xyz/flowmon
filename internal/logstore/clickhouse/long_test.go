@@ -218,3 +218,32 @@ func TestADayIsNotSwappedAfterTheDatabaseIsLost(t *testing.T) {
 		t.Errorf("a drop ended with %v", err)
 	}
 }
+
+// An export takes as long as the engine that takes its lines needs, which for a day of tens
+// of millions of lines is longer than a page's read may take (#382).
+func TestAnExportOutlivesTheReadLimit(t *testing.T) {
+	old := readLimit
+	readLimit = 1
+	t.Cleanup(func() { readLimit = old })
+	e := open(t, clickhousetest.NewDatabase(t))
+	ctx := context.Background()
+	day := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
+	// More than the connection buffers, so the server has to wait for the reader.
+	const lines = 400_000
+	if err := e.write.Exec(ctx, `INSERT INTO `+e.table()+` (id, time, received, source, message)
+		SELECT number + 1, toDateTime64('2026-11-18 01:00:00', 6, 'UTC'), toDateTime64('2026-11-18 01:00:00', 6, 'UTC'), 'ds', randomPrintableASCII(150) FROM numbers(?)`, lines); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, err := range e.ExportDay(ctx, day) {
+		if err != nil {
+			t.Fatalf("after %d lines: %v", n, err)
+		}
+		if n++; n == 1 {
+			time.Sleep(time.Duration(readLimit)*time.Second + 2*time.Second) // a reader that is busy
+		}
+	}
+	if n != lines {
+		t.Errorf("exported %d lines, want %d", n, lines)
+	}
+}

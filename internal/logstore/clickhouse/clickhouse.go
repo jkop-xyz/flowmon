@@ -81,8 +81,8 @@ var ErrInUse = errors.New("logstore: another Flowmon is using this ClickHouse da
 var ErrLostOwnership = errors.New("logstore: another Flowmon took over this ClickHouse database")
 
 // readLimit is the server-side time limit of a read, in seconds. It backstops calls that
-// have no deadline of their own.
-const readLimit = 300
+// have no deadline of their own. A variable so tests can shorten it.
+var readLimit = 300
 
 // Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
 // creates the database if it is missing, claims it, and applies pending migrations. It
