@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 import { MoreHorizontal, Pencil, Plus, Tag } from "lucide-react"
 import { useState, type ReactNode } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { useParams } from "react-router"
 
 import { LabelForm } from "@/components/host-label-form"
 import { DetailTabs } from "@/components/detail-tabs"
 import { GuardedSheet } from "@/components/guarded-sheet"
+import { Link } from "@/components/link"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Page } from "@/components/page"
@@ -20,7 +21,6 @@ import { hostPath, useHostLabels, useLabelInvalidation } from "@/lib/hosts"
 import { useHostName } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { useSaveMutation } from "@/lib/query-client"
-import { pivotSearch } from "@/lib/tabs"
 import { devicesAtQuery } from "@/lib/queries"
 
 export function LocalHostPage() {
@@ -38,7 +38,6 @@ export function LocalHostPage() {
 
 /** Under a Local Host's name: its address, where the name came from, and the Device that uses it. */
 function LocalHostFacts({ host, name }: { host: string; name?: HostName }) {
-  const { search } = useLocation()
   const isPrefix = host.includes("/")
   let origin: ReactNode
   if (!name || name.status === "pending") {
@@ -47,7 +46,7 @@ function LocalHostFacts({ host, name }: { host: string; name?: HostName }) {
     origin = (
       <span>
         Named by the Host Label on{" "}
-        <Link to={hostPath(name.label.prefix) + pivotSearch(search)} className="font-mono underline underline-offset-4">
+        <Link to={hostPath(name.label.prefix)} className="font-mono underline underline-offset-4">
           {name.label.prefix}
         </Link>
       </span>
@@ -143,14 +142,13 @@ function LocalHostActions({ host, name }: { host: string; name?: HostName }) {
 
 /** On a single address's page: the Device that uses it, if Flowmon knows one. */
 function DeviceOfAddress({ address }: { address: string }) {
-  const { search } = useLocation()
   const query = useQuery(devicesAtQuery(address))
   const d = query.data?.devices[0]
   if (!d) return null
   return (
     <span className="text-sm">
       Device:{" "}
-      <Link to={`/devices/${d.mac}` + pivotSearch(search)} className="font-mono text-ident underline underline-offset-4">
+      <Link to={`/devices/${d.mac}`} className="font-mono text-ident underline underline-offset-4">
         {d.mac}
       </Link>
       {d.vendor && <span className="text-muted-foreground"> · {d.vendor}</span>}

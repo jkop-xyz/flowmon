@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query"
 import { Search } from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { useNavigate, useLocation } from "react-router"
 
 import { EstimateMark, EstimateNote } from "@/components/estimate"
 import { FieldError, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { useNavigate } from "@/hooks/use-navigate"
 import { invalid } from "@/lib/field-errors"
 import { NamedRemote } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
@@ -16,14 +16,12 @@ import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatBytes, formatNumber } from "@/lib/format"
 import { asnLabel, countryLabel } from "@/lib/geoip"
 import { sortRows, useSort } from "@/lib/sort"
-import { pivotSearch } from "@/lib/tabs"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 import { remoteIPsQuery } from "@/lib/queries"
 
 /** Accepts an address and opens its page. */
 function OpenIPForm() {
   const navigate = useNavigate()
-  const { search } = useLocation()
   const [value, setValue] = useState("")
   const [error, setError] = useState("")
   const submit = (e: FormEvent) => {
@@ -35,7 +33,7 @@ function OpenIPForm() {
       return
     }
     setError("")
-    navigate({ pathname: `/remote/${ip}`, search })
+    navigate(`/remote/${ip}`)
   }
   return (
     <form noValidate onSubmit={submit} className="flex flex-col gap-1">
@@ -90,7 +88,6 @@ export function RemoteIPsPage() {
         (it) => (sort.key === "ip" ? it.remoteIp : sort.key === "country" ? countryLabel(it.country) : asnLabel(it)),
         sort.asc,
       )
-  const { search } = useLocation()
 
   return (
     <Page refreshing={query.isPlaceholderData}>
@@ -135,7 +132,7 @@ export function RemoteIPsPage() {
               { id: "hosts", header: "Local Hosts", sort: "hosts", numeric: true, cell: (it) => it.localHosts, phone: "hidden" },
             ]}
             sort={{ by: sort, onSort }}
-            open={(it) => ({ to: `/remote/${it.remoteIp}` + pivotSearch(search) })}
+            open={(it) => ({ to: `/remote/${it.remoteIp}` })}
           />
         )}
         {query.data && (

@@ -1,10 +1,10 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query"
 import { type ReactNode } from "react"
-import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
 import { bytesColumns, type BytesColumn } from "@/components/bytes-table"
 import { DomainsCard } from "@/components/domains-card"
+import { Link } from "@/components/link"
 import { NamedHost, PlainAddress } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
@@ -16,12 +16,13 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton"
 import { type HostItem, type HostSummary, type WithIncomplete } from "@/lib/api"
 import { countryName } from "@/lib/countries"
+import { explorerFor } from "@/lib/explorer-link"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { bytesOf, formatBytes, formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { hostPath } from "@/lib/hosts"
 import { sortRows, useSort } from "@/lib/sort"
-import { pivotSearch } from "@/lib/tabs"
+import { subjectParams } from "@/lib/talked-to"
 import { useTimeRange } from "@/lib/time-range"
 import { hostTrafficQuery } from "@/lib/queries"
 
@@ -139,14 +140,11 @@ export function HostActivity({ host, summary, identity }: { host: string; summar
   )
 }
 
-/** Opens the Flow Explorer filtered to this Local Host or Device, keeping the time range. */
+/** Opens the Flow Explorer filtered to this Local Host or Device. */
 function ExplorerLink({ host }: { host: string }) {
-  const { search } = useLocation()
-  const params = new URLSearchParams(search)
-  if (host.startsWith("device:")) params.set("device", host.slice("device:".length))
-  else params.set("host", host)
+  const [key, value] = subjectParams(host)
   return (
-    <Link to={{ pathname: "/flows", search: params.toString() }} className="text-sm underline-offset-4 hover:underline">
+    <Link to={explorerFor({ [key]: value })} className="text-sm underline-offset-4 hover:underline">
       Open in Flow Explorer
     </Link>
   )
@@ -154,7 +152,6 @@ function ExplorerLink({ host }: { host: string }) {
 
 function AddressesCard({ addresses }: { addresses: { address: string; receivedBytes: number; sentBytes: number; totalBytes: number }[] }) {
   const [sort, onSort] = useSort<"address" | BytesColumn>({ key: "total", asc: false }, ["address"])
-  const { search } = useLocation()
   const rows = sortRows(addresses, (a) => (sort.key === "address" ? a.address : bytesOf(a, sort.key)), sort.asc)
   const bytes = bytesColumns((a: (typeof addresses)[number]) => a)
   return (
@@ -187,7 +184,7 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
               bytes.total,
             ]}
             sort={{ by: sort, onSort }}
-            open={(a) => ({ to: hostPath(a.address) + pivotSearch(search) })}
+            open={(a) => ({ to: hostPath(a.address) })}
           />
         )}
       </CardContent>

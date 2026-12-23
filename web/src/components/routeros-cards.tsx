@@ -1,7 +1,7 @@
 import { ExternalLink } from "lucide-react"
-import { Link, useLocation } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { QueryError } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -36,14 +36,13 @@ export function RouterOSCard({ devices }: { devices: DeviceSoftware[] }) {
 }
 
 function DeviceVersion({ d, className }: { d: DeviceSoftware; className?: string }) {
-  const { search } = useLocation()
   const firmwarePending = d.firmware && d.firmwareUpgrade && d.firmware !== d.firmwareUpgrade
   return (
     <div className={cn("flex flex-col gap-1", className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <span className="min-w-0 truncate">
           <Link
-            to={{ pathname: `/snmp/${encodeURIComponent(d.source)}`, search }}
+            to={`/snmp/${encodeURIComponent(d.source)}`}
             className="underline-offset-4 hover:underline"
           >
             {d.name}

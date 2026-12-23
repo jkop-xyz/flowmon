@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Copy, Download } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react"
-import { Link } from "react-router"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
+import { Link } from "@/components/link"
 import { Field, FormActions, FormError } from "@/components/page"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"

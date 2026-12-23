@@ -1,6 +1,6 @@
 import { Check } from "lucide-react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { Section } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { NamedStatus } from "@/components/status"

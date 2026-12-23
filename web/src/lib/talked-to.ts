@@ -4,7 +4,6 @@ import { type HostPeers, type PeerRow } from "@/lib/api"
 import { formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { logsWith } from "@/lib/log-links"
-import { pivotSearch } from "@/lib/tabs"
 import { useTimeRange } from "@/lib/time-range"
 import { hostPeersQuery } from "@/lib/queries"
 
@@ -103,8 +102,8 @@ export function subjectParams(host: string): [string, string] {
 export const canFilterByPeer = (peer: string) => !(peer.includes("/") && peer.includes(":"))
 
 /** The Flow Explorer on exactly what a row adds up: the host (or Device) with the Peer, or with the service. */
-export function flowsPivot(host: string, group: PeerGroup, search: string): { pathname: string; search: string } {
-  const params = new URLSearchParams(pivotSearch(search))
+export function flowsPivot(host: string, group: PeerGroup): { pathname: string; search: string } {
+  const params = new URLSearchParams()
   const [key, value] = subjectParams(host)
   params.set(key, value)
   if (group.peer !== undefined) params.set("remote", group.peer)
@@ -117,9 +116,9 @@ export function flowsPivot(host: string, group: PeerGroup, search: string): { pa
 }
 
 /** The Logs on the lines from the host (or Device) that mention the Peer. */
-export function logsPivot(host: string, peer: string, search: string): { pathname: string; search: string } {
+export function logsPivot(host: string, peer: string): { pathname: string; search: string } {
   const [key, value] = subjectParams(host)
   // A prefix of Local Hosts has no one address to take lines from: the Peer's mentions say enough.
   const from = key === "device" ? { device: value } : value.includes("/") ? {} : { address: value }
-  return logsWith({ ...from, mention: peer }, pivotSearch(search))
+  return logsWith({ ...from, mention: peer })
 }

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { User } from "lucide-react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useSession } from "@/hooks/use-can"

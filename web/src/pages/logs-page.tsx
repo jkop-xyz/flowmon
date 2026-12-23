@@ -1,7 +1,7 @@
 import { ScrollText } from "lucide-react"
-import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
+import { Link } from "@/components/link"
 import { LogBrowser } from "@/components/log-browser"
 import { EmptyState, Page } from "@/components/page"
 import { Button } from "@/components/ui/button"

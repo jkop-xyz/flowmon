@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { X } from "lucide-react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { Link } from "@/components/link"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { TopList } from "@/components/top-list"
 import { Button } from "@/components/ui/button"

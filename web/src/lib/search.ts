@@ -127,28 +127,6 @@ export function moveIndex(current: number, delta: 1 | -1, length: number): numbe
   return (current + delta + length) % length
 }
 
-/** The time range keys a result keeps from the page the search was opened on. */
-const keptParams = ["range", "from", "to"]
-
-/** `path` with the current page's time range, unless the path names its own. */
-export function keepRange(path: string, currentSearch: string): string {
-  const hashAt = path.indexOf("#")
-  const hash = hashAt < 0 ? "" : path.slice(hashAt)
-  const rest = hashAt < 0 ? path : path.slice(0, hashAt)
-  const queryAt = rest.indexOf("?")
-  const pathname = queryAt < 0 ? rest : rest.slice(0, queryAt)
-  const params = new URLSearchParams(queryAt < 0 ? "" : rest.slice(queryAt + 1))
-  const current = new URLSearchParams(currentSearch)
-  if (!keptParams.some((k) => params.has(k))) {
-    for (const k of keptParams) {
-      const v = current.get(k)
-      if (v) params.set(k, v)
-    }
-  }
-  const query = params.toString()
-  return `${pathname}${query ? `?${query}` : ""}${hash}`
-}
-
 /** What a key press asks of the search box. Only the parts of a key event it reads. */
 export type KeyLike = {
   key: string

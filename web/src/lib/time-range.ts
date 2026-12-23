@@ -1,6 +1,7 @@
 import { useSearchParams } from "react-router"
 
 import { formatWindow } from "@/lib/format"
+import { sharedSearch, withShared } from "@/lib/shared-search"
 
 export type TimeRange = {
   /** Identity for query keys: a preset's value ("1h"), or "<fromISO>/<toISO>" for a window. */
@@ -84,14 +85,15 @@ export function parseTimeRange(params: URLSearchParams): TimeRange {
   return timeRangePresets.find((p) => p.value === value) ?? timeRangePresets[1]
 }
 
-/** `search` with the window set and any preset dropped, for a link that opens another page on that window. */
-export function windowSearch(search: string, from: Date, to: Date): string {
-  const params = new URLSearchParams(search)
+/** `params` with the window set and any preset dropped. */
+function withWindow(params: URLSearchParams, from: Date, to: Date): URLSearchParams {
   const w = windowBounds(from, to)
-  params.delete("range")
-  params.set("from", isoSeconds(w.from))
-  params.set("to", isoSeconds(w.to))
-  return `?${params}`
+  return withShared(params, { range: undefined, from: isoSeconds(w.from), to: isoSeconds(w.to) })
+}
+
+/** The query of a link that opens another page on a window, with the Exporter picked on the page whose query is `search`. */
+export function windowSearch(search: string, from: Date, to: Date): string {
+  return `?${withWindow(new URLSearchParams(sharedSearch(search)), from, to)}`
 }
 
 /** A window that ended this long ago is settled: the data in it no longer changes, so nothing polls for it. */
@@ -183,21 +185,14 @@ export function useTimeRange() {
   // Choosing a preset replaces the entry, but leaving a window for live adds one, so Back returns to the window.
   const setRange = (next: string, opts: { replace?: boolean } = {}) => {
     setParams(
-      (prev) => {
-        const updated = new URLSearchParams(prev)
-        updated.delete("from")
-        updated.delete("to")
-        if (next === defaultTimeRange) updated.delete("range")
-        else updated.set("range", next)
-        return updated
-      },
+      (prev) => withShared(prev, { from: undefined, to: undefined, range: next === defaultTimeRange ? undefined : next }),
       { replace: opts.replace ?? true },
     )
   }
 
   // A window is a step the person can go Back from, unlike a preset.
   const setWindow = (from: Date, to: Date) => {
-    setParams((prev) => new URLSearchParams(windowSearch(prev.toString(), from, to)))
+    setParams((prev) => withWindow(prev, from, to))
   }
 
   const zoomOut = () => {

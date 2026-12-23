@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
 import { Pencil } from "lucide-react"
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react"
-import { Link, useLocation, useNavigate } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { NeedsAttention } from "@/components/needs-attention"
+import { useNavigate } from "@/hooks/use-navigate"
 import { useSetupMode } from "@/lib/attention"
 import { OverviewEditor, type EditorSection } from "@/components/overview-editor"
 import { Button } from "@/components/ui/button"
@@ -55,7 +56,6 @@ type OverviewContext = {
   network: ReturnType<typeof useNetworkOverview>
   routeros: ReturnType<typeof useRouterOS>
   showDomains: boolean
-  search: string
 }
 
 type OverviewSection = {
@@ -112,7 +112,7 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
     cards: "Devices, Domains, Remote IPs",
     sketch: [1, 1, 1],
     available: () => true,
-    render: ({ showDomains, search }) => (
+    render: ({ showDomains }) => (
       <div className={cn("grid gap-6", showDomains ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         <TopCard
           dimension="devices"
@@ -121,7 +121,7 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
           description="The busiest Devices."
           hint="By bytes sent and received, including Internal traffic. Traffic without a known MAC counts by address, or by Host Label prefix."
           action={
-            <Link to={{ pathname: "/hosts", search }} className="text-sm underline-offset-4 hover:underline">
+            <Link to="/hosts" className="text-sm underline-offset-4 hover:underline">
               All Devices
             </Link>
           }
@@ -134,7 +134,7 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
           description="The busiest addresses on the internet side."
           hint="Ranked by bytes sent and received."
           action={
-            <Link to={{ pathname: "/remote", search }} className="text-sm underline-offset-4 hover:underline">
+            <Link to="/remote" className="text-sm underline-offset-4 hover:underline">
               All Remote IPs
             </Link>
           }
@@ -206,7 +206,6 @@ const overviewSections: Record<OverviewSectionId, OverviewSection> = {
 }
 
 export function OverviewPage() {
-  const { search } = useLocation()
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   // dimmed by the cards that draw it
@@ -231,7 +230,7 @@ export function OverviewPage() {
     )
   }
 
-  const ctx = { network, routeros, showDomains, search }
+  const ctx = { network, routeros, showDomains }
   const resolved = resolveLayout(layout.data ?? null)
 
   if (editing) {
@@ -346,7 +345,6 @@ function GeoIPNote() {
 /** Where Remote IPs are: a world map and the top countries. */
 function CountriesCard({ className }: { className?: string }) {
   const navigate = useNavigate()
-  const { search } = useLocation()
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   // One query feeds both the map (every country) and the list (the top few).
@@ -372,7 +370,7 @@ function CountriesCard({ className }: { className?: string }) {
               <WorldMap
                 items={countries.data.result.items}
                 total={countries.data.result.totalBytes}
-                onSelect={(country) => navigate(explorerFor(search, { country }))}
+                onSelect={(country) => navigate(explorerFor({ country }))}
               />
             </Suspense>
             <TopList dimension="countries" items={countries.data.result.items.slice(0, 8)} mono={false} />
@@ -420,7 +418,6 @@ function TopCard({
 }) {
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
-  const { search } = useLocation()
   const query = useQuery(topQuery(range, dimension, exporter))
 
   return (
@@ -447,7 +444,7 @@ function TopCard({
         {query.data?.result.approximate && (
           <CardFooterNote>
             Approximate: from hourly lists of the busiest Remote IPs per Local Host.{" "}
-            <Link to={{ pathname: "/remote", search }} className="underline underline-offset-4">
+            <Link to="/remote" className="underline underline-offset-4">
               Details
             </Link>
           </CardFooterNote>
@@ -463,7 +460,6 @@ function TopCard({
  * Remote IPs, and DNS lookups when a DNS source exists. Each comes from a request the cards make anyway.
  */
 function Figures({ wan }: { wan?: WANLoad }) {
-  const { search } = useLocation()
   const { range } = useTimeRange()
   const { exporter } = useExporterFilter()
   const bandwidth = useQuery(bandwidthQuery(range, exporter))
@@ -489,10 +485,10 @@ function Figures({ wan }: { wan?: WANLoad }) {
         detail={bytes("outboundBps")}
         footer={
           <span className="flex flex-wrap gap-x-3">
-            <NavTo to={{ pathname: "/hosts", search }}>
+            <NavTo to="/hosts">
               {devices ?? "…"} Devices
             </NavTo>
-            <NavTo to={{ pathname: "/remote", search }}>
+            <NavTo to="/remote">
               {remoteLabel ?? "…"} Remote IPs
             </NavTo>
           </span>
@@ -503,15 +499,15 @@ function Figures({ wan }: { wan?: WANLoad }) {
     figures.push(
       <Figure key="rx" label={<Swatch color="var(--chart-1)">Received</Swatch>} value={bytes("inboundBps")} />,
       <Figure key="tx" label={<Swatch color="var(--chart-2)">Sent</Swatch>} value={bytes("outboundBps")} />,
-      <Figure key="hosts" label={<NavTo to={{ pathname: "/hosts", search }}>Devices</NavTo>} value={devices} />,
-      <Figure key="remotes" label={<NavTo to={{ pathname: "/remote", search }}>Remote IPs</NavTo>} value={remoteLabel} />,
+      <Figure key="hosts" label={<NavTo to="/hosts">Devices</NavTo>} value={devices} />,
+      <Figure key="remotes" label={<NavTo to="/remote">Remote IPs</NavTo>} value={remoteLabel} />,
     )
   }
   if (d) {
     figures.push(
       <Figure
         key="dns"
-        label={<NavTo to={{ pathname: "/dns", search }}>DNS lookups</NavTo>}
+        label={<NavTo to="/dns">DNS lookups</NavTo>}
         value={formatNumber(d.queries)}
         detail={d.queries > 0 ? `${((100 * d.blocked) / d.queries).toFixed(1)} % blocked` : undefined}
       />,
@@ -591,7 +587,7 @@ function Swatch({ color, children }: { color: string; children: ReactNode }) {
   )
 }
 
-function NavTo({ to, children }: { to: { pathname: string; search: string }; children: ReactNode }) {
+function NavTo({ to, children }: { to: string; children: ReactNode }) {
   return (
     <Link to={to} className="font-medium underline underline-offset-4">
       {children} →

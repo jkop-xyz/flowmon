@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react"
-import { Link, useParams, useSearchParams } from "react-router"
+import { useParams, useSearchParams } from "react-router"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
 import { CheckStep, SetupSteps } from "@/components/exporter-setup"
+import { Link } from "@/components/link"
 import { flowsSinceApproval, setupStepOf, useSetupInterfaces } from "@/lib/setup"
 import { ClassificationHistory } from "@/components/classification-history"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"

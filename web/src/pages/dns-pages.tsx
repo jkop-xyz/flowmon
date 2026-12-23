@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle } from "lucide-react"
 import type { ReactNode } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { useParams } from "react-router"
 
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
+import { Link } from "@/components/link"
 import { NamedHost, NamedRemote, PlainAddress, RowTitleLink } from "@/components/named"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
@@ -16,11 +17,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { type DNSClient, type DNSName, type DNSServer, type DNSSummary } from "@/lib/api"
 import { dnsColors } from "@/lib/chart-colors"
+import { explorerFor } from "@/lib/explorer-link"
 import { sourcesLink } from "@/lib/sources"
 import { formatDateTime, formatNumber } from "@/lib/format"
 import { localHostPath } from "@/lib/hosts"
 import { useLocalNames } from "@/lib/names"
-import { pivotSearch } from "@/lib/tabs"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { useDNS } from "@/lib/dns"
 import { useTimeRange } from "@/lib/time-range"
@@ -104,7 +105,6 @@ function NameTable({
   blockedColumn?: boolean
   hostsColumn?: boolean
 }) {
-  const { search } = useLocation()
   if (names.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>
   return (
     <ResponsiveTable
@@ -139,13 +139,12 @@ function NameTable({
           phone: { slot: "detail", cell: (n) => `${formatNumber(n.clients)} Local Hosts` },
         },
       ]}
-      open={(n) => ({ to: `/dns/${encodeURIComponent(n.name)}` + search })}
+      open={(n) => ({ to: `/dns/${encodeURIComponent(n.name)}` })}
     />
   )
 }
 
 function ClientTable({ clients }: { clients: DNSClient[] }) {
-  const { search } = useLocation()
   const names = useLocalNames(clients.map((c) => c.client))
   // AdGuard Home's own name for a client, when Flowmon has none.
   const adGuardName = (c: DNSClient) => (!names[c.client]?.name && c.clientName) || undefined
@@ -178,7 +177,7 @@ function ClientTable({ clients }: { clients: DNSClient[] }) {
         },
         { id: "adguard", header: "AdGuard Home", desktop: false, cell: (c) => adGuardName(c) && `AdGuard Home: ${adGuardName(c)}`, phone: "detail" },
       ]}
-      open={(c) => ({ to: localHostPath(c.client, names[c.client]?.device?.mac) + pivotSearch(search) })}
+      open={(c) => ({ to: localHostPath(c.client, names[c.client]?.device?.mac) })}
     />
   )
 }
@@ -320,11 +319,8 @@ export function DNSPage() {
 export function DNSDomainPage() {
   const { domain = "" } = useParams()
   usePageSubject(domain)
-  const { search } = useLocation()
   const query = useDNS({ domain })
   const { range } = useTimeRange()
-  const explorer = new URLSearchParams(search)
-  explorer.set("domain", domain)
   const r = query.data?.result
   const answers = r?.answers ?? []
   const tabs: DetailTab[] = r
@@ -386,7 +382,7 @@ export function DNSDomainPage() {
                       phone: { slot: "detail", cell: (a) => <>last <TimeAgo iso={a.last} now={query.dataUpdatedAt} /></> },
                     },
                   ]}
-                  open={(a) => ({ to: `/remote/${a.address}` + pivotSearch(search) })}
+                  open={(a) => ({ to: `/remote/${a.address}` })}
                 />
               )}
             </Tile>
@@ -400,7 +396,7 @@ export function DNSDomainPage() {
       refreshing={query.isPlaceholderData}
       actions={
         <Button asChild size="sm" variant="outline">
-          <Link to={{ pathname: "/flows", search: `?${explorer}` }}>Its traffic in the Flow Explorer</Link>
+          <Link to={explorerFor({ domain })}>Its traffic in the Flow Explorer</Link>
         </Button>
       }
       facts={
@@ -482,7 +478,6 @@ function DNSServers({ host }: { host: string }) {
 /** A Local Host's lookups, on its page. Hidden when DNS collection is off and it has none. */
 export function HostDNSCard({ host }: { host: string }) {
   const query = useDNS({ host })
-  const { search } = useLocation()
   if (!query.data || (query.data.dnsSources === 0 && query.data.result.queries === 0)) return null
   const s = query.data.result
   return (
@@ -491,7 +486,7 @@ export function HostDNSCard({ host }: { host: string }) {
         <CardTitle>DNS</CardTitle>
         <CardDescription>What it looked up, and what was blocked.</CardDescription>
         <CardAction>
-          <Link to={{ pathname: "/dns", search }} className="text-sm underline-offset-4 hover:underline">
+          <Link to="/dns" className="text-sm underline-offset-4 hover:underline">
             All DNS
           </Link>
         </CardAction>

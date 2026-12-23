@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { useParams } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
@@ -43,7 +44,6 @@ function utilisation(i: SNMPInterface) {
 /** A device polled over SNMP: every interface's load, errors and status, and a chart per interface. */
 export function SNMPDevicePage() {
   const { id = "" } = useParams()
-  const { search } = useLocation()
   const query = useQuery(snmpDeviceQuery(id))
   const [picked, setPicked] = useState<number | null>(null)
   usePageSubject(query.data?.source.name)
@@ -214,7 +214,7 @@ export function SNMPDevicePage() {
           {d.exporter && (
             <span>
               The Exporter{" "}
-              <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
+              <Link to="/sources" className="font-mono underline underline-offset-4">
                 {d.exporter}
               </Link>
             </span>
@@ -452,7 +452,6 @@ function signalQuality(dbm: number) {
 
 /** The stations registered to the device's Wi-Fi interfaces, as last polled. */
 function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
-  const { search } = useLocation()
   return (
     <Card>
       <CardHeader>
@@ -506,7 +505,7 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
             { id: "from", header: "Rate from it", numeric: true, cell: (c) => formatBitsPerSecond(c.rxRate), phone: "hidden" },
             { id: "connected", header: "Connected", numeric: true, cell: (c) => formatUptime(c.connectedSeconds), phone: "detail" },
           ]}
-          open={(c) => ({ to: `/devices/${encodeURIComponent(c.mac)}` + search })}
+          open={(c) => ({ to: `/devices/${encodeURIComponent(c.mac)}` })}
         />
         <p className="mt-2 text-xs text-muted-foreground">
           Polled <TimeAgo iso={device.wifi[0].seen} now={now} />.

@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { ScrollText } from "lucide-react"
-import { Link, useLocation } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { NamedHost } from "@/components/named"
 import { SeverityBadge } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
@@ -21,7 +21,6 @@ import { deviceLogsQuery, flowLogCountQuery } from "@/lib/queries"
 export function DeviceLogsCard({ mac }: { mac: string }) {
   const allowed = useCan("logs:read")
   const { range } = useTimeRange()
-  const { search } = useLocation()
   const query = useQuery(deviceLogsQuery(range, logsApi, mac, allowed))
   if (!allowed) return null
   // The Log Store being off is not this page's problem.
@@ -34,7 +33,7 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
         <CardDescription>The newest lines this Device sent, by its addresses or its name, {range.phrase}.</CardDescription>
         <CardAction>
           <Button asChild size="sm" variant="outline">
-            <Link to={logsWith({ device: mac }, search)}>
+            <Link to={logsWith({ device: mac })}>
               <ScrollText />
               Open in Logs
             </Link>
@@ -70,7 +69,6 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
 /** How many Log Lines mention a Remote IP in the page's time range, with a link to them. */
 export function RemoteIPLogsCard({ ip }: { ip: string }) {
   const { range } = useTimeRange()
-  const { search } = useLocation()
   const count = useMentionLogCount(ip)
   if (!count) return null
   const n = count.data?.count
@@ -92,7 +90,7 @@ export function RemoteIPLogsCard({ ip }: { ip: string }) {
         {n !== undefined && n > 0 && (
           <CardAction>
             <Button asChild size="sm" variant="outline">
-              <Link to={logsWith({ mention: ip }, search)}>
+              <Link to={logsWith({ mention: ip })}>
                 <ScrollText />
                 Open in Logs
               </Link>
@@ -112,7 +110,7 @@ export function FlowLogLines({ localHost, start, end }: { localHost?: string; st
   if (!allowed || !localHost || !count.data || count.data.count === 0) return null
   const n = count.data.count
   const atLeast = count.data.cutShort.includes("timeout") ? "at least " : ""
-  const window = new URLSearchParams(windowSearch("", new Date(query!.get("from")!), new Date(query!.get("to")!)))
+  const window = windowSearch("", new Date(query!.get("from")!), new Date(query!.get("to")!))
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
       <span>
@@ -123,7 +121,7 @@ export function FlowLogLines({ localHost, start, end }: { localHost?: string; st
         </span>
       </span>
       <Button asChild size="sm" variant="outline">
-        <Link to={logsWith({ address: localHost }, `?${window}`)}>
+        <Link to={logsWith({ address: localHost }, window)}>
           <ScrollText />
           Open in Logs
         </Link>

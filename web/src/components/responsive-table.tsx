@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react"
 import { Fragment, useId, useLayoutEffect, useRef, type ComponentProps, type ReactElement, type ReactNode } from "react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,

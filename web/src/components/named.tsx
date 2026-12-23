@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
-import { Link, useLocation, type To } from "react-router"
+import { type To } from "react-router"
 
+import { Link } from "@/components/link"
 import { useRowLink } from "@/components/row-link"
 
 import { Badge } from "@/components/ui/badge"
@@ -19,7 +20,6 @@ import {
   type ShownName,
 } from "@/lib/names"
 import { sourcesLink } from "@/lib/sources"
-import { pivotSearch } from "@/lib/tabs"
 import { cn } from "@/lib/utils"
 
 /**
@@ -162,11 +162,10 @@ export function NamedHost({
   /** How many addresses a Host Label's prefix, or a Device, merges. */
   addresses?: number
   tight?: boolean
-  /** The query string its link carries; the page's own, without its tab and grouping, by default. */
+  /** The query its link names, such as a chart's window; the page's time range and Exporter by default. */
   search?: string
   className?: string
 }) {
-  const location = useLocation()
   const found = useLocalName(address, { device, dnsOnly })
   const row = useRowLink()
   if (row === "plain") return <LocalHostName address={address} device={device} dnsOnly={dnsOnly} />
@@ -174,7 +173,7 @@ export function NamedHost({
   return (
     <span className={cn("flex min-w-0 items-center gap-2", className)}>
       <AddressLink
-        to={row?.to ?? { pathname: localHostPath(address, mac), search: search ?? pivotSearch(location.search) }}
+        to={row?.to ?? { pathname: localHostPath(address, mac), search }}
         address={address}
         port={port}
         found={found}
@@ -211,13 +210,12 @@ export function NamedRemote({
   search?: string
   className?: string
 }) {
-  const location = useLocation()
   const found = useRemoteName(address, answer)
   const row = useRowLink()
   if (row === "plain") return <RemoteName address={address} answer={answer} />
   const link = (
     <AddressLink
-      to={row?.to ?? { pathname: `/remote/${address}`, search: search ?? pivotSearch(location.search) }}
+      to={row?.to ?? { pathname: `/remote/${address}`, search }}
       address={address}
       port={port}
       found={found}

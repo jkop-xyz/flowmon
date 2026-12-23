@@ -1,6 +1,7 @@
-import { Link, Navigate, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
 import { RowList } from "@/components/collapsible-row"
+import { Link, Navigate } from "@/components/link"
 import { Page, QueryError, Section, SectionSkeleton } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SourceKindRow } from "@/components/source-kind-row"
@@ -20,11 +21,11 @@ export function SourcesPage() {
   const query = useSources()
   const exporters = useExporters()
   const attention = useAttention()
-  const { hash, search } = useLocation()
+  const { hash } = useLocation()
 
   // An Exporter's link from before it had a page ("/sources#exporter-192.0.2.1") goes to the page.
   const legacy = legacyExporterPath(hash)
-  if (legacy) return <Navigate to={{ ...legacy, search }} replace />
+  if (legacy) return <Navigate to={legacy} replace />
 
   if (query.isPending)
     return (

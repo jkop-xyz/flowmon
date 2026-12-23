@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event"
 import { MemoryRouter, useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { ExporterPicker } from "@/components/exporter-picker"
+import { TimeRangePicker } from "@/components/time-range-picker"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { FlowGroupPage, FlowItem } from "@/lib/api"
 import { FlowExplorerPage } from "@/pages/flow-explorer-page"
@@ -260,4 +262,72 @@ describe("the Flow Explorer on a desktop", () => {
     await waitFor(() => expect(query().get("flow")).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(open))
   })
+})
+
+describe("the Flow Explorer's page number", () => {
+  /** 120 Flows whatever is asked, a page of them at a time, as the server counts them. */
+  const answer = (url: string) => {
+    const asked = new URL(url, "http://flowmon.example")
+    const limit = Number(asked.searchParams.get("limit"))
+    const offset = Number(asked.searchParams.get("offset"))
+    if (asked.pathname === "/api/flows" && offset > 100_000) return new Response(JSON.stringify({ error: "offset must be at most 100000" }), { status: 400 })
+    const body =
+      asked.pathname === "/api/flows"
+        ? { items: Array.from({ length: Math.max(0, Math.min(limit, 120 - offset)) }, (_, i) => ({ ...flow, id: `f${offset + i}` })), total: 120, rawFrom: "2026-01-01T00:00:00Z" }
+        : asked.pathname === "/api/exporters/options"
+          ? [{ address: "198.51.100.1", name: "edge-router" }, { address: "198.51.100.2", name: "branch" }]
+          : { names: {} }
+    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+  }
+  const open = (at: string) => {
+    fetchMock.mockImplementation((url: string) => Promise.resolve(answer(url)))
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+    client.setQueryData(["session"], { username: "test", permissions: ["read"] })
+    client.setQueryData(["exporters"], { exporters: [] })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[at]}>
+          <TooltipProvider>
+            <ExporterPicker />
+            <TimeRangePicker />
+            <FlowExplorerPage />
+            <Where />
+          </TooltipProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+  const lastOffset = () => new URL(flowRequests().at(-1)!, "http://flowmon.example").searchParams.get("offset")
+  beforeEach(() => stubViewport(DESKTOP))
+
+  it("goes back to the first when the time range changes", async () => {
+    const user = userEvent.setup()
+    open("/flows?range=7d&page=1&port=443")
+    await screen.findByText("101–120 of 120 Flows")
+    await user.click(screen.getByRole("button", { name: /^Time range/ }))
+    await user.click(await screen.findByRole("button", { name: "Last 15 minutes" }))
+    await screen.findByText("1–100 of 120 Flows")
+    expect(query().toString()).toBe("range=15m&port=443")
+    expect(lastOffset()).toBe("0")
+  })
+
+  it("goes back to the first when the Exporter changes", async () => {
+    const user = userEvent.setup()
+    open("/flows?page=1&port=443")
+    await screen.findByText("101–120 of 120 Flows")
+    await user.click(screen.getByRole("combobox", { name: /Exporter/ }))
+    await user.click(await screen.findByRole("option", { name: /branch/ }))
+    await screen.findByText("1–100 of 120 Flows")
+    expect(query().toString()).toBe("port=443&exporter=198.51.100.2")
+  })
+
+  it.each([["just past the end", "4"], ["past what the server can skip", "5000"], ["not a number of pages", "1e999"]])(
+    "shows the last page for one in the address that is %s",
+    async (_, page) => {
+      open(`/flows?page=${page}&port=443`)
+      await screen.findByText("101–120 of 120 Flows")
+      expect(screen.queryByText("No raw Flows match in this time range.")).toBeNull()
+      expect(query().toString()).toBe("page=1&port=443")
+    },
+  )
 })

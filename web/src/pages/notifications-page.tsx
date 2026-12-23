@@ -1,5 +1,6 @@
-import { NavLink, Navigate, useLocation, useParams } from "react-router"
+import { useParams } from "react-router"
 
+import { NavLink, Navigate } from "@/components/link"
 import { ChannelsTab } from "@/components/notification-channels"
 import { ReportsTab } from "@/components/notification-reports"
 import { RulesTab } from "@/components/notification-rules"
@@ -22,16 +23,15 @@ const tabs: Tab[] = [
 
 export function NotificationsPage() {
   const { tab: id = "" } = useParams()
-  const { search } = useLocation()
   const tab = tabs.find((t) => t.id === id)
-  if (!tab) return <Navigate to={{ pathname: "/notifications/rules", search }} replace />
+  if (!tab) return <Navigate to="/notifications/rules" replace />
   return (
     <Page narrow>
       <nav aria-label="Notifications" className="-mt-2 flex gap-1 overflow-x-auto overflow-y-hidden border-b">
         {tabs.map((t) => (
           <NavLink
             key={t.id}
-            to={{ pathname: `/notifications/${t.id}`, search }}
+            to={`/notifications/${t.id}`}
             className={({ isActive }) =>
               cn(
                 "shrink-0 border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-offset-[-2px]",

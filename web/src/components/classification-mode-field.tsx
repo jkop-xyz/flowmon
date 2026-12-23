@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { ChoiceHint, ChoiceTitle } from "@/components/page"
 import { choiceNaming } from "@/lib/choice"
 import { Badge } from "@/components/ui/badge"
