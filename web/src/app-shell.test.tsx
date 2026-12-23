@@ -2,7 +2,7 @@
 import { QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { Link, MemoryRouter, Navigate, Route, Routes, useNavigate } from "react-router"
+import { BrowserRouter, Link, MemoryRouter, Navigate, Route, Routes, useNavigate, useSearchParams } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AppLayout } from "@/components/app-layout"
@@ -159,6 +159,48 @@ describe("the links around the page", () => {
 
     await user.click(screen.getByRole("button", { name: "Account" }))
     expect((await screen.findByRole("menuitem", { name: /Profile/ })).getAttribute("href")).toBe(`/profile?${sharedQuery}`)
+  })
+})
+
+/** The browser's own history, which the back arrow reads and MemoryRouter doesn't have. */
+describe("the page's back arrow", () => {
+  function DevicePage() {
+    const [, setParams] = useSearchParams()
+    return (
+      <Page>
+        <button onClick={() => setParams({ range: "7d" }, { replace: true })}>Last 7 days</button>
+      </Page>
+    )
+  }
+  const open = (at: string) => {
+    window.history.replaceState(null, "", at)
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/hosts" element={<Link to="/devices/aa:bb">a Device</Link>} />
+          <Route path="/devices/:mac" element={<DevicePage />} />
+        </Routes>
+      </BrowserRouter>,
+    )
+  }
+  afterEach(() => window.history.replaceState(null, "", "/"))
+
+  it("still leads to the page above after the time range changes on a page opened directly", async () => {
+    const user = userEvent.setup()
+    open("/devices/aa:bb")
+    expect(screen.getByRole("button", { name: "To Devices" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Last 7 days" }))
+    await user.click(screen.getByRole("button", { name: "To Devices" }))
+    expect(window.location.pathname + window.location.search).toBe("/hosts?range=7d")
+  })
+
+  it("goes back to where the person came from inside Flowmon, also after the time range changes", async () => {
+    const user = userEvent.setup()
+    open("/hosts")
+    await user.click(screen.getByRole("link", { name: "a Device" }))
+    await user.click(screen.getByRole("button", { name: "Last 7 days" }))
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    await waitFor(() => expect(window.location.pathname).toBe("/hosts"))
   })
 })
 

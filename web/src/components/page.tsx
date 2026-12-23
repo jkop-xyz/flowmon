@@ -89,12 +89,13 @@ function PageFacts({ children }: { children: ReactNode }) {
 
 /** The page's name beside a tile in its area's colour, after a way back for a page below another. */
 function PageTitle({ actions, subject }: { actions?: ReactNode; subject?: string }) {
-  const { pathname, key } = useLocation()
+  const { pathname } = useLocation()
   const navigate = useNavigate()
   const { title, icon: Icon, parent } = routeMeta(pathname)
-  // "default" is the first page of the session (a bookmark or a reload): nothing to go
-  // back to, so back is the page above it, with the same time range and Exporter.
-  const first = key === "default"
+  // The router numbers the entries it adds to the tab's history. 0 is the page Flowmon was opened on (a
+  // bookmark, a shared link), also after its address is replaced: nothing to go back to inside Flowmon,
+  // so back is the page above it.
+  const first = !(window.history.state?.idx > 0)
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {parent && (
