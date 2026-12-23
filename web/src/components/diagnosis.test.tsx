@@ -36,6 +36,7 @@ const clash: DiagnosisData = {
 const headlines: [DiagnosisCode, Record<string, string>, RegExp][] = [
   ["port_in_use", clash.params!, /UDP port 5514 is already used by your Syslog source Network devices/],
   ["port_in_use", { port: "514", proto: "tcp" }, /TCP port 514 is already in use/],
+  ["port_denied", { port: "514", proto: "tcp" }, /Flowmon isn't allowed to listen on TCP port 514/],
   ["connection_refused", { host: "127.0.0.1", port: "8080" }, /Nothing answers at 127\.0\.0\.1:8080/],
   ["timeout", { host: "192.0.2.1" }, /192\.0\.2\.1 didn't answer in time/],
   ["credentials_rejected", {}, /The login was refused/],

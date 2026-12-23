@@ -264,7 +264,7 @@ describe("NamedSource", () => {
       </>,
     )
     expect(screen.getByText("deleted source")).toBeTruthy()
-    expect(screen.getByText("Flowmon")).toBeTruthy()
+    expect(screen.getByRole("link", { name: "Flowmon (internal)" }).getAttribute("href")).toBe("/settings/diagnostics")
     expectNoInternalIds(container, ["5e1a3d1cc7027547"])
   })
 

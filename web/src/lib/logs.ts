@@ -1,4 +1,5 @@
-import { getJSON, type DeviceRef } from "@/lib/api"
+import { formatNumber } from "@/lib/format"
+import { deleteJSON, getJSON, type DeletedLines, type DeviceRef } from "@/lib/api"
 
 /** The syslog scale Log Lines use, most severe first (internal/logstore). */
 export const severityNames = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"] as const
@@ -255,6 +256,33 @@ export function histogramPoints(h: LogHistogram): HistogramPoint[] {
 /** How many lines match, for a count beside a link to them. */
 export function fetchLogCount(query: URLSearchParams, signal?: AbortSignal) {
   return getJSON<{ count: number; cutShort: LogCutShort[] }>(`${logsApi.base}/count?${query}`, signal)
+}
+
+/** Deletes the lines that match, which have to be of one Data Source. */
+export const deleteLogLines = (query: URLSearchParams) => deleteJSON<DeletedLines>(`${logsApi.base}?${query}`)
+
+export const lineCount = (n: number) => `${formatNumber(n)} ${n === 1 ? "line" : "lines"}`
+
+/** What a toast says once lines were deleted, or while the server goes on with it. */
+export const deletedWords = (d: DeletedLines) =>
+  d.done ? `${lineCount(d.lines)} deleted.` : "The log lines are being deleted. That can take a few minutes."
+
+/** What the view filters on besides the Data Source, each in words: "from host edge", "with “timeout”". */
+export function filterWords(view: LogView): string[] {
+  return [
+    view.severity && `${view.severity} or more severe`,
+    view.q && `with “${view.q}”`,
+    view.regex && `matching ${view.regex}`,
+    view.host && `from host ${view.host}`,
+    view.app && `from app ${view.app}`,
+    view.unit && `from unit ${view.unit}`,
+    view.container && `from container ${view.container}`,
+    ...view.fields.map((f) => `with ${f}`),
+    view.trace && `of trace ${view.trace}`,
+    view.device && `from Device ${view.device}`,
+    view.address && `from ${view.address}`,
+    view.mention && `naming ${view.mention}`,
+  ].filter((w): w is string => !!w)
 }
 
 export function fetchLogSession(api: LogApi, spanId: string, signal?: AbortSignal) {

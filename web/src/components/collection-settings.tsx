@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Lock, Plus, RotateCcw, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
 
@@ -9,28 +9,14 @@ import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { saveSettings, type Settings } from "@/lib/api"
+import { useSaveSetting } from "@/hooks/use-save-setting"
+import { type Settings } from "@/lib/api"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { formatBitsPerSecond } from "@/lib/format"
-import { useSaveMutation } from "@/lib/query-client"
-import { settingsQuery, ssoSettingsQuery } from "@/lib/queries"
+import { settingsQuery } from "@/lib/queries"
 
 function useSettings() {
   return useQuery(settingsQuery())
-}
-
-/** Saves one setting; `name` keys it so its form's SavedNote can follow it. The form says "Saved" itself, so there is no success toast. */
-function useSave(name: string, feedback: { failed: string; show: string }) {
-  const client = useQueryClient()
-  return useSaveMutation({
-    mutationKey: ["settings", name],
-    mutationFn: saveSettings,
-    onSuccess: (s, change) => {
-      client.setQueryData(settingsQuery().queryKey, s)
-      // The redirect URL of single sign-on, a row of the same page, is built from it.
-      if (change.publicUrl !== undefined) void client.invalidateQueries({ queryKey: ssoSettingsQuery().queryKey })
-    },
-  }, { success: null, ...feedback })
 }
 
 /** A setting's current value on its row's summary, with a lock when an environment variable sets it. */
@@ -102,7 +88,7 @@ function LocalNetworksForm({ settings }: { settings: Settings }) {
   const [nets, setNets] = useState(value)
   const [adding, setAdding] = useState("")
   const [addError, setAddError] = useState("")
-  const save = useSave("local-networks", { failed: "Couldn't save the Local Networks", show: "local-network-add" })
+  const save = useSaveSetting("local-networks", { failed: "Couldn't save the Local Networks", show: "local-network-add" })
   const dirty = nets.join(",") !== value.join(",")
   const isDefault = nets.join(",") === defaults.join(",")
 
@@ -247,7 +233,7 @@ export function RetentionRow() {
 function RetentionForm({ settings }: { settings: Settings }) {
   const initial = Object.fromEntries(retentionFields.map((f) => [f.key, String(days(settings.retention[f.key].seconds))]))
   const [values, setValues] = useState<Record<string, string>>(initial)
-  const save = useSave("retention", { failed: "Couldn't save the retention", show: "retention-raw" })
+  const save = useSaveSetting("retention", { failed: "Couldn't save the retention", show: "retention-raw" })
   const { errors, check, clear } = useFieldErrors<string>(
     Object.fromEntries(retentionFields.map((f) => [f.key, `retention-${f.key}`])),
   )
@@ -301,6 +287,64 @@ function RetentionForm({ settings }: { settings: Settings }) {
           Save
         </Button>
       </FormActions>
+    </form>
+  )
+}
+
+/** How long logs are kept, on the Log Store's own row too. */
+export function LogRetentionForm() {
+  const settings = useSettings()
+  const kept = settings.data && days(settings.data.retention.logs.seconds)
+  return (
+    settings.data && (
+      <WriteGate permission="settings:write">
+        <LogRetentionField key={kept} settings={settings.data} kept={kept!} />
+      </WriteGate>
+    )
+  )
+}
+
+function LogRetentionField({ settings, kept }: { settings: Settings; kept: number }) {
+  const [value, setValue] = useState(String(kept))
+  const save = useSaveSetting("log-retention", { failed: "Couldn't save the log retention", show: "log-store-retention" })
+  const { errors, check, clear } = useFieldErrors({ days: "log-store-retention" })
+  const { locked, env } = settings.retention.logs
+  const changed = value !== String(kept)
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const n = Number(value)
+    const ok = value.trim() !== "" && n >= settings.minRetentionDays && n <= settings.maxRetentionDays
+    if (!check({ days: !ok && `Keep logs between ${settings.minRetentionDays} and ${settings.maxRetentionDays} days.` })) return
+    save.mutate({ retentionDays: { logs: n } })
+  }
+  return (
+    <form onSubmit={submit} noValidate className="flex flex-col gap-2">
+      <Field id="log-store-retention" label="Keep logs for (days)" error={errors.days} hint={locked ? <EnvLock env={env} /> : undefined}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="log-store-retention"
+            {...invalid("log-store-retention", errors.days)}
+            type="number"
+            min={settings.minRetentionDays}
+            max={settings.maxRetentionDays}
+            step="any"
+            className="w-32"
+            value={value}
+            disabled={locked}
+            onChange={(e) => {
+              clear("days")
+              setValue(e.target.value)
+            }}
+          />
+          {!locked && (
+            <Button type="submit" size="sm" disabled={!changed || save.isPending}>
+              Save
+            </Button>
+          )}
+          <SavedNote mutationKey={["settings", "log-retention"]} hidden={changed} />
+        </div>
+      </Field>
+      <FormError error={save.error} />
     </form>
   )
 }
@@ -359,7 +403,7 @@ export function PublicURLRow() {
 
 function PublicURLForm({ setting }: { setting: Settings["publicUrl"] }) {
   const [value, setValue] = useState(setting.value)
-  const save = useSave("public-url", { failed: "Couldn't save the Public URL", show: "public-url" })
+  const save = useSaveSetting("public-url", { failed: "Couldn't save the Public URL", show: "public-url" })
   const { errors, check, clear } = useFieldErrors({ url: "public-url" })
   const changed = value.trim() !== setting.value
   const submit = (e: FormEvent) => {
@@ -434,7 +478,7 @@ export function LearningPeriodRow() {
 
 function LearningPeriodForm({ days }: { days: number }) {
   const [value, setValue] = useState(String(days))
-  const save = useSave("learning-days", { failed: "Couldn't save the learning period", show: "learning-days" })
+  const save = useSaveSetting("learning-days", { failed: "Couldn't save the learning period", show: "learning-days" })
   const { errors, check, clear } = useFieldErrors({ days: "learning-days" })
   // Saves as the rest of the Rules tab does: when you leave the field or press Enter.
   const commit = () => {
@@ -480,7 +524,7 @@ const mbps = (bps: number) => (bps > 0 ? String(bps / 1_000_000) : "")
 function InternetLineForm({ settings }: { settings: Settings }) {
   const initial = { down: mbps(settings.line.downBps), up: mbps(settings.line.upBps) }
   const [values, setValues] = useState(initial)
-  const save = useSave("line", { failed: "Couldn't save the Internet line", show: "line-down" })
+  const save = useSaveSetting("line", { failed: "Couldn't save the Internet line", show: "line-down" })
   const { errors, check, clear } = useFieldErrors({ down: "line-down", up: "line-up" })
   const changed = values.down !== initial.down || values.up !== initial.up
   const submit = (e: FormEvent) => {

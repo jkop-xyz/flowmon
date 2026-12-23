@@ -36,6 +36,7 @@ export function LogsPage() {
       <LogBrowser
         api={logsApi}
         histogram
+        canDelete={canAdd}
         ownLines={canSeeSystem}
         notice={
           showEmpty && canSeeSystem ? (

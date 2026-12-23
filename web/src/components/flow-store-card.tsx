@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle, Download } from "lucide-react"
 
+import { DeleteFlowData } from "@/components/delete-flow-data"
 import { Meter, Stat, StatGrid } from "@/components/stat"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
@@ -172,6 +173,7 @@ function tableLabel(name: string): string {
 const day = 86_400_000
 
 function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
+  const canDelete = useCan("settings:write")
   const settings = useQuery(settingsQuery())
   const rawRetentionDays = settings.data ? Math.round(settings.data.retention.raw.seconds / 86400) : undefined
   const cap = info.cap
@@ -246,7 +248,7 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
           />
         )}
       </StatGrid>
-
+      {canDelete && <DeleteFlowData />}
     </>
   )
 }

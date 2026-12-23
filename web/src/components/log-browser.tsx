@@ -1,8 +1,9 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUp, Download } from "lucide-react"
-import { useMemo, useRef, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react"
 import { useSearchParams } from "react-router"
 
+import { DeleteLines } from "@/components/delete-lines"
 import { LogGroups } from "@/components/log-groups"
 import { LogHistogram } from "@/components/log-histogram"
 import { ActiveFilters, LogFilters } from "@/components/log-filters"
@@ -13,6 +14,7 @@ import { RefreshError } from "@/components/refresh-error"
 import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { useLogTail, type Stream } from "@/hooks/use-log-tail"
+import { useTopInView } from "@/hooks/use-top-in-view"
 import { logsWindowSubject } from "@/lib/log-links"
 import { pendingCount } from "@/lib/log-tail"
 import { formatDateTime, formatNumber } from "@/lib/format"
@@ -32,7 +34,7 @@ import {
   type LogView,
 } from "@/lib/logs"
 import { resolveRange, useTimeRange, type TimeRange } from "@/lib/time-range"
-import { logFacetsQuery, logLinesQuery } from "@/lib/queries"
+import { logFacetsQuery, logLinesQuery, logsRoot } from "@/lib/queries"
 
 /** The view, kept in the URL next to the time range, so a filtered view can be linked to and survives a reload. */
 function useLogView() {
@@ -65,22 +67,33 @@ export type LogBrowserProps = {
   notes?: (cutShort: Set<LogCutShort>) => ReactNode
   /** A chart of the lines per step by severity above the list, which only the Log Store's API has. */
   histogram?: boolean
+  /** Offers to delete lines. */
+  canDelete?: boolean
 }
 
+/** How often the newest lines are fetched while the start of the list is in view. */
+const pollMs = 30_000
+
 /** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
-export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, notice, downloadAs, notes, histogram }: LogBrowserProps) {
+export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, notice, downloadAs, notes, histogram, canDelete }: LogBrowserProps) {
   const { range } = useTimeRange()
   const { view, setView } = useLogView()
+  const queryClient = useQueryClient()
+  // Stands above the lines, in either mode.
+  const top = useRef<HTMLDivElement>(null)
+  const atTop = useTopInView(top)
 
   // Live tail has no time range: it shows what arrives now.
   const tailQuery = logQuery(view, undefined, ownLines).toString()
   const { tail, stream, dispatch } = useLogTail(api, tailQuery)
   const tailing = tail.mode !== "off"
+  const pause = useCallback(() => dispatch({ type: "pause" }), [dispatch])
+  const resume = useCallback(() => dispatch({ type: "resume" }), [dispatch])
 
   // The time range is resolved when fetching; a preset's key stays put so polling doesn't refetch.
   const window = resolveRange(range)
   const filterQuery = logQuery(view, window, ownLines)
-  const lines = useInfiniteQuery(logLinesQuery(range, api, { tailQuery, filterQuery, enabled: !tailing && !view.group }))
+  const lines = useInfiniteQuery(logLinesQuery(range, api, { tailQuery, filterQuery, enabled: !tailing && !view.group, ms: atTop && pollMs }))
   const facets = useQuery(logFacetsQuery(range, api, tailQuery, filterQuery))
 
   const apply = (next: LogView) => setView({ ...next, session: "" })
@@ -114,16 +127,21 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
         title="Log lines"
         description={
           <>
-            {tailing ? "Live: new lines that match, as they arrive. The time range doesn't apply." : <>Newest first, {range.phrase}. Click a line for its message and every field.</>}
+            {tailing ? "Live: new lines that match, as they arrive, whatever the time range." : <>Newest first, {range.phrase}. Click a line for its message and every field.</>}
           </>
         }
         action={
-          downloadAs && (
-            <Button size="sm" variant="outline" disabled={shown.length === 0} onClick={() => download(downloadAs, shown)}>
-              <Download />
-              Download
-            </Button>
-          )
+          <>
+            {canDelete && (
+              <DeleteLines view={view} seen={facetsOf(facets.data, "source").map((f) => f.value)} onEmptied={() => apply({ ...view, source: "" })} />
+            )}
+            {downloadAs && (
+              <Button size="sm" variant="outline" disabled={shown.length === 0} onClick={() => download(downloadAs, shown)}>
+                <Download />
+                Download
+              </Button>
+            )}
+          </>
         }
         className="gap-4"
       >
@@ -136,12 +154,13 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
             if (next.own !== undefined && next.own !== view.own) storeOwnLines(next.own)
             apply(next)
           }}
+          onSearch={() => void queryClient.invalidateQueries({ queryKey: logsRoot(api) })}
           hide={hide}
           labels={labels}
           ownLines={ownLines}
         />
         <ActiveFilters view={view} onChange={apply} />
-        {histogram && !tailing && (
+        {histogram && (
           <LogHistogram
             view={view}
             mayHideOwn={ownLines}
@@ -150,12 +169,15 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
           />
         )}
         {!tailing && <RefreshError what="log lines" query={view.group ? facets : lines} />}
+        <div ref={top} aria-hidden className="-mb-4" />
         {tailing ? (
           <TailView
+            atTop={atTop}
             tail={tail}
             stream={stream}
-            onPause={() => dispatch({ type: "pause" })}
-            onResume={() => dispatch({ type: "resume" })}
+            onPause={pause}
+            onResume={resume}
+            onShowTop={() => top.current?.scrollIntoView({ block: "center" })}
             actions={actions}
             hideHost={hideHost}
           />
@@ -239,36 +261,42 @@ function GroupedView({
   return <LogGroups hideHost={hideHost} api={api} dimension={dimension} groups={facets} query={q} range={range} actions={actions} />
 }
 
+/**
+ * The lines of Live tail, laid out as the list is without it. It pauses while the start of the
+ * lines is scrolled out of view, so that what is read stays where it is.
+ */
 function TailView({
   hideHost,
   tail,
   stream,
+  atTop,
   onPause,
   onResume,
+  onShowTop,
   actions,
 }: {
   hideHost?: boolean
   tail: ReturnType<typeof useLogTail>["tail"]
   stream: Stream
+  atTop: boolean
   onPause: () => void
   onResume: () => void
+  onShowTop: () => void
   actions: LineActions
 }) {
-  const box = useRef<HTMLDivElement>(null)
   const waiting = pendingCount(tail)
   const lines = tail.mode === "off" ? [] : tail.lines
+  const { mode } = tail
+  useEffect(() => {
+    if (!atTop && mode === "live") onPause()
+    if (atTop && mode === "paused") onResume()
+  }, [atTop, mode, onPause, onResume])
   return (
-    <div className="relative">
+    // As tall as a window, so that the page doesn't jump while the first lines are on their way.
+    <div className="flex min-h-svh flex-col">
       {waiting > 0 && (
-        <div className="absolute inset-x-0 top-10 z-10 flex justify-center">
-          <Button
-            size="sm"
-            className="shadow-md"
-            onClick={() => {
-              onResume()
-              if (box.current) box.current.scrollTop = 0
-            }}
-          >
+        <div className="pointer-events-none fixed inset-x-0 top-4 z-20 flex justify-center">
+          <Button size="sm" className="pointer-events-auto shadow-md" onClick={onShowTop}>
             <ArrowUp />
             {formatNumber(waiting)} new {waiting === 1 ? "line" : "lines"}
           </Button>
@@ -280,19 +308,11 @@ function TailView({
           The stream stopped, and no new lines arrive: {stream.why}.
         </p>
       )}
-      <div
-        ref={box}
-        className="max-h-[60vh] overflow-y-auto"
-        onScroll={(e) => {
-          if (e.currentTarget.scrollTop > 8) onPause()
-        }}
-      >
-        {lines.length === 0 ? (
-          stream.state !== "refused" && <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
-        ) : (
-          <LogTable lines={lines} actions={actions} hideHost={hideHost} />
-        )}
-      </div>
+      {lines.length === 0 ? (
+        stream.state !== "refused" && <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
+      ) : (
+        <LogTable lines={lines} actions={actions} hideHost={hideHost} />
+      )}
     </div>
   )
 }

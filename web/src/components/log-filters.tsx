@@ -26,13 +26,16 @@ const defaultMenus: { dim: Dimension; label: string }[] = [
 
 type SearchMode = "text" | "regex"
 
-/** Text and regex search, applied together when submitted. */
-function SearchBox({ view, onChange }: { view: LogView; onChange: (v: LogView) => void }) {
+/** Text and regex search, applied together when submitted. `onSearch` is called when that changes neither. */
+function SearchBox({ view, onChange, onSearch }: { view: LogView; onChange: (v: LogView) => void; onSearch: () => void }) {
   const [mode, setMode] = useState<SearchMode>(view.regex ? "regex" : "text")
   const [draft, setDraft] = useState(view.regex || view.q)
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    onChange({ ...view, q: mode === "text" ? draft : "", regex: mode === "regex" ? draft : "" })
+    const next = { q: mode === "text" ? draft : "", regex: mode === "regex" ? draft : "" }
+    // The same search again asks for what has arrived since.
+    if (next.q === view.q && next.regex === view.regex) onSearch()
+    else onChange({ ...view, ...next })
   }
   return (
     <form noValidate onSubmit={submit} className="flex min-w-[15rem] flex-1 gap-2" role="search">
@@ -68,6 +71,7 @@ export function LogFilters({
   tailOn,
   onTail,
   onChange,
+  onSearch,
   hide = [],
   labels = {},
   ownLines,
@@ -83,6 +87,8 @@ export function LogFilters({
   tailOn: boolean
   onTail: (on: boolean) => void
   onChange: (v: LogView) => void
+  /** Search was pressed with the search as it is: fetch the lines again. */
+  onSearch: () => void
 }) {
   const sources = useSources()
   const wide = useMinWidth(SM)
@@ -112,7 +118,9 @@ export function LogFilters({
         const label = labels[dim] ?? defaultLabel
         const list = facetsOf(facets, dim)
         const current = view[dim]
-        const shown = current && !list.some((f) => f.value === current) ? [...list, { value: current, count: 0 }] : list
+        // What is picked is listed also when no line has it, and so is Flowmon itself, whose lines may be switched off.
+        const always = [current, dim === "source" && ownLines ? flowmonSource : ""].filter((v) => v && !list.some((f) => f.value === v))
+        const shown = [...list, ...[...new Set(always)].map((value) => ({ value, count: 0 }))]
         return (
           <Field key={dim} id={`f-${dim}`} label={label}>
             <Select value={current || ANY} onValueChange={(v) => onChange({ ...view, [dim]: v === ANY ? "" : v })}>
@@ -125,12 +133,17 @@ export function LogFilters({
                   .filter((f) => f.value !== "")
                   .map((f) => (
                     <SelectItem key={f.value} value={f.value}>
-                      {dim === "source" ? (
-                        sources.isPending ? <NamePending what="Loading" /> : sourceName(f.value, sources.data, sourceIds).text
-                      ) : (
-                        f.value
-                      )}
-                      {f.count > 0 && <span className="text-muted-foreground tabular-nums"> · {formatNumber(f.count)}</span>}
+                      {/* In the closed menu a long name is cut, never the count. */}
+                      <span className="flex min-w-0 flex-1">
+                        <span className="truncate">
+                          {dim === "source" ? (
+                            sources.isPending ? <NamePending what="Loading" /> : sourceName(f.value, sources.data, sourceIds).text
+                          ) : (
+                            f.value
+                          )}
+                        </span>
+                        {f.count > 0 && <span className="shrink-0 whitespace-pre text-muted-foreground tabular-nums"> · {formatNumber(f.count)}</span>}
+                      </span>
                     </SelectItem>
                   ))}
               </SelectContent>
@@ -159,7 +172,7 @@ export function LogFilters({
     <div className="flex flex-col gap-3">
       {/* Remounts when the URL's search changes (a "filter on this" or a shared link), so the box follows. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <SearchBox key={`${view.q}|${view.regex}`} view={view} onChange={onChange} />
+        <SearchBox key={`${view.q}|${view.regex}`} view={view} onChange={onChange} onSearch={onSearch} />
         {!wide && (
           <FilterSheet set={set} description="Log lines that match every filter set here. Each applies as you pick it." open={sheetOpen} onOpenChange={setSheetOpen}>
             {menus}

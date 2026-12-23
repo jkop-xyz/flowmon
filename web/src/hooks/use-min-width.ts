@@ -9,8 +9,11 @@ export const MD = 768
 /** Tailwind's `lg`: below it a table with many columns gets list rows too, as a narrow or zoomed window. */
 export const LG = 1024
 
-/** Tailwind's `xl`: from it a log line shows its Device. */
+/** Tailwind's `xl`: from it a log line shows its Data Source beside its host. */
 export const XL = 1280
+
+/** Tailwind's `2xl`: from it a log line shows its Device too. */
+export const XXL = 1536
 
 /**
  * Whether the viewport is at least `px` wide. Where there is no matchMedia (a test that

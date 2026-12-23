@@ -253,14 +253,21 @@ export function NamedExporter({ address, className }: { address: string; classNa
 /**
  * A Data Source by its name and kind, "Network devices (Syslog)", linking to its row on the
  * Sources page. One that no longer exists is a "deleted source", numbered when `among` (the
- * IDs listed together) holds several; its ID never shows.
+ * IDs listed together) holds several; its ID never shows. `short` leaves the kind to the tooltip.
  */
-export function NamedSource({ id, among, className }: { id: string; among?: string[]; className?: string }) {
+export function NamedSource({ id, among, short, className }: { id: string; among?: string[]; short?: boolean; className?: string }) {
   const { text, source, kind, loading } = useSourceName(id, among)
   const plain = useRowLink() === "plain"
   if (loading) return <NamePending what="Loading" className={className} />
+  if (id === flowmonSource && !plain) {
+    return (
+      <Link to="/settings/diagnostics" className={cn("underline-offset-4 hover:underline", className)}>
+        Flowmon <span className="text-muted-foreground">(internal)</span>
+      </Link>
+    )
+  }
   if (!source || plain) return <span className={cn(!source && id !== flowmonSource && "text-muted-foreground", className)}>{text}</span>
-  const content: ReactNode = kind ? (
+  const content: ReactNode = kind && !short ? (
     <>
       {source.name} <span className="text-muted-foreground">({kind.title})</span>
     </>
@@ -268,7 +275,7 @@ export function NamedSource({ id, among, className }: { id: string; among?: stri
     source.name
   )
   return (
-    <Link to={sourcesLink(source.kind, source.id)} className={cn("underline-offset-4 hover:underline", className)}>
+    <Link to={sourcesLink(source.kind, source.id)} title={short ? text : undefined} className={cn("underline-offset-4 hover:underline", className)}>
       {content}
     </Link>
   )
