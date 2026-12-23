@@ -3,7 +3,10 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -198,6 +201,83 @@ func TestPendingLoginExpiresAndIsNotAGuessableSession(t *testing.T) {
 	if w := b.do("POST", "/api/auth/login/2fa", `{"challenge":"made-up","code":"`+ann.code(0)+`"}`); w.Code != http.StatusGone {
 		t.Errorf("unknown: %d", w.Code)
 	}
+}
+
+func TestPendingLoginEndsWhenTheAccountChanges(t *testing.T) {
+	ctx := context.Background()
+	const newPassword = "another good password 1"
+	for name, change := range map[string]func(s *usersServer, admin *client, ann *tfa, id string) error{
+		"changed by the user": func(_ *usersServer, _ *client, ann *tfa, _ string) error {
+			return answered(ann.browser.do("POST", "/api/me/password", `{"currentPassword":"`+goodPassword+`","newPassword":"`+newPassword+`"}`))
+		},
+		"reset by an admin": func(_ *usersServer, admin *client, _ *tfa, id string) error {
+			return answered(admin.do("POST", "/api/users/"+id+"/password", `{"password":"`+newPassword+`"}`))
+		},
+		// `flowmon admin reset-password` writes to the App Store from another process.
+		"reset from the command line": func(s *usersServer, _ *client, _ *tfa, id string) error {
+			hash, err := auth.HashPassword(newPassword)
+			if err != nil {
+				return err
+			}
+			return s.holder.Get().SetPassword(ctx, id, hash)
+		},
+		"disabled": func(_ *usersServer, admin *client, _ *tfa, id string) error {
+			return answered(admin.do("PUT", "/api/users/"+id, `{"disabled":true}`))
+		},
+		"disabled and enabled again": func(_ *usersServer, admin *client, _ *tfa, id string) error {
+			return errors.Join(answered(admin.do("PUT", "/api/users/"+id, `{"disabled":true}`)), answered(admin.do("PUT", "/api/users/"+id, `{"disabled":false}`)))
+		},
+		"deleted": func(_ *usersServer, admin *client, _ *tfa, id string) error {
+			return answered(admin.do("DELETE", "/api/users/"+id, ""))
+		},
+		"two-factor reset": func(s *usersServer, _ *client, _ *tfa, id string) error {
+			return s.holder.Get().ClearTwoFactor(ctx, id)
+		},
+		"two-factor reset and set up again": func(s *usersServer, _ *client, ann *tfa, id string) error {
+			if err := s.holder.Get().ClearTwoFactor(ctx, id); err != nil {
+				return err
+			}
+			b, code := s.login("ann", goodPassword)
+			if code != http.StatusOK {
+				return fmt.Errorf("login: %d", code)
+			}
+			ann.browser = b
+			ann.turnOn()
+			return nil
+		},
+	} {
+		for _, factor := range []string{"app code", "recovery code"} {
+			t.Run(name+", "+factor, func(t *testing.T) {
+				s := newUsersServer(t)
+				ann := s.withTwoFactor("ann", "viewer")
+				u, err := s.holder.Get().UserByUsername(ctx, "ann")
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, ch, _ := ann.password()
+				if err := change(s, s.admin, ann, u.ID); err != nil {
+					t.Fatal(err)
+				}
+				code := ann.code(0)
+				if factor == "recovery code" {
+					code = ann.recovery[0]
+				}
+				if w := b.do("POST", "/api/auth/login/2fa", `{"challenge":"`+ch+`","code":"`+code+`"}`); w.Code != http.StatusGone {
+					t.Errorf("the pending sign-in answered %d %s", w.Code, w.Body.String())
+				}
+				if got := s.status(t, b, "GET", "/api/exporters", ""); got != http.StatusUnauthorized {
+					t.Errorf("after it: %d", got)
+				}
+			})
+		}
+	}
+}
+
+func answered(w *httptest.ResponseRecorder) error {
+	if w.Code != http.StatusOK {
+		return fmt.Errorf("%d %s", w.Code, w.Body.String())
+	}
+	return nil
 }
 
 func TestSecretsAreSealedAndRecoveryCodesHashed(t *testing.T) {

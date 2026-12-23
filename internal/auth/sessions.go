@@ -415,9 +415,17 @@ func (m *Manager) revoke(ended func(key, userID string) bool) {
 
 // Revoke drops every cached session of a user, so a changed role, a disabled account
 // or a new password takes effect on their next request instead of when the cache
-// expires. The App Store must already have ended or changed their sessions.
+// expires. The App Store must already have ended or changed their sessions. A sign-in of
+// theirs that waits for its second factor ends too.
 func (m *Manager) Revoke(userID string) {
 	m.revoke(func(_, id string) bool { return id == userID })
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, p := range m.pending {
+		if p.userID == userID {
+			delete(m.pending, key)
+		}
+	}
 }
 
 // WatchInterval is how often Watch looks for sessions that ended elsewhere.
