@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
+	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
@@ -58,7 +60,13 @@ func purgeSource(w http.ResponseWriter, r *http.Request, opts Options, source st
 	if err == nil {
 		opts.Logger.Info("deleting a deleted data source's log lines", "source", source, "by", currentUser(r.Context()))
 	}
-	purged(w, r, opts, id, err, "the data source is deleted, but its log lines are not: delete them on the Logs page")
+	purged(w, r, opts, id, err, "the log lines are not deleted: try it on the Logs page")
+}
+
+// everyLineOf says that f, which names source, asks for nothing else.
+func everyLineOf(source string, f logstore.Filter) bool {
+	f.ExcludeSources, f.Limit = nil, 0
+	return reflect.DeepEqual(f, logstore.Filter{Sources: []string{source}})
 }
 
 // registerLogPurge adds the delete of the lines a search finds, of one Data Source. It takes
@@ -92,9 +100,14 @@ func registerLogPurge(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, "this device has had too many addresses to delete its lines: filter by host instead")
 			return
 		}
+		source := q.f.Sources[0]
+		if everyLineOf(source, q.f) && opts.Sources != nil && !slices.ContainsFunc(opts.Sources.List(), func(s datasource.Status) bool { return s.ID == source }) {
+			purgeSource(w, r, opts, source)
+			return
+		}
 		id, err := opts.LogStore.Purges.Add(r.Context(), q.f, opts.Now())
 		if err == nil {
-			opts.Logger.Info("deleting log lines", "source", q.f.Sources[0], "filter", r.URL.RawQuery, "by", currentUser(r.Context()))
+			opts.Logger.Info("deleting log lines", "source", source, "filter", r.URL.RawQuery, "by", currentUser(r.Context()))
 		}
 		purged(w, r, opts, id, err, "deleting log lines failed")
 	})

@@ -342,7 +342,7 @@ func parse3164(l *logstore.LogLine, rest string, hasPRI bool, c ParseContext) bo
 	switch {
 	case first == "":
 		l.Message = rest
-	case topics.MatchString(first):
+	case topics.MatchString(first), isDNSQuery(first, tail):
 		t := strings.TrimSuffix(first, ":")
 		setField(l, FieldTopics, t)
 		l.App, _, _ = strings.Cut(t, ",")
@@ -360,6 +360,14 @@ func parse3164(l *logstore.LogLine, rest string, hasPRI bool, c ParseContext) bo
 	return true
 }
 
+// isDNSQuery says that a line whose first word and rest are these is a RouterOS DNS query.
+// RouterOS writes it under the topic dns alone, which only the words that follow tell from
+// any other text.
+func isDNSQuery(first, tail string) bool {
+	msg := strings.TrimLeft(tail, " ")
+	return first == "dns" && (strings.HasPrefix(msg, "query from ") || strings.HasPrefix(msg, "done query:"))
+}
+
 // topicSeverities are the RouterOS topics that say how bad a line is, worst first. A
 // packet or raw dump is what RouterOS writes only when asked to debug.
 var topicSeverities = []struct {
@@ -372,12 +380,11 @@ var topicSeverities = []struct {
 
 // parseBareTopics fills l from a RouterOS line sent without a PRI and a time. Only its
 // topics say what it is, so one of them has to be a severity: any other text may start
-// with words joined by commas. RouterOS writes its DNS queries under the topic dns alone,
-// and those are told by the words that follow.
+// with words joined by commas, except a DNS query (see isDNSQuery).
 func parseBareTopics(l *logstore.LogLine, text string) bool {
 	first, tail := cutWord(strings.TrimLeft(text, " "))
 	msg := strings.TrimLeft(tail, " ")
-	if first == "dns" && (strings.HasPrefix(msg, "query from ") || strings.HasPrefix(msg, "done query:")) {
+	if isDNSQuery(first, tail) {
 		l.App, l.Message = first, msg
 		setField(l, FieldTopics, first)
 		return true

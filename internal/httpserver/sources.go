@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/diagnosis"
-	"github.com/jkop-xyz/flowmon/internal/logstore"
 )
 
 // Sources configures and shows Data Sources. *datasource.Manager implements it.
@@ -119,22 +117,6 @@ func registerSources(rt *router, opts Options) {
 		opts.Logger.Info("data source deleted", "source", id, "by", currentUser(r.Context()))
 		if !lines {
 			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		purgeSource(w, r, opts, id)
-	})
-	// The Log Lines of a Source that was deleted before.
-	rt.handle(auth.SourcesWrite, "DELETE /api/sources/{id}/lines", func(w http.ResponseWriter, r *http.Request) {
-		if !available(w) || !canPurge(w, opts) {
-			return
-		}
-		id := r.PathValue("id")
-		if id == logstore.FlowmonSource || len(id) > 64 {
-			errorJSON(w, http.StatusBadRequest, "not a data source whose lines can be deleted")
-			return
-		}
-		if slices.ContainsFunc(opts.Sources.List(), func(s datasource.Status) bool { return s.ID == id }) {
-			errorJSON(w, http.StatusConflict, "this data source still exists: delete it first, or delete its lines on the Logs page")
 			return
 		}
 		purgeSource(w, r, opts, id)

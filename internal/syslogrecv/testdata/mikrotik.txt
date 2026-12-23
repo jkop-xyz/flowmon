@@ -20,6 +20,10 @@
 > <30>dhcp,info dhcp1 assigned 192.168.88.50 to 02:00:00:00:00:02
 = {"time": "", "host": "192.0.2.1", "app": "dhcp", "severity": "info", "message": "dhcp1 assigned 192.168.88.50 to 02:00:00:00:00:02", "fields": {"facility": "daemon", "topics": "dhcp,info"}}
 
+# A DNS query has one topic.
+> <30>Dec  9 10:17:00 MikroTik dns query from 192.168.88.20: #12 example.com. AAAA
+= {"time": "2025-12-09T10:17:00Z", "host": "MikroTik", "app": "dns", "severity": "info", "message": "query from 192.168.88.20: #12 example.com. AAAA", "fields": {"facility": "daemon", "topics": "dns"}}
+
 # bsd-syslog=no also leaves out the PRI: the topics are all that says what the line is.
 > dns,packet question: example.com:A:IN
 = {"time": "", "host": "192.0.2.1", "app": "dns", "severity": "debug", "message": "question: example.com:A:IN", "fields": {"topics": "dns,packet"}}

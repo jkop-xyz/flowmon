@@ -72,12 +72,12 @@ func TestDeletingADataSourcesLines(t *testing.T) {
 	}{
 		{"/api/sources/abc", http.StatusNoContent, ""},
 		{"/api/sources/abc?lines=true", http.StatusOK, "abc"},
-		{"/api/sources/gone/lines", http.StatusOK, "gone"},
-		{"/api/sources/abc/lines", http.StatusConflict, ""}, // it still collects
-		{"/api/sources/" + logstore.FlowmonSource + "/lines", http.StatusBadRequest, ""},
+		{"/api/logs?source=gone", http.StatusOK, "gone"},
+		{"/api/logs?source=gone&q=x", http.StatusOK, ""}, // some of them
+		{"/api/logs?source=abc", http.StatusOK, ""},      // it still collects
 	} {
 		p := &fakePurges{}
-		h := New(Options{UI: builtUI, Sources: fakeSourceList{{Source: datasource.Source{ID: "abc", Kind: "syslog"}}}, LogStore: &LogStoreOptions{Purges: p}})
+		h := New(Options{UI: builtUI, Sources: fakeSourceList{{Source: datasource.Source{ID: "abc", Kind: "syslog"}}}, LogStore: &LogStoreOptions{Engine: logstore.Unavailable(errors.New("closed")), Purges: p}})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, c.path, nil))
 		if rec.Code != c.status || strings.Join(p.asked, ",") != c.asked {
