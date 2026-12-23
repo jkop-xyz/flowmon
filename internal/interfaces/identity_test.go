@@ -118,6 +118,37 @@ func TestARenumberThatIsUndoneGivesTheRoleBack(t *testing.T) {
 	})
 }
 
+// The user took the name "Fiber" back, so the number has the name the router gave it, but from
+// the user: SNMP can't rename it after a reboot either.
+func TestARenumberAfterANameWasTakenBackLeavesOneWAN(t *testing.T) {
+	r, _ := Load(ctx, openStore(t))
+	report(t, r, 1, "ether1", t0)
+	report(t, r, 2, "ether2", t0)
+	setRoles(t, r, map[uint32]Role{1: RoleWAN, 2: RoleLAN})
+	rename(t, r, 1, "Fiber", hour(1))
+	rename(t, r, 1, "ether1", hour(2))
+	report(t, r, 1, "ether2", hour(4))
+	report(t, r, 2, "ether1", hour(4))
+	bothWays(t, r, func(t *testing.T, r *Registry) {
+		wantRoles(t, "renumbered", r, map[uint32]Role{1: "", 2: RoleWAN})
+		if wan := r.WAN(exp); len(wan) != 1 || wan[0].Index != 2 {
+			t.Errorf("WAN %+v", wan)
+		}
+		for at, by := range map[time.Time][2]uint32{hour(3): {1, 2}, hour(5): {2, 1}} {
+			if d := direction(r, by[0], by[1], at); d != flow.DirectionInbound {
+				t.Errorf("a download at %v is %v", at, d)
+			}
+		}
+	})
+	// The next reboot swaps them back.
+	report(t, r, 1, "ether1", hour(6))
+	report(t, r, 2, "ether2", hour(6))
+	bothWays(t, r, func(t *testing.T, r *Registry) {
+		wantRoles(t, "swapped back", r, map[uint32]Role{1: RoleWAN, 2: RoleLAN})
+		allAre(t, "number 1", classes(r, 1, hour(3), hour(7)), classify.IfWAN)
+	})
+}
+
 // Number 2 gave up "lan" before number 1 got it, in the same instant: both are renames.
 func TestTwoRenamesInTheSameInstantKeepTheirOrder(t *testing.T) {
 	r, _ := Load(ctx, openStore(t))
@@ -360,9 +391,45 @@ func (m *memory) RestoreInterfaceRoles(ctx context.Context, e netip.Addr, names 
 	return nil
 }
 
+// undecided says whether the mapping history can't tell which of the numbers is an Interface
+// they share. They have one name, and the user gave that name
+//   - to the last of the numbers that got it, or
+//   - to a number that the router last had by another name, or
+//   - to a number while the router had a third one by it.
+func undecided(mappings []flowstore.MappingRecord, numbers []uint32, at time.Time) bool {
+	now, router := map[uint32]flowstore.MappingRecord{}, map[uint32]string{}
+	byRouter := map[string][]uint32{}
+	for _, m := range mappings { // oldest first
+		if m.ValidFrom.After(at) {
+			continue
+		}
+		now[m.Index] = m
+		if m.Source != SourceUser {
+			router[m.Index] = m.Name
+			byRouter[m.Name] = append(byRouter[m.Name], m.Index)
+		}
+	}
+	last := now[numbers[0]]
+	for _, i := range numbers {
+		if now[i].Name != last.Name {
+			return false
+		}
+		if now[i].ValidFrom.After(last.ValidFrom) {
+			last = now[i]
+		}
+	}
+	for i, m := range now {
+		if m.Name == last.Name && m.Source == SourceUser && router[i] != m.Name {
+			return true
+		}
+	}
+	had := slices.DeleteFunc(byRouter[last.Name], func(i uint32) bool { return i == last.Index })
+	return last.Source == SourceUser || len(had) == 0 || !slices.Contains(numbers, had[len(had)-1])
+}
+
 // One Interface is marked WAN once. Whatever is renamed and renumbered after that, there is
-// never a second WAN, and a restart changes no role at any time, not even when a write
-// failed just before it.
+// never a second WAN, but for the numbers that undecided describes, and a restart changes no
+// role at any time, not even when a write failed just before it.
 func TestAnyRenamesAndRenumbersLeaveOneWAN(t *testing.T) {
 	for seed := range uint64(3000) {
 		rnd := rand.New(rand.NewPCG(seed, 1))
@@ -384,13 +451,36 @@ func TestAnyRenamesAndRenumbersLeaveOneWAN(t *testing.T) {
 				log = append(log, fmt.Sprintf("%d: user %d %s %v", step, index, name, err))
 			} else {
 				rnd.Shuffle(len(ports), func(i, j int) { ports[i], ports[j] = ports[j], ports[i] })
+				failed := false
 				for i, p := range ports {
 					_, err := r.SetName(ctx, exp, uint32(i+1), p, SourceSNMP, hour(step))
 					log = append(log, fmt.Sprintf("%d: snmp %d %s %v", step, i+1, p, err))
+					failed = failed || err != nil
+				}
+				if failed { // the next poll says it again
+					m.fail = func() bool { return false }
+					for i, p := range ports {
+						report(t, r, uint32(i+1), p, hour(step))
+					}
 				}
 			}
 			if wan := r.WAN(exp); len(wan) > 1 {
 				t.Fatalf("seed %d: WAN %+v after %q", seed, wan, log)
+			}
+			for h := 0; h <= step; h++ {
+				at := hour(h).Add(time.Minute)
+				var wan []uint32
+				for index := uint32(1); index <= 3; index++ {
+					if role := r.RoleAt(exp, index, at); role == classify.IfWAN {
+						wan = append(wan, index)
+					}
+					if h == step && (r.RoleAt(exp, index, at) == classify.IfWAN) != (r.RoleOf(exp, index) == RoleWAN) {
+						t.Fatalf("seed %d: number %d is %v now and %q by RoleOf, after %q", seed, index, r.RoleAt(exp, index, at), r.RoleOf(exp, index), log)
+					}
+				}
+				if len(wan) > 1 && !undecided(m.mappings, wan, at) {
+					t.Fatalf("seed %d: numbers %v are WAN in hour %d after %q", seed, wan, h, log)
+				}
 			}
 			m.fail = func() bool { return false }
 			saved := *m

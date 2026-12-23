@@ -315,12 +315,16 @@ func (r *Registry) storeRoles(ctx context.Context, exporter netip.Addr, byName m
 }
 
 // roleLocked is the role of an interface number that stands for id: the one under the
-// Interface's name, or the number's own if it stands for no known one. Callers hold r.mu.
+// Interface's name, or the number's own if it stands for no known one. An Interface whose
+// last name another one has now has none: the role is the other's. Callers hold r.mu.
 func (r *Registry) roleLocked(exporter netip.Addr, index uint32, id *identity) Role {
-	if id != nil {
-		return r.roles[exporter][id.name]
+	switch {
+	case id == nil:
+		return r.indexRoles[exporter][index]
+	case r.ids[exporter].byName[id.name] != id:
+		return ""
 	}
-	return r.indexRoles[exporter][index]
+	return r.roles[exporter][id.name]
 }
 
 // lastReportedLocked is the name an Interface was last reported by: the one source reported

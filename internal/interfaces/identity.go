@@ -81,17 +81,18 @@ type number struct {
 	reported bool // SNMP or an Options Template gave it name, not the user
 	since    time.Time
 	id       *identity
-	// last is the name SNMP or an Options Template last gave it, and lostTo the Interface it
-	// was until another number was reported by that name.
-	last   string
-	lostTo *identity
+	// last is how SNMP or an Options Template last named it, and lastID the Interface it was
+	// then. lostTo is that Interface once another number was reported by the name.
+	last           mapping
+	lastID, lostTo *identity
 }
 
 // identify replays an Exporter's mapping history.
 //
 // A number SNMP or an Options Template reports by a name is the Interface of that name. If
-// the user had renamed that Interface, it moves to the newer number under the reported
-// name, and the older number keeps only the user's name.
+// it was a number reported by that name before, and the user named that one since, it moves
+// to the newer number under the reported name, and the older number keeps only the user's
+// name, even when that is the same one.
 //
 // A name the user gives a number renames its Interface. Only when another number has the
 // name, or the number shares its old one, are they moving names between numbers: then each
@@ -113,7 +114,6 @@ func identify(mappings map[uint32][]mapping) identities {
 
 	ids := identities{spans: map[uint32][]span{}, byName: map[string]*identity{}, past: map[string]*identity{}, alone: map[uint32]string{}}
 	numbers := map[uint32]*number{}
-	newest := map[string]*number{} // by reported name: the number that got it last
 	index := map[*number]uint32{}
 	stand := func(n *number, id *identity, from time.Time) {
 		if n.id == id && len(ids.spans[index[n]]) > 0 {
@@ -144,6 +144,26 @@ func identify(mappings map[uint32][]mapping) identities {
 		}
 		return old, true
 	}
+	// before is the number that was reported by a name before n is, if the user named it since
+	// and it still stands for the Interface of that name.
+	before := func(n *number, name string) (last *number) {
+		by := ids.byName[name]
+		for _, i := range slices.Sorted(maps.Keys(numbers)) {
+			o := numbers[i]
+			if o == n || o.last.name != name || o.reported || o.id == nil {
+				continue
+			}
+			// If the user's name is another one, the number must be the Interface it was then, and
+			// the only one of it, and no other Interface may have the name.
+			if o.id != by && (o.id != o.lastID || o.id.numbers > 1 || by != nil && by.numbers > 0) {
+				continue
+			}
+			if last == nil || o.last.from.After(last.last.from) {
+				last = o
+			}
+		}
+		return last
+	}
 
 	for _, s := range starts {
 		n := numbers[s.index]
@@ -162,7 +182,7 @@ func identify(mappings map[uint32][]mapping) identities {
 					id = prev
 				}
 			}
-		} else if o := newest[s.name]; !held && o != nil && o != n && o.last == s.name && !o.reported && o.id != nil && o.id.numbers == 1 {
+		} else if o := before(n, s.name); o != nil {
 			id, o.lostTo = o.id, o.id
 			stand(o, nil, s.from)
 		} else if id != nil {
@@ -175,24 +195,31 @@ func identify(mappings map[uint32][]mapping) identities {
 		n.name, n.reported, n.since, n.lostTo = s.name, s.source != SourceUser, s.from, nil
 		stand(n, id, s.from)
 		if n.reported {
-			n.last, newest[s.name] = s.name, n
+			n.last, n.lastID = s.mapping, id
 		}
 		if prev == nil || prev == id || prev.numbers > 0 {
 			continue
 		}
-		if !n.reported {
-			prev.handedOver = true
-			continue
-		}
-		// The router gave the number to another Interface. If it had taken this one from a
-		// number the user named, that is the one place left for it.
+		// If it had taken this Interface from a number the user named, that is the one place
+		// left for it, when the router gave n to another one, or when the two share the name.
+		prev.handedOver = !n.reported
+		var back *number
+		shared := false
 		for _, i := range slices.Sorted(maps.Keys(numbers)) {
-			if o := numbers[i]; o.lostTo == prev && ids.byName[o.name] == nil {
-				ids.rename(prev, o.name, SourceUser, s.from)
-				stand(o, prev, s.from)
-				o.lostTo, newest[o.last] = nil, o
-				break
+			o, by := numbers[i], ids.byName[numbers[i].name]
+			if back == nil && o.lostTo == prev && (by == prev || by == nil && n.reported) {
+				back = o
 			}
+			shared = shared || o.id == nil && by == prev
+		}
+		if back != nil {
+			ids.rename(prev, back.name, SourceUser, s.from)
+			stand(back, prev, s.from)
+			back.lostTo = nil
+		} else if shared {
+			// The name is that number's alone now, and so is a role under it.
+			delete(ids.byName, prev.name)
+			ids.past[prev.name] = prev
 		}
 	}
 	for i, n := range numbers {

@@ -2,6 +2,8 @@ package interfaces
 
 import (
 	"fmt"
+	"maps"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -25,6 +27,21 @@ func (o *oldNames) set(index uint32, name, source string, at time.Time) {
 	}
 	m := flowstore.MappingRecord{Exporter: exp, Index: index, Name: name, Source: source, ValidFrom: at}
 	o.current[index], o.stored = m, append(o.stored, m)
+}
+
+// renamedByUser says whether the user named m's number, or one the router had by m's name.
+func (o *oldNames) renamedByUser(m flowstore.MappingRecord) bool {
+	named, had := map[uint32]bool{}, map[uint32]bool{m.Index: true}
+	for _, b := range o.stored {
+		named[b.Index] = named[b.Index] || b.Source == SourceUser
+		had[b.Index] = had[b.Index] || b.Source != SourceUser && b.Name == m.Name
+	}
+	for index := range had {
+		if had[index] && named[index] {
+			return true
+		}
+	}
+	return false
 }
 
 // save stores the names and the roles by name, as they were.
@@ -89,6 +106,68 @@ func TestAnUpgradeGivesARenamedInterfaceItsRoleBackAfterARenumber(t *testing.T) 
 	bothWays(t, r, func(t *testing.T, r *Registry) {
 		wantRoles(t, "number 5 taken", r, map[uint32]Role{5: "", 17: RoleWAN})
 	})
+}
+
+// Whatever version 2.8.0 stored, a number that showed a role shows it after the upgrade. When
+// two numbers have one name, and only one of them is known to be the Interface of that name,
+// that one does. A number that showed no role gets one only if the user renamed its Interface,
+// and a second start changes nothing.
+func TestAnyUpgradeKeepsTheRolesThatWereShown(t *testing.T) {
+	for seed := range uint64(5000) {
+		rnd := rand.New(rand.NewPCG(seed, 2))
+		var o oldNames
+		roles := map[string]string{}
+		var log []string
+		mark := func() {
+			clear(roles)
+			for index := uint32(1); index <= 3; index++ {
+				if role := []string{"wan", "lan", ""}[rnd.IntN(3)]; role != "" && o.current[index].Name != "" {
+					roles[o.current[index].Name] = role
+				}
+			}
+			log = append(log, fmt.Sprintf("roles %v", roles))
+		}
+		ports := []string{"ether1", "ether2", "ether3"}
+		for step := range 8 {
+			switch n := rnd.IntN(4); {
+			case step == 0 || n == 0:
+				if step > 0 {
+					rnd.Shuffle(len(ports), func(i, j int) { ports[i], ports[j] = ports[j], ports[i] })
+				}
+				for i, p := range ports {
+					o.set(uint32(i+1), p, SourceSNMP, hour(step))
+				}
+				log = append(log, fmt.Sprintf("snmp %v", ports))
+			case n == 1:
+				mark()
+			default:
+				index, name := uint32(rnd.IntN(3)+1), []string{"Fiber", "Office", "ether1", "ether2"}[rnd.IntN(4)]
+				o.set(index, name, SourceUser, hour(step))
+				log = append(log, fmt.Sprintf("user %d %s", index, name))
+			}
+		}
+		m := &memory{fail: func() bool { return false }}
+		o.save(t, m, maps.Clone(roles))
+		r := load(t, m)
+		again := load(t, m)
+		for index := uint32(1); index <= 3; index++ {
+			cur := o.current[index]
+			was, is := Role(roles[cur.Name]), r.RoleOf(exp, index)
+			if second := again.RoleOf(exp, index); second != is {
+				t.Fatalf("seed %d: number %d is %q, and %q after a second start, after %q", seed, index, is, second, log)
+			}
+			if is == was || was == "" && o.renamedByUser(cur) {
+				continue
+			}
+			shared := false
+			for other, n := range o.current {
+				shared = shared || is == "" && other != index && n.Name == cur.Name && r.RoleOf(exp, other) == was
+			}
+			if !shared {
+				t.Fatalf("seed %d: number %d was %q and is %q after %q", seed, index, was, is, log)
+			}
+		}
+	}
 }
 
 // The mapping history grows with every reconnect, and the replay of it is most of the work of
