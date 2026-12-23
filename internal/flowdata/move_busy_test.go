@@ -3,7 +3,9 @@ package flowdata_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,13 +23,29 @@ type busyRig struct {
 	flows atomic.Int64
 	// writing says that writes are being made, without which there is nothing to wait for.
 	writing atomic.Bool
-	// perCopy is how many Flows arrive during the copy of each day.
-	perCopy int64
+	// perCopy is how many Flows arrive during the copy of each day, and perCompact during the
+	// Compact after it.
+	perCopy, perCompact int64
 	// failWrites is how many of the writes made on the new engine from now on fail.
 	failWrites atomic.Int32
-	copies     atomic.Int32
-	dir        string
+	// slow is how many times as many Flows arrive as the new engine takes once the first day
+	// with Flows is copied, 0 for no limit.
+	slow atomic.Int64
+	// pause is how many Flows arrive during the first write of Flows on the new engine after
+	// the next copy of a day's Flows.
+	pause, pausing atomic.Int64
+	copies         atomic.Int32
+	// compacts is how many Compacts with maintenance as their context the new engine was asked
+	// for.
+	compacts atomic.Int32
+	dir      string
 }
+
+type maintenanceKey struct{}
+
+// maintenance is the context of the Compact that Flowmon's maintenance asks the Router for,
+// which tells it from the one a copy makes.
+var maintenance = context.WithValue(ctx, maintenanceKey{}, true)
 
 // countWrites is the engine being moved from; it counts the Flows written to it.
 type countWrites struct {
@@ -54,7 +72,7 @@ func (r *busyRig) waitRows(ctx context.Context, n int64) error {
 }
 
 // busyTarget is the engine being moved to. Its copy of a day lasts until perCopy Flows have
-// arrived, and while it compacts, which lasts until some have, it refuses writes, as DuckDB
+// arrived, and while it compacts, which lasts until perCompact have, it refuses writes, as DuckDB
 // does once they have waited for longer than they may.
 type busyTarget struct {
 	flowdata.Store
@@ -68,14 +86,20 @@ func (b busyTarget) ReplaceDay(ctx context.Context, t flowdata.Table, day time.T
 		if err := b.r.waitRows(ctx, b.r.perCopy); err != nil {
 			return err
 		}
+		if n := b.r.pause.Swap(0); n > 0 {
+			b.r.pausing.Store(n)
+		}
 	}
 	return b.Store.ReplaceDay(ctx, t, day, rows)
 }
 
 func (b busyTarget) Compact(ctx context.Context) error {
+	if ctx.Value(maintenanceKey{}) != nil {
+		b.r.compacts.Add(1)
+	}
 	b.compacting.Store(true)
 	defer b.compacting.Store(false)
-	if err := b.r.waitRows(ctx, 1); err != nil {
+	if err := b.r.waitRows(ctx, b.r.perCompact); err != nil {
 		return err
 	}
 	return b.Store.Compact(ctx)
@@ -88,11 +112,20 @@ func (b busyTarget) Write(ctx context.Context, fs []flow.Flow) error {
 	if b.r.failWrites.Add(-1) >= 0 {
 		return errors.New("injected: the new engine failed")
 	}
+	if err := b.r.waitRows(ctx, b.r.pausing.Swap(0)); err != nil {
+		return err
+	}
+	if n := b.r.slow.Load(); n > 0 && b.r.copies.Load() > 0 {
+		// Not for long: outside a copy nothing arrives until this returns.
+		wctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_ = b.r.waitRows(wctx, n*int64(len(fs)))
+	}
 	return b.Store.Write(ctx, fs)
 }
 
 func newBusyRig(t *testing.T, perCopy int64) *busyRig {
-	r := &busyRig{rig: newRig(t), perCopy: perCopy, dir: t.TempDir()}
+	r := &busyRig{rig: newRig(t), perCopy: perCopy, perCompact: 1, dir: t.TempDir()}
 	r.fill(4, 200)
 	r.reboot()
 	return r
@@ -218,33 +251,175 @@ func TestAMoveOfABusyStoreSurvivesARestart(t *testing.T) {
 	})
 }
 
-// More arrives than the file may hold. The move says so and doesn't switch, writes go on,
-// and it finishes when less arrives.
+// More arrives than the file may hold. The move gives up the copy at once, says so and
+// doesn't switch, writes go on, and it finishes once nothing arrives.
 func TestAMoveSaysWhenMoreArrivesThanItCanKeep(t *testing.T) {
-	restore := flowdata.KeepLimits(100, 1, 60)
-	t.Cleanup(restore)
-	r := newBusyRig(t, 6000)
-	_, stop := r.writeAlways()
-	defer stop()
+	const forever = 1 << 40
+	for name, during := range map[string]func(r *busyRig){
+		"while the day is copied": func(r *busyRig) { r.perCopy = forever },
+		"while it is compacted":   func(r *busyRig) { r.perCompact = forever },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(flowdata.KeepLimits(100, 1, 60))
+			r := newBusyRig(t, 0)
+			during(r)
+			_, stop := r.writeAlways()
+			defer stop()
+			if err := r.mover.Start(ctx, "other"); err != nil {
+				t.Fatal(err)
+			}
+			r.waitWaiting("than there is room to keep")
+			if s := r.mover.Status(); s.Phase != storemove.Moving {
+				t.Fatalf("status %+v", s)
+			}
+			stop()
+			r.waitPhase(storemove.Switched)
+			same(t, "after the move", dump(t, r.router), dump(t, r.ref))
+		})
+	}
+}
+
+// An engine that takes Flows more slowly than they arrive never catches up, and each round of
+// what was kept takes longer than the last. The move doesn't wait for rounds to end before it
+// says so, and finishes when the engine is fast enough.
+func TestAMoveSaysWhenTheNewEngineIsTooSlow(t *testing.T) {
+	t.Cleanup(flowdata.KeepLimits(100, 1<<30, 60))
+	t.Cleanup(flowdata.OutpacedAfter(500 * time.Millisecond))
+	r := newBusyRig(t, 400)
+	r.slow.Store(20)
+	r.moveAndCompare(func(*sync.RWMutex) {
+		r.waitWaiting("slower than they arrive")
+		r.slow.Store(0)
+	})
+}
+
+// During one write of what was kept, three times more arrives than during the whole copy of
+// the day. An engine that catches up after that isn't too slow, and no day is copied twice.
+func TestAPauseOfTheNewEngineIsNotTooSlow(t *testing.T) {
+	t.Cleanup(flowdata.KeepLimits(100, 1<<30, 60))
+	r := newBusyRig(t, 400)
+	r.pause.Store(1200)
+	r.moveAndCompare(func(*sync.RWMutex) {})
+	days, err := r.router.Days(ctx, flowdata.TableFlows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := int(r.copies.Load()); n != len(days) {
+		t.Errorf("%d copies of %d days", n, len(days))
+	}
+}
+
+// waitWaiting returns once the move says that it waits, for a reason that has why in it.
+func (r *busyRig) waitWaiting(why string) {
+	r.t.Helper()
+	for deadline := time.Now().Add(60 * time.Second); !strings.Contains(r.mover.Status().Waiting, why); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("the move doesn't say %q: %+v", why, r.mover.Status())
+		}
+	}
+}
+
+// keptFiles is how many files of kept writes this process has open. They have no name.
+func keptFiles(t *testing.T) (n int) {
+	t.Helper()
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("no /proc to see open files in")
+	}
+	for _, fd := range fds {
+		if to, _ := os.Readlink("/proc/self/fd/" + fd.Name()); strings.Contains(to, "flowmon-move-") {
+			n++
+		}
+	}
+	return n
+}
+
+// The file takes room until it is closed, up to gigabytes of it, so a move that ends in the
+// middle of a copy closes it at once.
+func TestAnEndedMoveClosesTheFileOfKeptWrites(t *testing.T) {
+	for name, end := range map[string]func(r *busyRig) error{
+		"cancel":   func(r *busyRig) error { return r.mover.Cancel(ctx) },
+		"shutdown": func(r *busyRig) error { r.mover.Close(); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(flowdata.KeepLimits(100, 1<<30, 60))
+			r := newBusyRig(t, 1<<40) // no copy ends
+			_, stop := r.writeAlways()
+			defer stop()
+			if err := r.mover.Start(ctx, "other"); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(60 * time.Second); keptFiles(t) == 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("nothing is kept in a file: %+v", r.mover.Status())
+				}
+			}
+			if err := end(r); err != nil {
+				t.Fatal(err)
+			}
+			if n := keptFiles(t); n != 0 {
+				t.Errorf("%d files of kept writes are still open", n)
+			}
+		})
+	}
+}
+
+// Maintenance compacts every ten minutes. On the new engine that could keep the writes of a
+// copy waiting for longer than they may, so it is asked for that only while the move rests.
+func TestMaintenanceLeavesTheNewEngineAloneWhileADayIsCopied(t *testing.T) {
+	r := newBusyRig(t, 1)
+	r.perCompact = 0
+	r.writing.Store(true) // nothing is written, so the copy goes on until this is false
 	if err := r.mover.Start(ctx, "other"); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(60 * time.Second); r.mover.Status().Waiting == ""; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the move doesn't say that it waits: %+v", r.mover.Status())
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(60 * time.Second); !done(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %+v", what, r.mover.Status())
+			}
 		}
 	}
-	stop()
-	if s := r.mover.Status(); s.Phase != storemove.Moving {
-		t.Fatalf("status %+v", s)
+	compact := func() {
+		t.Helper()
+		if err := r.router.Compact(maintenance); err != nil {
+			t.Fatal(err)
+		}
 	}
-	r.mover.Close()
-	restore()
-	r.perCopy = 0
-	r.reboot()
-	_, stop = r.writeAlways()
-	defer stop()
-	r.waitPhase(storemove.Switched)
-	stop()
-	same(t, "after the move", dump(t, r.router), dump(t, r.ref))
+	wait("no copy began", func() bool { return r.copies.Load() > 0 })
+	compact()
+	if r.compacts.Load() != 0 {
+		t.Error("the new engine was compacted while a day was copied to it")
+	}
+	if err := r.mover.Pause(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.writing.Store(false)
+	wait("the new engine isn't compacted while the move is paused", func() bool { compact(); return r.compacts.Load() > 0 })
+}
+
+// The latest name of an ASN Owner is the one it has, so the writes kept during a copy have to
+// be made in the order they arrived, whether they were kept in memory or in the file.
+func TestKeptWritesAreMadeInOrder(t *testing.T) {
+	for name, mem := range map[string]int{"in memory": 100, "in memory, then in the file": 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(flowdata.KeepLimits(mem, 1<<30, 60))
+			r := newRig(t)
+			r.fill(1, 20)
+			release := holdFirstCopy(t, r)
+			for i := range 6 {
+				f := aFlow(0, today.Add(time.Duration(i)*time.Second))
+				f.PeerASNOrg = fmt.Sprintf("Name %d", i)
+				for _, s := range []flowdata.Store{r.router, r.ref} {
+					if err := s.Write(ctx, []flow.Flow{f}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			release()
+			r.waitPhase(storemove.Switched)
+			same(t, "after the move", dump(t, r.router), dump(t, r.ref))
+		})
+	}
 }

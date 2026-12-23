@@ -192,6 +192,7 @@ The Flow Store grows with traffic and raw retention: raw Flows take by far the m
   Dropped data's space is reused before the file grows, but the file doesn't shrink, so the file on disk can stay larger than the data. Leave headroom: the cap is checked every ten minutes, it waits while a Reprocess runs, and a backup needs space of its own (below).
 - **`FLOWMON_FLOW_STORE_MEMORY_LIMIT`** (default `1GB`) bounds DuckDB's memory. Large queries spill to `/data/flows.duckdb.tmp/` rather than use more. Lower it on a small host, such as `400MB` on a Raspberry Pi with 1 GB.
 - **`FLOWMON_FLOW_STORE_THREADS`** limits DuckDB's threads (default: one per CPU). Lower it so queries leave CPU for collection on a small host.
+- **Moving Flow Data** to ClickHouse or back needs room in `/data` as well. What arrives while a day is copied is kept in a file there, about 110 bytes for each record after the first 300,000. A home network rarely needs one, but on a busy network it can grow to 4 GiB, and a second one can grow while the first is read back. Flowmon always leaves 1 GiB of the disk free. The files have no name, so only `df` shows them, they don't count towards `FLOWMON_FLOW_STORE_MAX_GB`, and they are gone when the day is copied or the move is cancelled. See [Running Flowmon with ClickHouse](clickhouse.md).
 
 ### The Log Store
 

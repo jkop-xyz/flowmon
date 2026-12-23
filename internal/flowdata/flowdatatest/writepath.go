@@ -740,8 +740,8 @@ func testWriteHealth(t *testing.T, newEngine NewEngine) {
 	eq(t, "hour", rows(t, s, flowdata.TableHealthHour, day0), []flowdata.Row{{h, "ap", "cpu", 40.0, uint32(2), 10.0, 30.0}})
 }
 
-// What a cancelled Compact didn't get to is done by the next one. A store move counts rows
-// after a Compact, so rows left behind would make a day differ from its copy for good.
+// What a cancelled Compact didn't get to is done by the next one. Partial rows left behind
+// would take space, and time in every read, for good.
 func testCompactCancelled(t *testing.T, newEngine NewEngine) {
 	s := newEngine(t)
 	for range 3 {

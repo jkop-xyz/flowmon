@@ -53,9 +53,9 @@ type Router struct {
 	// writes to finish, can't wait on a lock a write waits on. They learn that a day is
 	// being copied from the atomic copy, not from opMu.
 	//
-	// opMu lets one write at a time run, and guards the contents of the copy. The mover
-	// takes it for the moment it cuts a day. A Write holds it until its batch is stored or
-	// given up, tries included, so no day is cut and no engine switched with half a batch in.
+	// opMu lets one write at a time run. The mover takes it for the moment it cuts a day. A
+	// Write holds it until its batch is stored or given up, tries included, so no day is cut
+	// and no engine switched with half a batch in.
 	opMu *semaphore.Weighted
 	// copy is the day being copied, if one is. Set and cleared by the mover; read by anyone.
 	copy atomic.Pointer[dayCopy]
@@ -107,6 +107,10 @@ var (
 	// tailRows is how many kept rows are left for the last round of a copy, which is
 	// applied while writes wait.
 	tailRows = 10_000
+	// outpacedAfter is how long the new engine may go without getting closer to what arrives,
+	// while it is given what was kept. It is well above the longest pause of an engine that
+	// keeps up: a single write may take 4*targetTimeout.
+	outpacedAfter = 3 * time.Minute
 )
 
 // ErrMoving is returned for a call that can't be made while Flow Data moves between engines.
@@ -374,30 +378,92 @@ func (r *Router) RecordSeen(ctx context.Context, obs []Seen) error {
 
 // dayCopy is a day being copied. While it is, nothing is written to the new engine, which
 // is busy replacing the day: every write is made on the old engine at once and kept here,
-// in the order it arrived, for the new engine once the day is in. opMu guards it.
+// in the order it arrived, for the new engine once the day is in.
 type dayCopy struct {
+	// stop ends what the copy is doing, for one that can't succeed any more.
+	stop context.CancelFunc
+	// mu guards what follows. It is not opMu, which a write to an engine that is away holds
+	// for as long as that lasts: a copy that is cancelled frees its file without waiting for it.
+	mu   sync.Mutex
 	kept kept
-	// failed is why a write couldn't be kept, which fails the copy.
+	// failed is why the copy failed. Nothing is kept after that.
 	failed error
 	// days are the days of every write kept, applied or not, which are copied again when the
 	// copy fails.
 	days map[time.Time]bool
+	// behind is how many rows were kept and aren't on the new engine yet. least is the
+	// lowest it has been since the first of them was applied, and leastAt when that was.
+	behind, least int
+	leastAt       time.Time
+}
+
+// keep keeps o, which goes to days, and reports whether the copy answers for it. When it
+// has failed already, it doesn't.
+func (c *dayCopy) keep(o op, days []time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return false
+	}
+	if c.days == nil {
+		c.days = map[time.Time]bool{}
+	}
+	for _, d := range days {
+		c.days[storemove.Day(d)] = true
+	}
+	c.behind += o.rows()
+	if c.failed = c.kept.add(o.own()); c.failed != nil {
+		c.kept.close()
+		c.stop()
+	}
+	return true
+}
+
+// take returns what was kept since the last call.
+func (c *dayCopy) take() (kept, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return kept{}, c.failed
+	}
+	k := c.kept
+	c.kept = kept{dir: k.dir}
+	return k, nil
+}
+
+// applied notes that rows more of what was kept are on the new engine. It returns errOutpaced
+// when that engine no longer gets closer to what arrives.
+func (c *dayCopy) applied(rows int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.behind -= rows
+	switch now := time.Now(); {
+	case c.leastAt.IsZero() || c.behind < c.least:
+		c.least, c.leastAt = c.behind, now
+	case now.Sub(c.leastAt) > outpacedAfter:
+		return errOutpaced
+	}
+	return nil
+}
+
+// fail ends a copy that failed with err. It frees what is kept, and returns the days of the
+// writes that were kept and why the copy failed first.
+func (c *dayCopy) fail(err error) ([]time.Time, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed == nil {
+		c.failed = err
+	}
+	c.kept.close()
+	return slices.Collect(maps.Keys(c.days)), c.failed
 }
 
 // toTarget makes a write, which goes to days, on the new engine, or keeps it while a day is
 // being copied. opMu is held.
 func (r *Router) toTarget(target *Side, o op, days []time.Time) {
 	if c := r.copy.Load(); c != nil {
-		if c.days == nil {
-			c.days = map[time.Time]bool{}
-		}
-		for _, d := range days {
-			c.days[storemove.Day(d)] = true
-		}
-		if c.failed == nil {
-			if c.failed = c.kept.add(o.own()); c.failed != nil {
-				c.kept.close()
-			}
+		if !c.keep(o, days) {
+			r.taint(days...)
 		}
 		return
 	}
@@ -748,15 +814,15 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time, dir
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &dayCopy{kept: kept{dir: dir}}
+	c := &dayCopy{stop: cancel, kept: kept{dir: dir}}
 	defer func() {
 		// Writes kept for the new engine and dropped with a failed copy, or half applied by
 		// it, are on the old engine only: every day they touch is copied again. When ctx has
 		// ended the move is cancelled, which forgets those days, or Flowmon is stopping.
-		if err != nil && r.lockOps(ctx) == nil {
-			r.taint(slices.Collect(maps.Keys(c.days))...)
-			c.kept.close()
-			r.opMu.Release(1)
+		if err != nil {
+			var days []time.Time
+			days, err = c.fail(err)
+			r.taint(days...)
 		}
 	}()
 	feeds, err := r.cut(cctx, from, day, c)
@@ -789,10 +855,10 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time, dir
 	}
 	// Before the kept writes are made and while more are kept: on DuckDB this rewrites the hour
 	// Rollups of a whole month, and writes would wait for it.
-	if err := to.Store.Compact(ctx); err != nil {
+	if err := to.Store.Compact(cctx); err != nil {
 		return 0, fmt.Errorf("compacting the copy: %w", err)
 	}
-	if err := r.replay(ctx, to, c); err != nil {
+	if err := r.replay(cctx, to, c); err != nil {
 		return 0, err
 	}
 	// A copied list is as built, and as stale, as the one it was copied from. This reads the
@@ -925,40 +991,33 @@ func (r *Router) emptyTargetOnly(ctx context.Context, from, to *Side, day time.T
 // replay writes what was kept during the copy to the new engine, in rounds that don't hold
 // writes, until a short tail is left; that is written under opMu so nothing can slip in
 // after it. Each round empties the buffer, so what waits is only what arrived during it,
-// which is less each time as long as the new engine is faster than what arrives.
+// which is less each time as long as the new engine is faster than what arrives. When it
+// isn't, applied says so.
 func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
-	last, grew := math.MaxInt, 0
 	for {
 		if err := r.lockOps(ctx); err != nil {
 			return err
 		}
-		if c.failed != nil {
+		k, err := c.take()
+		if err != nil {
 			r.opMu.Release(1)
-			return c.failed
+			return err
 		}
-		k := c.kept
-		c.kept = kept{dir: k.dir}
 		if k.rows <= tailRows {
 			r.copy.Store(nil)
-			err := applyAll(ctx, to, &k)
+			err := applyAll(ctx, to, c, &k)
 			r.opMu.Release(1)
 			return err
 		}
 		r.opMu.Release(1)
-		if k.rows < last {
-			grew = 0
-		} else if grew++; grew == 3 {
-			k.close()
-			return errOutpaced
-		}
-		last = k.rows
-		if err := applyAll(ctx, to, &k); err != nil {
+		if err := applyAll(ctx, to, c, &k); err != nil {
 			return err
 		}
 	}
 }
 
-func applyAll(ctx context.Context, to *Side, k *kept) error {
+// applyAll makes the writes in k, which c kept, on the new engine.
+func applyAll(ctx context.Context, to *Side, c *dayCopy, k *kept) error {
 	return k.each(func(o op) error {
 		// A write that fails leaves a gap, so the failure fails the copy.
 		wctx, cancel := context.WithTimeout(ctx, 4*targetTimeout)
@@ -966,6 +1025,6 @@ func applyAll(ctx context.Context, to *Side, k *kept) error {
 		if err := o.apply(wctx, to.Store); err != nil {
 			return fmt.Errorf("writing what arrived while the day was copied: %w", err)
 		}
-		return nil
+		return c.applied(o.rows())
 	})
 }
