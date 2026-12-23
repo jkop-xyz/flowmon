@@ -66,18 +66,25 @@ type Store interface {
 	// bytes (100 when unset, at most MaxFlowGroups). q's sort and offset don't apply.
 	FlowGroups(ctx context.Context, q FlowQuery, by FlowGroupBy) (FlowGroupPage, error)
 	Flow(ctx context.Context, id string) (FlowDetail, error)
+	// DeviceTraffic says which traffic counts as a Device's, for the reads that take one.
+	DeviceTraffic(ctx context.Context, q DeviceQuery) (DeviceTraffic, error)
 	HostAddresses(ctx context.Context, q HostQuery) ([]string, error)
 	HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error)
 	HostDetail(ctx context.Context, q HostQuery) (HostSummary, error)
 	// HostPeers lists who a Local Host or Device talked to, per service, from raw Flows.
 	HostPeers(ctx context.Context, q PeersQuery) (PeersResult, error)
+	// RemoteCoverage is the Coverage of an answer to q, which depends only on its times: a
+	// caller that sets the answer beside another one asks that one for the same time.
+	RemoteCoverage(ctx context.Context, q RemoteQuery) (Coverage, error)
 	TopRemoteIPs(ctx context.Context, q RemoteQuery) (RemoteResult, error)
 	RemoteIP(ctx context.Context, ip netip.Addr, q RemoteQuery) (RemoteDetail, error)
 	TopDomains(ctx context.Context, q DomainQuery) (DomainResult, error)
 	LatestDNS(ctx context.Context, source string, within time.Duration) (time.Time, []DNSQuery, error)
 	DNSQueries(ctx context.Context, from, to time.Time, limit int) ([]DNSQuery, error)
 	DNSSummary(ctx context.Context, f DNSFilter) (DNSSummary, error)
-	DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]DNSServer, error)
+	// DNSServers lists the servers a Local Host or Device sent DNS to, busiest first, from raw
+	// Flows.
+	DNSServers(ctx context.Context, q DNSServersQuery) ([]DNSServer, error)
 	DNSUses(ctx context.Context, from, to time.Time, devs Devices) ([]DNSUse, error)
 	RemoteNames(ctx context.Context, ip netip.Addr, from, to time.Time, limit int) ([]RemoteName, error)
 	// ASNName is the ASN Owner stored for asn, or "".
@@ -108,12 +115,15 @@ type Store interface {
 	InterfacePeaks(ctx context.Context, ifaces []InterfaceRef, from, to time.Time, step time.Duration) ([]InterfacePeak, error)
 	// LatestHealth leaves HealthNow.Boot nil: when a device booted is state.
 	LatestHealth(ctx context.Context, source string) (map[string]HealthNow, error)
-	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]HealthPoint, error)
+	// HealthSeries is a device's readings over [from, to), in buckets of step.
+	HealthSeries(ctx context.Context, source string, from, to time.Time) (points []HealthPoint, step time.Duration, err error)
 	SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]SNMPHour, error)
 	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]InterfaceHour, error)
 	ObserveSeen(ctx context.Context, src SeenSource, g Granularity, from, to time.Time, devs Devices) ([]Seen, error)
 	OldestRollup(ctx context.Context) (time.Time, error)
-	UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time) (unseen []Seen, known map[string]bool, err error)
+	// UnseenOf counts by Device: obs are rows under the MACs they were seen with, unseen and
+	// known have the MAC a merged one counts as.
+	UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time, devs Devices) (unseen []Seen, known map[string]bool, err error)
 	// SeenOf lists what a Device did first; merged are the MACs merged into mac.
 	SeenOf(ctx context.Context, mac string, merged []string, limit int) ([]Seen, error)
 }

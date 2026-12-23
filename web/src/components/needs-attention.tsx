@@ -1,9 +1,9 @@
 import { Check, CircleDashed, ExternalLink } from "lucide-react"
 import type { ReactNode } from "react"
-import { Link } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
 import { ApproveButton } from "@/components/exporter-approval"
+import { Link } from "@/components/link"
 import { Section, TimeAgo } from "@/components/page"
 import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"

@@ -523,6 +523,20 @@ func testTailFilter(t *testing.T, newEngine NewEngine) {
 	if len(again.Lines) != 0 {
 		t.Errorf("repeat returned %d lines", len(again.Lines))
 	}
+	// Without a cursor, Next is after the newest line of all, also when none matches: a
+	// stream that starts there gets only what arrives later.
+	none := f
+	none.From = ls[0].Time.Add(1000 * 24 * time.Hour)
+	tp, err = e.Tail(ctx, none, "")
+	must(t, err)
+	if len(tp.Lines) != 0 {
+		t.Errorf("a filter that matches nothing returned %d lines", len(tp.Lines))
+	}
+	late := stamp(fixture())[:1]
+	must(t, e.Append(ctx, late))
+	tp, err = e.Tail(ctx, logstore.Filter{}, tp.Next)
+	must(t, err)
+	same(t, "after the newest line", tp.Lines, late)
 }
 
 func testSession(t *testing.T, newEngine NewEngine) {

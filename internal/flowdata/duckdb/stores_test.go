@@ -93,19 +93,13 @@ func (s *stores) QuietDevices(ctx context.Context, from, to time.Time) ([]flowst
 	return s.state.QuietDevices(ctx, from, to, busy)
 }
 
-// HostAddresses and Flows by Device read the merges first.
-func (s *stores) HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error) {
-	if q.MAC != "" {
-		q.MACs, _ = s.state.MergedMACs(ctx, q.MAC)
+// DeviceTraffic reads the router hops and merges first.
+func (s *stores) DeviceTraffic(ctx context.Context, q flowdata.DeviceQuery) (flowdata.DeviceTraffic, error) {
+	var err error
+	if q.Devices, err = s.state.DeviceState(ctx); err != nil {
+		return flowdata.DeviceTraffic{}, err
 	}
-	return s.engine.HostAddresses(ctx, q)
-}
-
-func (s *stores) Flows(ctx context.Context, q flowdata.FlowQuery) (flowdata.FlowPage, error) {
-	if q.Device != "" {
-		q.DeviceMACs, _ = s.state.MergedMACs(ctx, q.Device)
-	}
-	return s.engine.Flows(ctx, q)
+	return s.engine.DeviceTraffic(ctx, q)
 }
 
 func (s *stores) Close() error { return s.file.Close() }

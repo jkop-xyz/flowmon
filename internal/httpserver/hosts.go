@@ -26,6 +26,7 @@ type HostOptions struct {
 		HostTraffic(ctx context.Context, q flowdata.HostQuery) (flowdata.HostTrafficResult, error)
 		HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
 		HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.PeersResult, error)
+		RemoteCoverage(ctx context.Context, q flowdata.RemoteQuery) (flowdata.Coverage, error)
 		TopRemoteIPs(ctx context.Context, q flowdata.RemoteQuery) (flowdata.RemoteResult, error)
 	}
 	Directory *hosts.Directory
@@ -168,30 +169,36 @@ func registerHosts(rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, map[string]any{"names": out})
 	})
 
-	hostQuery := func(w http.ResponseWriter, r *http.Request) (flowdata.HostQuery, bool) {
+	// subjectQuery reads the host parameter and the range. A Device (mac is set) is not in the
+	// query yet: ofDevice adds its traffic, over the range the answer covers.
+	subjectQuery := func(w http.ResponseWriter, r *http.Request) (q flowdata.HostQuery, mac flow.MAC, ok bool) {
 		if ho == nil || ho.Store == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "flow store not available")
-			return flowdata.HostQuery{}, false
+			return q, mac, false
 		}
 		key, mac, err := parseSubject(r.URL.Query().Get("host"))
 		if err != nil {
 			errorJSON(w, http.StatusBadRequest, err.Error())
-			return flowdata.HostQuery{}, false
+			return q, mac, false
 		}
 		bq, err := bandwidthQuery(r, opts.Now())
 		if err != nil {
 			errorJSON(w, http.StatusBadRequest, err.Error())
-			return flowdata.HostQuery{}, false
+			return q, mac, false
 		}
-		merged, err := mergedMACs(r.Context(), opts, mac)
-		if queryError(w, r, opts.Logger, "hosts", err) {
-			return flowdata.HostQuery{}, false
+		return flowdata.HostQuery{Host: key, From: bq.From, To: bq.To, Exporter: bq.Exporter,
+			HostGroups: hostGroups(r.Context(), opts)}, mac, true
+	}
+	hostQuery := func(w http.ResponseWriter, r *http.Request) (flowdata.HostQuery, flow.MAC, bool) {
+		q, mac, ok := subjectQuery(w, r)
+		if !ok {
+			return q, mac, false
 		}
-		return flowdata.HostQuery{Host: key, MAC: mac, MACs: merged, From: bq.From, To: bq.To, Exporter: bq.Exporter,
-			HostGroups: hostGroups(r.Context(), opts)}, true
+		q, err := ofDevice(r.Context(), opts, q, mac)
+		return q, mac, !queryError(w, r, opts.Logger, "device traffic", err)
 	}
 	rt.handle(auth.Read, "GET /api/local-hosts/summary", func(w http.ResponseWriter, r *http.Request) {
-		q, ok := hostQuery(w, r)
+		q, _, ok := hostQuery(w, r)
 		if !ok {
 			return
 		}
@@ -202,7 +209,7 @@ func registerHosts(rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
 	})
 	rt.handle(auth.Read, "GET /api/local-hosts/traffic", func(w http.ResponseWriter, r *http.Request) {
-		q, ok := hostQuery(w, r)
+		q, _, ok := hostQuery(w, r)
 		if !ok {
 			return
 		}
@@ -217,12 +224,12 @@ func registerHosts(rt *router, opts Options) {
 	// is the Remote IP lists and Local Peers, which have no service per Peer, and says it
 	// is not exact and why.
 	rt.handle(auth.Read, "GET /api/local-hosts/peers", func(w http.ResponseWriter, r *http.Request) {
-		q, ok := hostQuery(w, r)
+		q, mac, ok := hostQuery(w, r)
 		if !ok {
 			return
 		}
-		pq := flowdata.PeersQuery{From: q.From, To: q.To, Exporter: q.Exporter, Device: q.MAC, DeviceMACs: q.MACs}
-		if q.MAC == "" {
+		pq := flowdata.PeersQuery{From: q.From, To: q.To, Exporter: q.Exporter, Device: q.Device}
+		if q.Device == nil {
 			addrs, err := ho.Store.HostAddresses(r.Context(), q)
 			if queryError(w, r, opts.Logger, "local host addresses", err) {
 				return
@@ -233,17 +240,18 @@ func registerHosts(rt *router, opts Options) {
 		if queryError(w, r, opts.Logger, "local host peers", err) {
 			return
 		}
+		var shared []flowdata.SharedAddress
 		if !res.Exact {
 			reason := res.Reason
-			if res, ok = peersFromLists(w, r, opts, q, pq); !ok {
+			if res, shared, ok = peersFromLists(w, r, opts, q, mac); !ok {
 				return
 			}
 			res.Reason = reason
 		}
-		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
+		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts), SharedAddresses: shared})
 	})
 	rt.handle(auth.Read, "GET /api/local-hosts/remote-ips", func(w http.ResponseWriter, r *http.Request) {
-		q, ok := hostQuery(w, r)
+		q, mac, ok := subjectQuery(w, r)
 		if !ok {
 			return
 		}
@@ -256,43 +264,68 @@ func registerHosts(rt *router, opts Options) {
 			}
 			limit = n
 		}
-		addrs, err := ho.Store.HostAddresses(r.Context(), q)
-		if queryError(w, r, opts.Logger, "local host addresses", err) {
+		rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, Limit: limit, Now: opts.Now()}
+		if !remoteSort(w, r, &rq) {
 			return
 		}
-		rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs, Limit: limit, Now: opts.Now()}
-		if !remoteSort(w, r, &rq) {
+		cov, err := ho.Store.RemoteCoverage(r.Context(), rq)
+		if queryError(w, r, opts.Logger, "local host remote IPs", err) {
+			return
+		}
+		q, err = ofDevice(r.Context(), opts, during(q, cov), mac)
+		if queryError(w, r, opts.Logger, "device traffic", err) {
+			return
+		}
+		rq.LocalHosts, err = ho.Store.HostAddresses(r.Context(), q)
+		if queryError(w, r, opts.Logger, "local host addresses", err) {
 			return
 		}
 		res, err := ho.Store.TopRemoteIPs(r.Context(), rq)
 		if queryError(w, r, opts.Logger, "local host remote IPs", err) {
 			return
 		}
-		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts)})
+		writeJSON(w, http.StatusOK, withIncomplete{Result: res, IncompleteFrom: incompleteFrom(opts), SharedAddresses: sharedAddresses(q.Device)})
 	})
 }
 
+// ofDevice is q about the Device mac: the traffic that counts as the Device's in q's range. A
+// zero mac leaves q about its Local Host.
+func ofDevice(ctx context.Context, opts Options, q flowdata.HostQuery, mac flow.MAC) (flowdata.HostQuery, error) {
+	var err error
+	q.Device, err = deviceTraffic(ctx, opts, mac, q.From, q.To, q.Exporter)
+	return q, err
+}
+
 // peersFromLists answers a Talked to table from Top Remote IPs and the Local Peers of the
-// Rollups, for a range raw Flows can't answer. Their rows have no service.
-func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flowdata.HostQuery, pq flowdata.PeersQuery) (flowdata.PeersResult, bool) {
+// Rollups, for a range raw Flows can't answer. Their rows have no service. The Remote IP
+// lists count whole hours or days, and the Local Peers are read over the same time. The
+// lists know no MAC, so for a Device they count everything on its addresses, and shared says
+// which of those another Device had as well.
+func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flowdata.HostQuery, mac flow.MAC) (res flowdata.PeersResult, shared []flowdata.SharedAddress, ok bool) {
 	ho := opts.Hosts
-	res := flowdata.PeersResult{From: q.From.UTC(), To: q.To.UTC(), Items: []flowdata.PeerRow{}}
-	addrs := pq.LocalHosts
-	if q.MAC != "" {
-		var err error
-		if addrs, err = ho.Store.HostAddresses(r.Context(), q); queryError(w, r, opts.Logger, "local host addresses", err) {
-			return res, false
-		}
-	}
-	remote, err := ho.Store.TopRemoteIPs(r.Context(), flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs,
-		Limit: peerListRows, Now: opts.Now()})
+	res.Items = []flowdata.PeerRow{}
+	rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, Limit: peerListRows, Now: opts.Now()}
+	cov, err := ho.Store.RemoteCoverage(r.Context(), rq)
 	if queryError(w, r, opts.Logger, "local host remote IPs", err) {
-		return res, false
+		return res, nil, false
+	}
+	res.From, res.To, res.Source = cov.From, cov.To, cov.Source
+	q, err = ofDevice(r.Context(), opts, during(q, cov), mac)
+	if queryError(w, r, opts.Logger, "device traffic", err) {
+		return res, nil, false
+	}
+	rq.LocalHosts, err = ho.Store.HostAddresses(r.Context(), q)
+	if queryError(w, r, opts.Logger, "local host addresses", err) {
+		return res, nil, false
+	}
+	remote, err := ho.Store.TopRemoteIPs(r.Context(), rq)
+	if queryError(w, r, opts.Logger, "local host remote IPs", err) {
+		return res, nil, false
 	}
 	q.Limit = peerListRows
 	detail, err := ho.Store.HostDetail(r.Context(), q)
 	if queryError(w, r, opts.Logger, "local host", err) {
-		return res, false
+		return res, nil, false
 	}
 	for _, it := range remote.Items {
 		res.Items = append(res.Items, flowdata.PeerRow{Peer: it.RemoteIP, Kind: flowdata.PeerKindRemote, Country: it.Country,
@@ -304,7 +337,16 @@ func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flow
 	}
 	slices.SortStableFunc(res.Items, func(a, b flowdata.PeerRow) int { return cmp.Compare(b.TotalBytes, a.TotalBytes) })
 	res.Truncated = remote.Count > len(remote.Items) || len(detail.LocalPeers) == peerListRows
-	return res, true
+	return res, sharedAddresses(q.Device), true
+}
+
+// during is q over the time cov counts, cut to the longest range a query accepts.
+func during(q flowdata.HostQuery, cov flowdata.Coverage) flowdata.HostQuery {
+	q.From, q.To = cov.From, cov.To
+	if longest := q.To.Add(-flowdata.MaxRange); q.From.Before(longest) {
+		q.From = longest
+	}
+	return q
 }
 
 // peerListRows is how many Remote IPs and how many Local Peers the fallback lists.
@@ -314,17 +356,17 @@ const peerListRows = 200
 const devicePrefix = "device:"
 
 // parseSubject reads a host parameter: a Local Host (an address or prefix), or a Device.
-func parseSubject(s string) (netip.Prefix, string, error) {
+func parseSubject(s string) (netip.Prefix, flow.MAC, error) {
 	if rest, ok := strings.CutPrefix(s, devicePrefix); ok {
 		m, err := flow.ParseMAC(strings.ToLower(rest))
 		if err != nil || m.IsZero() {
-			return netip.Prefix{}, "", errors.New("host must be an IP address, a prefix or device:<MAC>")
+			return netip.Prefix{}, flow.MAC{}, errors.New("host must be an IP address, a prefix or device:<MAC>")
 		}
-		return netip.Prefix{}, m.String(), nil
+		return netip.Prefix{}, m, nil
 	}
 	key, err := hosts.ParseKey(s)
 	if err != nil {
-		return netip.Prefix{}, "", errors.New("host must be an IP address, a prefix or device:<MAC>")
+		return netip.Prefix{}, flow.MAC{}, errors.New("host must be an IP address, a prefix or device:<MAC>")
 	}
-	return key, "", nil
+	return key, flow.MAC{}, nil
 }

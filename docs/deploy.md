@@ -38,7 +38,7 @@ The Quadlet declares its own health check (`HealthCmd=flowmon healthcheck`), bec
 
 ## Stopping
 
-When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
+When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten, or 20 when a request is still open. A Live tail and a backup download that are open end within two seconds, and other requests get 10 seconds. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
 
 ## Why host networking
 
@@ -64,7 +64,7 @@ The Sources page shows the buffer each socket got and how many datagrams the ker
 
 ## Collection health and Prometheus
 
-If approved Exporters exist but no Flows arrive for `FLOWMON_NO_FLOWS_WARNING` (default `5m`, `off` to disable), every page shows a warning.
+If approved Exporters exist but no Flows arrive for `FLOWMON_NO_FLOWS_WARNING` (default `5m`, `off` to disable), every page shows a warning. When only some of them sent nothing for that long, Needs attention on the Overview names each, and the Sources badge counts it.
 
 `/metrics` serves Prometheus metrics without a login:
 
@@ -127,7 +127,12 @@ FLOWMON_SOURCE_ADGUARD_URL=http://192.168.88.2:3000
 FLOWMON_SOURCE_ADGUARD_USERNAME=admin
 FLOWMON_SOURCE_ADGUARD_PASSWORD=...
 FLOWMON_SOURCE_ADGUARD_SKIP_TLS_VERIFY=false   # true for https with a self-signed certificate
+FLOWMON_SOURCE_ADGUARD_DNS_ADDRESSES=          # optional, see below: 192.168.88.2, 2001:db8::2
 ```
+
+To tell which DNS goes past AdGuard Home, Flowmon needs the addresses it answers on. It takes those that the hostname in the source's address leads to (looked up every minute) and those AdGuard Home says it listens on. If a lookup fails, the last known addresses stay in use. An address the source no longer has counts for one more day. That isn't enough when devices send DNS to an address neither of the two shows, such as the Docker host's when AdGuard Home runs in a container with published ports, or a DNS proxy's. Add those under **Other DNS addresses**, separated by commas.
+
+While the hostname of a source that is on has never been found since Flowmon started, Flowmon doesn't report DNS that bypasses AdGuard Home. The source's row under Sources and the Rule say so, and which source it is. After a start Flowmon also waits, for 15 minutes at most, until each source has said which addresses it listens on. A source that is switched off still counts, unless its hostname hasn't been found 15 minutes after the start. Switch off or delete a source you no longer use.
 
 Per-device DNS needs devices to ask AdGuard Home directly. If they ask the router and the router forwards to AdGuard Home, every query seems to come from the router: Flowmon warns when 90 % or more come from an Exporter. Hand out AdGuard Home's address by DHCP instead, or turn on EDNS Client Subnet on the router. Also leave AdGuard Home's "Anonymize client IP" off.
 
@@ -187,6 +192,7 @@ The Flow Store grows with traffic and raw retention: raw Flows take by far the m
   Dropped data's space is reused before the file grows, but the file doesn't shrink, so the file on disk can stay larger than the data. Leave headroom: the cap is checked every ten minutes, it waits while a Reprocess runs, and a backup needs space of its own (below).
 - **`FLOWMON_FLOW_STORE_MEMORY_LIMIT`** (default `1GB`) bounds DuckDB's memory. Large queries spill to `/data/flows.duckdb.tmp/` rather than use more. Lower it on a small host, such as `400MB` on a Raspberry Pi with 1 GB.
 - **`FLOWMON_FLOW_STORE_THREADS`** limits DuckDB's threads (default: one per CPU). Lower it so queries leave CPU for collection on a small host.
+- **Moving Flow Data** to ClickHouse or back needs room in `/data` as well. What arrives while a day is copied is kept in a file there, about 110 bytes for each record after the first 300,000. A home network rarely needs one, but on a busy network it can grow to 4 GiB, and a second one can grow while the first is read back. Flowmon always leaves 1 GiB of the disk free. The files have no name, so only `df` shows them, they don't count towards `FLOWMON_FLOW_STORE_MAX_GB`, and they are gone when the day is copied or the move is cancelled. See [Running Flowmon with ClickHouse](clickhouse.md).
 
 ### The Log Store
 
@@ -209,7 +215,7 @@ Back up the `/data` volume as a whole. It holds:
 | `logs.duckdb` | the Log Store: Log Lines. Back it up with the rest of the volume; the Flow Store's backup download doesn't include it |
 | `flowmon.db` | the App Store, when you chose the built-in SQLite |
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
-| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, and browsers lose their device cookie |
+| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, the keys of OTLP logs and Journal sources have to be rotated and given to their senders, and browsers lose their device cookie |
 | `geoip-downloads/` | downloaded GeoIP databases. No need to back them up; they are downloaded again |
 
 If Flow Data lives in ClickHouse (see [Running Flowmon with ClickHouse](clickhouse.md)), backups cover both places: `flows.duckdb` still holds the settings, Exporters, Devices and Interfaces, and its download doesn't include the raw Flows and Rollups in ClickHouse. Back those up with ClickHouse's `BACKUP`, next to the `/data` backup, and restore both from the same time.
@@ -226,7 +232,7 @@ Copying `flows.duckdb` while Flowmon runs can give a broken copy. Either stop Fl
     -o flows-$(date +%F).duckdb http://flowmon.lan:8080/api/flow-store/backup
   ```
 
-A snapshot holds everything committed when it started, taken in one transaction while collection keeps running. It's a complete DuckDB file, usually smaller than `flows.duckdb` because it has no free space. While it's taken, it needs about as much free space in `/data` as the Flow Store's data, and the download starts only when the snapshot is complete. One snapshot is taken at a time; a second request gets `409 Conflict`.
+A snapshot holds everything committed when it started, taken in one transaction while collection keeps running. It's a complete DuckDB file, usually smaller than `flows.duckdb` because it has no free space. While it's taken, it needs about as much free space in `/data` as the Flow Store's data, and the download starts only when the snapshot is complete. One snapshot is taken at a time; a second request gets `409 Conflict`. If Flowmon stops while a snapshot is taken, the request gets `503 Service Unavailable`; if it stops while one is sent, the download breaks off and `curl` fails with exit code 18.
 
 To restore a snapshot:
 

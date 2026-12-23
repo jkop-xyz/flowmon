@@ -25,6 +25,13 @@ A MAC seen only through a router hop (the router's own) is never taken for the D
 
 Each Flow records its Local Host's Device when it is stored, fixed like its GeoIP data, and the Rollups gain a Device column, so a Device is counted consistently even as its address changes. Lists default to "by Device", with Flows without a known MAC listed by address. Reprocessing fills in Devices from the stored fields of raw Flows. Older Rollups stay address-only.
 
+One rule says which traffic in a time range is a Device's, and the Devices list, a Device's page and the Flow Explorer all follow it:
+
+- Traffic with the Device's MAC, or one merged into it, is the Device's. Traffic with another Device's MAC never is, even on an address both had.
+- Traffic without a MAC is the Device's when no other Device had the address in that range. When two had it, it is listed by address. A router hop's MAC counts as none.
+- Remote IP lists and DNS Queries have no MAC, so a Device's page shows everything on its addresses there, and names the other Devices that had one of them.
+- The page of a MAC that is a router hop, or is merged into a Device, shows the traffic that carries that MAC and claims none without one.
+
 Names: a Host Label (which can now target a MAC), else reverse DNS of its current address, else the vendor from an embedded IEEE OUI table.
 
 **Private Addresses** (randomized MACs, locally administered bit set) have no vendor and may rotate. They are Devices too, marked as such. When a new Private Address appears with the same reverse DNS name as a Device whose Private Address stopped being seen, the two are merged automatically (shown, and undoable); otherwise they can be merged by hand. Matching on vendor was considered and doesn't work: a randomized MAC carries no vendor.
@@ -33,7 +40,7 @@ Names: a Host Label (which can now target a MAC), else reverse DNS of its curren
 
 DNS collection is **off until turned on**, because DNS logs reveal far more than Flows, and has its own retention (raw DNS Queries 7 days). AdGuard Home can't push, so Flowmon polls `/control/querylog` every 10–15 seconds for entries newer than the last one seen (base URL, user and password, optional "skip TLS verification", Test connection). If Flowmon is down longer than AdGuard keeps its log, that gap stays empty; log shipping could close it later.
 
-**Domain Attribution:** a Flow gets the name from the most recent DNS Query by the same Local Host, within 24 hours before the Flow, whose answer contained the Flow's Remote IP. 24 hours rather than the TTL, because devices keep using cached addresses. It is set at ingest and fixed. A short pass afterwards fills in Flows that arrived before their DNS Query was polled. Domains can't be filled in from before collection started.
+**Domain Attribution:** a Flow gets the name from the most recent DNS Query by the same Local Host, within 24 hours before the Flow, whose answer contained the Flow's Remote IP. 24 hours rather than the TTL, because devices keep using cached addresses. It is set at ingest and fixed. A short pass afterwards fills in Flows that arrived before their DNS Query was polled. Domains can't be filled in from before collection started. A Flow is named when it is exported, by its start, so a lookup is kept for 24 hours plus the 6 hours a Flow can last, however many follow it. The lookups that name Flows of the last 24 hours are kept too, for a Reprocess. Two limits bound the memory, and the oldest go first at both: 64 lookups for one Local Host and address, and 500,000 in total, about 110 MB. The newest 16 for one Local Host and address are kept as they are, because each AdGuard Home source is polled on its own and its lookups can arrive after another's later ones. Of the older ones, only the first and the last of a run of one name are kept. When a lookup arrives so late that what came after it is partly forgotten, the Flows it could have named wrong get no name.
 
 Raw Flows keep the full name; charts and lists group by **Registrable Domain** (eTLD+1, from an embedded Public Suffix List), with drill-down to full names. Domain totals live in separate **Domain Rollups** (minute and hour, by Local Host or Device and Registrable Domain): adding the domain to the Rollups' key would multiply their size by domains × hosts × ports.
 

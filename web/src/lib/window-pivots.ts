@@ -1,7 +1,7 @@
 import { hostPath } from "@/lib/hosts"
 import { logsWith } from "@/lib/log-links"
 import type { LogView } from "@/lib/logs"
-import { pivotSearch, tabParam } from "@/lib/tabs"
+import { tabParam } from "@/lib/tabs"
 import { subjectParams } from "@/lib/talked-to"
 import { windowSearch } from "@/lib/time-range"
 
@@ -30,9 +30,9 @@ const subjectPage = (host: string) =>
   host.startsWith("device:") ? `/devices/${encodeURIComponent(host.slice("device:".length))}` : hostPath(host)
 
 /**
- * Where the pivots of a window go: the Flow Explorer, the Logs and the DNS of the same window and subject. The
- * page's own `tab` and `by` are dropped, but the time range's other settings (the Exporter) go on. DNS for a host
- * is its own DNS tab; for the whole network it is the DNS page. Each of Logs and DNS is left out on its own page.
+ * Where the pivots of a window go: the Flow Explorer, the Logs and the DNS of the same window and subject, for
+ * the Exporter picked on the page (`search`), without the page's own filters. DNS for a host is its own DNS tab;
+ * for the whole network it is the DNS page. Each of Logs and DNS is left out on its own page.
  */
 export function windowPivots(
   subject: WindowSubject,
@@ -41,7 +41,7 @@ export function windowPivots(
   search: string,
   pathname: string,
 ): WindowPivots {
-  const base = windowSearch(pivotSearch(search), from, to)
+  const base = windowSearch(search, from, to)
   const flows = new URLSearchParams(base)
   let logs: Partial<LogView> = {}
   let dns: To | undefined = pathname.startsWith("/dns") ? undefined : { pathname: "/dns", search: base }

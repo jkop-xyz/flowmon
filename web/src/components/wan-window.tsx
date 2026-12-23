@@ -1,14 +1,16 @@
 import { useQuery } from "@tanstack/react-query"
 import { X } from "lucide-react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { Link } from "@/components/link"
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { TopList } from "@/components/top-list"
 import { Button } from "@/components/ui/button"
 import { type TopDimension, type WANLoad } from "@/lib/api"
 import { offloadId } from "@/lib/anchors"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { formatBitsPerSecond, formatWindow } from "@/lib/format"
+import { countedNote, formatBitsPerSecond, formatWindow } from "@/lib/format"
 import { windowSearch } from "@/lib/time-range"
 import { flowShare, windowCoverage } from "@/lib/wan-usage"
 import type { Selection } from "@/lib/chart-selection"
@@ -39,12 +41,18 @@ function WindowList({
   return (
     <section className="flex min-w-0 flex-col gap-2">
       <h3 className="text-sm font-medium">{title}</h3>
+      <RefreshError what={`the busiest ${what}`} query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={5} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title={`Couldn't load the busiest ${what}`} error={query.error} />
       ) : (
-        <TopList dimension={dimension} items={query.data.result.items} search={search} />
+        <>
+          <TopList dimension={dimension} items={query.data.result.items} search={search} />
+          {query.data.result.approximate && (
+            <p className="text-xs text-muted-foreground">{countedNote(query.data.result)}</p>
+          )}
+        </>
       )}
     </section>
   )

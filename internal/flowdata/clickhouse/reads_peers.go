@@ -48,9 +48,9 @@ func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.
 		limit = flowdata.MaxPeerRows
 	}
 	var a args
-	fq := flowdata.FlowQuery{From: from, To: to, Exporter: q.Exporter, LocalHosts: q.LocalHosts, Device: q.Device, DeviceMACs: q.DeviceMACs,
+	fq := flowdata.FlowQuery{From: from, To: to, Exporter: q.Exporter, LocalHosts: q.LocalHosts, Device: q.Device,
 		Directions: []flow.Direction{flow.DirectionInbound, flow.DirectionOutbound, flow.DirectionInternal}}
-	if q.Device != "" {
+	if q.Device != nil {
 		fq.LocalHosts = nil
 	} else if fq.LocalHosts == nil {
 		fq.LocalHosts = []string{} // no subject, no Peers
@@ -58,11 +58,11 @@ func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.
 	// As in Rollups (rollup.Contributions): a Flow counts on the row of its Local Host, and
 	// an Internal Flow also on its Peer's (role 1), as received and with no Flow. An Internal
 	// Flow with both ends in the subject gives both rows.
-	localIn := "ifNull(" + a.in("local_host", q.LocalHosts) + ", 0)"
-	peerIn := "ifNull(" + a.in("peer", q.LocalHosts) + ", 0)"
-	if q.Device != "" {
-		macs := append([]string{q.Device}, q.DeviceMACs...)
-		localIn, peerIn = a.in("local_mac", macs), a.in("peer_mac", macs)
+	var localIn, peerIn string
+	if q.Device != nil {
+		localIn, peerIn = deviceWhere(&a, q.Device, "local_mac", "local_host"), deviceWhere(&a, q.Device, "peer_mac", "peer")
+	} else {
+		localIn, peerIn = "ifNull("+a.in("local_host", q.LocalHosts)+", 0)", "ifNull("+a.in("peer", q.LocalHosts)+", 0)"
 	}
 	where := flowWhere(fq, &a) // after subject: the placeholders are positional
 	inWin, share := windowShare(from, to)

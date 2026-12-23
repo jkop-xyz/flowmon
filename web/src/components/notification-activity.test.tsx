@@ -20,6 +20,7 @@ const event = (n: number, over: Partial<NotificationEventWire> = {}): Notificati
   subject: "02:00:00:00:00:01",
   title: "Phone bypasses AdGuard Home",
   body: `Phone sent DNS to 198.51.100.${n} instead of AdGuard Home (1 Flow).`,
+  servers: [`198.51.100.${n}`],
   deliveries: [],
   ...over,
 })
@@ -39,6 +40,9 @@ let sources: unknown[] = []
 /** Devices by MAC, as /api/devices/<mac> answers. */
 let devices: Record<string, unknown> = {}
 let hostNames: Record<string, unknown> = {}
+let rules: unknown[] = []
+/** The mutes in effect, as the server keeps them. */
+let mutes: { subject: string; until: null; created: string }[] = []
 
 /** What the server does with `problems`, `limit` and `offset`. */
 function serve(url: string) {
@@ -54,15 +58,25 @@ beforeEach(() => {
   sources = []
   devices = {}
   hostNames = {}
+  rules = []
+  mutes = []
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
       if (url.includes("/api/notifications/events")) {
         requested.push(url)
         return json(serve(url))
       }
-      if (url.includes("/rules") || url.includes("/mutes")) return json([])
+      if (url.includes("/rules")) return json(rules)
+      if (url.includes("/mutes")) {
+        if (init?.method === "POST") mutes = [...mutes, { subject: JSON.parse(String(init.body)).subject, until: null, created: "2026-01-01T00:00:00Z" }]
+        if (init?.method === "DELETE") {
+          mutes = mutes.filter((m) => m.subject !== decodeURIComponent(url.split("/mutes/")[1]))
+          return new Response(null, { status: 204 })
+        }
+        return json(init?.method === "POST" ? mutes[mutes.length - 1] : mutes)
+      }
       if (url.startsWith("/api/sources")) return json({ kinds: [], sources })
       if (url.startsWith("/api/devices/")) {
         const device = devices[decodeURIComponent(url.slice("/api/devices/".length))]
@@ -78,11 +92,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderActivity() {
+function renderActivity(at = "/activity") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["session"], { username: "ann", permissions: ["read", "notifications:mute"] })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <ConfirmProvider>
           <ActivityFeed />
         </ConfirmProvider>
@@ -229,6 +244,64 @@ describe("Activity", () => {
     await open("Old AP is failing")
     expect(await screen.findByText(`Syslog source "Old AP" can't be read.`)).toBeTruthy()
     expect(screen.getByRole("group", { name: "UDP port 5514 is already in use" })).toBeTruthy()
+  })
+
+  it("says that the Rule is off when there is nothing to show", async () => {
+    const rule = (id: string, name: string, enabled: boolean) => ({ id, name, enabled, kinds: [{ kind: id, label: name }] })
+    events = []
+    rules = [rule("bypass", "DNS that bypasses AdGuard Home", false), rule("new_device", "New Device", true)]
+    renderActivity("/activity?kind=bypass")
+    expect(await screen.findByText(/The Rule "DNS that bypasses AdGuard Home" is off, so Flowmon records nothing new here/)).toBeTruthy()
+    cleanup()
+    renderActivity()
+    expect(await screen.findByText("Nothing recorded")).toBeTruthy()
+    expect(screen.queryByText(/is off/)).toBeNull()
+    cleanup()
+    rules = [rule("bypass", "DNS that bypasses AdGuard Home", false)]
+    renderActivity()
+    expect(await screen.findByText(/Every Rule is off/)).toBeTruthy()
+  })
+
+  it("says what keeps a Rule from recording anything when there is nothing to show", async () => {
+    const rule = (id: string, name: string, over: object) => ({ id, name, enabled: true, kinds: [{ kind: id, label: name }], ...over })
+    const problem = 'The address of the AdGuard Home source "Old" hasn\'t been found yet, so bypasses aren\'t reported until it is.'
+    events = []
+    rules = [rule("bypass", "DNS that bypasses AdGuard Home", { problem }), rule("new_device", "New Device", {}), rule("line_busy", "Line busy", { enabled: false, problem: "No WAN." })]
+    renderActivity("/activity?kind=bypass")
+    expect(await screen.findByText(new RegExp(problem))).toBeTruthy()
+    cleanup()
+    renderActivity()
+    expect(await screen.findByText(new RegExp(problem))).toBeTruthy()
+    expect(screen.queryByText(/No WAN/)).toBeNull()
+    cleanup()
+    renderActivity("/activity?kind=new_device")
+    expect(await screen.findByText("Nothing recorded")).toBeTruthy()
+    expect(screen.queryByText(new RegExp(problem))).toBeNull()
+  })
+
+  it("mutes and unmutes a Local Host without a known MAC from its bypass", async () => {
+    const host = "2001:db8::44"
+    events = [
+      event(1, { subject: host, title: `${host} bypasses AdGuard Home` }),
+      event(2, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Old AP is failing" }),
+    ]
+    renderActivity()
+    const user = userEvent.setup()
+    const item = await open(new RegExp(`^${host} bypasses`))
+    await user.click(await within(item).findByRole("button", { name: `Mute ${host}` }))
+    await user.click(await screen.findByRole("menuitem", { name: "Until I unmute it" }))
+    const unmute = await within(item).findByRole("button", { name: `Unmute ${host}` })
+    expect(mutes.map((m) => m.subject)).toEqual([host])
+    await user.click(unmute)
+    expect(await within(item).findByRole("button", { name: `Mute ${host}` })).toBeTruthy()
+    expect(mutes).toEqual([])
+    expect(within(await open(/^Old AP/)).queryByRole("button", { name: /^Mute/ })).toBeNull()
+  })
+
+  it("says that another address of the network was reported", async () => {
+    events = [event(1, { subject: "2001:db8::44", title: "A host bypasses", deliveries: [{ channel: "c", channelName: "Ops", state: "suppressed", attempts: 0, reason: "network" }] })]
+    renderActivity()
+    expect((await open(/^A host bypasses/)).textContent).toContain("not sent: its IPv6 network had a message in the last 24 hours")
   })
 
   it("says why a delivery failed in words, and the raw text for an error it can't read", async () => {

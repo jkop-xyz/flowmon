@@ -210,7 +210,7 @@ func TestRoleChangeAndDeleteTakeEffectAtOnce(t *testing.T) {
 	}
 }
 
-func TestLastAdminAndSelfDeleteAreRefused(t *testing.T) {
+func TestLastAdminSelfDeleteAndSelfResetAreRefused(t *testing.T) {
 	s := newUsersServer(t)
 	me := between(s.admin.do("GET", "/api/users", "").Body.String(), `"id":"`, `"`)
 	for _, call := range [][3]string{
@@ -223,6 +223,9 @@ func TestLastAdminAndSelfDeleteAreRefused(t *testing.T) {
 	}
 	if w := s.admin.do("DELETE", "/api/users/"+me, ""); w.Code != http.StatusConflict {
 		t.Errorf("self delete: %d", w.Code)
+	}
+	if w := s.admin.do("POST", "/api/users/"+me+"/password", `{"password":"a one-time password"}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Profile") {
+		t.Errorf("self reset: %d %s", w.Code, w.Body.String())
 	}
 	if w := s.admin.do("GET", "/api/exporters", ""); w.Code != http.StatusOK {
 		t.Errorf("a refused change must not end the admin's session: %d", w.Code)

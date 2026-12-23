@@ -1,20 +1,23 @@
 import type { UseQueryResult } from "@tanstack/react-query"
-import { Link, useLocation, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 
 import { BytesInOut } from "@/components/bytes-in-out"
 import { bytesColumns, type BytesColumn } from "@/components/bytes-table"
+import { Link } from "@/components/link"
 import { LocalHostName, NamedHost, NamedRemote, RemoteName } from "@/components/named"
 import { ResponsiveTable, type Column as TableColumn } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { ServicePort } from "@/components/service-port"
+import { SharedAddressNote } from "@/components/shared-address-note"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useCan } from "@/hooks/use-can"
 import type { HostPeers, WithIncomplete } from "@/lib/api"
 import { countryName } from "@/lib/countries"
-import { formatNumber } from "@/lib/format"
+import { countedNote, formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
 import {
@@ -64,9 +67,10 @@ export function TalkedToCard({ host, peers }: { host: string; peers: UseQueryRes
         <CardDescription>Who it exchanged traffic with, {label}: Remote IPs and other Local Hosts.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what="who it talked to" query={peers} />
         {peers.isPending ? (
           <SectionSkeleton rows={5} />
-        ) : peers.isError ? (
+        ) : peers.isLoadingError ? (
           <QueryError title="Couldn't load who it talked to" error={peers.error} />
         ) : result!.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">No traffic with other hosts in this time range.</p>
@@ -89,6 +93,7 @@ export function TalkedToCard({ host, peers }: { host: string; peers: UseQueryRes
             </div>
             <PeersTable host={host} result={result!} by={by} />
             <TalkedToNote result={result!} />
+            <SharedAddressNote what="Remote IPs" addresses={peers.data?.sharedAddresses} />
           </>
         )}
       </CardContent>
@@ -104,6 +109,7 @@ function TalkedToNote({ result }: { result: HostPeers }) {
       result.reason === "retention"
         ? "Approximate: Flowmon no longer keeps the raw Flows from that far back, so these rows come from summaries without services."
         : "Approximate: this range is longer than a day, so these rows come from summaries without services. Choose 24 hours or less for services.",
+      countedNote(result),
     )
   } else if (result.truncated) {
     notes.push(`Showing the busiest ${formatNumber(result.items.length)} rows; quieter ones are left out.`)
@@ -115,7 +121,6 @@ function TalkedToNote({ result }: { result: HostPeers }) {
 type Column = BytesColumn
 
 function PeersTable({ host, result, by }: { host: string; result: HostPeers; by: GroupBy }) {
-  const { search } = useLocation()
   const canLogs = useCan("logs:read")
   const [sort, onSort] = useSort<Column>({ key: "total", asc: false })
   const opens = useOpenRows()
@@ -142,12 +147,12 @@ function PeersTable({ host, result, by }: { host: string; result: HostPeers; by:
           header: null,
           th: { "aria-label": "Open in" },
           className: "whitespace-nowrap text-right",
-          cell: (g) => <Pivots host={host} g={g} search={search} canLogs={canLogs} />,
+          cell: (g) => <Pivots host={host} g={g} canLogs={canLogs} />,
           phone: "hidden",
         },
       ]}
       sort={{ by: sort, onSort }}
-      open={(g) => opens(g.key, <PhonePivots host={host} g={g} search={search} canLogs={canLogs} />)}
+      open={(g) => opens(g.key, <PhonePivots host={host} g={g} canLogs={canLogs} />)}
     />
   )
 }
@@ -262,12 +267,12 @@ function serviceColumns(names: Names): TableColumn<PeerGroup, Column>[] {
 }
 
 /** An opened row on a phone: the Peer's own page, then Flows and Logs. */
-function PhonePivots({ host, g, search, canLogs }: { host: string; g: PeerGroup; search: string; canLogs: boolean }) {
+function PhonePivots({ host, g, canLogs }: { host: string; g: PeerGroup; canLogs: boolean }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       {g.peer !== undefined &&
         (g.kind === "local" ? <NamedHost address={g.peer} tight /> : <NamedRemote address={g.peer} tight />)}
-      <Pivots host={host} g={g} search={search} canLogs={canLogs} />
+      <Pivots host={host} g={g} canLogs={canLogs} />
     </div>
   )
 }
@@ -275,19 +280,19 @@ function PhonePivots({ host, g, search, canLogs }: { host: string; g: PeerGroup;
 const pivotClass = "text-sm underline-offset-4 hover:underline"
 
 /** Flows and Logs for a row, each opening the other page on that row only. */
-function Pivots({ host, g, search, canLogs }: { host: string; g: PeerGroup; search: string; canLogs: boolean }) {
+function Pivots({ host, g, canLogs }: { host: string; g: PeerGroup; canLogs: boolean }) {
   const what = g.peer ?? `${g.servicePort}/${g.protocol}`
   const flows = g.peer === undefined || canFilterByPeer(g.peer)
   const logs = canLogs && g.peer !== undefined && !g.peer.includes("/")
   return (
     <span className="inline-flex items-center gap-3">
       {flows && (
-        <Link to={flowsPivot(host, g, search)} aria-label={`Flows with ${what}`} className={pivotClass}>
+        <Link to={flowsPivot(host, g)} aria-label={`Flows with ${what}`} className={pivotClass}>
           Flows
         </Link>
       )}
       {logs && (
-        <Link to={logsPivot(host, g.peer!, search)} aria-label={`Logs mentioning ${what}`} className={pivotClass}>
+        <Link to={logsPivot(host, g.peer!)} aria-label={`Logs mentioning ${what}`} className={pivotClass}>
           Logs
         </Link>
       )}

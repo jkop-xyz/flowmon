@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { useParams } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
@@ -15,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { RowTitleLink } from "@/components/named"
+import { RefreshError } from "@/components/refresh-error"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { TableRow } from "@/components/ui/table"
 import {
@@ -43,7 +45,6 @@ function utilisation(i: SNMPInterface) {
 /** A device polled over SNMP: every interface's load, errors and status, and a chart per interface. */
 export function SNMPDevicePage() {
   const { id = "" } = useParams()
-  const { search } = useLocation()
   const query = useQuery(snmpDeviceQuery(id))
   const [picked, setPicked] = useState<number | null>(null)
   usePageSubject(query.data?.source.name)
@@ -54,7 +55,7 @@ export function SNMPDevicePage() {
       </Page>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <Page>
         <QueryError title="Couldn't load the SNMP device" error={query.error} />
@@ -214,7 +215,7 @@ export function SNMPDevicePage() {
           {d.exporter && (
             <span>
               The Exporter{" "}
-              <Link to={{ pathname: "/sources", search }} className="font-mono underline underline-offset-4">
+              <Link to="/sources" className="font-mono underline underline-offset-4">
                 {d.exporter}
               </Link>
             </span>
@@ -228,6 +229,7 @@ export function SNMPDevicePage() {
         </>
       }
     >
+      <RefreshError what="the SNMP device" query={query} />
       <DetailTabs label={`${d.source.name}: sections`} tabs={tabs} />
     </Page>
   )
@@ -249,9 +251,10 @@ function InterfaceChart({ id, iface, subject }: { id: string; iface: SNMPInterfa
         <CardDescription>Traffic in and out, from its counters, {range.phrase}.</CardDescription>
       </CardHeader>
       <CardContent>
+        <RefreshError what="its counters" query={query} className="mb-4" />
         {query.isPending ? (
           <Skeleton className="h-72 w-full" />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load its counters" error={query.error} />
         ) : (
           <TrafficChart
@@ -400,7 +403,8 @@ function HealthCard({ device }: { device: SNMPDevice }) {
             are shown.
           </p>
         )}
-        {query.isError && <QueryError title="Couldn't load its health" error={query.error} />}
+        {query.isLoadingError && <QueryError title="Couldn't load its health" error={query.error} />}
+        <RefreshError what="its health" query={query} />
         {usage.length > 0 && (
           <div className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">CPU and memory</h3>
@@ -452,7 +456,6 @@ function signalQuality(dbm: number) {
 
 /** The stations registered to the device's Wi-Fi interfaces, as last polled. */
 function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
-  const { search } = useLocation()
   return (
     <Card>
       <CardHeader>
@@ -506,7 +509,7 @@ function WifiCard({ device, now }: { device: SNMPDevice; now: number }) {
             { id: "from", header: "Rate from it", numeric: true, cell: (c) => formatBitsPerSecond(c.rxRate), phone: "hidden" },
             { id: "connected", header: "Connected", numeric: true, cell: (c) => formatUptime(c.connectedSeconds), phone: "detail" },
           ]}
-          open={(c) => ({ to: `/devices/${encodeURIComponent(c.mac)}` + search })}
+          open={(c) => ({ to: `/devices/${encodeURIComponent(c.mac)}` })}
         />
         <p className="mt-2 text-xs text-muted-foreground">
           Polled <TimeAgo iso={device.wifi[0].seen} now={now} />.

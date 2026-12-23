@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { ResponsiveTable, type Column, type TableSort } from "@/components/responsive-table"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { EstimateMark } from "@/components/estimate"
+import { RefreshError } from "@/components/refresh-error"
 import { type Direction, type FlowDetail, type FlowItem, type FlowSort } from "@/lib/api"
 import { countryName } from "@/lib/countries"
 import { directionInfo } from "@/lib/flows"
@@ -304,9 +305,10 @@ export function FlowDetailSheet({ id, onClose }: { id: string | null; onClose: (
           <SheetDescription>Everything stored about it, and every field as the Exporter sent it.</SheetDescription>
         </SheetHeader>
         <div className="flex flex-col gap-6 px-4 pb-6">
+          <RefreshError what="the Flow" query={query} />
           {query.isPending ? (
             <SectionSkeleton rows={6} />
-          ) : query.isError ? (
+          ) : query.isLoadingError ? (
             <QueryError title="Couldn't load the Flow" error={query.error} />
           ) : (
             <FlowDetailView d={query.data} />

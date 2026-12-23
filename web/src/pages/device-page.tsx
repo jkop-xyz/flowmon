@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { MoreHorizontal, Pencil, Plus, X } from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { useParams } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { GuardedSheet } from "@/components/guarded-sheet"
+import { Link } from "@/components/link"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { logCountLabel, useDeviceLogCount } from "@/lib/log-counts"
@@ -17,6 +18,7 @@ import { useDraft } from "@/hooks/use-draft"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
@@ -30,7 +32,6 @@ import { hostPath } from "@/lib/hosts"
 import { useDeviceLabels } from "@/lib/devices"
 import { useLocalName } from "@/lib/names"
 import { usePageSubject } from "@/hooks/use-page-subject"
-import { pivotSearch } from "@/lib/tabs"
 import { useSaveMutation } from "@/lib/query-client"
 import { deviceLabelsQuery, deviceQuery, firstSeenQuery, roots } from "@/lib/queries"
 
@@ -91,11 +92,10 @@ export function DevicePage() {
   )
 }
 
-type DeviceQuery = { data?: Device; isPending: boolean; isError: boolean; error: Error | null; dataUpdatedAt: number }
+type DeviceQuery = { data?: Device; isPending: boolean; isLoadingError: boolean; error: Error | null; dataUpdatedAt: number }
 
 /** Under a Device's name: its current address, MAC, maker, and when its addresses were first and last seen. */
 function DeviceFacts({ mac, query, openMerged }: { mac: string; query: DeviceQuery; openMerged: () => void }) {
-  const { search } = useLocation()
   const d = query.data
   const addresses = d?.addresses ?? []
   const first = addresses.map((a) => a.firstSeen).sort()[0]
@@ -104,7 +104,7 @@ function DeviceFacts({ mac, query, openMerged }: { mac: string; query: DeviceQue
   return (
     <>
       {addresses[0] && (
-        <Link to={hostPath(addresses[0].address) + pivotSearch(search)} className="font-mono text-ident text-foreground underline-offset-4 hover:underline">
+        <Link to={hostPath(addresses[0].address)} className="font-mono text-ident text-foreground underline-offset-4 hover:underline">
           {addresses[0].address}
         </Link>
       )}
@@ -182,7 +182,6 @@ function DeviceActions({
 
 /** Every address the Device used, where the network saw it, and what its name comes from. */
 function DeviceAddressesCard({ mac, query, named }: { mac: string; query: DeviceQuery; named: boolean }) {
-  const { search } = useLocation()
   const addresses = query.data?.addresses ?? []
   const current = addresses[0]?.address
   return (
@@ -192,13 +191,14 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         <CardDescription>Newest first, with when each was first and last seen.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
+        <RefreshError what={mac} query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={2} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title={`Couldn't load ${mac}`} error={query.error!} />
         ) : query.data!.router ? (
           <p className="text-sm text-muted-foreground">
-            This MAC address is a router's: Flows are never counted for it, but for the hosts behind it.
+            This MAC address is a router's. The traffic here passed through it, and the Devices list counts it under the hosts behind it.
           </p>
         ) : addresses.length === 0 ? (
           <p className="text-sm text-muted-foreground">No addresses known for this Device yet.</p>
@@ -218,7 +218,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
               },
               { id: "last", header: "Last seen", cell: (a) => <TimeAgo iso={a.lastSeen} now={query.dataUpdatedAt} />, phone: "value" },
             ]}
-            open={(a) => ({ to: hostPath(a.address) + pivotSearch(search) })}
+            open={(a) => ({ to: hostPath(a.address) })}
           />
         )}
         {query.data?.neighbors && query.data.neighbors.length > 0 && (
@@ -227,7 +227,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
             {query.data.neighbors.map((n) => (
               <span key={`${n.source}/${n.address}`} className="text-muted-foreground">
                 In the neighbor table of{" "}
-                <Link to={`/snmp/${encodeURIComponent(n.source)}` + pivotSearch(search)} className="text-foreground underline underline-offset-4">
+                <Link to={`/snmp/${encodeURIComponent(n.source)}`} className="text-foreground underline underline-offset-4">
                   {n.sourceName ?? n.source}
                 </Link>
                 {n.interface && (
@@ -244,7 +244,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         {query.data?.mergedInto && (
           <p className="text-sm">
             This MAC address now counts as the Device{" "}
-            <Link to={`/devices/${query.data.mergedInto}` + pivotSearch(search)} className="font-mono underline underline-offset-4">
+            <Link to={`/devices/${query.data.mergedInto}`} className="font-mono underline underline-offset-4">
               {query.data.mergedInto}
             </Link>
             .
@@ -253,7 +253,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         {named && current && (
           <p className="text-xs text-muted-foreground">
             Named after its current address,{" "}
-            <Link to={hostPath(current) + pivotSearch(search)} className="font-mono underline underline-offset-4">
+            <Link to={hostPath(current)} className="font-mono underline underline-offset-4">
               {current}
             </Link>
             .
@@ -285,7 +285,7 @@ function firstSeenName(it: FirstSeen) {
 }
 
 /** What the Device did for the first time: new ASN Owners, countries, domains and inbound ports. */
-function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPending: boolean; isError: boolean; error: Error | null; dataUpdatedAt: number } }) {
+function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPending: boolean; isLoadingError: boolean; error: Error | null; dataUpdatedAt: number } }) {
   const [all, setAll] = useState(false)
   const items = query.data?.items ?? []
   const shown = all ? items : items.slice(0, firstSeenCollapsed)
@@ -302,9 +302,10 @@ function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPe
         <CardDescription>What this Device did for the first time, newest first.</CardDescription>
       </CardHeader>
       <CardContent>
+        <RefreshError what="what it did first" query={query} className="mb-4" />
         {query.isPending ? (
           <SectionSkeleton rows={3} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load what it did first" error={query.error!} />
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>

@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -370,14 +369,10 @@ func serve(stderr io.Writer) int {
 		},
 		Logger: component("devices"),
 	})
-	// Domain Attribution: the lookups of the last day, then each one AdGuard Home sources
+	// Domain Attribution: the lookups stored before, then each one AdGuard Home sources
 	// store as they come.
 	attributor := domains.NewAttributor()
-	if qs, err := data.DNSQueries(ctx, time.Now().Add(-domains.Window), time.Now().Add(time.Minute), 10_000_000); err != nil {
-		logger.Error("loading DNS Queries for Domain Attribution", "err", err)
-	} else {
-		attributor.Add(lookupsFrom(qs))
-	}
+	loadLookups(ctx, logger, data, attributor, time.Now())
 	attribute := func(f *flow.Flow) {
 		if f.Domain == "" && (f.Direction == flow.DirectionInbound || f.Direction == flow.DirectionOutbound) {
 			f.Domain = attributor.Name(f.Local, f.Peer, f.Start)
@@ -453,11 +448,14 @@ func serve(stderr io.Writer) int {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
 	}
+	dnsServers := adguard.NewServers(component("datasource.adguard"))
 	adguardKind := adguard.New(adguard.Options{
 		Store:      data,
 		IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok },
 		Retention:  func() time.Duration { return collectionSettings.Current().Retention.DNS },
 		Stored:     func(qs []flowdata.DNSQuery) { attributor.Add(lookupsFrom(qs)) },
+		Listening:  dnsServers.Listening,
+		Unresolved: dnsServers.Unresolved,
 		Logger:     component("datasource.adguard"),
 	})
 	// Shutdown waits for it, so a FillDomains cut short ends its mutation before the store closes.
@@ -499,6 +497,9 @@ func serve(stderr io.Writer) int {
 	}
 	moveExporterSNMP(ctx, logger, store, snmp.NewSettings(store, box), sources, registry)
 	sources.Start(pipelineCtx)
+	go dnsServers.Run(pipelineCtx, sources.List)
+	// Where DNS is meant to go: the detector and the Device page tell a bypass from it.
+	dnsServerAddrs := func() (map[netip.Addr]bool, bool) { return dnsServers.Addrs(sources.List()) }
 
 	notifications := notify.New(notify.Options{Store: store, Box: box, Version: version, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL }})
@@ -557,7 +558,7 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	defer logMover.Close()
-	flowMover := newFlowMover(store, data, openFlowData, storage, holder, component("storemove"), func() error {
+	flowMover := newFlowMover(store, data, openFlowData, storage, holder, component("storemove"), cfg.DataDir, func() error {
 		if reprocessor.Status().Running {
 			return errors.New("a reprocess is running; start the move when it is done")
 		}
@@ -688,7 +689,16 @@ func serve(stderr io.Writer) int {
 	}
 	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL },
-		Traffic:   both, Logs: logEngine, SourceName: sourceName, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
+		Traffic:   both, Logs: logEngine, SourceName: sourceName, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader,
+		BypassHeldBy: func() []string {
+			var names []string
+			for _, src := range sources.List() {
+				if dnsServers.Unresolved(src.ID) {
+					names = append(names, src.Name)
+				}
+			}
+			return names
+		}})
 	if err := engine.Seed(ctx); err != nil {
 		logger.Error("creating the built-in notification rules", "err", err)
 	}
@@ -726,7 +736,10 @@ func serve(stderr io.Writer) int {
 		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: both, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: component("notify")},
 		&notify.LogsDetector{State: store, Emit: engine, Rules: store, Logs: logEngine, SourceName: sourceName, Logger: component("notify")},
 		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: both.DNSUses, Name: nameDevice,
-			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
+			Enabled: func(ctx context.Context) (bool, error) {
+				return engine.RuleOn(ctx, notify.TemplateDNSBypass)
+			},
+			Sources:    dnsServerAddrs,
 			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},
 		&notify.FirstSeenDetector{State: store, Emit: engine, Seen: both, Name: nameDevice, ASNOwner: data.ASNName,
 			Watermark:    pipeline.MaxWatermark,
@@ -757,6 +770,7 @@ func serve(stderr io.Writer) int {
 		Version:   version,
 		UI:        web.Dist(),
 		Logger:    component("http"),
+		Stopping:  ctx,
 		Collector: coll,
 		Timing:    pipeline,
 		Flows:     both,
@@ -772,9 +786,7 @@ func serve(stderr io.Writer) int {
 		GeoIP:  geoSettings,
 		Remote: &httpserver.RemoteOptions{Store: data, Lookup: resolver, Names: reverseDNS, RDAP: rdap},
 		Hosts:  &httpserver.HostOptions{Store: data, Directory: hostDirectory},
-		Domains: &httpserver.DomainOptions{Store: data, DNSServerAddrs: func(ctx context.Context) map[netip.Addr]bool {
-			return dnsSourceAddrs(ctx, sources.List())
-		}, IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }, DNSSources: func() int {
+		Domains: &httpserver.DomainOptions{Store: data, DNSServerAddrs: dnsServerAddrs, IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }, DNSSources: func() int {
 			n := 0
 			for _, src := range sources.List() {
 				if src.Kind == "adguard" {
@@ -831,19 +843,32 @@ func serve(stderr io.Writer) int {
 	}
 
 	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	err = srv.Shutdown(shutdownCtx)
+	err = stopServer(srv, 10*time.Second, logger)
 	// The senders have stopped: ctx ended the syslog receivers, and the queue refuses whatever
 	// still comes. It closes while the last Flows are written, because with both stores on a
 	// server that is down that takes longer than some service managers wait, and the log
 	// would not say how many lines were lost. Flowmon's own last records go to stdout only.
 	go closeLogs()
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err != nil {
 		logger.Error("shutdown", "err", err)
 		return 1
 	}
 	return 0
+}
+
+// stopServer takes no more requests and waits for the open ones, at most for wait. A Live
+// tail and a backup end by themselves (httpserver.Options.Stopping). What is still open
+// then, such as a long journal upload, is cut off: its client sees that and sends it again,
+// so it is no failure of the stop.
+func stopServer(srv *http.Server, wait time.Duration, logger *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		logger.Warn("requests were still open and are cut off", "waited", wait)
+		return srv.Close()
+	}
+	return err
 }
 
 // localResolver asks server (host:port) for Local Hosts' names, or the system resolver
@@ -965,6 +990,16 @@ func check(stderr io.Writer) int {
 	return 0
 }
 
+// loadLookups gives a the stored lookups that can still name a Flow exported at now or later.
+func loadLookups(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor, now time.Time) {
+	qs, err := store.DNSQueries(ctx, now.Add(-domains.Reach), now.Add(time.Minute), 10_000_000)
+	if err != nil {
+		logger.Error("loading DNS Queries for Domain Attribution", "err", err)
+		return
+	}
+	a.Add(lookupsFrom(qs))
+}
+
 // lookupsFrom turns stored DNS Queries into what Domain Attribution needs. Blocked
 // lookups name nothing a Flow could have gone to.
 func lookupsFrom(qs []flowdata.DNSQuery) []domains.Lookup {
@@ -1070,34 +1105,6 @@ func autoMergeDevices(ctx context.Context, logger *slog.Logger, store *flowstore
 			logger.Info("Private Address merged into the Device it came after, by its name", "mac", m.MAC.String(), "into", m.Into.String())
 		}
 	}
-}
-
-// dnsSourceAddrs resolves the AdGuard Home sources' addresses: where DNS is meant to go.
-func dnsSourceAddrs(ctx context.Context, sources []datasource.Status) map[netip.Addr]bool {
-	out := map[netip.Addr]bool{}
-	for _, src := range sources {
-		if src.Kind != "adguard" {
-			continue
-		}
-		u, err := url.Parse(src.Settings["url"])
-		if err != nil || u.Hostname() == "" {
-			continue
-		}
-		if a, err := netip.ParseAddr(u.Hostname()); err == nil {
-			out[a.Unmap()] = true
-			continue
-		}
-		lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		addrs, err := net.DefaultResolver.LookupNetIP(lctx, "ip", u.Hostname())
-		cancel()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			out[a.Unmap()] = true
-		}
-	}
-	return out
 }
 
 // moveExporterSNMP turns each Exporter's own SNMP settings into an SNMP Data Source,

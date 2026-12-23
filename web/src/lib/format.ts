@@ -73,6 +73,12 @@ export function formatWindow(from: Date, to: Date, locale?: string, now?: Date):
   return `${day(from)} ${time(from)} – ${day(to)} ${time(to)}`
 }
 
+/** Which time an answer from the Remote IP lists counts: a list can't be cut, so all of its hour or UTC day counts. */
+export function countedNote(r: { source?: string; from: string; to: string }): string {
+  const unit = r.source === "day" ? "day (UTC)" : "hour"
+  return `Counted by the ${unit}, from ${formatDateTime(r.from)} to ${formatDateTime(r.to)}.`
+}
+
 /** Durations in one short style everywhere: "0.5 s", "45 s", "2.3 min", "5 min", "1 h". */
 export function formatSeconds(s: number): string {
   const abs = Math.abs(s)

@@ -1,12 +1,14 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { Activity, Database, Lock, Network, RefreshCw, ScrollText, ShieldCheck, SquareTerminal, Trash2 } from "lucide-react"
 import { useRef, useState, type FormEvent } from "react"
-import { Link, useNavigate, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
 import { Diagnosis, TestOutcome } from "@/components/diagnosis"
 import { KindEnabled, KindFields, KindName } from "@/components/kind-form"
+import { Link } from "@/components/link"
+import { useNavigate } from "@/hooks/use-navigate"
 import { fixField, useKindForm, type KindDraft } from "@/lib/kind-form"
 import { focusField, type DiagnosisFixes } from "@/lib/diagnosis"
 import { FormActions, FormError, Section, TimeAgo } from "@/components/page"
@@ -343,7 +345,10 @@ function SourceForm({
       refreshSources(queryClient, next)
       onIssued(next)
     },
-  }, { success: `New key made for ${source?.name}.`, failed: "Couldn't make a new key" })
+  }, {
+    success: (_sent, next) => `New key made for ${next.name}.${next.enabled ? "" : " The source is still off: turn it on to receive again."}`,
+    failed: "Couldn't make a new key",
+  })
   const remove = useSaveMutation({
     mutationFn: () => deleteSource(source!.id),
     onSuccess: () => {

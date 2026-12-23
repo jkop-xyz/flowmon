@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -49,15 +50,31 @@ type telegram struct {
 	env               Env
 }
 
+// telegramTakesButton says whether a button may open link. Telegram refuses the whole
+// message for one whose host has no dot and isn't IPv6, such as http://flowmon:8080.
+func telegramTakesButton(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && strings.ContainsAny(u.Hostname(), ".:")
+}
+
 func (t telegram) Send(ctx context.Context, m Message) error {
-	title := cut(m.Title, telegramMaxText-1)
+	// A link that can't be a button is written under the message, for copying.
+	written := ""
+	if m.Link != "" && !telegramTakesButton(m.Link) {
+		written = "\n\nOpen in Flowmon: " + m.Link
+		if utf8.RuneCountInString(written) > telegramMaxText/2 {
+			written = ""
+		}
+	}
+	limit := telegramMaxText - utf8.RuneCountInString(written)
+	title := cut(m.Title, limit-1)
 	text := "<b>" + html.EscapeString(title) + "</b>"
-	if m.Body != "" {
+	if room := limit - utf8.RuneCountInString(title) - 2; m.Body != "" && room > 0 {
 		// Markup is never shorter than the text it makes, so cutting the Markdown keeps
 		// the visible text within the limit.
-		room := telegramMaxText - utf8.RuneCountInString(title) - 2
 		text += "\n\n" + telegramHTML(cut(strings.TrimSpace(m.Body), room))
 	}
+	text += html.EscapeString(written)
 	type button struct {
 		Text string `json:"text"`
 		URL  string `json:"url"`
@@ -75,7 +92,7 @@ func (t telegram) Send(ctx context.Context, m Message) error {
 		} `json:"reply_markup,omitempty"`
 	}{ChatID: t.chat, Text: text, ParseMode: "HTML", DisableNotification: m.Priority == Low}
 	body.LinkPreview.Disabled = true
-	if m.Link != "" {
+	if m.Link != "" && telegramTakesButton(m.Link) {
 		body.ReplyMarkup = &struct {
 			Keyboard [][]button `json:"inline_keyboard"`
 		}{[][]button{{{"Open in Flowmon", m.Link}}}}

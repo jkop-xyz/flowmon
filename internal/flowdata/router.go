@@ -53,9 +53,9 @@ type Router struct {
 	// writes to finish, can't wait on a lock a write waits on. They learn that a day is
 	// being copied from the atomic copy, not from opMu.
 	//
-	// opMu lets one write at a time run, and guards the contents of the copy. The mover
-	// takes it for the moment it cuts a day. A Write holds it until its batch is stored or
-	// given up, tries included, so no day is cut and no engine switched with half a batch in.
+	// opMu lets one write at a time run. The mover takes it for the moment it cuts a day. A
+	// Write holds it until its batch is stored or given up, tries included, so no day is cut
+	// and no engine switched with half a batch in.
 	opMu *semaphore.Weighted
 	// copy is the day being copied, if one is. Set and cleared by the mover; read by anyone.
 	copy atomic.Pointer[dayCopy]
@@ -102,23 +102,22 @@ var (
 	targetTimeout = 5 * time.Second
 	// targetBackoff is how long the new engine is left alone after a write to it failed.
 	targetBackoff = 30 * time.Second
-	// maxKept is the most rows kept at once for the new engine while a day is copied:
-	// those of writes not applied to it yet. More than that waiting fails the copy, which
-	// then starts again.
-	maxKept = 300_000
 	// guardLimit is how long a raw day is kept for builders that are behind.
 	guardLimit = 48 * time.Hour
 	// tailRows is how many kept rows are left for the last round of a copy, which is
 	// applied while writes wait.
 	tailRows = 10_000
+	// outpacedAfter is how long the new engine may go without getting closer to what arrives,
+	// while it is given what was kept. It is well above the longest pause of an engine that
+	// keeps up: a single write may take 4*targetTimeout.
+	outpacedAfter = 3 * time.Minute
 )
 
 // ErrMoving is returned for a call that can't be made while Flow Data moves between engines.
 var ErrMoving = errors.New("flowdata: Flow Data is being moved to another engine; try again when the move is done")
 
-// ErrCopyBuffer means more was written while a day was copied than is kept for the new
-// engine, so the copy is repeated.
-var ErrCopyBuffer = errors.New("flowdata: too much was written while the day was copied")
+// errOutpaced means the new engine takes writes no faster than they arrive.
+var errOutpaced = errors.New("flowdata: the new engine takes Flows slower than they arrive, so the copy can't catch up; it is tried again")
 
 var (
 	_ Store          = (*Router)(nil)
@@ -289,15 +288,11 @@ func (r *Router) promote() *Side {
 	return old
 }
 
-// op is one write, as it can be made again on another engine.
-type op struct {
-	rows  int
-	days  []time.Time
-	apply func(ctx context.Context, s Store) error
-}
-
 // flowDays are the days a Flow's rows go to: those of its start and its end.
 func flowDays(flows []flow.Flow) []time.Time {
+	if len(flows) == 0 {
+		return nil
+	}
 	seen := map[time.Time]bool{SetsDay: true} // ASN Owner names
 	for i := range flows {
 		seen[storemove.Day(flows[i].Start)] = true
@@ -310,41 +305,40 @@ func flowDays(flows []flow.Flow) []time.Time {
 // One write at a time, always: the mover cuts a day between two of them, and one that had
 // already looked at whether a move is going on would write on the wrong side of the cut.
 //
-// mk makes apply; own says it may be kept for later, so what it holds must not belong to
-// the caller, whose buffers are reused when the call returns.
-func (r *Router) write(ctx context.Context, rows int, days []time.Time, mk func(own bool) func(context.Context, Store) error) error {
+// The caller has o's buffers back when it returns.
+func (r *Router) write(ctx context.Context, o op) error {
 	if err := r.opMu.Acquire(ctx, 1); err != nil {
 		return err
 	}
 	defer r.opMu.Release(1)
 	active, target, gate := r.targets()
 	if target == nil {
-		return mk(false)(ctx, active.Store)
+		return o.apply(ctx, active.Store)
 	}
 	done := gate.Write()
 	defer done()
 	// A write that waited for a hold on writes may have been let go after the switch, when
 	// what was the new engine is the only one.
 	if active, target, _ = r.targets(); target == nil {
-		return mk(false)(ctx, active.Store)
+		return o.apply(ctx, active.Store)
 	}
+	days := o.days()
 	r.touch(days...)
 	defer r.touch(days...)
-	apply := mk(true)
-	if err := apply(ctx, active.Store); err != nil {
+	if err := o.apply(ctx, active.Store); err != nil {
 		return err
 	}
-	r.toTarget(target, op{rows: rows, days: days, apply: apply})
+	r.toTarget(target, o, days)
 	return nil
 }
 
 // writeSoon is write for all but Flows. A batch of Flows holds its turn for as long as the
 // engine is away; these give up after WriteTimeout, because their callers have other work
 // to do in the same loop.
-func (r *Router) writeSoon(ctx context.Context, rows int, days []time.Time, mk func(own bool) func(context.Context, Store) error) error {
+func (r *Router) writeSoon(ctx context.Context, o op) error {
 	ctx, cancel := context.WithTimeout(ctx, WriteTimeout)
 	defer cancel()
-	return r.write(ctx, rows, days, mk)
+	return r.write(ctx, o)
 }
 
 // lockOps takes opMu for the mover. It waits for a write under way to end, which takes as
@@ -359,110 +353,134 @@ func (r *Router) Write(ctx context.Context, flows []flow.Flow) error {
 			return Away
 		}
 		return Refused // the engine did its own trying
-	}, func() error { return r.writeFlows(ctx, flows) })
-}
-
-func (r *Router) writeFlows(ctx context.Context, flows []flow.Flow) error {
-	return r.write(ctx, len(flows), flowDays(flows), func(own bool) func(context.Context, Store) error {
-		if own {
-			flows = slices.Clone(flows)
-		}
-		return func(ctx context.Context, s Store) error { return s.Write(ctx, flows) }
-	})
+	}, func() error { return r.write(ctx, op{Flows: flows}) })
 }
 
 func (r *Router) WriteDNS(ctx context.Context, qs []DNSQuery) error {
-	return r.writeSoon(ctx, len(qs), dnsDays(qs), func(own bool) func(context.Context, Store) error {
-		if own {
-			qs = slices.Clone(qs)
-		}
-		return func(ctx context.Context, s Store) error { return s.WriteDNS(ctx, qs) }
-	})
+	return r.writeSoon(ctx, op{DNS: qs})
 }
 
 func (r *Router) WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error {
-	return r.writeSoon(ctx, len(samples), sampleDays(samples), func(own bool) func(context.Context, Store) error {
-		if own {
-			samples = slices.Clone(samples)
-		}
-		return func(ctx context.Context, s Store) error { return s.WriteInterfaceSamples(ctx, samples) }
-	})
+	return r.writeSoon(ctx, op{Samples: samples})
 }
 
 func (r *Router) WriteHealth(ctx context.Context, h series.Health) error {
-	return r.writeSoon(ctx, len(h.Metrics)+1, []time.Time{h.At}, func(own bool) func(context.Context, Store) error {
-		return func(ctx context.Context, s Store) error { return s.WriteHealth(ctx, h) }
-	})
+	return r.writeSoon(ctx, op{Health: &h})
 }
 
 func (r *Router) AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName string, d SNMPHour) error {
-	return r.writeSoon(ctx, 1, []time.Time{d.Hour}, func(own bool) func(context.Context, Store) error {
-		return func(ctx context.Context, s Store) error { return s.AddSNMPDelta(ctx, exporter, ifName, d) }
-	})
+	return r.writeSoon(ctx, op{SNMP: &snmpDelta{exporter, ifName, d}})
 }
 
 func (r *Router) RecordSeen(ctx context.Context, obs []Seen) error {
-	return r.writeSoon(ctx, len(obs), []time.Time{SetsDay}, func(own bool) func(context.Context, Store) error {
-		if own {
-			obs = slices.Clone(obs)
-		}
-		return func(ctx context.Context, s Store) error { return s.RecordSeen(ctx, obs) }
-	})
-}
-
-func dnsDays(qs []DNSQuery) []time.Time {
-	var out []time.Time
-	for i := range qs {
-		out = append(out, qs[i].Time)
-	}
-	return out
-}
-
-func sampleDays(ss []series.InterfaceSample) []time.Time {
-	var out []time.Time
-	for i := range ss {
-		out = append(out, ss[i].At)
-	}
-	return out
+	return r.writeSoon(ctx, op{Seen: obs})
 }
 
 // dayCopy is a day being copied. While it is, nothing is written to the new engine, which
 // is busy replacing the day: every write is made on the old engine at once and kept here,
-// in the order it arrived, for the new engine once the day is in. rows counts the rows
-// kept that are not written to the new engine yet. opMu guards it.
+// in the order it arrived, for the new engine once the day is in.
 type dayCopy struct {
-	ops      []op
-	rows     int
-	overflow bool
+	// stop ends what the copy is doing, for one that can't succeed any more.
+	stop context.CancelFunc
+	// mu guards what follows. It is not opMu, which a write to an engine that is away holds
+	// for as long as that lasts: a copy that is cancelled frees its file without waiting for it.
+	mu   sync.Mutex
+	kept kept
+	// failed is why the copy failed. Nothing is kept after that.
+	failed error
 	// days are the days of every write kept, applied or not, which are copied again when the
 	// copy fails.
 	days map[time.Time]bool
+	// behind is how many rows were kept and aren't on the new engine yet. least is the
+	// lowest it has been since the first of them was applied, and leastAt when that was.
+	behind, least int
+	leastAt       time.Time
 }
 
-// toTarget makes a write on the new engine, or keeps it while a day is being copied. opMu
-// is held.
-func (r *Router) toTarget(target *Side, o op) {
+// keep keeps o, which goes to days, and reports whether the copy answers for it. When it
+// has failed already, it doesn't.
+func (c *dayCopy) keep(o op, days []time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return false
+	}
+	if c.days == nil {
+		c.days = map[time.Time]bool{}
+	}
+	for _, d := range days {
+		c.days[storemove.Day(d)] = true
+	}
+	c.behind += o.rows()
+	if c.failed = c.kept.add(o.own()); c.failed != nil {
+		c.kept.close()
+		c.stop()
+	}
+	return true
+}
+
+// take returns what was kept since the last call.
+func (c *dayCopy) take() (kept, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return kept{}, c.failed
+	}
+	k := c.kept
+	c.kept = kept{dir: k.dir}
+	return k, nil
+}
+
+// applied notes that rows more of what was kept are on the new engine. It returns errOutpaced
+// when that engine no longer gets closer to what arrives.
+func (c *dayCopy) applied(rows int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.behind -= rows
+	switch now := time.Now(); {
+	case c.leastAt.IsZero() || c.behind < c.least:
+		c.least, c.leastAt = c.behind, now
+	case now.Sub(c.leastAt) > outpacedAfter:
+		return errOutpaced
+	}
+	return nil
+}
+
+// waited moves leastAt on by a wait for the old engine, which says nothing about how fast the
+// new one is.
+func (c *dayCopy) waited(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.leastAt.IsZero() {
+		c.leastAt = c.leastAt.Add(d)
+	}
+}
+
+// fail ends a copy that failed with err. It frees what is kept, and returns the days of the
+// writes that were kept and why the copy failed first.
+func (c *dayCopy) fail(err error) ([]time.Time, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed == nil {
+		c.failed = err
+	}
+	c.kept.close()
+	return slices.Collect(maps.Keys(c.days)), c.failed
+}
+
+// toTarget makes a write, which goes to days, on the new engine, or keeps it while a day is
+// being copied. opMu is held.
+func (r *Router) toTarget(target *Side, o op, days []time.Time) {
 	if c := r.copy.Load(); c != nil {
-		if c.days == nil {
-			c.days = map[time.Time]bool{}
+		if !c.keep(o, days) {
+			r.taint(days...)
 		}
-		for _, d := range o.days {
-			c.days[storemove.Day(d)] = true
-		}
-		if c.overflow {
-			return
-		}
-		if c.rows += o.rows; c.rows > maxKept {
-			c.overflow, c.ops = true, nil
-			return
-		}
-		c.ops = append(c.ops, o)
 		return
 	}
 	if err := r.applyTarget(target, o); err != nil {
 		// What the new engine lacks, or only half has, is copied again before the switch.
-		r.taint(o.days...)
-		r.warn(err, o.rows)
+		r.taint(days...)
+		r.warn(err, o.rows())
 	}
 }
 
@@ -499,11 +517,13 @@ func (r *Router) warn(err error, rows int) {
 // copying reports whether a day is being copied.
 func (r *Router) copying() bool { return r.copy.Load() != nil }
 
-// Compact merges Rollup rows on the active engine and, during a move, on the new one.
+// Compact merges Rollup rows on the active engine and, while a move rests, on the new one. It
+// can keep writes to DuckDB waiting for longer than a write to the new engine may take, so
+// while a move goes on, copyDay does it at a time when none is made.
 func (r *Router) Compact(ctx context.Context) error {
 	active, target, _ := r.targets()
 	err := active.Store.Compact(ctx)
-	if target != nil && err == nil {
+	if target != nil && err == nil && r.quiet.Load() {
 		if terr := target.Store.Compact(ctx); terr != nil && ctx.Err() == nil {
 			r.warn(terr, 0)
 		}
@@ -551,17 +571,53 @@ func (r *Router) BuildDomainRollups(ctx context.Context, now time.Time) (int, er
 	before, _ := r.read().DomainRollupsBuilt(ctx)
 	n, err := r.read().BuildDomainRollups(ctx, now)
 	if moving {
-		// From the marker's day on, and the marker is a Set.
 		after, _ := r.read().DomainRollupsBuilt(ctx)
-		days := []time.Time{SetsDay}
-		if !before.IsZero() {
-			for d := storemove.Day(before).AddDate(0, 0, -1); !d.After(after); d = d.AddDate(0, 0, 1) {
-				days = append(days, d)
-			}
-		}
-		r.taint(days...)
+		r.taintDomains(before, after)
 	}
 	return n, err
+}
+
+// taintDomains marks the days stale that Domain Rollups of Flows received in [before, after)
+// can be on: from the day before, as far as a Flow can be ahead of its arrival. How far they
+// are built is a Set.
+func (r *Router) taintDomains(before, after time.Time) {
+	days := []time.Time{SetsDay}
+	if !before.IsZero() {
+		for d := storemove.Day(before).AddDate(0, 0, -1); !d.After(after.Add(flow.FutureLimit)); d = d.AddDate(0, 0, 1) {
+			days = append(days, d)
+		}
+	}
+	r.taint(days...)
+}
+
+// DomainSettler is an engine that stores a chunk of Domain Rollups in more than one step.
+type DomainSettler interface {
+	// SettleDomainRollups finishes a chunk that a build left half stored, and says whether
+	// there was one.
+	SettleDomainRollups(ctx context.Context) (bool, error)
+}
+
+// settleDomains has the old engine finish a chunk of Domain Rollups that is half stored. The
+// new engine would count that chunk whole on top of the half that was copied. No build runs
+// while a day is copied, so once it is done there is none until the move rests.
+func (r *Router) settleDomains(ctx context.Context, from *Side) error {
+	ds, ok := from.Store.(DomainSettler)
+	if !ok {
+		return nil
+	}
+	before, err := from.Store.DomainRollupsBuilt(ctx)
+	if err != nil {
+		return err
+	}
+	settled, err := ds.SettleDomainRollups(ctx)
+	if settled || err != nil {
+		after, _ := from.Store.DomainRollupsBuilt(ctx)
+		r.taintDomains(before, after)
+	}
+	if err != nil {
+		return fmt.Errorf("finishing the last build of Domain Rollups: %w", err)
+	}
+	return nil
 }
 
 // RebuildDomainRollups counts an Exporter's Domain Rollups again, after a reprocess. It is
@@ -742,7 +798,7 @@ func (r *Router) ReplaceDay(ctx context.Context, t Table, day time.Time, rows Ro
 func (r *Router) String() string { return fmt.Sprintf("flowdata router (moving: %v)", r.Moving()) }
 
 // copyDay replaces day on to with day on from, for every Table, while writes go on without
-// waiting.
+// waiting. What doesn't fit in memory of the writes made meanwhile is kept in a file in dir.
 //
 // The cut: under opMu, between two writes, an export of the day's rows of every Table that
 // has some is started on from, and from then on every write is kept for to instead of
@@ -754,8 +810,11 @@ func (r *Router) String() string { return fmt.Sprintf("flowdata router (moving: 
 // whole writes in order, however many days each touches, so nothing is lost or doubled.
 // A write is one unit however many Tables it touches, so a Flow in the copy always has its
 // Rollups in it.
-func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n int64, err error) {
+func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time, dir string) (n int64, err error) {
 	day = storemove.Day(day)
+	if err := r.settleDomains(ctx, from); err != nil {
+		return 0, err
+	}
 	if day.Equal(SetsDay) {
 		return copySets(ctx, from.Store, to.Store)
 	}
@@ -765,14 +824,15 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n 
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &dayCopy{}
+	c := &dayCopy{stop: cancel, kept: kept{dir: dir}}
 	defer func() {
 		// Writes kept for the new engine and dropped with a failed copy, or half applied by
 		// it, are on the old engine only: every day they touch is copied again. When ctx has
 		// ended the move is cancelled, which forgets those days, or Flowmon is stopping.
-		if err != nil && r.lockOps(ctx) == nil {
-			r.taint(slices.Collect(maps.Keys(c.days))...)
-			r.opMu.Release(1)
+		if err != nil {
+			var days []time.Time
+			days, err = c.fail(err)
+			r.taint(days...)
 		}
 	}()
 	feeds, err := r.cut(cctx, from, day, c)
@@ -803,7 +863,12 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n 
 	if err := g.Wait(); err != nil {
 		return 0, err
 	}
-	if err := r.replay(ctx, to, c); err != nil {
+	// Before the kept writes are made and while more are kept: on DuckDB this rewrites the hour
+	// Rollups of a whole month, and writes would wait for it.
+	if err := to.Store.Compact(cctx); err != nil {
+		return 0, fmt.Errorf("compacting the copy: %w", err)
+	}
+	if err := r.replay(cctx, to, c); err != nil {
 		return 0, err
 	}
 	// A copied list is as built, and as stale, as the one it was copied from. This reads the
@@ -817,11 +882,6 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n 
 		return 0, err
 	}
 	r.fillAgain(ctx, to)
-	// What was imported is compacted now, one day at a time, so the final check under a
-	// hold on writes has nothing to compact.
-	if err := to.Store.Compact(ctx); err != nil {
-		return 0, fmt.Errorf("compacting the copy: %w", err)
-	}
 	return exported.Load(), nil
 }
 
@@ -940,40 +1000,44 @@ func (r *Router) emptyTargetOnly(ctx context.Context, from, to *Side, day time.T
 
 // replay writes what was kept during the copy to the new engine, in rounds that don't hold
 // writes, until a short tail is left; that is written under opMu so nothing can slip in
-// after it. Each round empties the buffer, so what waits is only what arrived during it.
+// after it. Each round empties the buffer, so what waits is only what arrived during it,
+// which is less each time as long as the new engine is faster than what arrives. When it
+// isn't, applied says so.
 func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 	for {
+		// A write to an old engine that is away holds opMu until it is back.
+		began := time.Now()
 		if err := r.lockOps(ctx); err != nil {
 			return err
 		}
-		if c.overflow {
+		c.waited(time.Since(began))
+		k, err := c.take()
+		if err != nil {
 			r.opMu.Release(1)
-			return ErrCopyBuffer
+			return err
 		}
-		ops, rows := c.ops, c.rows
-		c.ops, c.rows = nil, 0
-		if rows <= tailRows {
+		if k.rows <= tailRows {
 			r.copy.Store(nil)
-			err := applyAll(ctx, to, ops)
+			err := applyAll(ctx, to, c, &k)
 			r.opMu.Release(1)
 			return err
 		}
 		r.opMu.Release(1)
-		if err := applyAll(ctx, to, ops); err != nil {
+		if err := applyAll(ctx, to, c, &k); err != nil {
 			return err
 		}
 	}
 }
 
-func applyAll(ctx context.Context, to *Side, ops []op) error {
-	for _, o := range ops {
+// applyAll makes the writes in k, which c kept, on the new engine.
+func applyAll(ctx context.Context, to *Side, c *dayCopy, k *kept) error {
+	return k.each(func(o op) error {
 		// A write that fails leaves a gap, so the failure fails the copy.
 		wctx, cancel := context.WithTimeout(ctx, 4*targetTimeout)
-		err := o.apply(wctx, to.Store)
-		cancel()
-		if err != nil {
+		defer cancel()
+		if err := o.apply(wctx, to.Store); err != nil {
 			return fmt.Errorf("writing what arrived while the day was copied: %w", err)
 		}
-	}
-	return nil
+		return c.applied(o.rows())
+	})
 }

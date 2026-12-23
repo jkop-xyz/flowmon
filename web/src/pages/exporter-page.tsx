@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react"
-import { Link, useParams, useSearchParams } from "react-router"
+import { useParams, useSearchParams } from "react-router"
 
 import { AuditHistoryLink } from "@/components/audit-log-card"
 import { ApproveStep, ExporterActions } from "@/components/exporter-approval"
 import { CheckStep, SetupSteps } from "@/components/exporter-setup"
+import { Link } from "@/components/link"
 import { flowsSinceApproval, setupStepOf, useSetupInterfaces } from "@/lib/setup"
 import { ClassificationHistory } from "@/components/classification-history"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { CountingSection } from "@/components/counting-section"
 import { InterfacesSection } from "@/components/interfaces-section"
 import { EmptyState, Page, QueryError, Section, SectionSkeleton, TimeAgo, WriteGate } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { SamplingSection } from "@/components/sampling-section"
 import { SNMPSection } from "@/components/snmp-section"
 import { Stat, StatGrid } from "@/components/stat"
@@ -156,7 +158,8 @@ function ExporterView({ address }: { address: string }) {
     )
   }
 
-  const now = query.dataUpdatedAt
+  // By the server's clock, as the times it is compared with are.
+  const now = Date.parse(query.data.now)
   const receiving = isReceiving(exporter, now)
   const name = exporter.name || exporter.address
   const approved = exporter.approval === "approved"
@@ -190,7 +193,7 @@ function ExporterView({ address }: { address: string }) {
         </>
       }
     >
-      {query.isError && <QueryError title="Couldn't refresh the Exporter" error={query.error} />}
+      <RefreshError what="the Exporter" query={query} />
       <div className="self-start">
         <AuditHistoryLink filter={{ target: exporter.address }} />
       </div>

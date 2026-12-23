@@ -75,7 +75,7 @@ func flowWhere(q flowdata.FlowQuery, a *sqlArgs) string {
 	}
 	// With a Local Host or Device in the query, a Remote filter also keeps Internal Flows
 	// between it and that address: the pair a Local Peer is.
-	pair := q.LocalHosts != nil || q.Device != ""
+	pair := q.LocalHosts != nil || q.Device != nil
 	if q.Remote.IsValid() {
 		ip := a.add(q.Remote.Unmap().String())
 		if pair {
@@ -104,8 +104,8 @@ func flowWhere(q flowdata.FlowQuery, a *sqlArgs) string {
 	if q.Domain != "" {
 		w += fmt.Sprintf(` AND (domain = %[1]s OR ends_with(domain, '.' || %[1]s))`, a.add(q.Domain))
 	}
-	if q.Device != "" {
-		w += fmt.Sprintf(` AND (local_mac IN %[1]s OR (direction = 3 AND peer_mac IN %[1]s))`, macList(append([]string{q.Device}, q.DeviceMACs...)))
+	if q.Device != nil {
+		w += fmt.Sprintf(` AND (%s OR (direction = 3 AND %s))`, deviceWhere(a, q.Device, "local_mac", "local_host"), deviceWhere(a, q.Device, "peer_mac", "peer"))
 	}
 	if q.NoDomain {
 		w += ` AND direction IN (1, 2) AND coalesce(domain, '') = ''`

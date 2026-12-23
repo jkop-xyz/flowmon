@@ -32,8 +32,8 @@ func (r *Router) DNSQueries(ctx context.Context, from time.Time, to time.Time, l
 	return r.read().DNSQueries(ctx, from, to, limit)
 }
 
-func (r *Router) DNSServers(ctx context.Context, addrs []string, from time.Time, to time.Time) ([]DNSServer, error) {
-	return r.read().DNSServers(ctx, addrs, from, to)
+func (r *Router) DNSServers(ctx context.Context, q DNSServersQuery) ([]DNSServer, error) {
+	return r.read().DNSServers(ctx, q)
 }
 
 func (r *Router) DNSSummary(ctx context.Context, f DNSFilter) (DNSSummary, error) {
@@ -46,6 +46,10 @@ func (r *Router) DNSUses(ctx context.Context, from time.Time, to time.Time, devs
 
 func (r *Router) Days(ctx context.Context, t Table) ([]time.Time, error) {
 	return r.read().Days(ctx, t)
+}
+
+func (r *Router) DeviceTraffic(ctx context.Context, q DeviceQuery) (DeviceTraffic, error) {
+	return r.read().DeviceTraffic(ctx, q)
 }
 
 func (r *Router) DomainRollupsBuilt(ctx context.Context) (time.Time, error) {
@@ -80,7 +84,7 @@ func (r *Router) Flows(ctx context.Context, q FlowQuery) (FlowPage, error) {
 	return r.read().Flows(ctx, q)
 }
 
-func (r *Router) HealthSeries(ctx context.Context, source string, from time.Time, to time.Time) ([]HealthPoint, error) {
+func (r *Router) HealthSeries(ctx context.Context, source string, from time.Time, to time.Time) (points []HealthPoint, step time.Duration, err error) {
 	return r.read().HealthSeries(ctx, source, from, to)
 }
 
@@ -142,6 +146,10 @@ func (r *Router) OldestRollup(ctx context.Context) (time.Time, error) {
 
 func (r *Router) ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, ifIndexes []uint32, from time.Time, to time.Time) ([]SNMPHour, error) {
 	return r.read().ReconciliationHours(ctx, source, exporter, ifName, ifIndexes, from, to)
+}
+
+func (r *Router) RemoteCoverage(ctx context.Context, q RemoteQuery) (Coverage, error) {
+	return r.read().RemoteCoverage(ctx, q)
 }
 
 func (r *Router) RemoteIP(ctx context.Context, ip netip.Addr, q RemoteQuery) (RemoteDetail, error) {
@@ -208,8 +216,8 @@ func (r *Router) TopRemoteState(ctx context.Context, from time.Time, to time.Tim
 	return r.read().TopRemoteState(ctx, from, to)
 }
 
-func (r *Router) UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time) (unseen []Seen, known map[string]bool, err error) {
-	return r.read().UnseenOf(ctx, obs, knownBy)
+func (r *Router) UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time, devs Devices) (unseen []Seen, known map[string]bool, err error) {
+	return r.read().UnseenOf(ctx, obs, knownBy, devs)
 }
 
 func (r *Router) UsageNow(ctx context.Context, from time.Time, to time.Time, groups []netip.Prefix, limit int, devs Devices) (NowResult, error) {

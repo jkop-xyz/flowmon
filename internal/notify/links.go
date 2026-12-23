@@ -25,8 +25,13 @@ type linkSpec struct {
 // Activity tab and every message read it. A built-in kind without an entry fails
 // TestEveryEventKindHasALink.
 var eventLinks = map[string]linkSpec{
-	KindNewDevice:       {"Device", func(ev Event) string { return devicePath(ev.Data.(NewDeviceData).Device.MAC) }},
-	KindDNSBypass:       {"Device", func(ev Event) string { return devicePath(ev.Data.(DNSBypassData).Device.MAC) }},
+	KindNewDevice: {"Device", func(ev Event) string { return devicePath(ev.Data.(NewDeviceData).Device.MAC) }},
+	KindDNSBypass: {"Device", func(ev Event) string {
+		if d := ev.Data.(DNSBypassData); d.Host != "" {
+			return hostPath(d.Host)
+		}
+		return devicePath(ev.Data.(DNSBypassData).Device.MAC)
+	}},
 	KindFlowsStopped:    {"Exporter", func(ev Event) string { return exporterPath(ev.Data.(FlowsStoppedData).From) }},
 	KindFlowsResumed:    {"Exporter", func(ev Event) string { return exporterPath(ev.Data.(FlowsResumedData).Exporter) }},
 	KindSourceUnhealthy: {"Data Source", func(ev Event) string { return sourcePath(ev.Data.(SourceData).KindID, ev.Subject) }},
@@ -40,6 +45,16 @@ var eventLinks = map[string]linkSpec{
 	}},
 	KindThreshold: {"At that time", thresholdPath},
 	KindLogMatch:  {"Log lines", logPath},
+}
+
+// linkLabel is what the link of an Event of this kind that leads to path is called. An Event
+// about a Device can be about a Local Host without one instead.
+func linkLabel(kind, path string) string {
+	label := eventLinks[kind].Label
+	if label == "Device" && strings.HasPrefix(path, "/hosts/") {
+		return "Local Host"
+	}
+	return label
 }
 
 // LinkAccess says which optional links a reader may see. The API that builds Activity
@@ -117,7 +132,7 @@ func linksOf(ev Event, who LinkAccess) []EventLink {
 	own := ""
 	if spec, ok := eventLinks[ev.Kind]; ok {
 		own = spec.Path(ev)
-		links = append(links, EventLink{spec.Label, own})
+		links = append(links, EventLink{linkLabel(ev.Kind, own), own})
 	}
 	return append(links, moreLinks(ev.Kind, ev.Time, own, who)...)
 }
@@ -130,6 +145,8 @@ func linkPath(ev Event) string {
 	}
 	return ""
 }
+
+func hostPath(address string) string { return "/hosts/" + url.PathEscape(address) }
 
 func exporterPath(address string) string {
 	if address == "" {
@@ -168,7 +185,7 @@ func thresholdPath(ev Event) string {
 	case t.Device.MAC != "":
 		return devicePath(t.Device.MAC) + q
 	case t.Host != "":
-		return "/hosts/" + url.PathEscape(t.Host) + q
+		return hostPath(t.Host) + q
 	}
 	return "/" + q
 }

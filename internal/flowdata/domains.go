@@ -16,7 +16,9 @@ type DomainQuery struct {
 	Exporter netip.Addr
 	// LocalHosts, when not nil, keeps the traffic of these Local Hosts (addresses).
 	LocalHosts []string
-	Limit      int
+	// Device, when set, keeps the traffic that counts as a Device's.
+	Device *DeviceTraffic
+	Limit  int
 }
 
 // Rollups validates q, applies the default and the largest Limit, and says which Domain

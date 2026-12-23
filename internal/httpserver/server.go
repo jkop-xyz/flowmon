@@ -38,6 +38,9 @@ type Options struct {
 	UI fs.FS
 	// Logger receives request errors.
 	Logger *slog.Logger
+	// Stopping ends when Flowmon begins to stop. The requests that last as long as the client
+	// likes, a Live tail and a backup, end with it. Nil never ends.
+	Stopping context.Context
 	// Collector provides the Sources page. Nil serves an empty list.
 	Collector interface{ Status() collector.Status }
 	// Timing adds per-Exporter timing to the Sources page.
@@ -168,7 +171,9 @@ func build(opts Options) (http.Handler, *router) {
 		writeJSON(w, http.StatusOK, struct {
 			collector.Status
 			Pipeline *ingest.Stats `json:"pipeline,omitempty"`
-		}{st, ps})
+			// Now is this server's clock, which the other times are by: a reader's own may differ.
+			Now time.Time `json:"now"`
+		}{st, ps, opts.Now()})
 	})
 	registerExporters(rt, opts)
 	registerInterfaces(rt, opts)
@@ -311,6 +316,9 @@ type withIncomplete struct {
 	IncompleteFrom time.Time `json:"incompleteFrom"`
 	// Changes marks when an Exporter's classification changed (charts only).
 	Changes []flowstore.ClassificationChange `json:"changes,omitempty"`
+	// SharedAddresses are a Device's addresses that other Devices had in the range too. Only
+	// Remote IP lists have them: they know no MAC, so they count everything on an address.
+	SharedAddresses []flowdata.SharedAddress `json:"sharedAddresses,omitempty"`
 }
 
 func incompleteFrom(opts Options) time.Time {

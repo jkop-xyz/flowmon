@@ -1,8 +1,8 @@
+import { Link } from "@/components/link"
 import { eventDigestQuery } from "@/lib/queries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, CircleCheck, Send, Trash2 } from "lucide-react"
 import { useRef, useState, type FormEvent } from "react"
-import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
@@ -13,6 +13,7 @@ import { Status } from "@/components/status"
 import { focusField, type DiagnosisFixes, type FixSetting } from "@/lib/diagnosis"
 import { EmptyState, Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
 import { GuardedSheet } from "@/components/guarded-sheet"
+import { RefreshError } from "@/components/refresh-error"
 import { useDraft } from "@/hooks/use-draft"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
@@ -105,7 +106,7 @@ export function ChannelsTab() {
 
   return (
     <div className="flex flex-col gap-4">
-      {channels.isError && <QueryError title="Couldn't refresh the Channels" error={channels.error} />}
+      <RefreshError what="the Channels" query={[channels, kinds]} />
       <Section
         description="Where messages go."
         hintLabel="Channels"

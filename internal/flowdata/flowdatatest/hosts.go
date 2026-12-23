@@ -1,6 +1,7 @@
 package flowdatatest
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -131,13 +132,13 @@ func testHostAddresses(t *testing.T, newEngine NewEngine) {
 
 func testHostByDevice(t *testing.T, newEngine NewEngine) {
 	s := load(t, newEngine, deviceFlows()...)
-	q := flowdata.HostQuery{MAC: phoneMAC.String(), MACs: []string{privateMAC.String()}, From: t0.Add(-time.Hour), To: t0}
+	q := flowdata.HostQuery{Device: traffic(t, s, phoneMAC, t0.Add(-time.Hour), t0, netip.Addr{}), From: t0.Add(-time.Hour), To: t0}
 	addrs, err := s.HostAddresses(ctx, q)
 	must(t, err)
 	eq(t, "addresses of the phone and its merged MAC", addrs, []string{"192.168.88.44", "192.168.88.45", "192.168.88.46"})
 	d, err := s.HostDetail(ctx, q)
 	must(t, err)
-	// .44 sent 1000 with its MAC and 200 without; .45 received 4000; .46 sent 500: all traffic of the addresses.
+	// .44 sent 1000 with its MAC and 200 without, which counts as no other Device had .44; .45 received 4000; .46 sent 500.
 	eq(t, "totals", [2]float64{d.ReceivedBytes, d.SentBytes}, [2]float64{4000, 1700})
 	var rows []string
 	for _, a := range d.Addresses {
@@ -145,7 +146,9 @@ func testHostByDevice(t *testing.T, newEngine NewEngine) {
 	}
 	eq(t, "addresses by traffic", rows, []string{"192.168.88.45", "192.168.88.44", "192.168.88.46"})
 	// Without the merged MAC the phone is .44 and .45.
-	q.MACs = nil
+	alone, err := s.DeviceTraffic(ctx, flowdata.DeviceQuery{MAC: phoneMAC, From: q.From, To: q.To})
+	must(t, err)
+	q.Device = &alone
 	addrs, err = s.HostAddresses(ctx, q)
 	must(t, err)
 	eq(t, "without the merge", addrs, []string{"192.168.88.44", "192.168.88.45"})
@@ -265,8 +268,9 @@ func testDNSFlows(t *testing.T, newEngine NewEngine) {
 		dns(flow.DirectionOutbound, "192.168.88.46", privateMAC, "198.51.100.53", 53, t0),
 		dns(flow.DirectionOutbound, "192.168.88.47", laptopMAC, "198.51.100.53", 443, t0),
 		dns(flow.DirectionOutbound, "192.168.88.48", flow.MAC{}, "198.51.100.53", 53, t0), // no Device
+		dns(flow.DirectionOutbound, "192.168.88.49", routerMAC, "198.51.100.53", 53, t0),  // a host behind a router hop
 	)
-	servers, err := s.DNSServers(ctx, []string{"192.168.88.44"}, t0.Add(-time.Hour), t0.Add(time.Hour))
+	servers, err := s.DNSServers(ctx, flowdata.DNSServersQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), LocalHosts: []string{"192.168.88.44"}})
 	must(t, err)
 	var got [][3]any
 	for _, d := range servers {
@@ -275,37 +279,38 @@ func testDNSFlows(t *testing.T, newEngine NewEngine) {
 	// The busiest first: the Internal server with two Flows, then the others one each, by address.
 	eq(t, "servers of .44", got, [][3]any{{"192.168.88.2", uint16(53), 2}, {"198.51.100.53", uint16(53), 1}, {"198.51.100.54", uint16(853), 1}})
 	eq(t, "bytes and last", [2]any{servers[0].Bytes, servers[0].Last}, [2]any{uint64(200), t0.Add(time.Second)})
-	other, err := s.DNSServers(ctx, []string{"192.168.88.45"}, t0.Add(-time.Hour), t0.Add(time.Hour))
+	other, err := s.DNSServers(ctx, flowdata.DNSServersQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), LocalHosts: []string{"192.168.88.45"}})
 	must(t, err)
 	eq(t, "another host's servers", len(other), 0)
-	none, err := s.DNSServers(ctx, nil, t0.Add(-time.Hour), t0.Add(time.Hour))
+	none, err := s.DNSServers(ctx, flowdata.DNSServersQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour)})
 	must(t, err)
 	eq(t, "no hosts asked", len(none), 0)
 
-	// DNS Uses: per Device and server; a merged MAC is the Device it belongs to; no Device, no use.
-	uses, err := s.DNSUses(ctx, t0.Add(-time.Minute), t0.Add(time.Minute), flowdata.Devices{Merged: map[flow.MAC]flow.MAC{privateMAC: phoneMAC}})
+	// DNS Uses: per Device, address and server; a merged MAC is the Device it belongs to. A
+	// host without a MAC, or with a router hop's, has no Device.
+	uses, err := s.DNSUses(ctx, t0.Add(-time.Minute), t0.Add(time.Minute), flowdata.Devices{Routers: []flow.MAC{routerMAC}, Merged: map[flow.MAC]flow.MAC{privateMAC: phoneMAC}})
 	must(t, err)
 	type use struct {
 		MAC    flow.MAC
+		Host   string
 		Server string
 		Port   uint16
 		Flows  int
 	}
 	var gotUses []use
 	for _, u := range uses {
-		gotUses = append(gotUses, use{u.MAC, u.Server.String(), u.Port, u.Flows})
+		gotUses = append(gotUses, use{u.MAC, u.Host.String(), u.Server.String(), u.Port, u.Flows})
 	}
 	slices.SortFunc(gotUses, func(a, b use) int {
 		if c := slices.Compare(a.MAC[:], b.MAC[:]); c != 0 {
 			return c
 		}
-		if a.Server != b.Server {
-			return map[bool]int{true: -1, false: 1}[a.Server < b.Server]
-		}
-		return int(a.Port) - int(b.Port)
+		return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.Server, b.Server), cmp.Compare(a.Port, b.Port))
 	})
 	eq(t, "uses", gotUses, []use{
-		{phoneMAC, "192.168.88.2", 53, 2}, {phoneMAC, "198.51.100.53", 53, 2}, {phoneMAC, "198.51.100.54", 853, 1},
+		{flow.MAC{}, "192.168.88.48", "198.51.100.53", 53, 1}, {flow.MAC{}, "192.168.88.49", "198.51.100.53", 53, 1},
+		{phoneMAC, "192.168.88.44", "192.168.88.2", 53, 2}, {phoneMAC, "192.168.88.44", "198.51.100.53", 53, 1}, {phoneMAC, "192.168.88.44", "198.51.100.54", 853, 1},
+		{phoneMAC, "192.168.88.46", "198.51.100.53", 53, 1},
 	})
 }
 

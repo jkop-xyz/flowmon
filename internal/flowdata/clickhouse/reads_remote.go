@@ -126,6 +126,7 @@ func (s *Store) remoteSource(ctx context.Context, a *args, from, to, now time.Ti
 			end = to
 		}
 		parts = append(parts, s.remoteListSQL(a, gran, from.Truncate(size), end, f))
+		cov.CountLists(size, newestEnd)
 		if newestEnd.After(tail) {
 			tail = newestEnd
 		}
@@ -147,6 +148,15 @@ func remoteNow(q flowdata.RemoteQuery) time.Time {
 		return time.Now()
 	}
 	return q.Now
+}
+
+// RemoteCoverage says which time an answer to q counts, and from what.
+func (s *Store) RemoteCoverage(ctx context.Context, q flowdata.RemoteQuery) (flowdata.Coverage, error) {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
+		return flowdata.Coverage{}, flowdata.ErrInvalidRange
+	}
+	_, cov, err := s.remoteSource(ctx, &args{}, q.From, q.To, remoteNow(q), remoteFilter{})
+	return cov, err
 }
 
 // TopRemoteIPs ranks Remote IPs by bytes or Flow count. Short recent ranges are exact, from

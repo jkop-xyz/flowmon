@@ -63,7 +63,7 @@ func testEmptyEngine(t *testing.T, newEngine NewEngine) {
 	if r, err := s.DNSQueries(ctx, from, to, 10); err != nil || len(r) != 0 {
 		t.Errorf("DNSQueries %v %v", r, err)
 	}
-	if r, err := s.DNSServers(ctx, []string{"192.168.88.44"}, from, to); err != nil || len(r) != 0 {
+	if r, err := s.DNSServers(ctx, flowdata.DNSServersQuery{From: from, To: to, LocalHosts: []string{"192.168.88.44"}}); err != nil || len(r) != 0 {
 		t.Errorf("DNSServers %v %v", r, err)
 	}
 	if r, err := s.DNSUses(ctx, from, to, flowdata.Devices{}); err != nil || len(r) != 0 {
@@ -90,7 +90,7 @@ func testEmptyEngine(t *testing.T, newEngine NewEngine) {
 	if r, err := s.LatestHealth(ctx, ""); err != nil || len(r) != 0 {
 		t.Errorf("LatestHealth %v %v", r, err)
 	}
-	if r, err := s.HealthSeries(ctx, "ap", from, to); err != nil || len(r) != 0 {
+	if r, _, err := s.HealthSeries(ctx, "ap", from, to); err != nil || len(r) != 0 {
 		t.Errorf("HealthSeries %v %v", r, err)
 	}
 	for _, src := range []flowdata.SeenSource{flowdata.SeenFromRollups, flowdata.SeenFromDomains, flowdata.SeenFromFlows} {
@@ -101,7 +101,7 @@ func testEmptyEngine(t *testing.T, newEngine NewEngine) {
 	if r, err := s.SeenOf(ctx, phoneMAC.String(), nil, 0); err != nil || len(r) != 0 {
 		t.Errorf("SeenOf %v %v", r, err)
 	}
-	if unseen, known, err := s.UnseenOf(ctx, nil, t0); err != nil || len(unseen) != 0 || len(known) != 0 {
+	if unseen, known, err := s.UnseenOf(ctx, nil, t0, flowdata.Devices{}); err != nil || len(unseen) != 0 || len(known) != 0 {
 		t.Errorf("UnseenOf %v %v %v", unseen, known, err)
 	}
 	if r, err := s.OldestRollup(ctx); err != nil || !r.IsZero() {

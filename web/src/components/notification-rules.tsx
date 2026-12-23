@@ -1,15 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ListChecks, MessageSquareText, Pencil, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { LearningPeriodRow } from "@/components/collection-settings"
+import { Link } from "@/components/link"
 import { MessageSheet } from "@/components/notification-message-editor"
 import { ChannelPicker, CooldownSelect, UnreachableUsers } from "@/components/notification-pickers"
 import { RuleSheet } from "@/components/notification-rule-form"
 import { EmptyState, QueryError, SectionSkeleton, TimeAgo, Section, WriteGate } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -17,6 +18,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
+import { useNavigate } from "@/hooks/use-navigate"
 import {
   deleteNotificationRule,
   myNotifications,
@@ -301,12 +303,11 @@ export function RulesTab() {
   // The Rule just added: the address points at its row, which opens, comes into view with focus on
   // it, and is marked for a moment.
   const navigate = useNavigate()
-  const { search } = useLocation()
   const [arrived, setArrived] = useState<string | null>(null)
   const added = (rule: NotificationRule) => {
     refresh(rule)
     setArrived(rule.id)
-    navigate({ search, hash: `#${ruleRowId(rule.id)}` }, { replace: true })
+    navigate({ hash: `#${ruleRowId(rule.id)}` }, { replace: true })
   }
   useEffect(() => {
     if (!arrived) return
@@ -346,14 +347,13 @@ export function RulesTab() {
   if (channels.isLoadingError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
   if (users.isLoadingError) return <QueryError title="Couldn't load the users" error={users.error} />
   if (templates.isLoadingError) return <QueryError title="Couldn't load the Rule Templates" error={templates.error} />
-  const stale = rules.error ?? channels.error ?? users.error ?? templates.error
   // Said once here, not in each Rule that tells them.
   const unreachable = users.data.filter((u) => userNote(u) && rules.data.some((r) => r.recipients.includes(userRecipient(u.id))))
   const editRule = rules.data.find((r) => r.id === editing)
   const messageRule = rules.data.find((r) => r.id === editingMessage)
   return (
     <div className="flex flex-col gap-4">
-      {stale && <QueryError title="Couldn't refresh the Rules" error={stale} />}
+      <RefreshError what="the Rules" query={[rules, channels, users, templates]} />
       <Section
         description="What Flowmon watches, and whom it tells."
         hintLabel="Rules"

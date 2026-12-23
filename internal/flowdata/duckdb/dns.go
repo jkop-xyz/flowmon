@@ -99,7 +99,7 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 	}
 	defer conn.Close()
 	// The raw rows and their DNS Names are written in one transaction.
-	if _, err := conn.ExecContext(ctx, `BEGIN TRANSACTION`); err != nil {
+	if err := begin(ctx, conn); err != nil {
 		return err
 	}
 	err = conn.Raw(func(dc any) error {

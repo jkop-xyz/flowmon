@@ -59,7 +59,7 @@ func (u Unavailable) DNSQueries(_ context.Context, _ time.Time, _ time.Time, _ i
 	return
 }
 
-func (u Unavailable) DNSServers(_ context.Context, _ []string, _ time.Time, _ time.Time) (r0 []DNSServer, err error) {
+func (u Unavailable) DNSServers(_ context.Context, _ DNSServersQuery) (r0 []DNSServer, err error) {
 	err = u.err
 	return
 }
@@ -75,6 +75,11 @@ func (u Unavailable) DNSUses(_ context.Context, _ time.Time, _ time.Time, _ Devi
 }
 
 func (u Unavailable) Days(_ context.Context, _ Table) (r0 []time.Time, err error) {
+	err = u.err
+	return
+}
+
+func (u Unavailable) DeviceTraffic(_ context.Context, _ DeviceQuery) (r0 DeviceTraffic, err error) {
 	err = u.err
 	return
 }
@@ -129,7 +134,7 @@ func (u Unavailable) Flows(_ context.Context, _ FlowQuery) (r0 FlowPage, err err
 	return
 }
 
-func (u Unavailable) HealthSeries(_ context.Context, _ string, _ time.Time, _ time.Time) (r0 []HealthPoint, err error) {
+func (u Unavailable) HealthSeries(_ context.Context, _ string, _ time.Time, _ time.Time) (points []HealthPoint, step time.Duration, err error) {
 	err = u.err
 	return
 }
@@ -219,6 +224,11 @@ func (u Unavailable) RecordSeen(_ context.Context, _ []Seen) (err error) {
 	return
 }
 
+func (u Unavailable) RemoteCoverage(_ context.Context, _ RemoteQuery) (r0 Coverage, err error) {
+	err = u.err
+	return
+}
+
 func (u Unavailable) RemoteIP(_ context.Context, _ netip.Addr, _ RemoteQuery) (r0 RemoteDetail, err error) {
 	err = u.err
 	return
@@ -303,7 +313,7 @@ func (u Unavailable) TopRemoteState(_ context.Context, _ time.Time, _ time.Time)
 	return
 }
 
-func (u Unavailable) UnseenOf(_ context.Context, _ []Seen, _ time.Time) (unseen []Seen, known map[string]bool, err error) {
+func (u Unavailable) UnseenOf(_ context.Context, _ []Seen, _ time.Time, _ Devices) (unseen []Seen, known map[string]bool, err error) {
 	err = u.err
 	return
 }

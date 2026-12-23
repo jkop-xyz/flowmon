@@ -1,5 +1,10 @@
 package notify
 
+import (
+	"strconv"
+	"strings"
+)
+
 // The built-in Rule Templates. A built-in Rule is the only one of its template, so its
 // id is the template's.
 const (
@@ -80,14 +85,58 @@ type SourceData struct {
 	Down string
 }
 
-// DNSBypassData is the data of a bypass Event.
+// DNSBypassData is the data of a bypass Event: the servers one Local Host sent DNS to
+// instead of AdGuard Home.
 type DNSBypassData struct {
+	// Device is whose bypass it is. For a Local Host without a known MAC it has only a
+	// name, the address.
 	Device DeviceRef
-	// Server is the DNS server's address.
+	// Host is the address of a Local Host without a known MAC, "" for a Device.
+	Host string
+	// Server is the address of the busiest of Servers.
 	Server string
+	// Servers are the servers the Event is about, busiest first: the ones that are new, or
+	// for an Ongoing Event the ones used since the last Event.
+	Servers []string
+	// More says that there were more servers than Servers lists.
+	More bool
 	// Protocol is "DNS" or "DNS over TLS".
 	Protocol string
-	Flows    int
+	// Flows is how many Flows went to Servers in the last 15 minutes; 0 for an Ongoing
+	// Event, which is about a day.
+	Flows int
+	// Ongoing says that the bypass was reported before and goes on.
+	Ongoing bool
+	// Since is when the bypass began, as an RFC 3339 time; "" when that isn't known.
+	Since string
+}
+
+// Target is the server's address, or how many servers there are: "15 servers".
+func (d DNSBypassData) Target() string {
+	n := len(d.Servers)
+	switch {
+	case d.More:
+		return "more than " + strconv.Itoa(n) + " servers"
+	case n > 1:
+		return strconv.Itoa(n) + " servers"
+	}
+	return d.Server
+}
+
+// List names several servers: "198.51.100.1, 198.51.100.2 and 5 more"; "" for one.
+func (d DNSBypassData) List() string {
+	n := len(d.Servers)
+	if n <= 1 && !d.More {
+		return ""
+	}
+	named := strings.Join(d.Servers[:min(n, maxListed)], ", ")
+	switch {
+	case d.More:
+		return named + " and more"
+	case n > maxListed:
+		return named + " and " + strconv.Itoa(n-maxListed) + " more"
+	}
+	return named
 }
 
 func devicePath(mac string) string { return "/devices/" + mac }
@@ -158,16 +207,18 @@ var sourceUnhealthyTemplate = RuleTemplate{
 var dnsBypassTemplate = RuleTemplate{
 	ID:       TemplateDNSBypass,
 	Name:     "DNS that bypasses AdGuard Home",
-	Sentence: "When a Device sends DNS to a server other than your AdGuard Home.",
+	Sentence: "When a Device or other Local Host sends DNS to a server other than your AdGuard Home.",
 	Batch:    true,
 	Builtin:  true,
 	Enabled:  true,
 	Kinds: []EventKind{{
 		Kind: KindDNSBypass, Label: "DNS bypasses AdGuard Home", Priority: Normal, Tags: []string{"mag"},
 		Message: MessageTemplate{
-			Title: `{{.Device.Label}} bypasses AdGuard Home`,
-			Body:  `{{.Device.Label}} sent {{.Protocol}} to {{.Server}} instead of AdGuard Home ({{.Flows}} {{if eq .Flows 1}}Flow{{else}}Flows{{end}}).`,
+			Title: `{{.Device.Label}} {{if .Ongoing}}still {{end}}bypasses AdGuard Home`,
+			Body: `{{.Device.Label}} {{if .Ongoing}}still sends{{else}}sent{{end}} {{.Protocol}} to {{.Target}} instead of AdGuard Home` +
+				`{{if not .Ongoing}} ({{.Flows}} {{if eq .Flows 1}}Flow{{else}}Flows{{end}}){{else if .Since}}, since {{time .Since}}{{end}}{{with .List}}: {{.}}{{end}}.`,
 		},
-		Sample: DNSBypassData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Phone"}, Server: "198.51.100.53", Protocol: "DNS", Flows: 3},
+		Sample: DNSBypassData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Phone"}, Server: "198.51.100.53",
+			Servers: []string{"198.51.100.53"}, Protocol: "DNS", Flows: 3, Since: "2026-12-07T09:30:00Z"},
 	}},
 }

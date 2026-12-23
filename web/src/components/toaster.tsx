@@ -1,8 +1,8 @@
 import { Check, X } from "lucide-react"
 import { useEffect, useState } from "react"
-import { useNavigate } from "react-router"
 
 import { Button } from "@/components/ui/button"
+import { useNavigate } from "@/hooks/use-navigate"
 import { showElement, toast, toasterAttribute, useToasts, type Toast } from "@/lib/toast"
 import { cn } from "@/lib/utils"
 

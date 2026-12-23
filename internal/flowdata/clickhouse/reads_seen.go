@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -134,74 +135,54 @@ func (s *Store) OldestRollup(ctx context.Context) (time.Time, error) {
 
 const seenChunk = 200
 
-// UnseenOf returns those of obs that have no first-seen row yet, and which of their
-// Devices have a row first seen at or before knownBy: a Device that is newer is a new
-// Device, and what it does first is not news.
-func (s *Store) UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time) (unseen []flowdata.Seen, known map[string]bool, err error) {
-	known = map[string]bool{}
-	have := map[[3]string]bool{}
+// UnseenOf returns what of obs no MAC of the same Device has a first-seen row for yet, under
+// the Device's MAC, and which of the Devices have a row first seen at or before knownBy: a
+// Device that is newer is a new Device, and what it does first is not news.
+func (s *Store) UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time, devs flowdata.Devices) (unseen []flowdata.Seen, known map[string]bool, err error) {
+	u := flowdata.NewUnseen(obs, devs)
+	have := map[flowdata.SeenKey]bool{}
 	tbl := s.qual(tblSeen)
-	for i := 0; i < len(obs); i += seenChunk {
-		chunk := obs[i:min(i+seenChunk, len(obs))]
-		var a args
-		tuples := make([]string, len(chunk))
-		for j, o := range chunk {
-			tuples[j] = "(" + a.add(o.MAC) + ", " + a.add(string(o.Dimension)) + ", " + a.add(o.Value) + ")"
-		}
-		rows, err := s.read.Query(s.rctx(ctx), `SELECT mac, dimension, value FROM `+tbl+` WHERE (mac, dimension, value) IN (`+strings.Join(tuples, ", ")+`) GROUP BY mac, dimension, value`, []any(a)...)
-		if err != nil {
-			return nil, nil, err
-		}
-		for rows.Next() {
-			var k [3]string
-			if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
-				rows.Close()
+	knownMACs := map[string]bool{}
+	for macs := range slices.Chunk(u.MACs, seenChunk) {
+		for values := range slices.Chunk(u.Values, seenChunk) {
+			var a args
+			in := a.in("mac", macs)
+			tuples := make([]string, len(values))
+			for i, v := range values {
+				tuples[i] = "(" + a.add(string(v.Dimension)) + ", " + a.add(v.Value) + ")"
+			}
+			if err := s.scanSeen(ctx, `SELECT mac, dimension, value FROM `+tbl+` WHERE `+in+` AND (dimension, value) IN (`+strings.Join(tuples, ", ")+`) GROUP BY mac, dimension, value`, a,
+				func(k flowdata.SeenKey) { have[k] = true }); err != nil {
 				return nil, nil, err
 			}
-			have[k] = true
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		rows.Close()
-	}
-	macs := map[string]bool{}
-	list := []string{}
-	for _, o := range obs {
-		if !macs[o.MAC] {
-			macs[o.MAC] = true
-			list = append(list, o.MAC)
-		}
-	}
-	for i := 0; i < len(list); i += seenChunk {
 		var a args
-		chunk := list[i:min(i+seenChunk, len(list))]
-		in := a.in("mac", chunk)
-		rows, err := s.read.Query(s.rctx(ctx), `SELECT mac FROM `+tbl+` WHERE `+in+` GROUP BY mac HAVING min(first_seen) <= `+a.time(knownBy), []any(a)...)
-		if err != nil {
+		in := a.in("mac", macs)
+		if err := s.scanSeen(ctx, `SELECT mac, '', '' FROM `+tbl+` WHERE `+in+` GROUP BY mac HAVING min(first_seen) <= `+a.time(knownBy), a,
+			func(k flowdata.SeenKey) { knownMACs[k.MAC] = true }); err != nil {
 			return nil, nil, err
 		}
-		for rows.Next() {
-			var m string
-			if err := rows.Scan(&m); err != nil {
-				rows.Close()
-				return nil, nil, err
-			}
-			known[m] = true
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		rows.Close()
 	}
-	for _, o := range obs {
-		if !have[[3]string{o.MAC, string(o.Dimension), o.Value}] {
-			unseen = append(unseen, o)
-		}
-	}
+	unseen, known = u.Answer(have, knownMACs)
 	return unseen, known, nil
+}
+
+func (s *Store) scanSeen(ctx context.Context, query string, a args, each func(flowdata.SeenKey)) error {
+	rows, err := s.read.Query(s.rctx(ctx), query, []any(a)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k flowdata.SeenKey
+		var dim string
+		if err := rows.Scan(&k.MAC, &dim, &k.Value); err != nil {
+			return err
+		}
+		k.Dimension = flowdata.SeenDimension(dim)
+		each(k)
+	}
+	return rows.Err()
 }
 
 // SeenOf lists what a Device did for the first time, newest first, with the rows of the

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -13,6 +13,7 @@ import { DevicePage } from "@/pages/device-page"
 import { LocalHostPage } from "@/pages/host-pages"
 import { RemoteIPPage } from "@/pages/remote-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
+import { expectLinksCarryOnlyShared, sharedQuery, strayQuery } from "@/test/in-app-links"
 import { expectPhoneRowsLinkLikeDesktop } from "@/test/row-links"
 import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
@@ -134,6 +135,7 @@ function renderAt(path: string, permissions: Permission[] = operator) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return client
 }
 
 const where = () => screen.getByLabelText("where").textContent
@@ -184,6 +186,15 @@ describe.each(pages)("$name page", ({ path, subject, tabs }) => {
     await waitFor(() => expect(where()).toContain(`tab=${last.id.split("trigger-")[1]}`))
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1)
     expect(last.getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("links to other pages with the time range and Exporter, and no other page's filters", async () => {
+    const user = userEvent.setup()
+    renderAt(`${path}?${sharedQuery}&${strayQuery}`)
+    for (const t of tabs) {
+      await user.click(await tab(t))
+      expectLinksCarryOnlyShared()
+    }
   })
 
   it("keeps focus on the tab after an arrow key moves the selection", async () => {
@@ -410,5 +421,83 @@ describe("a table's rows link to the same place on a phone and on a desktop", ()
     const wifi = [{ mac: "02:00:5e:00:00:31", ifIndex: 3, interface: "wlan1", signal: -52, txRate: 6e7, rxRate: 5e7, connectedSeconds: 600, seen: iso }]
     with_(/^\/api\/snmp-devices\/[^/]+$/, { ...snmpDevice, wifi })
     await expectPhoneRowsLinkLikeDesktop(() => renderAt("/snmp/sw1?tab=wifi"), "Wi-Fi clients")
+  })
+})
+
+describe("A Device's DNS", () => {
+  afterEach(() => routes.shift())
+
+  it("names the Device that had the same address, as lookups are counted by address", async () => {
+    routes.unshift([
+      /^\/api\/dns$/,
+      { result: { ...dnsSummary, queries: 5 }, dnsSources: 1, sharedAddresses: [{ address: "192.0.2.7", devices: ["3c:5a:b4:00:00:02"] }] },
+    ])
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=dns")
+    const note = await screen.findByText(/^Lookups are counted by address/)
+    expect(note.textContent).toContain("192.0.2.7, also used by 3c:5a:b4:00:00:02.")
+  })
+})
+
+describe("Open in Flow Explorer", () => {
+  it("asks for the Remote IP alone, whatever the Explorer was last filtered to", async () => {
+    renderAt("/remote/198.51.100.20?range=7d&host=192.0.2.44&port=443&page=2&flow=f1&tab=flows")
+    const link = await screen.findByRole("link", { name: "Open in Flow Explorer" })
+    expect(link.getAttribute("href")).toBe("/flows?range=7d&remote=198.51.100.20")
+  })
+
+  it("asks for the Domain alone", async () => {
+    renderAt("/dns/example.com?exporter=198.51.100.1&host=192.0.2.44&port=443&page=2")
+    const link = await screen.findByRole("link", { name: "Its traffic in the Flow Explorer" })
+    expect(link.getAttribute("href")).toBe("/flows?exporter=198.51.100.1&domain=example.com")
+  })
+})
+
+describe("the Log lines tab", () => {
+  it.each(["/remote/203.0.113.5", "/devices/aa:bb:cc:dd:ee:ff"])("stays open on %s when a refresh of its count fails", async (path) => {
+    const client = renderAt(`${path}?tab=log-lines`)
+    expect((await tab(/^Log lines · 3/)).getAttribute("aria-selected")).toBe("true")
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "the store is busy" }), { status: 500 })))
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["log-count"] })
+      await new Promise((drawn) => setTimeout(drawn)) // the page hears of it a task later
+    })
+    expect(client.getQueryCache().find({ queryKey: ["log-count"], exact: false })?.state.status).toBe("error")
+    expect((await tab(/^Log lines · 3/)).getAttribute("aria-selected")).toBe("true")
+  })
+})
+
+describe("what the DNS bypass Rule is about", () => {
+  let added = 0
+  const answer = (path: RegExp, body: unknown) => {
+    routes.unshift([path, body])
+    added++
+  }
+  afterEach(() => {
+    routes.splice(0, added)
+    added = 0
+  })
+  const server = (bypass: boolean) => ({ server: "198.51.100.53", port: 53, flows: 2, bytes: 200, last: iso, kind: "other", bypass })
+
+  it("warns of a Device's DNS to another server only when that is a bypass", async () => {
+    answer(/^\/api\/dns-servers$/, { servers: [server(true)], dnsSources: 1 })
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=dns")
+    expect(await screen.findByText(/It also sent DNS to a server other than AdGuard Home/)).toBeTruthy()
+    cleanup()
+    // AdGuard Home's own box asks its upstream servers.
+    answer(/^\/api\/dns-servers$/, { servers: [server(false)], dnsSources: 1 })
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=dns")
+    expect(await screen.findByRole("table", { name: "DNS servers" })).toBeTruthy()
+    expect(screen.queryByText(/It also sent DNS/)).toBeNull()
+  })
+
+  it("lifts the mute of a Local Host on its page", async () => {
+    const mute: Permission[] = ["read", "notifications:mute"]
+    answer(/^\/api\/notifications\/mutes$/, [{ subject: "2001:db8::44", until: null, created: iso }])
+    renderAt("/hosts/2001:db8::44", mute)
+    expect(await screen.findByRole("button", { name: /^Unmute/ })).toBeTruthy()
+    cleanup()
+    renderAt("/hosts/2001:db8::45", mute)
+    expect(await screen.findByRole("heading", { level: 1 })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /mute/i })).toBeNull()
   })
 })

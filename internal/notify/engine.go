@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,11 @@ type Event struct {
 	// it, and it doesn't count toward the cooldown: ReasonLearning for something a new install
 	// hasn't had time to learn is normal, or a detector's own reason.
 	Hold string
+	// Network, when set, is where hosts share one subject's worth of messages: an alert is
+	// recorded as suppressed when one about any address in it went out in the last NetworkQuiet.
+	// Hold doesn't apply to a subject of a Network until an Event about it has counted, so a
+	// host whose first alert was suppressed for its Network has its turn once that is quiet.
+	Network netip.Prefix
 }
 
 // Emitter takes Events. *Engine implements it.
@@ -61,6 +67,7 @@ type EngineStore interface {
 	SetNotificationState(ctx context.Context, values map[string]string) error
 	AddNotificationEvent(ctx context.Context, e flowstore.NotificationEvent, ds []flowstore.NotificationDelivery) error
 	LastCountedNotificationEvent(ctx context.Context, rule, subject string) (time.Time, string, bool, error)
+	CountedNotificationSubjects(ctx context.Context, rule string, after time.Time) ([]string, error)
 	OpenNotificationBatches(ctx context.Context, rule, subject string, now time.Time) (map[flowstore.BatchKey]flowstore.OpenBatch, error)
 	DueNotificationDeliveries(ctx context.Context, now time.Time) ([]flowstore.DueDelivery, error)
 	NextNotificationDelivery(ctx context.Context) (time.Time, bool, error)
@@ -105,6 +112,9 @@ type EngineOptions struct {
 	// Watermark is how long after a minute ends its Rollups may still change; previews
 	// stop that long before now. Nil is none.
 	Watermark func() time.Duration
+	// BypassHeldBy names the DNS Data Sources whose unknown address keeps the DNS bypass Rule
+	// from reporting anything; nil means none does.
+	BypassHeldBy func() []string
 }
 
 // DefaultBackoff is how long a failed send waits before each retry. A send that fails
@@ -130,6 +140,7 @@ type Engine struct {
 	wan        WANReader
 	name       DeviceNamer
 	watermark  func() time.Duration
+	heldBy     func() []string
 
 	wake chan struct{}
 	// emitMu makes deciding and recording one Event atomic, so two Events of one batch
@@ -141,7 +152,7 @@ type Engine struct {
 // NewEngine returns an Engine. Seed creates the built-in Rules; Run starts sending.
 func NewEngine(opts EngineOptions) *Engine {
 	e := &Engine{store: opts.Store, channels: opts.Channels, publicURL: opts.PublicURL, logger: opts.Logger, now: opts.Now,
-		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, logs: opts.Logs, sourceName: opts.SourceName, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, wake: make(chan struct{}, 1)}
+		window: opts.BatchWindow, backoff: opts.Backoff, traffic: opts.Traffic, logs: opts.Logs, sourceName: opts.SourceName, wan: opts.WAN, name: opts.DeviceName, watermark: opts.Watermark, heldBy: opts.BypassHeldBy, wake: make(chan struct{}, 1)}
 	if e.logger == nil {
 		e.logger = slog.Default()
 	}
@@ -230,12 +241,24 @@ func (e *Engine) rule(ctx context.Context, id string) (flowstore.NotificationRul
 	return flowstore.NotificationRule{}, false, nil
 }
 
+// RuleOn reports whether the built-in Rule of a template is switched on. Emit records
+// nothing for one that is off, so a detector that remembers what it reported asks first.
+func (e *Engine) RuleOn(ctx context.Context, kind TemplateID) (bool, error) {
+	r, ok, err := e.rule(ctx, string(kind))
+	return ok && r.Enabled, err
+}
+
 // reasons deliveries are suppressed.
 const (
 	ReasonMuted    = "muted"
 	ReasonCooldown = "cooldown"
 	ReasonLearning = "learning"
+	ReasonNetwork  = "network"
 )
+
+// NetworkQuiet is how long after a message about one address of an Event's Network the
+// others there are held back.
+const NetworkQuiet = 24 * time.Hour
 
 // Emit records ev and queues it for the Rule's Recipients, unless the Rule is off. A
 // repeat within the Rule's cooldown, or about a muted subject, is recorded and marked
@@ -296,8 +319,17 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	if err != nil {
 		return err
 	}
+	if ev.Hold != "" && ev.Network.IsValid() {
+		_, _, found, err := e.store.LastCountedNotificationEvent(ctx, rule.ID, ev.Subject)
+		if err != nil {
+			return err
+		}
+		if !found {
+			ev.Hold = ""
+		}
+	}
 	var open map[flowstore.BatchKey]flowstore.OpenBatch
-	cooling := false
+	cooling, crowded := false, false
 	switch {
 	case muted, ev.Hold != "":
 	default:
@@ -315,6 +347,16 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 			if prev, known := tpl.kind(lastKind); found && known && !prev.Recovery && at.Sub(last) < rule.Cooldown {
 				cooling = true
 			}
+		}
+		if len(open) == 0 && !kind.Recovery && ev.Network.IsValid() {
+			told, err := e.store.CountedNotificationSubjects(ctx, rule.ID, at.Add(-NetworkQuiet))
+			if err != nil {
+				return err
+			}
+			crowded = slices.ContainsFunc(told, func(subject string) bool {
+				a, err := netip.ParseAddr(subject)
+				return err == nil && ev.Network.Contains(a)
+			})
 		}
 	}
 
@@ -345,6 +387,8 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 			d.Reason = ev.Hold
 		case cooling:
 			d.Reason = ReasonCooldown
+		case crowded:
+			d.Reason = ReasonNetwork
 		default:
 			d.State, d.Next = flowstore.DeliveryPending, now
 			if tpl.Batch && !kind.Recovery {
@@ -357,9 +401,9 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 		}
 		deliveries = append(deliveries, d)
 	}
-	rec.Counted = !muted && !cooling && !joined && ev.Hold == ""
+	rec.Counted = !muted && !cooling && !crowded && !joined && ev.Hold == ""
 	e.logger.Debug("rule evaluated an event", "rule", rule.ID, "kind", ev.Kind, "subject", ev.Subject, "deliveries", len(deliveries),
-		"muted", muted, "cooling", cooling, "batched", joined, "held", ev.Hold != "")
+		"muted", muted, "cooling", cooling, "network", crowded, "batched", joined, "held", ev.Hold != "")
 	if err := e.store.AddNotificationEvent(ctx, rec, deliveries); err != nil {
 		return err
 	}

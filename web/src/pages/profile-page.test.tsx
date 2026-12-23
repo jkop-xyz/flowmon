@@ -69,6 +69,11 @@ type World = {
   twoFactor?: boolean
   mustChangePassword?: boolean
   mustSetUpTwoFactor?: boolean
+  /** Signs in only through single sign-on. */
+  noPassword?: boolean
+  /** Single sign-on is on, and the account isn't linked to it. */
+  sso?: boolean
+  admin?: boolean
 }
 
 function server(w: World = {}) {
@@ -77,7 +82,7 @@ function server(w: World = {}) {
     const method = init?.method ?? "GET"
     calls.push(`${method} ${url}`)
     if (method === "DELETE" && url === "/api/me/sessions") return json({ ok: true })
-    const user = { username: "maria", role: "operator", permissions: ["read", "rules:write"] }
+    const user = { username: "maria", role: "operator", permissions: ["read", "rules:write", ...(w.admin ? ["users:admin"] : [])] }
     switch (url) {
       case "/api/auth/session":
         return json({
@@ -112,9 +117,11 @@ function server(w: World = {}) {
             : [],
         )
       case "/api/me/2fa":
-        return json({ enabled: !!w.twoFactor, recoveryCodesLeft: 10, required: false, available: true, password: true })
+        return json({ enabled: !!w.twoFactor, recoveryCodesLeft: 10, required: false, available: true, password: !w.noPassword })
       case "/api/me/sso":
-        return json({ enabled: false })
+        return json({ enabled: !!w.sso, linked: false, hasPassword: true })
+      case "/api/me/sso/link":
+        return json({ error: "the identity provider doesn't answer" }, 502)
       case "/api/me/tokens":
         return json({
           tokens: [
@@ -168,6 +175,37 @@ describe("the Profile", () => {
     for (const name of ["Account", "Notifications", "Password", "Two-factor sign-in", "API tokens", "Sessions"]) {
       expect(await isOpen(name)).toBe(false)
     }
+  })
+
+  it("says why linking an SSO account failed, on its row and in a toast", async () => {
+    server({ sso: true })
+    renderPage()
+    expect(await isOpen("Single sign-on")).toBe(false)
+    await userEvent.click(screen.getByRole("button", { name: "Link your SSO account" }))
+    expect(await screen.findByText("Couldn't link your SSO account: the identity provider doesn't answer")).toBeTruthy()
+    expect(screen.getByText("the identity provider doesn't answer")).toBeTruthy()
+    expect(await isOpen("Single sign-on")).toBe(true)
+  })
+
+  it("lets an admin who has no password set a first one", async () => {
+    const calls = server({ noPassword: true, admin: true })
+    renderPage()
+    await summary("Password", "None")
+    await userEvent.click(await row("Password"))
+    expect(screen.queryByLabelText("Current password")).toBeNull()
+    await userEvent.type(screen.getByLabelText("New password"), "my first password")
+    await userEvent.type(screen.getByLabelText("Repeat the new password"), "my first password")
+    await userEvent.click(screen.getByRole("button", { name: "Set password" }))
+    await waitFor(() => expect(calls).toContain("POST /api/me/password"))
+  })
+
+  it("sends anyone else who has no password to an admin", async () => {
+    server({ noPassword: true })
+    renderPage()
+    await summary("Password", "None")
+    await userEvent.click(await row("Password"))
+    expect(screen.getByText(/An admin can give it one/)).toBeTruthy()
+    expect(screen.queryByLabelText("New password")).toBeNull()
   })
 
   it("says when there is no email address, and two-factor sign-in is on", async () => {

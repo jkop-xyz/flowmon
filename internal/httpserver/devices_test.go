@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,15 @@ func (fakeDeviceStore) MergedMACs(context.Context, string) ([]string, error) { r
 func (fakeDeviceStore) DeviceState(context.Context) (flowdata.Devices, error) {
 	return flowdata.Devices{}, nil
 }
+
+// DeviceTraffic finds every Device on 192.168.88.44, which it shared, and on 192.168.88.45.
+func (fakeDeviceStore) DeviceTraffic(_ context.Context, q flowdata.DeviceQuery) (flowdata.DeviceTraffic, error) {
+	return q.Traffic([]flowdata.AddressMACs{
+		{Address: "192.168.88.44", MACs: []string{q.MAC.String(), "3c:5a:b4:00:00:99"}},
+		{Address: "192.168.88.45", MACs: []string{q.MAC.String()}},
+	}), nil
+}
+
 func (fakeDeviceStore) BusyMACs(context.Context, time.Time, time.Time) ([]string, error) {
 	return nil, nil
 }
@@ -86,6 +96,53 @@ func (fakeDeviceStore) SeenOf(context.Context, string, []string, int) ([]flowdat
 }
 
 func (fakeDeviceStore) ASNName(uint32) string { return "Example Networks" }
+
+// deviceQueries is a Device store with a merge and a router hop that keeps what it is asked.
+type deviceQueries struct {
+	fakeDeviceStore
+	state flowdata.Devices
+	asked []flowdata.DeviceQuery
+}
+
+func (d *deviceQueries) DeviceState(context.Context) (flowdata.Devices, error) { return d.state, nil }
+
+func (d *deviceQueries) DeviceTraffic(ctx context.Context, q flowdata.DeviceQuery) (flowdata.DeviceTraffic, error) {
+	d.asked = append(d.asked, q)
+	return d.fakeDeviceStore.DeviceTraffic(ctx, q)
+}
+
+// Every part of a Device's page asks for the traffic the Devices list counts: by the same
+// merges and router hops, and of the Exporter picked.
+func TestADevicesPageCountsByTheDeviceStateAndExporter(t *testing.T) {
+	router, private := flow.MAC{0x48, 0x8f, 0x5a, 0, 0, 1}, flow.MAC{0x3a, 0, 0, 0, 0, 1}
+	exporter := netip.MustParseAddr("192.168.88.1")
+	for path, want := range map[string]netip.Addr{
+		"/api/local-hosts/summary?host=device:":    exporter,
+		"/api/local-hosts/traffic?host=device:":    exporter,
+		"/api/local-hosts/peers?host=device:":      exporter,
+		"/api/local-hosts/remote-ips?host=device:": exporter,
+		"/api/flows?device=":                       exporter,
+		"/api/domains?host=device:":                exporter,
+		"/api/dns?host=device:":                    {}, // DNS Queries and the servers are no Exporter's
+		"/api/dns-servers?host=device:":            {},
+	} {
+		store := &deviceQueries{state: flowdata.Devices{Routers: []flow.MAC{router}, Merged: map[flow.MAC]flow.MAC{private: testPhone}}}
+		h := New(Options{UI: builtUI, Devices: store, DeviceData: store, Hosts: &HostOptions{Store: &fakeHosts{}}, Explorer: &fakeExplorer{},
+			Domains: &DomainOptions{Store: &fakeDomains{}}})
+		if rec := get(t, h, path+testPhone.String()+"&preset=1h&exporter="+exporter.String()); rec.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+			continue
+		}
+		if len(store.asked) == 0 {
+			t.Errorf("%s didn't ask which traffic is the Device's", path)
+		}
+		for _, q := range store.asked {
+			if q.MAC != testPhone || q.Exporter != want || !reflect.DeepEqual(q.Devices, store.state) {
+				t.Errorf("%s asked for %+v, want the Device's by %+v and Exporter %v", path, q, store.state, want)
+			}
+		}
+	}
+}
 
 func TestDeviceEndpoints(t *testing.T) {
 	store := fakeDeviceStore{merged: map[flow.MAC]flow.MAC{}}
@@ -128,7 +185,7 @@ func TestDeviceEndpoints(t *testing.T) {
 	if rec := c.do("DELETE", "/api/devices/da:a1:19:00:00:01/merge", ""); rec.Code != http.StatusNoContent || len(store.merged) != 0 {
 		t.Errorf("split: %d %v", rec.Code, store.merged)
 	}
-	if _, mac, err := parseSubject("device:3C:5A:B4:00:00:44"); err != nil || mac != "3c:5a:b4:00:00:44" {
+	if _, mac, err := parseSubject("device:3C:5A:B4:00:00:44"); err != nil || mac.String() != "3c:5a:b4:00:00:44" {
 		t.Errorf("parseSubject: %q %v", mac, err)
 	}
 	if _, _, err := parseSubject("device:nope"); err == nil {

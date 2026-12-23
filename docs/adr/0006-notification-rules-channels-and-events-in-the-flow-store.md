@@ -18,7 +18,7 @@ A **detector** watches one source and reports each change as an **Event** to one
 
 Tables: `notification_rules`, `notification_events`, `notification_deliveries` (one row per Event and Channel, with its state and why), `notification_mutes` and `notification_state` (what each detector last saw).
 
-A detector reports **transitions**: Flows going quiet and coming back, a Source failing and recovering, a MAC seen for the first time. It saves what it saw after emitting, and gives each Event an id made from the transition, so a crash between the two records the Event once.
+A detector reports **transitions**: Flows going quiet and coming back, a Source failing and recovering, a MAC seen for the first time. It saves what it saw after emitting, and gives each Event an id made from the transition, so a crash between the two records the Event once. Flows going quiet and a Source failing are saved only while their Rule is on: a problem that begins while it is off is reported when the Rule is switched on, if it is still going on.
 
 ## Sending
 
@@ -28,6 +28,8 @@ One goroutine sends the deliveries that are due. A delivery is marked sent only 
 
 - **Cooldown** per Rule and subject, default one hour. A repeat inside it is recorded and marked suppressed. A recovery is never held back, and an alert after a recovery is a new problem, not a repeat.
 - **Batching** for Rules whose Events come in bursts about one subject (DNS that bypasses AdGuard Home): the first Event waits ten minutes, and Events of the same Rule and subject that arrive meanwhile go out in its message. Alerts about one thing, such as Flows stopping, are not held.
+- **A state that goes on** (DNS that bypasses AdGuard Home) is sent when it begins and recorded once a day while it lasts, marked suppressed. Without the daily Event, Activity would show nothing for a bypass that began before the time range on screen.
+- **One message per IPv6 /64 in 24 hours** for bypasses of Local Hosts without a known MAC. Their subject is the address, which privacy extensions change daily, so cooldown and batching never see a repeat. Each address keeps its own Events. Whether the network had a message is read from the log, as the cooldown is, so a muted host doesn't use it up. The daily Event of a host that never had a message isn't held as ongoing, so a second host with a fixed address gets its message on a later day.
 - **Mute** a subject (a Device) for an hour, a day, a week or until unmuted. Muted Events are recorded and marked suppressed.
 
 Every suppressed Event stays in the Activity log with its reason, so noise control can be checked rather than trusted.
@@ -46,7 +48,7 @@ A new Device is announced once, ever. The Devices known when the detector first 
 
 ## First-time detection
 
-The `first_seen` table, `(mac, dimension, value) -> first_seen, last_seen`, holds what each Device did first: `asn`, `country`, `domain`, `inbound_port`. A detector fills it from minute Rollups only behind the Watermark, backfills once from hour Rollups, and emits Events for what is new to a Device that is more than a day old. A learning period (set on Notifications → Rules, default 7 days from the oldest Rollup) records Events without sending them. Rollups carry no Remote IP, and their Service Port ignores which end it is on (ADR 0004), so `asn`, `country` and `domain` come from Rollups but `inbound_port` comes from raw Flows: a Flow with an internet peer whose Service Port is the Device's own port. Its backfill covers only what raw retention holds (7 days by default).
+The `first_seen` table, `(mac, dimension, value) -> first_seen, last_seen`, holds what each Device did first: `asn`, `country`, `domain`, `inbound_port`. Rows are kept under the MAC that did it. A Device is that MAC and those merged into it, joined when the table is read, so a merge or a split neither changes rows nor makes old habits news. A detector fills it from minute Rollups only behind the Watermark, backfills once from hour Rollups, and emits Events for what is new to a Device that is more than a day old. A learning period (set on Notifications → Rules, default 7 days from the oldest Rollup) records Events without sending them. Rollups carry no Remote IP, and their Service Port ignores which end it is on (ADR 0004), so `asn`, `country` and `domain` come from Rollups but `inbound_port` comes from raw Flows: a Flow with an internet peer whose Service Port is the Device's own port. Its backfill covers only what raw retention holds (7 days by default).
 
 ## Reports
 

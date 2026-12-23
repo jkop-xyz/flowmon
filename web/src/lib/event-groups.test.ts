@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import type { NotificationEvent } from "@/lib/api"
-import { byRuleAndKind, groupEvents, groupSummary, isProblem, repeatedSummary, runOf } from "@/lib/event-groups"
+import type { EventRun, NotificationEvent } from "@/lib/api"
+import { byRuleAndKind, digestRun, groupEvents, groupSummary, isProblem, repeatedSummary, runOf, type Run } from "@/lib/event-groups"
 
 const base = Date.parse("2026-12-16T12:00:00Z")
 const event = (minutesAgo: number, over: Partial<NotificationEvent> = {}): NotificationEvent => ({
@@ -14,11 +14,15 @@ const event = (minutesAgo: number, over: Partial<NotificationEvent> = {}): Notif
   subject: "02:00:00:00:00:01",
   title: "Phone bypasses AdGuard Home",
   body: "Phone sent DNS to 198.51.100.53 instead of AdGuard Home (3 Flows).",
+  servers: ["198.51.100.53"],
   deliveries: [],
   ...over,
 })
-const bypassTo = (minutesAgo: number, server: string) =>
-  event(minutesAgo, { body: `Phone sent DNS to ${server} instead of AdGuard Home (1 Flow).` })
+const bypassTo = (minutesAgo: number, ...servers: string[]) => event(minutesAgo, { servers })
+const day = 24 * 60
+/** The day's Event of a bypass that was reported before. */
+const goesOn = (daysAgo: number, ...servers: string[]) =>
+  event(daysAgo * day, { title: "Phone still bypasses AdGuard Home", servers, ongoing: true })
 
 describe("groupEvents", () => {
   it("counts repeats of one Rule and subject as one group and counts the addresses", () => {
@@ -40,8 +44,21 @@ describe("groupEvents", () => {
   })
 
   it("starts a new group after a gap wider than the window", () => {
-    const groups = groupEvents([event(10), event(20), event(20 + 7 * 60)])
+    const over = { kind: "new_device" }
+    const groups = groupEvents([event(10, over), event(20, over), event(20 + 7 * 60, over)])
     expect(groups.map((g) => g.events.length)).toEqual([2, 1])
+  })
+
+  it("has one group for a Device's DNS bypass, however long it goes on", () => {
+    const week = [0, 1, 2, 3, 4, 5].map((n) => goesOn(n, "198.51.100.1", "198.51.100.2"))
+    const [g, ...rest] = groupEvents([...week, bypassTo(6 * day, "198.51.100.1")])
+    expect(rest).toEqual([])
+    expect(groupSummary(g)).toBe("Phone still bypasses AdGuard Home to 2 addresses")
+    // Without the day it began, as in a shorter range.
+    expect(groupSummary(groupEvents(week)[0])).toBe("Phone still bypasses AdGuard Home to 2 addresses")
+    // New servers on the way are news, and counted.
+    const more = groupEvents([...week, bypassTo(5.5 * day, "198.51.100.3", "198.51.100.4"), bypassTo(6 * day, "198.51.100.1")])
+    expect(more.map(groupSummary)).toEqual(["Phone bypassed AdGuard Home 2× to 4 addresses"])
   })
 
   it("orders groups by their newest Event and leaves a single Event's title alone", () => {
@@ -79,5 +96,25 @@ describe("repeatedSummary", () => {
     const over = { rule: "traffic", kind: "over", kindLabel: "Traffic over", title: "Traffic over the limit" }
     const lines = byRuleAndKind(groupEvents([event(1, over), event(2, over), other(3, over), other(4, over)]).map(runOf))
     expect(lines.map((l) => repeatedSummary(l))).toEqual(["Traffic over the limit 2×", "Traffic over the limit 2×"])
+  })
+
+  // A gap of over 6 hours starts a new run, so one Device can have several in a day.
+  const run = (over: Partial<EventRun>) =>
+    digestRun({ rule: "dns", ruleName: "", kind: "bypass", kindLabel: "DNS bypasses AdGuard Home", subject: "02:00:5e:00:00:01", title: "Phone bypasses AdGuard Home", count: 1, newest: "", addresses: 1, problem: false, ...over })
+  const texts = (runs: Run[], atLeast?: number) => byRuleAndKind(runs, atLeast).map((l) => repeatedSummary(l))
+
+  it("counts a Device once, however many runs it has", () => {
+    const phone = [run({ count: 7, addresses: 2 }), run({ count: 5, title: "Old name bypasses AdGuard Home" })]
+    expect(texts(phone)).toEqual(["Phone bypassed AdGuard Home 12×"])
+    expect(texts([...phone, run({ subject: "02:00:5e:00:00:02", count: 3 })])).toEqual(["DNS bypasses AdGuard Home: 15× from 2 Devices"])
+  })
+
+  it("adds up the runs of a kind that isn't merged", () => {
+    const country = { kind: "new_country", kindLabel: "New country", title: "New country", addresses: 0 }
+    expect(texts([run({ ...country, count: 5 }), run({ ...country, count: 3 })])).toEqual(["New country 8×"])
+  })
+
+  it("leaves out what happened too few times in all", () => {
+    expect(texts([run({ count: 2 }), run({ count: 1 }), run({ subject: "02:00:5e:00:00:02", count: 2 })], 3)).toEqual(["Phone bypassed AdGuard Home 3×"])
   })
 })

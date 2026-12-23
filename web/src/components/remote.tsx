@@ -1,11 +1,11 @@
 import { DBIPAttribution } from "@/components/geoip"
 import type { Coverage } from "@/lib/api"
-import { formatDateTime } from "@/lib/format"
+import { countedNote, formatDateTime } from "@/lib/format"
 import { useGeoIP, usesDBIP } from "@/lib/geoip"
 
 /**
- * Says plainly what an answer about Remote IPs can't include: lists instead of raw Flows,
- * or a time range that starts before any data was kept.
+ * Says plainly what an answer about Remote IPs counts: whole hours or days from lists instead of raw
+ * Flows, what those leave out, and a time range that starts before any data was kept.
  */
 export function CoverageNote({ coverage, rangeFrom }: { coverage: Coverage; rangeFrom: Date }) {
   const notes: string[] = []
@@ -14,6 +14,7 @@ export function CoverageNote({ coverage, rangeFrom }: { coverage: Coverage; rang
     notes.push(
       `Approximate: from the busiest ${50} Remote IPs per Local Host and ${unit}. A Remote IP outside a host's busiest in some ${unit} counts as other traffic there.`,
     )
+    notes.push(countedNote(coverage))
     const start = coverage.listsFrom ?? coverage.rawFrom
     if (start && new Date(start) > rangeFrom) {
       notes.push(`There is no Remote IP data before ${formatDateTime(start)}.`)

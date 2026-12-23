@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { LogTable, type LineActions } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { type LogApi } from "@/lib/logs"
 import { logSessionQuery } from "@/lib/queries"
@@ -19,9 +20,10 @@ export function LogSessionSheet({ api, spanId, actions, onClose }: { api: LogApi
           </SheetDescription>
         </SheetHeader>
         <div className="flex flex-col gap-3 px-4 pb-6">
+          <RefreshError what="the Session" query={query} />
           {query.isPending ? (
             <SectionSkeleton rows={6} />
-          ) : query.isError ? (
+          ) : query.isLoadingError ? (
             <QueryError title="Couldn't load the Session" error={query.error} />
           ) : query.data.lines.length === 0 ? (
             <p className="text-sm text-muted-foreground">No lines have this span ID. They may have been removed by retention.</p>

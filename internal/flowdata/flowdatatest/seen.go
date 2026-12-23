@@ -12,6 +12,7 @@ import (
 var seenCases = []testCase{
 	{"ObserveAndRecordSeen", testSeen},
 	{"ObserveSeenFollowsMergesAndSkipsRouters", testSeenMerges},
+	{"UnseenOfCountsByDevice", testUnseenMerges},
 	{"InboundPortsComeFromTheDevicesOwnPort", testSeenPorts},
 	{"InboundPortsAtTheLimits", testSeenPortLimits},
 	{"ObserveSeenFromDomainRollups", testSeenDomains},
@@ -69,11 +70,11 @@ func testSeen(t *testing.T, newEngine NewEngine) {
 	must(t, err)
 	eq(t, "hour Rollups", len(hours), 4)
 
-	unseen, known, err := s.UnseenOf(ctx, obs, start.Add(time.Hour))
+	unseen, known, err := s.UnseenOf(ctx, obs, start.Add(time.Hour), devs)
 	must(t, err)
 	eq(t, "before recording", [2]int{len(unseen), len(known)}, [2]int{len(obs), 0})
 	must(t, s.RecordSeen(ctx, early))
-	unseen, known, err = s.UnseenOf(ctx, obs, start.Add(time.Hour))
+	unseen, known, err = s.UnseenOf(ctx, obs, start.Add(time.Hour), devs)
 	must(t, err)
 	eq(t, "after recording", [2]any{len(unseen), known[m]}, [2]any{2, true})
 	for _, u := range unseen {
@@ -115,6 +116,40 @@ func testSeenMerges(t *testing.T, newEngine NewEngine) {
 	must(t, err)
 	// The merged MAC is the known one, the router's traffic is nobody's, and no country is no observation of a country.
 	eq(t, "observed", obs, []flowdata.Seen{{MAC: known.String(), Dimension: flowdata.SeenASN, Value: "64500", FirstSeen: t0, LastSeen: t0}})
+}
+
+// Rows are stored under the MAC they were seen with, and a Device is all of its MACs.
+func testUnseenMerges(t *testing.T, newEngine NewEngine) {
+	wired, wifi, other := flow.MAC{0, 0x11, 0x22, 0, 0, 1}, flow.MAC{0, 0x11, 0x22, 0, 0, 2}, flow.MAC{0, 0x11, 0x22, 0, 0, 3}
+	seen := func(mac flow.MAC, asn string, at time.Time) flowdata.Seen {
+		return flowdata.Seen{MAC: mac.String(), Dimension: flowdata.SeenASN, Value: asn, FirstSeen: at, LastSeen: at}
+	}
+	s := newEngine(t)
+	must(t, s.RecordSeen(ctx, []flowdata.Seen{seen(wired, "64500", t0), seen(wifi, "64501", t0.Add(-48*time.Hour)), seen(other, "64503", t0)}))
+	knownBy := t0.Add(-24 * time.Hour)
+	later := t0.Add(time.Hour)
+	obs := []flowdata.Seen{
+		seen(wired, "64500", later), seen(wired, "64501", later), seen(wired, "64502", later.Add(time.Minute)),
+		seen(wifi, "64500", later), seen(wifi, "64501", later), seen(wifi, "64502", later), seen(wifi, "64503", later),
+		seen(other, "64500", later),
+	}
+
+	// Merged: what either MAC did is the Device's, and so is how long it is known.
+	unseen, known, err := s.UnseenOf(ctx, obs, knownBy, flowdata.Devices{Merged: map[flow.MAC]flow.MAC{wifi: wired}})
+	must(t, err)
+	both := seen(wired, "64502", later)
+	both.LastSeen = later.Add(time.Minute)
+	eq(t, "merged", unseen, []flowdata.Seen{both, seen(wired, "64503", later), seen(other, "64500", later)})
+	eq(t, "known when merged", known, map[string]bool{wired.String(): true})
+
+	// Split: each has only its own.
+	unseen, known, err = s.UnseenOf(ctx, obs, knownBy, flowdata.Devices{})
+	must(t, err)
+	eq(t, "split", unseen, []flowdata.Seen{
+		seen(wired, "64501", later), seen(wired, "64502", later.Add(time.Minute)),
+		seen(wifi, "64500", later), seen(wifi, "64502", later), seen(wifi, "64503", later), seen(other, "64500", later),
+	})
+	eq(t, "known when split", known, map[string]bool{wifi.String(): true})
 }
 
 func testSeenPorts(t *testing.T, newEngine NewEngine) {

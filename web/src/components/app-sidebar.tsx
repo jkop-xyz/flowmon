@@ -1,7 +1,8 @@
 import { Fragment } from "react"
-import { NavLink, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
 import { AreaChip } from "@/components/area-chip"
+import { NavLink } from "@/components/link"
 import { Logo } from "@/components/page"
 import {
   Sidebar,
@@ -31,8 +32,7 @@ function tooltipOf(title: string, ready: boolean, badge?: Badge) {
 }
 
 export function AppSidebar() {
-  // Links keep the query string so the global time range survives navigation.
-  const { pathname, search } = useLocation()
+  const { pathname } = useLocation()
   const active = routeMeta(pathname).activePath
   // The phone's sheet has done its job once a link is followed, and while it is open it keeps focus off the page.
   const { setOpenMobile } = useSidebar()
@@ -49,7 +49,8 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <NavLink to="/" onClick={() => setOpenMobile(false)}>
+              {/* The logo starts over: the Overview as it opens the first time, on the default time range and every Exporter. */}
+              <NavLink to="/" reset onClick={() => setOpenMobile(false)}>
                 <Logo className="size-8!" />
                 <span className="font-semibold">Flowmon</span>
               </NavLink>
@@ -82,7 +83,7 @@ export function AppSidebar() {
                       !item.ready && "text-muted-foreground",
                     )}
                   >
-                    <NavLink to={{ pathname: item.path, search }} end onClick={() => setOpenMobile(false)}>
+                    <NavLink to={item.path} end onClick={() => setOpenMobile(false)}>
                       <AreaChip
                         area={item.area}
                         icon={item.icon}

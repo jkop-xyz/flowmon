@@ -8,10 +8,11 @@ import { LogHistogram } from "@/components/log-histogram"
 import { ActiveFilters, LogFilters } from "@/components/log-filters"
 import { LogSessionSheet } from "@/components/log-session-sheet"
 import { LogTable, type LineActions } from "@/components/log-table"
-import { QueryError, Section, SectionSkeleton } from "@/components/page"
+import { FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
-import { useLogTail } from "@/hooks/use-log-tail"
+import { useLogTail, type Stream } from "@/hooks/use-log-tail"
 import { logsWindowSubject } from "@/lib/log-links"
 import { pendingCount } from "@/lib/log-tail"
 import { formatDateTime, formatNumber } from "@/lib/format"
@@ -66,7 +67,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
 
   // Live tail has no time range: it shows what arrives now.
   const tailQuery = logQuery(view, undefined, ownLines).toString()
-  const { tail, connected, dispatch } = useLogTail(api, tailQuery)
+  const { tail, stream, dispatch } = useLogTail(api, tailQuery)
   const tailing = tail.mode !== "off"
 
   // The time range is resolved when fetching; a preset's key stays put so polling doesn't refetch.
@@ -93,7 +94,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
   const last = pages[pages.length - 1]
   const cutShort = new Set<LogCutShort>(pages.flatMap((p) => p.cutShort))
   const searched = pages[0]?.searched
-  const noLinesAtAll = !isFiltered(view) && !tailing && !view.group && lines.isSuccess && all.length === 0
+  const noLinesAtAll = !isFiltered(view) && !tailing && !view.group && !!lines.data && all.length === 0
   const shown: LogLine[] = tail.mode === "off" ? all : tail.lines
   const hideHost = hide?.includes("host")
 
@@ -137,10 +138,11 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
             onSeverity={(severity) => apply({ ...view, severity })}
           />
         )}
+        {!tailing && <RefreshError what="log lines" query={view.group ? facets : lines} />}
         {tailing ? (
           <TailView
             tail={tail}
-            connected={connected}
+            stream={stream}
             onPause={() => dispatch({ type: "pause" })}
             onResume={() => dispatch({ type: "resume" })}
             actions={actions}
@@ -148,11 +150,11 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
           />
         ) : view.group ? (
           <Refreshing loading={facets.isPlaceholderData}>
-            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} range={range} actions={actions} hideHost={hideHost} />
+            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.isLoadingError ? facets.error : null} pending={facets.isPending} query={filterQuery} range={range} actions={actions} hideHost={hideHost} />
           </Refreshing>
         ) : lines.isPending ? (
           <SectionSkeleton rows={10} />
-        ) : lines.isError ? (
+        ) : lines.isLoadingError ? (
           <QueryError title="Couldn't load log lines" error={lines.error} />
         ) : all.length === 0 ? (
           <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
@@ -171,6 +173,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
                 </Button>
               )}
             </div>
+            <FormError error={lines.isFetchNextPageError ? lines.error : null} />
             {cutShort.has("regexRange") && searched && (
               <p className="text-xs text-muted-foreground">
                 A regex searches at most the newest 24 hours: here {formatDateTime(searched.from)} to {formatDateTime(searched.to)}.
@@ -228,14 +231,14 @@ function GroupedView({
 function TailView({
   hideHost,
   tail,
-  connected,
+  stream,
   onPause,
   onResume,
   actions,
 }: {
   hideHost?: boolean
   tail: ReturnType<typeof useLogTail>["tail"]
-  connected: boolean
+  stream: Stream
   onPause: () => void
   onResume: () => void
   actions: LineActions
@@ -260,7 +263,12 @@ function TailView({
           </Button>
         </div>
       )}
-      {!connected && <p className="pb-2 text-xs text-destructive">The stream dropped. Reconnecting.</p>}
+      {stream.state === "dropped" && <p className="pb-2 text-xs text-destructive">The stream dropped. Reconnecting.</p>}
+      {stream.state === "refused" && (
+        <p role="alert" className="pb-2 text-xs text-destructive">
+          The stream stopped, and no new lines arrive: {stream.why}.
+        </p>
+      )}
       <div
         ref={box}
         className="max-h-[60vh] overflow-y-auto"
@@ -269,7 +277,7 @@ function TailView({
         }}
       >
         {lines.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
+          stream.state !== "refused" && <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
         ) : (
           <LogTable lines={lines} actions={actions} hideHost={hideHost} />
         )}

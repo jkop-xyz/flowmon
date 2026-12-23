@@ -4,9 +4,11 @@ import { useState, type FormEvent } from "react"
 
 import { AddButton } from "@/components/add-button"
 import { AuditHistoryLink } from "@/components/audit-log-card"
+import { Link } from "@/components/link"
 import { UserNotificationsSheet } from "@/components/user-notifications"
 import { UserTokensSheet } from "@/components/user-tokens-sheet"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -167,15 +169,24 @@ export function UsersCard() {
           <ShieldOff />
         </Button>
       )}
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={`Reset the password of ${u.username}`}
-        title="Reset password"
-        onClick={() => setForm(u)}
-      >
-        <KeyRound />
-      </Button>
+      {self ? (
+        // A reset ends every session of the user, so your own would take the one-time password with it.
+        <Button asChild size="icon-sm" variant="ghost" title="Change your password on your Profile">
+          <Link to="/profile#password" aria-label="Change your password on your Profile">
+            <KeyRound />
+          </Link>
+        </Button>
+      ) : (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Reset the password of ${u.username}`}
+          title="Reset password"
+          onClick={() => setForm(u)}
+        >
+          <KeyRound />
+        </Button>
+      )}
       {!self && (
         <Button
           size="icon-sm"
@@ -244,9 +255,10 @@ export function UsersCard() {
           }}
         />
       )}
+      <RefreshError what="the users" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the users" error={query.error} />
       ) : (
         <ResponsiveTable

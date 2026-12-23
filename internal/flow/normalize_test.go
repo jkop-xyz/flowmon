@@ -199,6 +199,41 @@ func TestFieldsRoundTrip(t *testing.T) {
 	if _, err := DecodeFields([]byte{5, 0}); err == nil {
 		t.Error("corrupt input must fail")
 	}
+	// Only NetFlow v9 has field types above 32767: IPFIX uses that bit for the enterprise number.
+	if _, err := DecodeFields(EncodeFields([]ipfix.Field{{Spec: ipfix.FieldSpec{Enterprise: 14988, ID: 0x8000, Length: 1}, Raw: []byte{1}}})); err == nil {
+		t.Error("an IPFIX element ID above 32767 must fail")
+	}
+}
+
+// A NetFlow v9 vendor field keeps its whole type, 32768 and up, as its ID. A Flow with one
+// still shows its fields and gives its MAC addresses.
+func TestNetFlowV9VendorFieldsAreReadBack(t *testing.T) {
+	fields := append(baseFields(),
+		f(ieSourceMacAddress, []byte{0x00, 0x11, 0x22, 0x33, 0x44, 0x55}),
+		ipfix.Field{Spec: ipfix.FieldSpec{Enterprise: ipfix.EnterpriseNetFlowV9, ID: 56701, Length: 4}, Raw: []byte("app1")},
+		ipfix.Field{Spec: ipfix.FieldSpec{Enterprise: ipfix.EnterpriseNetFlowV9, ID: 0xFFFF, Length: 1}, Raw: []byte{7}},
+	)
+	tmpl := ipfix.Template{ID: 256}
+	var raw [][]byte
+	for _, fl := range fields {
+		tmpl.Fields, raw = append(tmpl.Fields, fl.Spec), append(raw, fl.Raw)
+	}
+	got := &collect{t: t, n: NewNormalizer()}
+	msg := ipfixtest.NewNetFlowV9(0, 0, exportT, exportT.Add(-time.Hour)).TemplateFlowSet(tmpl).DataFlowSet(tmpl, raw).Bytes()
+	if _, err := ipfix.NewSession(ipfix.TransportUDP, ipfix.DefaultLimits()).Decode(msg, exportT, got); err != nil || len(got.flows) != 1 {
+		t.Fatalf("%d flows, %v", len(got.flows), err)
+	}
+	stored := got.flows[0].Fields
+	views, err := DescribeFields(stored)
+	if err != nil || len(views) != len(fields) {
+		t.Fatalf("%d fields described, %v; want %d", len(views), err, len(fields))
+	}
+	if v := views[len(views)-2]; v.Name != "netflow9.vendor56701" || v.Raw != "61707031" {
+		t.Errorf("the vendor field reads %+v", v)
+	}
+	if m, ok := MACsOf(stored); !ok || m.Src.String() != "00:11:22:33:44:55" {
+		t.Errorf("source MAC %v, %v", m.Src, ok)
+	}
 }
 
 func FuzzDecodeFields(f *testing.F) {

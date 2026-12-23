@@ -1,6 +1,7 @@
 package snmp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,8 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gosnmp/gosnmp"
+	"golang.org/x/text/encoding/charmap"
 
 	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
@@ -127,11 +130,16 @@ type TableReader interface {
 	Close() error
 }
 
-// Table walks IF-MIB's interface columns.
+// Table reads the interface table over the agent's session.
 func (a *gosnmpAgent) Table(ctx context.Context) (Table, error) {
 	a.g.Context = ctx
+	return ReadTable(a.g)
+}
+
+// ReadTable walks IF-MIB's interface columns.
+func ReadTable(r PDUReader) (Table, error) {
 	t := Table{Rows: map[uint32]IfRow{}}
-	res, err := a.g.Get([]string{oidSysUpTime})
+	res, err := r.Get([]string{oidSysUpTime})
 	if err != nil {
 		return t, mark(fmt.Errorf("snmp: getting sysUpTime: %w", err))
 	}
@@ -142,7 +150,7 @@ func (a *gosnmpAgent) Table(ctx context.Context) (Table, error) {
 	}
 	row := func(idx uint32) IfRow { return t.Rows[idx] }
 	walk := func(base string, set func(r *IfRow, v gosnmp.SnmpPDU)) error {
-		pdus, err := a.g.BulkWalkAll(base)
+		pdus, err := r.BulkWalkAll(base)
 		if err != nil {
 			return mark(fmt.Errorf("snmp: walking %s: %w", base, err))
 		}
@@ -158,18 +166,12 @@ func (a *gosnmpAgent) Table(ctx context.Context) (Table, error) {
 		return nil
 	}
 	num := func(p gosnmp.SnmpPDU) uint64 { return gosnmp.ToBigInt(p.Value).Uint64() }
-	str := func(p gosnmp.SnmpPDU) string {
-		if b, ok := p.Value.([]byte); ok {
-			return string(b)
-		}
-		return ""
-	}
 	for _, c := range []struct {
 		oid string
 		set func(r *IfRow, p gosnmp.SnmpPDU)
 	}{
-		{oidIfName, func(r *IfRow, p gosnmp.SnmpPDU) { r.Name = str(p) }},
-		{oidIfAlias, func(r *IfRow, p gosnmp.SnmpPDU) { r.Alias = str(p) }},
+		{oidIfName, func(r *IfRow, p gosnmp.SnmpPDU) { r.Name = text(p) }},
+		{oidIfAlias, func(r *IfRow, p gosnmp.SnmpPDU) { r.Alias = text(p) }},
 		{oidIfHighSpeed, func(r *IfRow, p gosnmp.SnmpPDU) { r.SpeedMbps = num(p) }},
 		{oidIfOperStatus, func(r *IfRow, p gosnmp.SnmpPDU) { r.Up = num(p) == 1 }},
 		{oidIfHCInOctets, func(r *IfRow, p gosnmp.SnmpPDU) { r.InOctets = num(p) }},
@@ -190,6 +192,40 @@ func (a *gosnmpAgent) Table(ctx context.Context) (Table, error) {
 		}
 	}
 	return t, nil
+}
+
+// text is an object's value as UTF-8, or "" when it isn't text. SNMP doesn't say how a
+// device encodes its names, so bytes that aren't UTF-8 are read as Windows-1252: Windows
+// programs write that, and every letter of Latin-1 is the same in it. A UTF-8 name that a
+// device cut to its length limit in the middle of a letter loses that letter.
+func text(p gosnmp.SnmpPDU) string {
+	b, ok := p.Value.([]byte)
+	if !ok || p.Type != gosnmp.OctetString {
+		return ""
+	}
+	b = bytes.TrimRight(b, "\x00")
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	if cut := withoutCutLetter(b); utf8.Valid(cut) && utf8.RuneCount(cut) < len(cut) {
+		return string(cut) // its other letters show that it is UTF-8
+	}
+	// The decoder can't fail: the few bytes Windows-1252 doesn't define become U+FFFD.
+	b, _ = charmap.Windows1252.NewDecoder().Bytes(b)
+	return string(b)
+}
+
+// withoutCutLetter is b without the first bytes of a UTF-8 letter it ends in the middle of.
+func withoutCutLetter(b []byte) []byte {
+	for i := len(b) - 1; i >= max(0, len(b)-utf8.UTFMax+1); i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			break
+		}
+	}
+	return b
 }
 
 // mark tags the gosnmp errors whose type Classify can't read: an SNMPv3 user, key or

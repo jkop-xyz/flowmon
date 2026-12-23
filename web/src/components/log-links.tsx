@@ -1,7 +1,8 @@
 import { ChevronDown } from "lucide-react"
 import { Fragment } from "react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { Link } from "@/components/link"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { addressPath, aroundSearch, flowsAround, hostAround, lineAddresses } from "@/lib/log-links"

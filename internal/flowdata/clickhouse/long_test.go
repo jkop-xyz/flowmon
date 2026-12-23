@@ -385,7 +385,7 @@ func TestAReprocessWhoseDeleteWaitsHoldsNobodyUp(t *testing.T) {
 	stopping, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 	began := time.Now()
-	if _, err := s.buildDomainRollups(stopping, t0.Add(30*time.Minute), t0.Add(time.Hour)); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 2*time.Second {
+	if _, err := s.BuildDomainRollups(stopping, t0.Add(time.Hour)); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 2*time.Second {
 		t.Errorf("the builder ended %s after its context: %v", time.Since(began), err)
 	}
 	if err := <-rebuilt; !errors.Is(err, chconn.ErrTooLong) {

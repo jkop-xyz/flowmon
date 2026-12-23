@@ -1,9 +1,10 @@
 import { AlertTriangle, Cable, ChevronRight } from "lucide-react"
-import { Link } from "react-router"
 
 import { CollectorCard } from "@/components/collector-card"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
+import { Link } from "@/components/link"
 import { EmptyState, QueryError } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { SetUpRouter } from "@/components/set-up-router"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -42,7 +43,7 @@ export function ExportersRow() {
       </CollapsibleRow>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <CollapsibleRow {...row} attention>
         <QueryError title="Couldn't load Exporters" error={query.error} />
@@ -51,12 +52,12 @@ export function ExportersRow() {
   }
 
   const { droppedOverExporterLimit, maxExporters, droppedOverPendingLimit, maxPending } = query.data
-  // "Now" is when the data was fetched, so relative times and the receiving badge are
-  // consistent with the snapshot and rendering stays pure.
-  const now = query.dataUpdatedAt
+  // "Now" is when the data was read, by the server's clock, so relative times and the receiving
+  // badge are consistent with the snapshot, whatever the browser's clock says.
+  const now = Date.parse(query.data.now)
   const summary = exportersSummary(query.data.exporters, now, noWan.size)
-  const shown = query.data.exporters.filter((e) => !selected || e.address === selected)
-  // A waiting Exporter needs a decision, so it comes first.
+  // A waiting Exporter needs a decision, so it comes first, whichever Exporter the header has picked.
+  const shown = query.data.exporters.filter((e) => !selected || e.address === selected || e.approval === "pending")
   const ordered = [...shown.filter((e) => e.approval === "pending"), ...shown.filter((e) => e.approval !== "pending")]
 
   return (
@@ -66,6 +67,7 @@ export function ExportersRow() {
       action={canWrite && <SetUpRouter listeners={query.data.listeners} />}
       attention={summary.tone === "warning"}
     >
+      <RefreshError what="the Exporters" query={query} />
       <RowHelp href="/guide/mikrotik">
         An Exporter appears here as soon as its first packet arrives, with every Template it sends. Open one to approve
         it, name its Interfaces and see what it sends.

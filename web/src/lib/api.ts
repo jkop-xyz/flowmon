@@ -214,6 +214,8 @@ export type PipelineStats = {
 }
 
 export type CollectorStatus = {
+  /** When it was read, by the server's clock, as every other time in it is. */
+  now: string
   listeners: ListenerStatus[]
   started: string
   lastAccepted?: string
@@ -269,7 +271,12 @@ export type WithIncomplete<T> = {
   incompleteFrom: string
   /** When an Exporter's classification changed (bandwidth only). */
   changes?: ClassificationChange[]
+  /** A Device's addresses that others had too, when the answer counts by address (Remote IP lists only). */
+  sharedAddresses?: SharedAddress[]
 }
+
+/** An address of a Device that other Devices had in the same time range. */
+export type SharedAddress = { address: string; devices: string[] }
 
 type RangeParams = { from: Date; to: Date; exporter?: string }
 
@@ -319,7 +326,8 @@ export type TopItem = {
 export type TopResult = {
   from: string
   to: string
-  source: Source
+  /** "day" only for Remote IPs, from their daily lists. */
+  source: Source | "day"
   items: TopItem[]
   totalBytes: number
   estimatedBytes: number
@@ -563,6 +571,7 @@ export const retryGeoIP = () => postJSON<GeoIPStatus>("/api/geoip/refresh", {})
 
 /** Where an answer about Remote IPs came from, and what it can't include. */
 export type Coverage = {
+  /** The time really counted: whole hours or days when lists were used, so it can be wider than the range asked for. */
   from: string
   to: string
   /** raw is exact; hour and day are the Top Remote IPs lists. */
@@ -926,8 +935,11 @@ export type PeerRow = {
 }
 
 export type HostPeers = {
+  /** The time counted: whole hours or days when it isn't exact. */
   from: string
   to: string
+  /** Which lists answered when it isn't exact. */
+  source?: "hour" | "day"
   /** False when raw Flows can't answer: Peers come from the summaries, without services. */
   exact: boolean
   /** Why it isn't exact: the range is longer than a day, or starts before the raw Flows kept. */
@@ -1427,7 +1439,7 @@ export type NotificationDelivery = {
   sentAt?: string
   /** Why the last try failed, as classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
   diagnosis?: Diagnosis
-  /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
+  /** Why it was suppressed: "muted", "cooldown", "learning", "ongoing", "network", or a Channel that can't be used. */
   reason?: string
   /** The id of the Event whose message carried this one, when it was batched. */
   batch?: string
@@ -1454,6 +1466,10 @@ export type NotificationEvent = {
   note?: string
   /** The error a Data Source failing Event reports, as it was classified when it happened. */
   diagnosis?: Diagnosis
+  /** The DNS servers a bypass Event names; absent for other kinds. */
+  servers?: string[]
+  /** The day's Event of a bypass that was reported before and goes on. */
+  ongoing?: boolean
   deliveries: NotificationDelivery[]
 }
 
@@ -1483,7 +1499,10 @@ export async function fetchNotificationEvents(q: NotificationEventQuery, signal?
   return { events: events.map(parseEvent), total }
 }
 
-/** A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. */
+/**
+ * A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. A subject's
+ * DNS bypass Events are one run, without the daily ones of a bypass that goes on.
+ */
 export type EventRun = {
   rule: string
   ruleName: string
@@ -1654,7 +1673,7 @@ export function fetchDNS(range: RangeParams, opts: { host?: string; domain?: str
   const params = rangeParams(range)
   if (opts.host) params.set("host", opts.host)
   if (opts.domain) params.set("domain", opts.domain)
-  return getJSON<{ result: DNSSummary; dnsSources: number }>(`/api/dns?${params}`, signal)
+  return getJSON<{ result: DNSSummary; dnsSources: number; sharedAddresses?: SharedAddress[] }>(`/api/dns?${params}`, signal)
 }
 
 export type DeviceAddress = { address: string; firstSeen: string; lastSeen: string }
@@ -1742,7 +1761,10 @@ export function fetchDeviceLabels(signal?: AbortSignal) {
 export const setDeviceLabel = (mac: string, name: string) =>
   putJSON<{ mac: string; name: string }>(`/api/device-labels/${encodeURIComponent(mac)}`, { name })
 
-/** A DNS server a Local Host or Device sent to; "other" ones bypass the DNS Data Sources. */
+/**
+ * A DNS server a Local Host or Device sent to. `bypass` says that this bypasses the DNS Data Sources,
+ * as the DNS bypass Rule has it: false for what AdGuard Home or an Exporter itself asked.
+ */
 export type DNSServer = {
   server: string
   port: number
@@ -1750,6 +1772,7 @@ export type DNSServer = {
   bytes: number
   last: string
   kind: "source" | "exporter" | "other"
+  bypass: boolean
 }
 
 export function fetchDNSServers(host: string, range: RangeParams, signal?: AbortSignal) {

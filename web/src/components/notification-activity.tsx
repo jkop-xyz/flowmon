@@ -1,13 +1,15 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { BellRing, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
-import { Link, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { Diagnosis } from "@/components/diagnosis"
+import { Link } from "@/components/link"
 import { LocalHostName, NameWithAddress } from "@/components/named"
 import { Refreshing } from "@/components/refreshing"
 import { MuteButton } from "@/components/notification-mute"
-import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { EmptyState, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Status, StatusDots } from "@/components/status"
 import { Button } from "@/components/ui/button"
@@ -98,6 +100,8 @@ const reasons: Record<string, string> = {
   muted: "muted",
   cooldown: "repeated within the Rule's cooldown",
   learning: "still learning what is normal",
+  ongoing: "reported before and still going on",
+  network: "its IPv6 network had a message in the last 24 hours",
 }
 
 /** Why a delivery failed: its diagnosis's headline, or the error's own text when it has none. */
@@ -203,6 +207,8 @@ function EventRow({ e, now, labels, size }: { e: NotificationEvent; now: number;
 function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labels: Record<string, string> }) {
   const [params, setParams] = useSearchParams()
   const isDevice = macPattern.test(e.subject)
+  // A bypass is about a Local Host's address when its MAC isn't known.
+  const canMute = isDevice || e.kind === "bypass"
   const diagnosed = useSourceDiagnosis(e)
   // A Device's own link reads as its name, as the row did before Events had links.
   const namedLink = isDevice && e.link?.label === "Device"
@@ -219,7 +225,7 @@ function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labe
       </p>
       {diagnosed && <Diagnosis diagnosis={diagnosed.diagnosis} />}
       {e.note && <p className="break-words text-sm text-warning-foreground">{e.note}</p>}
-      {(e.link || e.moreLinks?.length || isDevice) && (
+      {(e.link || e.moreLinks?.length || canMute) && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
           {e.link && (
             <Link to={e.link.path} className="underline underline-offset-4">
@@ -237,7 +243,7 @@ function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labe
               Only this Device
             </button>
           )}
-          {isDevice && <MuteButton subject={e.subject} name={subjectName(e.subject, labels)} compact />}
+          {canMute && <MuteButton subject={e.subject} name={subjectName(e.subject, labels)} compact />}
         </p>
       )}
       {e.deliveries.length === 0 ? (
@@ -300,6 +306,10 @@ export function ActivityFeed() {
       { replace: true },
     )
   const kinds = (rules.data ?? []).flatMap((r) => r.kinds)
+  // The Rules that would record what the page shows. With all of them off, an empty page says nothing.
+  const watching = (rules.data ?? []).filter((r) => !kind || r.kinds.some((k) => k.kind === kind))
+  const off = watching.length > 0 && watching.every((r) => !r.enabled)
+  const unable = watching.filter((r) => r.enabled && r.problem)
   // Grouped in the browser: the Events are already here, and the Needs attention list groups
   // the same Events with the same function. A group the loaded pages cut off counts what is loaded.
   // A page can repeat an Event that arrived while it was read, so each shows once.
@@ -336,16 +346,30 @@ export function ActivityFeed() {
           </Badge>
         )}
       </div>
+      <RefreshError what="the Activity" query={events} />
       {events.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : events.isError ? (
+      ) : events.isLoadingError ? (
         <QueryError title="Couldn't load the Activity" error={events.error} />
       ) : groups.length === 0 ? (
         <EmptyState icon={BellRing} title="Nothing recorded">
+          {off && (
+            <p>
+              {!kind ? "Every Rule is off" : watching.length === 1 ? `The Rule "${watching[0].name}" is off` : "Every Rule for this kind of Event is off"}
+              , so Flowmon records nothing new here. Switch it on under{" "}
+              <Link to="/notifications/rules" className="underline underline-offset-4">
+                Rules
+              </Link>
+              .
+            </p>
+          )}
+          {unable.map((r) => (
+            <p key={r.id}>{`${r.name}: ${r.problem}`}</p>
+          ))}
           <p>
             {kind || device || problemsOnly
               ? `No ${problemsOnly ? "problems" : "Events"} match these filters ${range.phrase}.`
-              : `No Events ${range.phrase}. A new Device, Flows that stop or a Data Source that fails shows up here, with what was sent where.`}
+              : `No Events ${range.phrase}.${off ? "" : " A new Device, Flows that stop or a Data Source that fails shows up here, with what was sent where."}`}
           </p>
         </EmptyState>
       ) : (
@@ -373,6 +397,7 @@ export function ActivityFeed() {
               </Button>
             )}
           </div>
+          <FormError error={events.isFetchNextPageError ? events.error : null} />
         </>
       )}
     </div>

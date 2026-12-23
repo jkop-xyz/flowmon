@@ -49,14 +49,12 @@ type hostMatchItem struct {
 // flowQuery reads the Flow Explorer's filters, sort and page from the URL. A Local Host
 // filter that isn't an address or prefix is a Host Name; match says what it matched.
 func flowQuery(ctx context.Context, r *http.Request, opts Options) (q flowdata.FlowQuery, match *hostMatch, err error) {
-	q, err = parseFlowQuery(r, opts)
+	q, mac, err := parseFlowQuery(r, opts)
 	if err != nil {
 		return q, nil, badRequest{err}
 	}
-	if q.Device != "" {
-		if q.DeviceMACs, err = mergedMACs(ctx, opts, q.Device); err != nil {
-			return q, nil, err
-		}
+	if q.Device, err = deviceTraffic(ctx, opts, mac, q.From, q.To, q.Exporter); err != nil {
+		return q, nil, err
 	}
 	s := strings.TrimSpace(r.URL.Query().Get("host"))
 	if s == "" {
@@ -132,13 +130,14 @@ func hostsNamed(ctx context.Context, opts Options, name string, q flowdata.FlowQ
 	return m, nil
 }
 
-func parseFlowQuery(r *http.Request, opts Options) (flowdata.FlowQuery, error) {
+// parseFlowQuery reads what the URL alone says; mac is the Device it filters to, if any.
+func parseFlowQuery(r *http.Request, opts Options) (q flowdata.FlowQuery, mac flow.MAC, err error) {
 	bq, err := bandwidthQuery(r, opts.Now())
 	if err != nil {
-		return flowdata.FlowQuery{}, err
+		return q, mac, err
 	}
 	v := r.URL.Query()
-	q := flowdata.FlowQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Sort: flowdata.FlowSort(v.Get("sort")),
+	q = flowdata.FlowQuery{From: bq.From, To: bq.To, Exporter: bq.Exporter, Sort: flowdata.FlowSort(v.Get("sort")),
 		Asc: v.Get("order") == "asc"}
 	number := func(name string, bits int) (uint64, bool, error) {
 		s := strings.TrimSpace(v.Get(name))
@@ -155,27 +154,27 @@ func parseFlowQuery(r *http.Request, opts Options) (flowdata.FlowQuery, error) {
 		// The search box sends a network typed as 198.51.100.0/24.
 		p, err := netip.ParsePrefix(s)
 		if err != nil || !p.Addr().Is4() {
-			return q, errors.New("remote must be an IP address or an IPv4 network")
+			return q, mac, errors.New("remote must be an IP address or an IPv4 network")
 		}
 		q.RemoteNet = p.Masked()
 	} else if s != "" {
 		if q.Remote, err = netip.ParseAddr(s); err != nil || q.Remote.Zone() != "" {
-			return q, errors.New("remote must be an IP address or an IPv4 network")
+			return q, mac, errors.New("remote must be an IP address or an IPv4 network")
 		}
 	}
 	asn, hasASN, err := number("asn", 32)
 	if err != nil {
-		return q, err
+		return q, mac, err
 	}
 	q.ASN, q.HasASN = uint32(asn), hasASN
 	proto, hasProto, err := number("protocol", 8)
 	if err != nil {
-		return q, err
+		return q, mac, err
 	}
 	q.Protocol, q.HasProtocol = uint8(proto), hasProto
 	port, _, err := number("port", 16)
 	if err != nil {
-		return q, err
+		return q, mac, err
 	}
 	q.Port = uint16(port)
 	if s := strings.TrimSpace(v.Get("domain")); s != "" {
@@ -188,13 +187,13 @@ func parseFlowQuery(r *http.Request, opts Options) (flowdata.FlowQuery, error) {
 	if s := strings.TrimSpace(v.Get("device")); s != "" {
 		m, err := flow.ParseMAC(strings.ToLower(s))
 		if err != nil || m.IsZero() {
-			return q, errors.New("device must be a MAC address such as aa:bb:cc:dd:ee:ff")
+			return q, mac, errors.New("device must be a MAC address such as aa:bb:cc:dd:ee:ff")
 		}
-		q.Device = m.String()
+		mac = m
 	}
 	if s := strings.TrimSpace(v.Get("country")); s != "" {
 		if len(s) != 2 {
-			return q, errors.New("country must be a two-letter code")
+			return q, mac, errors.New("country must be a two-letter code")
 		}
 		q.Country = strings.ToUpper(s)
 	}
@@ -202,21 +201,21 @@ func parseFlowQuery(r *http.Request, opts Options) (flowdata.FlowQuery, error) {
 		for _, name := range strings.Split(s, ",") {
 			d, ok := directionNames[name]
 			if !ok {
-				return q, errors.New("direction must be inbound, outbound, internal or transit")
+				return q, mac, errors.New("direction must be inbound, outbound, internal or transit")
 			}
 			q.Directions = append(q.Directions, d)
 		}
 	}
 	limit, _, err := number("limit", 16)
 	if err != nil || limit > flowdata.MaxFlowList {
-		return q, fmt.Errorf("limit must be at most %d", flowdata.MaxFlowList)
+		return q, mac, fmt.Errorf("limit must be at most %d", flowdata.MaxFlowList)
 	}
 	offset, _, err := number("offset", 32)
 	if err != nil || offset > flowdata.MaxFlowOffset {
-		return q, fmt.Errorf("offset must be at most %d", flowdata.MaxFlowOffset)
+		return q, mac, fmt.Errorf("offset must be at most %d", flowdata.MaxFlowOffset)
 	}
 	q.Limit, q.Offset = int(limit), int(offset)
-	return q, nil
+	return q, mac, nil
 }
 
 func registerFlows(rt *router, opts Options) {

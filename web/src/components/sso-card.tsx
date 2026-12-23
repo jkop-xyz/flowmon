@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "react-router"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
@@ -14,11 +14,11 @@ export function SSORow() {
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
   const query = useQuery(mySSOQuery())
-  const link = useMutation({
+  const link = useSaveMutation({
     mutationFn: startLink,
     // The provider asks you to sign in there, then sends you back to this page.
     onSuccess: ({ url }) => window.location.assign(url),
-  })
+  }, { success: null, failed: "Couldn't link your SSO account", show: "single-sign-on" })
   const unlink = useSaveMutation({
     mutationFn: unlinkSSO,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.mySSO }),
@@ -40,7 +40,7 @@ export function SSORow() {
           </Button>
         )
       }
-      attention={!!linkError && !sso.linked}
+      attention={(!!linkError || !!link.error) && !sso.linked}
     >
       <p className="text-sm text-muted-foreground">
         {sso.linked

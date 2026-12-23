@@ -46,22 +46,19 @@ func (s *Store) TopDomains(ctx context.Context, q flowdata.DomainQuery) (flowdat
 	// Partial rows of the table the server hasn't merged yet are summed as well, so the
 	// answer is the same before and after a Compact.
 	where := `bucket >= ` + micro(from) + ` AND bucket < ` + micro(to)
-	var args []any
+	var a args
 	if q.Exporter.IsValid() {
-		where += ` AND exporter = ?`
-		args = append(args, q.Exporter.String())
+		where += ` AND exporter = ` + a.add(q.Exporter.String())
 	}
 	if q.LocalHosts != nil {
-		if len(q.LocalHosts) == 0 {
-			where += ` AND 0`
-		} else {
-			where += ` AND local_host IN (?)`
-			args = append(args, q.LocalHosts)
-		}
+		where += ` AND ` + a.in("local_host", q.LocalHosts)
+	}
+	if q.Device != nil {
+		where += ` AND ` + deviceWhere(&a, q.Device, "local_mac", "local_host")
 	}
 	rs, err := s.read.Query(s.rctx(ctx), `SELECT registrable, sum(bytes_rx) AS rx, sum(bytes_tx) AS tx, sum(flows), uniqExact(local_host),
 			uniqExactIf(local_mac, local_mac != ''), sum(rx + tx) OVER (), countIf(registrable != '') OVER ()
-		FROM `+tbl+` WHERE `+where+` GROUP BY registrable ORDER BY rx + tx DESC, registrable LIMIT ?`, append(args, uint64(q.Limit))...)
+		FROM `+tbl+` WHERE `+where+` GROUP BY registrable ORDER BY rx + tx DESC, registrable LIMIT ?`, append(a, uint64(q.Limit))...)
 	if err != nil {
 		return res, err
 	}

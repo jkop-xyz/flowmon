@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react"
-import { Link, type To } from "react-router"
+import { type To } from "react-router"
 
+import { Link } from "@/components/link"
 import { Button } from "@/components/ui/button"
 
 /**

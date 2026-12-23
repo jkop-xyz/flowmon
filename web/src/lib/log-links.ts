@@ -23,7 +23,7 @@ export function flowsAround(ip: Pick<LogIP, "address" | "local">, iso: string): 
   return { pathname: "/flows", search: `?${params}` }
 }
 
-/** The Logs page with a filter, keeping the time range and Exporter in `search`. */
+/** The Logs page with this filter alone. `search` is a window (`windowSearch`), where the link is about one. */
 export function logsWith(filter: Partial<LogView>, search = ""): { pathname: string; search: string } {
   const params = withLogView(new URLSearchParams(search), { ...emptyView, ...filter })
   return { pathname: "/logs", search: `?${params}` }

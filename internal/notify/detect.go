@@ -15,6 +15,23 @@ import (
 // detector saves it after emitting, and gives each Event an id made from the transition,
 // so a crash in between sends the Event once, not twice.
 
+// RuleEmitter is an Emitter that says whether a Rule is on. *Engine implements it.
+type RuleEmitter interface {
+	Emitter
+	RuleOn(ctx context.Context, kind TemplateID) (bool, error)
+}
+
+// emitProblem emits the start of a problem and says whether it counts as reported. While the
+// Rule is off nothing is recorded and it doesn't, so a detector that tries again at each
+// check reports a problem still going on once the Rule is switched on. The Rule is read after
+// emitting: read before, one switched off in between would count as reported.
+func emitProblem(ctx context.Context, e RuleEmitter, ev Event) (reported bool, err error) {
+	if err := e.Emit(ctx, ev); err != nil {
+		return false, err
+	}
+	return e.RuleOn(ctx, TemplateID(ev.Rule))
+}
+
 // Detector is checked every DetectInterval.
 type Detector interface {
 	Check(ctx context.Context, now time.Time) error
@@ -53,6 +70,34 @@ func RunDetectors(ctx context.Context, logger *slog.Logger, interval time.Durati
 type StateStore interface {
 	NotificationState(ctx context.Context, prefix string) (map[string]string, error)
 	SetNotificationState(ctx context.Context, values map[string]string) error
+	NotificationEventExists(ctx context.Context, id string) (bool, error)
+}
+
+// reportedState reads the problems saved as reported under prefix. It forgets those whose
+// Event, eventID of the key and value, the log doesn't have though it is kept that long:
+// Flowmon 2.8.0 also saved the ones it found while the Rule was off.
+func reportedState(ctx context.Context, st StateStore, prefix string, now time.Time, eventID func(key, kind, since string) string) (map[string]string, error) {
+	state, err := st.NotificationState(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range state {
+		kind, since := stateValue(value)
+		if now.Sub(since) >= Retention {
+			continue
+		}
+		reported, err := st.NotificationEventExists(ctx, eventID(key, kind, unixString(since)))
+		if err != nil {
+			return nil, err
+		}
+		if !reported {
+			if err := st.SetNotificationState(ctx, map[string]string{key: ""}); err != nil {
+				return nil, err
+			}
+			delete(state, key)
+		}
+	}
+	return state, nil
 }
 
 const timeFormat = "2006-01-02 15:04 UTC"

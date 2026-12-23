@@ -15,6 +15,7 @@ import {
   SectionSkeleton,
   TimeAgo,
 } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Stat, StatGrid } from "@/components/stat"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -75,7 +76,7 @@ export function InterfacesSection({
   }
   return (
     <>
-      {query.isError && <QueryError title="Couldn't refresh the Interfaces" error={query.error} />}
+      <RefreshError what="the Interfaces" query={query} />
       <InterfacesEditor
         key={address}
         address={address}

@@ -241,6 +241,25 @@ func (s *Store) LastCountedNotificationEvent(ctx context.Context, rule, subject 
 	return at.UTC(), kind, err == nil, err
 }
 
+// CountedNotificationSubjects returns the subjects that a Rule has a counted Event about
+// after a time.
+func (s *Store) CountedNotificationSubjects(ctx context.Context, rule string, after time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT subject FROM notification_events WHERE rule = ? AND counted AND occurred > ?`, rule, after.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			return nil, err
+		}
+		out = append(out, subject)
+	}
+	return out, rows.Err()
+}
+
 // BatchKey says where a batched message goes: a Channel, and the user it is for if any.
 type BatchKey struct{ Channel, User string }
 
@@ -339,6 +358,8 @@ func (s *Store) UpdateNotificationDeliveries(ctx context.Context, ds []Notificat
 
 // NotificationEventQuery filters the log. Zero fields don't filter.
 type NotificationEventQuery struct {
+	// IDs keeps only the Events with these ids; empty keeps all.
+	IDs     []string
 	Kind    string
 	Rule    string
 	Subject string
@@ -366,6 +387,12 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	add := func(cond string, v any) {
 		where = append(where, cond)
 		args = append(args, v)
+	}
+	if len(q.IDs) > 0 {
+		where = append(where, "id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(q.IDs)), ",")+")")
+		for _, id := range q.IDs {
+			args = append(args, id)
+		}
 	}
 	if q.Kind != "" {
 		add("kind = ?", q.Kind)

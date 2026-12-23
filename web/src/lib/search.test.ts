@@ -10,7 +10,6 @@ import {
   searchView,
   type SearchResponse,
   inTextField,
-  keepRange,
   loadRecents,
   moveIndex,
   opensSearch,
@@ -62,29 +61,6 @@ describe("walking the results", () => {
     expect(moveIndex(0, -1, 3)).toBe(2)
     expect(moveIndex(1, 1, 3)).toBe(2)
     expect(moveIndex(0, 1, 0)).toBe(-1)
-  })
-})
-
-describe("keeping the time range", () => {
-  it("carries the range of the page, not the Exporter", () => {
-    expect(keepRange("/devices/02:00:5e:00:00:01", "?range=7d&exporter=192.168.88.1")).toBe("/devices/02:00:5e:00:00:01?range=7d")
-    expect(keepRange("/hosts/192.168.88.20", "?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z")).toBe(
-      "/hosts/192.168.88.20?from=2026-12-01T00%3A00%3A00Z&to=2026-12-02T00%3A00%3A00Z",
-    )
-  })
-
-  it("keeps a path's own query and hash", () => {
-    expect(keepRange("/sources?adguard=d1#kind-adguard", "?range=7d")).toBe("/sources?adguard=d1&range=7d#kind-adguard")
-    expect(keepRange("/logs?q=a", "?range=7d")).toBe("/logs?q=a&range=7d")
-  })
-
-  it("leaves a path that names its own range", () => {
-    expect(keepRange("/hosts/192.168.88.20?range=1h", "?range=7d")).toBe("/hosts/192.168.88.20?range=1h")
-  })
-
-  it("adds nothing when the page has no range", () => {
-    expect(keepRange("/remote/2001:db8::1", "")).toBe("/remote/2001:db8::1")
-    expect(keepRange("/sources#exporters", "?exporter=192.168.88.1")).toBe("/sources#exporters")
   })
 })
 

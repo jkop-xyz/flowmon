@@ -1,9 +1,11 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { Download, History, KeyRound } from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { Link } from "@/components/link"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -122,9 +124,10 @@ export function AuditLogCard() {
         </div>
       </form>
 
+      <RefreshError what="the audit log" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={4} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the audit log" error={query.error} />
       ) : entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing recorded matches.</p>
@@ -239,6 +242,7 @@ export function AuditLogCard() {
           <Button size="sm" variant="outline" onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage}>
             Load more
           </Button>
+          <FormError error={query.isFetchNextPageError ? query.error : null} />
         </div>
       )}
       {retentionDays !== undefined && <RetentionLine days={retentionDays} />}

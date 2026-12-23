@@ -1,16 +1,19 @@
 import { useQuery } from "@tanstack/react-query"
-import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DomainItem, type DomainResult } from "@/lib/api"
+import { explorerFor } from "@/lib/explorer-link"
 import { domainsQuery } from "@/lib/queries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatDateTime } from "@/lib/format"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
+import { subjectParams } from "@/lib/talked-to"
 
 /** The busiest Registrable Domains, for the network or one Local Host (host). */
 export function DomainsCard({ host, className }: { host?: string; className?: string }) {
@@ -27,9 +30,10 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
         <CardDescription>{host ? "The sites it talked to." : "The busiest sites."}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what="the busiest domains" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={5} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load the busiest domains" error={query.error} />
         ) : query.data.dnsSources === 0 && query.data.result.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -46,15 +50,9 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
 }
 
 function DomainList({ result, host }: { result: DomainResult; host?: string }) {
-  const { search } = useLocation()
   const items = result.items
   if (items.length === 0) return <p className="text-sm text-muted-foreground">No traffic counted in this time range yet.</p>
-  const explorer = (domain: string) => {
-    const params = new URLSearchParams(search)
-    params.set("domain", domain)
-    if (host) params.set("host", host)
-    return { pathname: "/flows", search: `?${params}` }
-  }
+  const explorer = (domain: string) => explorerFor({ domain, ...(host && Object.fromEntries([subjectParams(host)])) })
   const label = (item: DomainItem) =>
     item.registrable ? (
       <Link

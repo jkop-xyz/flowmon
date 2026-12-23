@@ -7,14 +7,15 @@ import { logCountQuery } from "@/lib/queries"
 
 /**
  * How many Log Lines an address is mentioned in, or a Device sent, in the range. Undefined where there
- * is no Log Lines tab (no access, or the Log Store is off); the query itself while it counts.
+ * is no Log Lines tab (no access, or the Log Store is off); the query itself while it counts. A refresh that fails keeps the
+ * last count, and the tab with it.
  */
 function useLogCount(param: "mention" | "device", value: string) {
   const allowed = useCan("logs:read")
   const { range } = useTimeRange()
   // dimmed by the Log lines card (its `refreshing`)
   const count = useQuery(logCountQuery(range, param, value, allowed))
-  if (!allowed || count.isError) return undefined
+  if (!allowed || count.isLoadingError) return undefined
   return count
 }
 

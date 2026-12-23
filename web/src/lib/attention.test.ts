@@ -143,13 +143,38 @@ describe("attentionItems", () => {
     expect(attentionItems({ exporters: [exporter("198.51.100.1")], sources: [], interfaces: { "198.51.100.1": interfaces("wan") }, collection: quiet }).map((i) => i.kind)).toEqual([
       "flows-stopped",
     ])
-    const silent = exporter("198.51.100.2", { lastSeen: new Date(now - 10 * 60_000).toISOString(), classificationMode: "address" })
-    const never = exporter("198.51.100.3", { seen: false, classificationMode: "address" })
-    const rows = attentionItems({ exporters: [exporter("198.51.100.1", { classificationMode: "address" }), silent, never], sources: [], interfaces: {} })
-    expect(rows.map((i) => [i.kind, i.subject])).toEqual([
-      ["exporter-silent", "198.51.100.2"],
-      ["exporter-silent", "198.51.100.3"],
-    ])
+  })
+
+  describe("a silent Exporter", () => {
+    const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString()
+    const fine = exporter("198.51.100.1", { classificationMode: "address" })
+    const silent = exporter("198.51.100.2", { lastSeen: at(10), classificationMode: "address" })
+    const never = exporter("198.51.100.3", { seen: false, lastSeen: "", classificationMode: "address" })
+    const rows = (warnAfterSeconds?: number, started = at(600)) =>
+      attentionItems({
+        exporters: [fine, silent, never],
+        sources: [],
+        interfaces: {},
+        started,
+        collection: warnAfterSeconds === undefined ? undefined : { approvedExporters: 3, quiet: false, warnAfterSeconds },
+      }).map((i) => [i.kind, i.subject])
+
+    it("is one that sent nothing for as long as the setting says, or hasn't since Flowmon started", () => {
+      expect(rows(300)).toEqual([
+        ["exporter-silent", "198.51.100.2"],
+        ["exporter-silent", "198.51.100.3"],
+      ])
+      expect(rows(3600)).toEqual([["exporter-silent", "198.51.100.3"]])
+    })
+
+    it("has that long to be heard from after Flowmon started", () => {
+      expect(rows(3600, at(2))).toEqual([])
+    })
+
+    it("isn't a row with the warning off, or before the setting is read", () => {
+      expect(rows(0)).toEqual([])
+      expect(rows()).toEqual([])
+    })
   })
 
   describe("RouterOS", () => {

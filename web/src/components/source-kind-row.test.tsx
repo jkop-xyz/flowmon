@@ -9,6 +9,7 @@ import { ConfirmProvider } from "@/components/confirm-dialog"
 import type { DataSourceWire as DataSource, SourceInput, SourceKind } from "@/lib/api"
 import { sourcesQuery } from "@/lib/queries"
 import { createQueryClient } from "@/lib/query-client"
+import { toast } from "@/lib/toast"
 import { SourcesPage } from "@/pages/sources-page"
 
 const kinds: SourceKind[] = [
@@ -24,6 +25,14 @@ const kinds: SourceKind[] = [
     ],
   },
 ]
+const otlp: SourceKind = {
+  name: "otlp",
+  title: "OTLP logs",
+  category: "logs",
+  description: "Logs.",
+  receivePath: "/otlp",
+  fields: [{ key: "key", label: "Key", type: "secret", required: true, generated: true }],
+}
 const source = (id: string, name: string, more: Partial<DataSource> = {}): DataSource => ({
   id,
   kind: "adguard",
@@ -39,6 +48,7 @@ const source = (id: string, name: string, more: Partial<DataSource> = {}): DataS
 
 let client: QueryClient
 let sources: DataSource[]
+let served: SourceKind[]
 let puts: { id: string; body: SourceInput }[]
 /** What GET /api/sources waits for before it answers. */
 let onGet: () => Promise<unknown>
@@ -56,6 +66,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 beforeEach(() => {
   puts = []
+  served = kinds
   onGet = async () => {}
   onSave = async () => {}
   Element.prototype.scrollIntoView = vi.fn()
@@ -81,13 +92,18 @@ beforeEach(() => {
         sources = sources.map((s) => (s.id === id ? saved : s))
         return json({ ...saved, generated: password ? { password } : undefined })
       }
+      if (init?.method === "POST" && url.endsWith("/rotate")) {
+        const id = url.split("/").at(-2)
+        sources = sources.map((s) => (s.id === id ? { ...s, secretsSet: ["key"], health: { state: "disabled", since: s.created } } : s))
+        return json({ ...sources.find((s) => s.id === id)!, generated: { key: "flm_new" } })
+      }
       if (url === "/api/sources") {
         try {
           await onGet()
         } catch (e) {
           return json({ error: (e as Error).message }, 500)
         }
-        return json({ kinds, sources })
+        return json({ kinds: served, sources })
       }
       throw new Error("offline")
     }),
@@ -105,7 +121,7 @@ async function show(...given: DataSource[]) {
   client.setQueryData(["exporters"], { listeners: [], exporters: [] })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/sources?adguard=${given[0].id}`]}>
+      <MemoryRouter initialEntries={[`/sources?${given[0].kind}=${given[0].id}`]}>
         <ConfirmProvider>
           <Link to="/flows">Flows</Link>
           <Routes>
@@ -124,8 +140,8 @@ const replace = async (el: HTMLInputElement, text: string) => {
   await userEvent.type(el, text)
 }
 const save = (id: string) => userEvent.click(within(input(id, "name").closest("form")!).getByRole("button", { name: "Save" }))
-/** A save ends with the focus on the kind's row. Before that, it would move away from what is typed. */
-const saved = () => waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^AdGuard Home/ })))
+/** A save, and opening the add form, ends with the focus on the kind's row, which comes before its sources. Before that, it would move away from what is typed. */
+const saved = () => waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole("button", { name: /^AdGuard Home/ })[0]))
 /** Long enough for an answer to be drawn, and for the focus to move if it is going to. */
 const settle = () => act(() => new Promise((r) => setTimeout(r, 60)))
 const poll = (change?: (s: DataSource[]) => DataSource[]) =>
@@ -292,5 +308,67 @@ describe("a Data Source's form", () => {
     await save("a")
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(input("b", "name").value).toBe("Beta 2")
+  })
+
+  it("keeps edits when a source of its kind is added, and through the refresh that follows a save", async () => {
+    await show(source("a", "Alpha"), source("b", "Beta"))
+    await userEvent.click(screen.getByRole("button", { name: /^Beta/ }))
+    await replace(input("b", "url"), "http://192.0.2.77")
+    await userEvent.click(screen.getByRole("button", { name: /^Add/ }))
+    await waitFor(() => expect(input("new", "url")).toBeTruthy())
+    await saved()
+    await userEvent.type(input("new", "url"), "http://192.0.2.3")
+    await userEvent.click(within(input("new", "name").closest("form")!).getByRole("button", { name: "Add" }))
+    await waitFor(() => expect(input("made", "url")).toBeTruthy())
+    await saved()
+    await replace(input("a", "name"), "Alpha 2")
+    // The refresh also brings a change someone else made to Beta.
+    sources = sources.map((s) => (s.id === "b" ? { ...s, name: "Beta renamed", health: { ...s.health, state: "failing" } } : s))
+    await save("a")
+    await waitFor(() => expect(input("b", "name").value).toBe("Beta renamed"))
+    expect(input("b", "url").value).toBe("http://192.0.2.77")
+  })
+
+  it("keeps a key that is shown once through a poll that fails", async () => {
+    await show(source("a", "Alpha"))
+    await userEvent.type(input("a", "password"), "made-by-flowmon")
+    await save("a")
+    expect(await screen.findByText("made-by-flowmon")).toBeTruthy()
+    onGet = () => Promise.reject(new Error("the store is busy"))
+    await poll()
+    expect(await screen.findByText("the store is busy", undefined, { timeout: 3000 })).toBeTruthy()
+    expect(screen.getByText("made-by-flowmon")).toBeTruthy()
+  })
+})
+
+describe("a source whose secrets were lost with secret.key", () => {
+  const lost = (params?: Record<string, string>): Partial<DataSource> => ({
+    enabled: false,
+    secretsSet: [],
+    health: {
+      state: "failing",
+      since: "2026-12-01T00:00:00Z",
+      lastError: "2026-12-01T00:00:00Z",
+      error: "can't be decrypted",
+      diagnosis: { code: "secrets_unreadable", params, raw: "can't be decrypted" },
+    },
+  })
+
+  it("asks to rotate a key Flowmon made, and says the source is still off", async () => {
+    served = [...kinds, otlp]
+    const told = vi.spyOn(toast, "success")
+    await show(source("m", "Mail", { kind: "otlp", settings: { quiet_after: "2h" }, ...lost({ generated: "true" }) }))
+    expect(screen.getByText(/Rotate the key, then turn the source on/)).toBeTruthy()
+    expect(screen.queryByText(/Enter them again/)).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Rotate key" }))
+    await userEvent.click(await screen.findByRole("button", { name: "Make new key" }))
+    expect(await screen.findByText("flm_new")).toBeTruthy()
+    expect(told.mock.calls[0][0]).toMatch(/^New key made for Mail\. The source is still off/)
+  })
+
+  it("asks for a password someone entered", async () => {
+    await show(source("a", "Alpha", lost()))
+    expect(screen.getByText(/Enter them again/)).toBeTruthy()
+    expect(input("a", "url").value).toBe("http://192.0.2.1")
   })
 })

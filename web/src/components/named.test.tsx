@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { LocalHostName, NamedExporter, NamedHost, NamedRemote, NamedSource } from "@/components/named"
 import type { HostName } from "@/lib/api"
+import { expectLinksCarryOnlyShared, sharedQuery, strayQuery } from "@/test/in-app-links"
 import { expectNoInternalIds } from "@/test/no-internal-ids"
 
 const fetchMock = vi.fn()
@@ -293,5 +294,23 @@ describe("NamedSource", () => {
     )
     expect(screen.getByText("Loading")).toBeTruthy()
     expect(screen.queryByText("deleted source")).toBeNull()
+  })
+})
+
+describe("the links of names", () => {
+  it("keep the time range and Exporter, and leave the page's own filters", async () => {
+    serve({})
+    const { container } = renderWith(
+      <>
+        <NamedHost address="192.0.2.20" />
+        <NamedRemote address="203.0.113.5" />
+        <NamedExporter address="192.0.2.1" />
+        <NamedSource id={syslog.id} />
+      </>,
+      `/flows?${sharedQuery}&${strayQuery}`,
+    )
+    expect(await screen.findByRole("link", { name: /Network devices/ })).toBeTruthy()
+    expect(expectLinksCarryOnlyShared(container)).toContain(`/sources/exporters/192.0.2.1?${sharedQuery}`)
+    expect(screen.getByRole("link", { name: /Network devices/ }).getAttribute("href")).toBe(`/sources?${sharedQuery}&syslog=${syslog.id}#kind-syslog`)
   })
 })

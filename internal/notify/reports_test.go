@@ -415,6 +415,7 @@ func TestReportSectionsReadTheEventLog(t *testing.T) {
 	rules := []flowstore.NotificationRule{
 		{ID: "new_device", Template: "new_device", Params: "{}", Recipients: "[]", Enabled: true, Builtin: true, Created: r.clock.Now(), Updated: r.clock.Now()},
 		{ID: "source_unhealthy", Template: "source_unhealthy", Params: "{}", Recipients: "[]", Enabled: true, Builtin: true, Created: r.clock.Now(), Updated: r.clock.Now()},
+		{ID: "dns_bypass", Template: "dns_bypass", Params: "{}", Recipients: "[]", Enabled: true, Builtin: true, Created: r.clock.Now(), Updated: r.clock.Now()},
 	}
 	for _, ru := range rules {
 		if _, err := r.store.AddNotificationRule(ctx, ru); err != nil {
@@ -429,10 +430,18 @@ func TestReportSectionsReadTheEventLog(t *testing.T) {
 	}
 	day := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
 	add("1", "new_device", KindNewDevice, "aa", day.Add(3*time.Hour), NewDeviceData{Device: DeviceRef{MAC: "aa:bb:cc:dd:ee:01", Name: "Camera"}})
-	add("2", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(10*time.Hour), SourceData{Name: "AdGuard"})
-	add("3", "source_unhealthy", KindSourceRecovered, "src1", day.Add(10*time.Hour+30*time.Minute), SourceData{Name: "AdGuard"})
-	add("4", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(23*time.Hour), SourceData{Name: "AdGuard"})
+	add("source:src1:unhealthy:1", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(10*time.Hour), SourceData{Name: "AdGuard"})
+	add("source:src1:recovered:1", "source_unhealthy", KindSourceRecovered, "src1", day.Add(10*time.Hour+30*time.Minute), SourceData{Name: "AdGuard"})
+	add("source:src1:unhealthy:2", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(23*time.Hour), SourceData{Name: "AdGuard"})
+	if err := r.store.SetNotificationState(ctx, map[string]string{"source:src1": "unhealthy:2"}); err != nil {
+		t.Fatal(err)
+	}
 	add("5", "new_device", KindNewDevice, "bb", day.Add(-time.Hour), NewDeviceData{Device: DeviceRef{MAC: "aa:bb:cc:dd:ee:02", Name: "Outside"}})
+
+	// One bypass began in the period and one before it; both have their daily Event.
+	add("6", "dns_bypass", KindDNSBypass, "tv", day.Add(time.Hour), DNSBypassData{Server: "198.51.100.1", Since: "2026-12-06T01:00:00Z"})
+	add("7", "dns_bypass", KindDNSBypass, "tv", day.Add(2*time.Hour), DNSBypassData{Server: "198.51.100.1", Since: "2026-12-06T01:00:00Z", Ongoing: true})
+	add("8", "dns_bypass", KindDNSBypass, "phone", day.Add(2*time.Hour), DNSBypassData{Server: "198.51.100.1", Since: "2026-12-04T01:00:00Z", Ongoing: true})
 
 	d := reportDef{ID: "x", Name: "N", Schedule: Schedule{Frequency: Daily}, Sections: []Section{SectionNew, SectionNotifications, SectionHealth, SectionDevices, SectionDestinations}}
 	b, err := r.rep.build(ctx, d, Period{From: day, To: day.Add(24 * time.Hour)}, true)
@@ -441,6 +450,7 @@ func TestReportSectionsReadTheEventLog(t *testing.T) {
 	}
 	for _, want := range []string{
 		"New Devices (1)", "Camera", "**New Device**: 1", "**Data Source failing or recovered**: 3",
+		"**DNS that bypasses AdGuard Home**: 1", "1 Device or Local Host that bypassed AdGuard Home before still does.",
 		"**Data Source AdGuard** for 30 minutes", "**Data Source AdGuard** for 1 hour, from Sun 6 Dec 23:00, still the case",
 		"**192.0.2.10**: 2 GB (down 1.5 GB, up 500 MB)", "**Example Net (AS64500)**: 2 GB", "**DE**: 2 GB",
 	} {

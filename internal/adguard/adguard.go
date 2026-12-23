@@ -41,6 +41,12 @@ type Options struct {
 	PageSize int
 	// Stored, if set, is called with the queries each poll stored, oldest first.
 	Stored func([]flowdata.DNSQuery)
+	// Listening, if set, is called with the addresses the Source's AdGuard Home, at url,
+	// says it listens on: at the start of a run and every few minutes.
+	Listening func(source, url string, addrs []netip.Addr)
+	// Unresolved, if set, says whether the hostname of a Source's address was never found,
+	// for the warning that bypasses of AdGuard Home aren't reported.
+	Unresolved func(source string) bool
 }
 
 // FirstBackfill is how far back the first poll of a new source reaches.
@@ -77,7 +83,7 @@ func New(opts Options) *Kind {
 // Info describes the kind.
 func (k *Kind) Info() datasource.KindInfo {
 	return datasource.KindInfo{
-		Name:     "adguard",
+		Name:     kindName,
 		Title:    "AdGuard Home",
 		Category: datasource.CategoryEnrichment,
 		Description: "Reads AdGuard Home's query log every 15 seconds: every DNS lookup, with the device that asked, " +
@@ -91,12 +97,19 @@ func (k *Kind) Info() datasource.KindInfo {
 			{Key: "password", Label: "Password", Type: datasource.FieldSecret},
 			{Key: "skip_tls_verify", Label: "Skip TLS verification", Type: datasource.FieldBool, Default: "false", Endpoint: true,
 				Help: "For an https address with a self-signed certificate."},
+			{Key: fieldDNSAddresses, Label: "Other DNS addresses", Type: datasource.FieldText, Docs: "deploy.md#dns-from-adguard-home",
+				Help: "IP addresses that devices send DNS to, if Flowmon can't see them itself: behind a proxy or in a container. Separate them with commas."},
 		},
 	}
 }
 
-// Validate has nothing to add to the fields' own checks.
-func (k *Kind) Validate(datasource.Settings) error { return nil }
+// Validate checks the other DNS addresses.
+func (k *Kind) Validate(s datasource.Settings) error {
+	if _, err := parseAddresses(s[fieldDNSAddresses]); err != nil {
+		return &datasource.InvalidError{Field: fieldDNSAddresses, Msg: "Other DNS addresses: " + err.Error() + "."}
+	}
+	return nil
+}
 
 func clientFor(s datasource.Settings) *client {
 	return newClient(s["url"], s["username"], s["password"], s.Bool("skip_tls_verify"))
@@ -161,6 +174,9 @@ type poller struct {
 	c   *client
 	r   datasource.Reporter
 
+	// asked is when AdGuard Home last said which addresses it listens on.
+	asked time.Time
+
 	loaded bool
 	// cursor is the time of the newest stored query, seen the keys of the queries
 	// stored from lateLogging before it on, with their times.
@@ -187,6 +203,8 @@ func key(q flowdata.DNSQuery) string {
 
 func (p *poller) poll(ctx context.Context) error {
 	now := p.k.opts.Now()
+	defer func() { p.r.Warn(p.warnings(now)) }() // also those of a poll that fails
+	p.askListening(ctx, now)
 	if !p.loaded {
 		at, qs, err := p.k.opts.Store.LatestDNS(ctx, p.src, lateLogging)
 		if err != nil {
@@ -264,7 +282,6 @@ func (p *poller) poll(ctx context.Context) error {
 			p.recent = slices.Clone(p.recent[n-recentSize:])
 		}
 	}
-	p.r.Warn(p.warnings(now))
 	if len(fresh) == 1 {
 		p.r.Succeeded("1 new query")
 	} else {
@@ -273,8 +290,32 @@ func (p *poller) poll(ctx context.Context) error {
 	return nil
 }
 
+// listeningEvery is how often a run asks AdGuard Home which addresses it listens on.
+const listeningEvery = 5 * time.Minute
+
+// askListening passes on the addresses AdGuard Home listens on, when that is due. It
+// never fails the poll: a poll that can't reach AdGuard Home says so itself.
+func (p *poller) askListening(ctx context.Context, now time.Time) {
+	if p.k.opts.Listening == nil || !p.asked.IsZero() && now.Sub(p.asked) < listeningEvery {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	st, err := p.c.status(sctx)
+	if err != nil {
+		p.k.opts.Logger.Debug("asking AdGuard Home which addresses it listens on failed", "source", p.src, "err", err)
+		return
+	}
+	p.asked = now
+	p.k.opts.Listening(p.src, p.c.base, listeningAddrs(st.DNSAddresses))
+}
+
 func (p *poller) warnings(now time.Time) []string {
 	var out []string
+	if u := p.k.opts.Unresolved; u != nil && u(p.src) {
+		out = append(out, fmt.Sprintf("The address of %s hasn't been found yet. Until it is, DNS that bypasses AdGuard Home isn't reported: "+
+			"it may be DNS to this server. Correct the address, or switch the source off if the server is gone.", hostOf(p.c.base)))
+	}
 	if !p.gapSeen.IsZero() && now.Sub(p.gapSeen) < 24*time.Hour {
 		out = append(out, fmt.Sprintf("AdGuard Home's query log no longer had the queries from %s to %s: Flowmon was off longer than AdGuard Home keeps its log, so that time has no DNS.",
 			p.gapFrom.UTC().Format(time.RFC3339), p.gap.UTC().Format(time.RFC3339)))

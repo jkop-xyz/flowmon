@@ -107,6 +107,9 @@ type entry struct {
 	health Health
 	run    *run
 	push   *pushState // the running Source's, for a Push kind
+	// lost are the secret settings that couldn't be decrypted. They are missing from src,
+	// and the Source stays off until each has a new value.
+	lost []Field
 }
 
 type run struct {
@@ -160,7 +163,8 @@ func New(opts Options) (*Manager, error) {
 }
 
 // Load reads the stored Sources. A Source whose secrets can't be decrypted (secret.key
-// was lost or replaced) is kept, disabled, with an error asking for them again.
+// was lost or replaced) is kept with its other settings, disabled, with an error that says
+// how to give it new ones.
 func (m *Manager) Load(ctx context.Context) error {
 	stored, err := m.store.DataSources(ctx)
 	if err != nil {
@@ -180,9 +184,12 @@ func (m *Manager) Load(ctx context.Context) error {
 		case !known:
 			src.Enabled, problem = false, &loadProblem{diagnosis.UnknownKind, fmt.Sprintf("This version of Flowmon doesn't know %q data sources.", d.Kind)}
 		default:
-			if src.Settings, err = m.open(k, d.Settings); err != nil {
+			if src.Settings, e.lost, err = m.open(k, d.Settings); err != nil {
 				src.Enabled, problem = false, &loadProblem{diagnosis.SecretsUnreadable, "Its passwords can't be decrypted (secret.key changed). Enter them again."}
-				m.sourceLogger(d.Kind).Error("data source secrets can't be decrypted; it is off until they are entered again", "source", d.ID, "err", err)
+				if allGenerated(e.lost) {
+					problem.text = "Its key can't be decrypted (secret.key changed), so it is off. " + rotateHint
+				}
+				m.sourceLogger(d.Kind).Error("data source secrets can't be decrypted; it is off until they are replaced", "source", d.ID, "err", err)
 			}
 		}
 		e.src = src
@@ -191,13 +198,25 @@ func (m *Manager) Load(ctx context.Context) error {
 			t := m.now()
 			e.health.State, e.health.Error, e.health.LastError = StateFailing, problem.text, &t
 			e.health.Diagnosis = diagnosis.Of(problem)
-			if problem.code == diagnosis.UnknownKind {
+			switch {
+			case problem.code == diagnosis.UnknownKind:
 				e.health.Diagnosis.Params = map[string]string{"kind": d.Kind}
+			case allGenerated(e.lost):
+				e.health.Diagnosis.Params = map[string]string{"generated": "true"}
 			}
 		}
 		m.entries[d.ID] = e
 	}
 	return nil
+}
+
+// rotateHint is how a Source whose lost key Flowmon made works again.
+const rotateHint = "Rotate the key, then turn the source on and give the sender the new key."
+
+// allGenerated says whether what was lost is only keys that Flowmon made, which nobody can
+// enter again.
+func allGenerated(lost []Field) bool {
+	return len(lost) > 0 && !slices.ContainsFunc(lost, func(f Field) bool { return !f.Generated })
 }
 
 // loadProblem is why a stored Source can't run as it is, worded by Flowmon.
@@ -323,7 +342,7 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 		m.mu.Unlock()
 		return Status{}, ErrLocked
 	}
-	prev := e.src
+	prev, lost := e.src, e.lost
 	m.mu.Unlock()
 
 	k, ok := m.kinds[prev.Kind]
@@ -336,6 +355,9 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 	s, err := keepSecrets(k, src.Settings, prev.Settings)
 	if err == nil {
 		keepGenerated(k, s, prev.Settings)
+		err = checkLost(s, lost)
+	}
+	if err == nil {
 		s, err = normalize(k, s)
 	}
 	if err != nil {
@@ -354,7 +376,7 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e.src, e.health = next, m.idle(next)
+	e.src, e.health, e.lost = next, m.idle(next), nil
 	if next.Enabled {
 		m.startLocked(e)
 	}
@@ -362,7 +384,8 @@ func (m *Manager) Update(ctx context.Context, id string, src Source) (Status, er
 }
 
 // Rotate gives a Source new values for its generated secrets, restarts it, and returns
-// them once in Status.Generated. The old ones stop working.
+// them once in Status.Generated. The old ones stop working. A Source that is off stays off,
+// also one that is off because its key was lost with secret.key.
 func (m *Manager) Rotate(ctx context.Context, id string) (Status, error) {
 	m.ops.Lock()
 	defer m.ops.Unlock()
@@ -376,7 +399,7 @@ func (m *Manager) Rotate(ctx context.Context, id string) (Status, error) {
 		m.mu.Unlock()
 		return Status{}, ErrLocked
 	}
-	prev := e.src
+	prev, lost := e.src, e.lost
 	m.mu.Unlock()
 
 	k, ok := m.kinds[prev.Kind]
@@ -396,6 +419,12 @@ func (m *Manager) Rotate(ctx context.Context, id string) (Status, error) {
 	if len(generated) == 0 {
 		return Status{}, &InvalidError{Msg: infoOf(k).Title + " has no key to rotate."}
 	}
+	if err := checkLost(s, lost); err != nil {
+		return Status{}, err
+	}
+	if s, err = normalize(k, s); err != nil {
+		return Status{}, err
+	}
 	next := prev
 	next.Settings = s
 	if err := m.put(ctx, k, next); err != nil {
@@ -409,7 +438,7 @@ func (m *Manager) Rotate(ctx context.Context, id string) (Status, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e.src, e.health = next, m.idle(next)
+	e.src, e.health, e.lost = next, m.idle(next), nil
 	if next.Enabled {
 		m.startLocked(e)
 	}
@@ -451,11 +480,12 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 func (m *Manager) Test(ctx context.Context, id string, src Source) (string, error) {
 	kind := src.Kind
 	var prev Settings
+	var lost []Field
 	if id != "" {
 		m.mu.Lock()
 		e, ok := m.entries[id]
 		if ok {
-			kind, prev = e.src.Kind, e.src.Settings
+			kind, prev, lost = e.src.Kind, e.src.Settings, e.lost
 		}
 		m.mu.Unlock()
 		if !ok {
@@ -470,6 +500,9 @@ func (m *Manager) Test(ctx context.Context, id string, src Source) (string, erro
 	if err == nil {
 		keepGenerated(k, s, prev)
 		_, err = fillGenerated(k, s) // a new Source has no key yet; this one is thrown away
+	}
+	if err == nil {
+		err = checkLost(s, lost)
 	}
 	if err == nil {
 		s, err = normalize(k, s)
@@ -588,26 +621,31 @@ func (m *Manager) put(ctx context.Context, k Kind, src Source) error {
 		Enabled: src.Enabled, Settings: string(js), Created: src.Created})
 }
 
-// open reads stored settings and decrypts their secrets.
-func (m *Manager) open(k Kind, stored string) (Settings, error) {
-	var s Settings
+// open reads stored settings and decrypts their secrets. With an error it returns the
+// settings it could read, and the secrets it couldn't.
+func (m *Manager) open(k Kind, stored string) (Settings, []Field, error) {
+	s := Settings{}
 	if err := json.Unmarshal([]byte(stored), &s); err != nil {
-		return nil, err
+		return Settings{}, nil, err
 	}
 	if s == nil {
 		s = Settings{}
 	}
+	var lost []Field
+	var failed error
 	for _, f := range infoOf(k).Fields {
 		if f.Type != FieldSecret {
 			continue
 		}
 		v, err := m.box.Open(s[f.Key])
 		if err != nil {
-			return nil, err
+			lost, failed = append(lost, f), err
+			delete(s, f.Key)
+			continue
 		}
 		s[f.Key] = v
 	}
-	return s, nil
+	return s, lost, failed
 }
 
 // reporter records one run's reports. Reports from a run that was stopped are dropped,
@@ -812,7 +850,7 @@ func keepGenerated(k Kind, s, prev Settings) {
 
 // keepSecrets fills empty secret settings in next from prev, as long as next connects
 // to the same Endpoint as prev. With another Endpoint, a secret prev had has to be
-// entered again.
+// entered again; one that next doesn't use is dropped.
 func keepSecrets(k Kind, next, prev Settings) (Settings, error) {
 	out := maps.Clone(next)
 	if out == nil {
@@ -829,12 +867,32 @@ func keepSecrets(k Kind, next, prev Settings) (Settings, error) {
 		if f.Type != FieldSecret || out[f.Key] != "" || prev[f.Key] == "" {
 			continue
 		}
+		if moved != nil && !f.usedBy(out) {
+			continue
+		}
 		if moved != nil {
 			return nil, &InvalidError{Field: f.Key, Msg: fmt.Sprintf("%s changed, so enter %s again.", moved.Label, f.Label)}
 		}
 		out[f.Key] = prev[f.Key]
 	}
 	return out, nil
+}
+
+func (f Field) usedBy(s Settings) bool { return f.Used == nil || f.Used(s) }
+
+// checkLost makes sure s has a new value for each secret that was lost and that s uses, so
+// that a Source that needs a password isn't saved without one.
+func checkLost(s Settings, lost []Field) error {
+	for _, f := range lost {
+		switch {
+		case s[f.Key] != "" || !f.usedBy(s):
+		case f.Generated:
+			return &InvalidError{Field: f.Key, Msg: "The key can't be decrypted (secret.key changed). " + rotateHint}
+		default:
+			return &InvalidError{Field: f.Key, Msg: "secret.key changed, so enter " + f.Label + " again."}
+		}
+	}
+	return nil
 }
 
 // endpointText is an Endpoint setting as normalize stores it, for comparison.

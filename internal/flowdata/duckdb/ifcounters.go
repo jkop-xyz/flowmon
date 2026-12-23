@@ -122,7 +122,7 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 			byTable[name].rows = append(byTable[name].rows, smp)
 		}
 	}
-	if _, err := conn.ExecContext(ctx, `BEGIN TRANSACTION`); err != nil {
+	if err := begin(ctx, conn); err != nil {
 		return err
 	}
 	err = conn.Raw(func(dc any) error {
@@ -161,8 +161,6 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 }
 
 func (s *Store) compactIfaceTable(ctx context.Context, name string) error {
-	s.file.Lock()
-	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

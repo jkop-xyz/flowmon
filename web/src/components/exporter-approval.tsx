@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { MoreHorizontal, ShieldQuestion } from "lucide-react"
 import { useState } from "react"
-import { useNavigate } from "react-router"
 
 import { ClassificationModeField } from "@/components/classification-mode-field"
 import { CountingFields } from "@/components/counting-fields"
@@ -9,6 +8,7 @@ import { Field, FormActions, FormError, Section, SectionHeading } from "@/compon
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { useNavigate } from "@/hooks/use-navigate"
 import {
   approveExporter,
   forgetExporter,

@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { X } from "lucide-react"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { Link } from "@/components/link"
 import { NamedHost, NamedRemote } from "@/components/named"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
@@ -11,7 +12,6 @@ import type { Selection } from "@/lib/chart-selection"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatWindow } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { pivotSearch } from "@/lib/tabs"
 import { groupPeers } from "@/lib/talked-to"
 import { useTimeRange, windowKey, windowSearch } from "@/lib/time-range"
 import { windowPivots, type WindowSubject } from "@/lib/window-pivots"
@@ -35,7 +35,7 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
   const key = useDebounced(windowKey(new Date(window.from), new Date(window.to)), settleMs)
   const [from, to] = key.split("/").map((t) => new Date(t))
   const range = { from: from!, to: to!, exporter }
-  const search = windowSearch(pivotSearch(location.search), range.from, range.to)
+  const search = windowSearch(location.search, range.from, range.to)
   const network = subject.kind === "network"
   const hosts = useQuery(windowTopQuery("hosts", key, exporter, range, network))
   const remotes = useQuery(windowTopQuery("remotes", key, exporter, range, network))
@@ -59,6 +59,7 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
             <span aria-hidden>→</span>
             <span className="sr-only">to</span>
             <NamedRemote address={r.remoteIp} tight search={search} className="inline-flex text-foreground" />
+            {remotes.data?.result.approximate && <CountedOver result={remotes.data.result} />}
           </>
         )}
       </p>
@@ -74,8 +75,14 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
       ) : (
         <NamedRemote address={top.peer} tight search={search} className="inline-flex text-foreground" />
       )}
+      {peers.data && !peers.data.result.exact && <CountedOver result={peers.data.result} />}
     </p>
   )
+}
+
+/** The Remote IP lists count whole hours or days, so what they name is not about the window alone. */
+function CountedOver({ result }: { result: { from: string; to: string } }) {
+  return <span>(from {formatWindow(new Date(result.from), new Date(result.to))})</span>
 }
 
 /**
@@ -116,7 +123,7 @@ export function WindowPopover({
   const logStore = useQuery(logStoreQuery(canLogs && pivots.logs !== undefined))
   // The Sources page's own query, which most pages have loaded already.
   const sources = useQuery({ ...sourcesQuery(), enabled: pivots.dns !== undefined })
-  const showLogs = canLogs && logStore.isSuccess
+  const showLogs = canLogs && !!logStore.data
   const showDNS = !!sources.data?.sources.some((s) => s.kind === "adguard")
   const [now] = useState(() => new Date())
   const words = formatWindow(from, to, undefined, now)

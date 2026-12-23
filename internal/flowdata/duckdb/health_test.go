@@ -39,11 +39,11 @@ func TestDeviceHealth(t *testing.T) {
 		t.Errorf("restart = %v, want %v", r, restarted)
 	}
 
-	pts, err := s.HealthSeries(ctx, "ap", t0, t0.Add(time.Hour))
+	pts, _, err := s.HealthSeries(ctx, "ap", t0, t0.Add(time.Hour))
 	if err != nil || len(pts) != 4 || pts[1].Metrics["cpu"] != 20 {
 		t.Fatalf("minutes %+v %v", pts, err)
 	}
-	hours, err := s.HealthSeries(ctx, "ap", t0, t0.Add(48*time.Hour))
+	hours, _, err := s.HealthSeries(ctx, "ap", t0, t0.Add(48*time.Hour))
 	// The hour's mean counts each minute once: 10, 20 (not the second poll's 40), 30, 30.
 	if err != nil || len(hours) != 1 || hours[0].Metrics["cpu"] != (10+20+30+30)/4.0 {
 		t.Errorf("hours %+v %v", hours, err)
@@ -68,10 +68,10 @@ func TestDeviceHealth(t *testing.T) {
 	if err := s.applyHealthRetention(ctx, t0.Add(48*time.Hour), flowdata.Retention{Minute: 24 * time.Hour, Hour: 72 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	if pts, _ := s.HealthSeries(ctx, "ap", t0, t0.Add(time.Hour)); len(pts) != 0 {
-		t.Error("minutes past retention kept")
+	if days, err := s.Days(ctx, flowdata.TableHealthMinute); err != nil || len(days) != 0 {
+		t.Errorf("minutes past retention kept: %v %v", days, err)
 	}
-	if hours, _ := s.HealthSeries(ctx, "ap", t0, t0.Add(48*time.Hour)); len(hours) != 1 {
+	if hours, _, _ := s.HealthSeries(ctx, "ap", t0, t0.Add(48*time.Hour)); len(hours) != 1 {
 		t.Error("hours within retention dropped")
 	}
 }

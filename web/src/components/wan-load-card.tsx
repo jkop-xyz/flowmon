@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
-import { Link } from "react-router"
 
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart } from "@/components/traffic-chart"
 import { Button } from "@/components/ui/button"

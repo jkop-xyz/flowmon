@@ -6,6 +6,7 @@ import { AddButton } from "@/components/add-button"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { SettingValue } from "@/components/collection-settings"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo, WriteGate } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { Button } from "@/components/ui/button"
@@ -103,9 +104,10 @@ export function ServiceNamesRow() {
             />
           </Section>
         )}
+        <RefreshError what="your Service Names" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={2} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load your Service Names" error={query.error} />
         ) : names.length === 0 ? (
           editing === null && <p className="text-sm text-muted-foreground">You haven't named any ports yet.</p>

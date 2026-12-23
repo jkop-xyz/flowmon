@@ -1,6 +1,7 @@
 package flowdatatest
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ var dayCases = []testCase{
 	{"DaysAreUTCDays", testDayBoundaries},
 	{"ImportDayAdds", testImportDay},
 	{"ReplaceDayIsAllOrNothing", testReplaceDay},
+	{"CountDayCountsPartialRowsOnce", testCountPartial},
 	{"DropDay", testDropDay},
 	{"DropDayOfRawFlowsKeepsTheTopRemoteIPs", testDropRawKeepsTopRemote},
 	{"SizeIsOfTheData", testSize},
@@ -157,7 +159,10 @@ func testDaysMove(t *testing.T, newEngine NewEngine) {
 			pts, _, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(time.Hour*24))
 			return pts, err
 		},
-		"health": func(s flowdata.Store) (any, error) { return s.HealthSeries(ctx, "ap", day, day.Add(24*time.Hour)) },
+		"health": func(s flowdata.Store) (any, error) {
+			pts, _, err := s.HealthSeries(ctx, "ap", day, day.Add(24*time.Hour))
+			return pts, err
+		},
 		"remotes": func(s flowdata.Store) (any, error) {
 			return s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: day, To: day.Add(24 * time.Hour), Now: t0.Add(36 * time.Hour)})
 		},
@@ -287,11 +292,15 @@ func testSums(t *testing.T, newEngine NewEngine) {
 	seen, err := s.SumSet(ctx, flowdata.SetFirstSeen)
 	must(t, err)
 	eq(t, "first-seen times", seen, []float64{float64(t0.Unix()), float64(t0.Unix())})
-	built, err := s.DomainRollupsBuilt(ctx)
-	must(t, err)
 	marks, err := s.SumSet(ctx, flowdata.SetMarkers)
 	must(t, err)
-	eq(t, "marker times", marks, []float64{float64(built.Unix())})
+	_, err = s.BuildDomainRollups(ctx, t0.Add(48*time.Hour))
+	must(t, err)
+	later, err := s.SumSet(ctx, flowdata.SetMarkers)
+	must(t, err)
+	if len(marks) != 1 || len(later) != 1 || later[0] <= marks[0] {
+		t.Errorf("marker times %v, and %v after a later build", marks, later)
+	}
 }
 
 func testTopState(t *testing.T, newEngine NewEngine) {
@@ -431,6 +440,31 @@ func testImportDay(t *testing.T, newEngine NewEngine) {
 	eq(t, "an empty import", n, int64(4))
 }
 
+// The count of a day is the same before and after Compact merges its partial rows, so a store
+// that is written to can be compared without compacting it first.
+func testCountPartial(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	filled(t, s)
+	must(t, s.Compact(ctx))
+	day := t0.Truncate(24 * time.Hour)
+	for _, tb := range []flowdata.Table{flowdata.TableRollupMinute, flowdata.TableRollupHour, flowdata.TableDomainMinute,
+		flowdata.TableDomainHour, flowdata.TableIfaceMinute, flowdata.TableIfaceHour} {
+		merged := rows(t, s, tb, day)
+		if len(merged) == 0 {
+			t.Errorf("%s: no rows", tb)
+			continue
+		}
+		must(t, s.ImportDay(ctx, tb, day, stream(merged)))
+		n, err := s.CountDay(ctx, tb, day)
+		must(t, err)
+		eq(t, string(tb)+": every row twice", n, int64(len(merged)))
+		must(t, s.Compact(ctx))
+		n, err = s.CountDay(ctx, tb, day)
+		must(t, err)
+		eq(t, string(tb)+": compacted", n, int64(len(merged)))
+	}
+}
+
 func testReplaceDay(t *testing.T, newEngine NewEngine) {
 	s := newEngine(t)
 	filled(t, s)
@@ -476,6 +510,23 @@ func testReplaceDay(t *testing.T, newEngine NewEngine) {
 		t.Errorf("ReplaceDay returned %v, want the stream's error", err)
 	}
 	eq(t, "DNS Queries after the failed replace", rows(t, s, flowdata.TableDNS, day), oldRows)
+	// So does one that its caller cancels half way, as a store move does with a copy that can't
+	// succeed any more, and the day can be replaced after it.
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	err = s.ReplaceDay(cctx, flowdata.TableDNS, day, func(yield func([]flowdata.Row) error) error {
+		if err := yield(oldRows[:1]); err != nil {
+			return err
+		}
+		cancel()
+		return yield(oldRows[1:])
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled ReplaceDay returned %v", err)
+	}
+	eq(t, "DNS Queries after the cancelled replace", rows(t, s, flowdata.TableDNS, day), oldRows)
+	must(t, s.ReplaceDay(ctx, flowdata.TableDNS, day, stream(oldRows)))
+	eq(t, "DNS Queries after the replace that followed it", rows(t, s, flowdata.TableDNS, day), oldRows)
 	// And the failed import adds nothing that stays.
 	err = s.ImportDay(ctx, flowdata.TableDNS, day, func(yield func([]flowdata.Row) error) error {
 		if err := yield(oldRows); err != nil {

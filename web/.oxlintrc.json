@@ -8,6 +8,23 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "no-alert": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "react-router",
+            "importNames": ["Link", "NavLink", "Navigate"],
+            "message": "It loses the time range and Exporter. Use the one in @/components/link."
+          },
+          {
+            "name": "react-router",
+            "importNames": ["useNavigate"],
+            "message": "It loses the time range and Exporter. Use the one in @/hooks/use-navigate."
+          }
+        ]
+      }
+    ],
     "react/only-export-components": [
       "warn",
       {
@@ -15,6 +32,12 @@
       }
     ]
   },
+  "overrides": [
+    {
+      "files": ["src/components/link.tsx", "src/hooks/use-navigate.ts", "src/**/*.test.tsx"],
+      "rules": { "no-restricted-imports": "off" }
+    }
+  ],
   "ignorePatterns": [
     "src/components/ui/**"
   ]

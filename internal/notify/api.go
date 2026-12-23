@@ -54,6 +54,24 @@ type RuleView struct {
 	LastSendFailed bool `json:"lastSendFailed,omitempty"`
 }
 
+// bypassProblem says that the DNS bypass Rule reports nothing while the addresses of sources
+// are unknown; "" for none.
+func bypassProblem(sources []string) string {
+	if len(sources) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(sources))
+	for i, name := range sources {
+		quoted[i] = `"` + name + `"`
+	}
+	if len(quoted) == 1 {
+		return "The address of the AdGuard Home source " + quoted[0] + " hasn't been found yet, so bypasses aren't reported until it is. " +
+			"Correct the source's address, or switch the source off if the server is gone."
+	}
+	return "The addresses of the AdGuard Home sources " + strings.Join(quoted, ", ") + " haven't been found yet, so bypasses aren't reported until they are. " +
+		"Correct the sources' addresses, or switch off those whose server is gone."
+}
+
 // RuleUpdate is what a user changes of a Rule. Nil fields stay as they are.
 type RuleUpdate struct {
 	Enabled         *bool     `json:"enabled"`
@@ -106,6 +124,8 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 			v.LastFired, v.LastSendFailed = &m.At, m.Failed
 		}
 		switch {
+		case t.ID == TemplateDNSBypass && e.heldBy != nil:
+			v.Problem = bypassProblem(e.heldBy())
 		case isThresholdTemplate(t.ID):
 			v.Values = paramsOf(r)
 			if spec, _, err := parseThreshold(t.ID, v.Values); err == nil {
@@ -333,8 +353,12 @@ type EventView struct {
 	// Diagnosis is the error the Event reports, as it was classified when it happened: a
 	// Data Source failing Event's. Absent for an Event that reports none, or one logged
 	// before diagnoses were kept.
-	Diagnosis  *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
-	Deliveries []DeliveryView       `json:"deliveries"`
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
+	// Servers are the DNS servers a bypass Event names, and Ongoing says that its bypass was
+	// reported before and goes on. Absent for other kinds.
+	Servers    []string       `json:"servers,omitempty"`
+	Ongoing    bool           `json:"ongoing,omitempty"`
+	Deliveries []DeliveryView `json:"deliveries"`
 }
 
 // EventPage is a page of the log.
@@ -368,13 +392,17 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 		v.RuleName, v.KindLabel = label(l.Rule, l.Kind)
 		path := pathOfLink(l.Link)
 		if path != "" {
-			v.Link = &EventLink{Label: eventLinks[l.Kind].Label, Path: path}
+			v.Link = &EventLink{Label: linkLabel(l.Kind, path), Path: path}
 		}
 		v.MoreLinks = moreLinks(l.Kind, l.At, path, who)
 		if l.Diagnosis != "" {
 			var reported struct{ Error string }
 			_ = json.Unmarshal([]byte(l.Payload), &reported)
 			v.Diagnosis = diagnosis.Load(l.Diagnosis, reported.Error)
+		}
+		if l.Kind == KindDNSBypass {
+			b := bypassOf(l)
+			v.Servers, v.Ongoing = b.Servers, b.Ongoing
 		}
 		for _, d := range l.Deliveries {
 			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error,
@@ -406,6 +434,17 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 		page.Events = append(page.Events, v)
 	}
 	return page, nil
+}
+
+// bypassOf is the data of a logged bypass Event. One logged by Flowmon 2.8.0 or before names
+// one server.
+func bypassOf(l flowstore.LoggedEvent) DNSBypassData {
+	var d DNSBypassData
+	_ = json.Unmarshal([]byte(l.Payload), &d)
+	if len(d.Servers) == 0 && d.Server != "" {
+		d.Servers = []string{d.Server}
+	}
+	return d
 }
 
 // labeller returns what names a Rule and an Event kind of it: "Deleted rule" and the kind

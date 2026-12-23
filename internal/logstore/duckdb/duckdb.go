@@ -321,8 +321,11 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	}
 	defer conn.Close()
 	// One transaction, so that a batch that fails is stored on none of its days and can be
-	// appended again.
-	if _, err := conn.ExecContext(ctx, "BEGIN TRANSACTION"); err != nil {
+	// appended again. ctx interrupts neither end of it: a BEGIN that DuckDB carried out and
+	// reported as cancelled would leave the connection in a transaction in the pool, and such
+	// a COMMIT would have the batch stored twice.
+	done := context.WithoutCancel(ctx)
+	if _, err := conn.ExecContext(done, "BEGIN TRANSACTION"); err != nil {
 		return err
 	}
 	err = conn.Raw(func(dc any) error {
@@ -334,10 +337,13 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 		return nil
 	})
 	if err == nil {
-		_, err = conn.ExecContext(ctx, "COMMIT")
+		err = ctx.Err()
+	}
+	if err == nil {
+		_, err = conn.ExecContext(done, "COMMIT")
 	}
 	if err != nil {
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		_, _ = conn.ExecContext(done, "ROLLBACK")
 		return err
 	}
 	e.mu.Lock()

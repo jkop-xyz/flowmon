@@ -100,6 +100,8 @@ func (s *Store) Counts(ctx context.Context, t flowdata.Table, from, to time.Time
 	switch t {
 	case flowdata.TableIfaceHour:
 		what = "seconds"
+	case flowdata.TableHealthHour:
+		what = "n"
 	case flowdata.TableRollupMinute, flowdata.TableRollupHour, flowdata.TableDomainMinute, flowdata.TableDomainHour:
 	default:
 		return false, fmt.Errorf("%s doesn't say what it counts", t)

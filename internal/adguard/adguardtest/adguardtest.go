@@ -79,6 +79,8 @@ type Server struct {
 	Keep time.Duration
 	// LogOff turns the query log off.
 	LogOff bool
+	// DNSAddresses are the addresses it says it listens on.
+	DNSAddresses []string
 
 	mu      sync.Mutex
 	entries []Entry // in the order they were logged
@@ -88,7 +90,8 @@ type Server struct {
 
 // New returns a fake with no entries.
 func New(user, password string) *Server {
-	return &Server{User: user, Password: password, Version: "v0.107.57", Keep: 90 * 24 * time.Hour}
+	return &Server{User: user, Password: password, Version: "v0.107.57", Keep: 90 * 24 * time.Hour,
+		DNSAddresses: []string{"127.0.0.1"}}
 }
 
 // Add logs entries as if each was answered at once; they may come in any order.
@@ -127,7 +130,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/control/status":
-		writeJSON(w, map[string]any{"version": s.Version, "running": true, "dns_addresses": []string{"127.0.0.1"},
+		writeJSON(w, map[string]any{"version": s.Version, "running": true, "dns_addresses": s.DNSAddresses,
 			"dns_port": 53, "http_port": 3000, "protection_enabled": true, "protection_disabled_duration": 0, "language": "en"})
 	case "/control/querylog/config":
 		writeJSON(w, map[string]any{"enabled": !s.LogOff, "interval": float64(s.Keep.Milliseconds()), "anonymize_client_ip": false, "ignored": []string{}})

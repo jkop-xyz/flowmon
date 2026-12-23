@@ -174,3 +174,38 @@ func TestFirstTimeBackfillRunsOnce(t *testing.T) {
 		t.Error("a repeated check recorded more Events")
 	}
 }
+
+func TestWhatAMergedMACDidBeforeIsNotNew(t *testing.T) {
+	ctx := context.Background()
+	s := newSeenRig(t, 0)
+	start := s.clock.Now()
+	s.flowAt(t, tv, flow.DirectionOutbound, start.Add(-5*24*time.Hour), 64501, "DE", 0)
+	s.flowAt(t, nas, flow.DirectionOutbound, start.Add(-5*24*time.Hour), 64502, "US", 0)
+	s.check(t)
+	if err := s.store.MergeDevice(ctx, nas, tv, "user", s.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.flowAt(t, nas, flow.DirectionOutbound, s.clock.Now(), 64502, "US", 0)
+	s.clock.Advance(10 * time.Minute)
+	s.check(t)
+	eq(t, s.good.titles(), nil)
+
+	// What the merged MAC does first while merged is news once, about the Device.
+	s.flowAt(t, nas, flow.DirectionOutbound, s.clock.Now(), 64503, "US", 0)
+	s.clock.Advance(10 * time.Minute)
+	s.check(t)
+	if got := s.good.titles(); len(got) != 1 || !strings.Contains(got[0], "Living room TV") {
+		t.Fatalf("messages = %q, want one about the TV", got)
+	}
+	// Split off again, it isn't news a second time.
+	if err := s.store.SplitDevice(ctx, nas); err != nil {
+		t.Fatal(err)
+	}
+	s.clock.Advance(2 * time.Hour)
+	s.flowAt(t, nas, flow.DirectionOutbound, s.clock.Now(), 64503, "US", 0)
+	s.clock.Advance(10 * time.Minute)
+	s.check(t)
+	if got := s.good.titles(); len(got) != 1 {
+		t.Errorf("after the split: messages = %q", got)
+	}
+}

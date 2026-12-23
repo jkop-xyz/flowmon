@@ -1,7 +1,7 @@
 import { Info } from "lucide-react"
 import type { ReactNode } from "react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 
 /** Where the full text lives: a path inside Flowmon, or `external` for another site. */

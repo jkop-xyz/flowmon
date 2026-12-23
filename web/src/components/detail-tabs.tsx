@@ -1,7 +1,8 @@
 import { Tabs } from "radix-ui"
 import { useCallback, useEffect, type ReactNode } from "react"
-import { useLocation, useNavigate, useSearchParams } from "react-router"
+import { useLocation, useSearchParams } from "react-router"
 
+import { useNavigate } from "@/hooks/use-navigate"
 import { selectedTab, tabParam } from "@/lib/tabs"
 import { cn } from "@/lib/utils"
 

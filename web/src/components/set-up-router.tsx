@@ -1,6 +1,6 @@
 import { Router } from "lucide-react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { CopyButton } from "@/components/source-receive"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"

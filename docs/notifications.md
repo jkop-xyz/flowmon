@@ -55,7 +55,7 @@ Flowmon sends one embed: the title (cut at 256 characters), the body as the desc
 | Bot token | Secret. From @BotFather |
 | Chat ID | Your own, a group's, or `@channelname`. Send your bot a message and read `chat.id` from `https://api.telegram.org/bot<token>/getUpdates` |
 
-Flowmon sends with `parse_mode: HTML` and converts the Markdown to Telegram's HTML subset, escaping everything else. The link is an "Open in Flowmon" button. A low priority message is sent silently. A 429 is retried once after the wait Telegram gives, at most 30 seconds.
+Flowmon sends with `parse_mode: HTML` and converts the Markdown to Telegram's HTML subset, escaping everything else. The link is an "Open in Flowmon" button. Telegram refuses a message with a button to an address whose host has no dot, such as `http://flowmon:8080` or `http://localhost:8080`, so with such a Public URL the message ends with the address as text instead. A low priority message is sent silently. A 429 is retried once after the wait Telegram gives, at most 30 seconds.
 
 ## Gotify
 
@@ -131,12 +131,33 @@ Rules say what to watch and whom to tell. Ten are built in: the seven in this ta
 | New Device | A Device is seen for the first time. The Devices known when Flowmon first looked don't count, a Private Address merged into a known Device doesn't count, and a Private Address waits 11 minutes for that merge |
 | Flows stopped or resumed | Approved Exporters sent no Flows for `FLOWMON_NO_FLOWS_WARNING` (the banner's condition), and when one arrives again |
 | Data Source failing or recovered | A Data Source has been failing for 2 minutes, and when it is healthy again |
-| DNS that bypasses AdGuard Home | A Device sends DNS (port 53, or 853) to a server that isn't an AdGuard Home Data Source or an Exporter. Needs an AdGuard Home source. Reported again only after the Device stopped using that server for a day |
+| DNS that bypasses AdGuard Home | A Device sends DNS (port 53, or 853) to a server that isn't an AdGuard Home Data Source or an Exporter. A Local Host whose MAC isn't known is reported by its address. Needs an AdGuard Home source. See [DNS that bypasses AdGuard Home](#dns-that-bypasses-adguard-home) |
 | New ASN Owner or country | A Device talks to an ASN Owner or a country it never has. Several from one Device within 10 minutes go out as one message. Off until you switch it on |
 | New Registrable Domain | A Device uses a Registrable Domain it never has. Off until you switch it on; phones and laptops make it noisy |
 | New inbound Service Port | An internet host connects to a Device on a Service Port it never received on before: the Flow's Service Port is the Device's own port. Outbound browsing doesn't count, and neither do ports from 32768 up, where operating systems pick ports for their own outgoing connections (calls and peer-to-peer traffic use those at both ends). This is read from raw Flows, so its first-run backfill covers only what raw retention holds (7 days by default). Off until you switch it on |
 
 Messages name a Device by its label, else its vendor and MAC, and link to its page through the Public URL.
+
+"Flows stopped or resumed" and "Data Source failing or recovered" tell you what is wrong at the moment you switch them on, also when it began while they were off. A problem they reported before you switched them off isn't reported again.
+
+### DNS that bypasses AdGuard Home
+
+One Event tells when a Device starts to send DNS elsewhere, and names every server it uses then. While that goes on:
+
+- A server the Device hadn't used in the last day gives an Event at the next check, within a minute, and a message unless the Rule's cooldown holds it back. Servers that are new at the same check share one Event.
+- Every later day has one Event that names the servers used since the last one. It is recorded in Activity as "reported before and still going on", and no Channel gets it. Days are the server's (`TZ`).
+- Once the Device has sent no DNS elsewhere for a day, the bypass is over, and the next one is reported as new.
+
+A Local Host without a known MAC counts by its address. Many hosts change their IPv6 address daily, and without a MAC each new address looks like another host. So each address has its Events in Activity, but a Channel gets at most one message in 24 hours for all such hosts of one IPv6 network (a /64). The others are marked "its IPv6 network had a message in the last 24 hours". A host that goes on and had no message yet gets its turn with a later day's Event, one host a day, so look in Activity for all of them.
+
+Activity shows one row for each Device. Switching the Rule on reports the bypasses that go on at that moment.
+
+What the Rule can't tell:
+
+- DNS over HTTPS uses port 443 and looks like any other web traffic, so it isn't reported.
+- A server isn't reported while Flowmon may not know all of AdGuard Home's addresses (see [DNS from AdGuard Home](deploy.md#dns-from-adguard-home)). When that is because a source's hostname was never found, the Rule names the source, and so does Activity while it is empty.
+- DNS that AdGuard Home's own address or an Exporter's sends on is not a bypass, so it isn't reported, and the Device page doesn't warn of it.
+- A host that asks more than 100 servers within a day, such as one that resolves names itself, gets no Event for each further one. The next Event says that there were more.
 
 ### First-time detection
 
@@ -153,8 +174,8 @@ The three first-time Rules start off. Flowmon keeps recording while they are off
 ### Noise control
 
 - **Cooldown**: after a Rule sent a message about a subject (a Device, a Data Source), repeats within its cooldown, one hour by default, are recorded but not sent. A "resumed" or "recovered" message is always sent, and an alert after it counts as new.
-- **Batching**: for DNS bypass, Events about one Device within 10 minutes go out as one message.
-- **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. Muted Events are recorded and marked as suppressed.
+- **Batching**: for DNS bypass, a message waits 10 minutes, and Events about one Device in that time go out in it.
+- **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. A Local Host without a known MAC is muted by its address, from the Activity row of its DNS bypass, and its page lifts the mute. An address it takes later is not muted. Muted Events are recorded and marked as suppressed.
 
 The Activity page lists every Event with what happened for each Channel: sent, pending (with when it tries again), failed with the Channel's answer, or suppressed with the reason. A failed send is tried again after 1, 5 and 30 minutes, then marked failed. If Flowmon stops while messages are pending, it sends them after it starts. A crash in the moment between a Channel accepting a message and Flowmon recording it can send that message twice.
 
@@ -167,10 +188,12 @@ A webhook's `event` is an object:
 | `id` | The Event's id |
 | `rule` | The Rule's id: `new_device`, `flows_stopped`, `source_unhealthy`, `dns_bypass`, `new_destination`, `new_domain` or `new_inbound_port` |
 | `kind` | What happened: `new_device`, `stopped`, `resumed`, `unhealthy`, `recovered`, `bypass`, `new_destination`, `new_domain` or `new_inbound_port` |
-| `subject` | What it is about: a Device's MAC, a Data Source's id, or `collection` |
+| `subject` | What it is about: a Device's MAC, a Local Host's address, a Data Source's id, or `collection` |
 | `time` | When, RFC 3339 |
 | `data` | The Event's own fields, such as `{"Device":{"MAC":"…","Name":"…","Vendor":"…"},"Address":"…","Seen":"…"}` for a new Device |
 | `batch` | Only when the message carries several Events: all of them, each shaped like this one |
+
+A `bypass` Event's `data` has `Server`, the busiest server, and `Servers`, all the servers the Event is about. `More` is `true` when there were more than that. `Protocol` is `DNS` or `DNS over TLS`, `Flows` counts the Flows of the last 15 minutes, and `Since` is when the bypass began. For a Local Host without a known MAC, `Host` is its address, `Device.Name` is the same address and `Device.MAC` is empty. The Event's `subject` is then the address too.
 
 ## Message Templates
 
@@ -253,8 +276,8 @@ Notifications → Reports → **New Report** makes a summary that arrives on a s
 | WAN usage | The totals of the Overview's WAN load for the same window, from SNMP Interface Counters; the busiest minute is the minute with the most traffic. Without a WAN Interface it counts Flows with the internet, and says so |
 | Busiest Devices, countries, ASN Owners, Domains | The same Rollup queries as the Overview and Devices pages, traffic with the internet, top 10 |
 | New this period | New Device and first-time Events recorded in the period, including ones a learning period kept from being sent |
-| Notifications sent | Events recorded per Rule |
-| Health | Flows stopped and Data Source failing Events in the period, paired with their recoveries, and for how long. Flows stopped is about all Exporters together, as the Rule is |
+| Notifications sent | Events recorded per Rule. A DNS bypass that was reported before the period and goes on is not counted as a new Event; the section says how many there are |
+| Health | Flows stopped and Data Source failing Events, paired with their recoveries, and for how long. A problem that began before the period is in every Report until it ends. One that ends without a recovery, because the Data Source or the last Exporter was switched off or removed or the Rule was off, is only in the Report for the period it began in. Once the log no longer keeps the Event a Data Source's failure began with (90 days), the Report can't name the Data Source. Flows stopped is about all Exporters together, as the Rule is |
 
 - **Restarts and missed Reports**: the end of the last period a Report started is stored, so a Report is never sent twice for a period. If Flowmon was down at the Report's time, it sends the latest period once when it starts, not one per missed period. A newly made or switched-on Report doesn't send periods from before.
 - **Watermark**: a Report waits until the Watermark has passed the end of its period, so Rollups are final.
