@@ -47,6 +47,7 @@ const exporter = (approval: ExporterStatus["approval"]) =>
   }) as unknown as ExporterStatus
 const collector = (exporters: ExporterStatus[]): CollectorStatus => ({
   listeners: [],
+  now: new Date().toISOString(),
   started: ago(99999),
   droppedOverExporterLimit: 0,
   maxExporters: 64,

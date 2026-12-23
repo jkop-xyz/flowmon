@@ -22,7 +22,7 @@ const exporter = (address: string, approval: ExporterStatus["approval"], name = 
 
 function renderWith(ui: ReactNode, { exporters = [] as ExporterStatus[], sources = [] as DataSource[], permissions = ["read", "exporters:write"] as Permission[], at = "/sources", channels = [] as unknown[] } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
-  client.setQueryData(["exporters"], { exporters })
+  client.setQueryData(["exporters"], { now: new Date().toISOString(), exporters })
   client.setQueryData(["sources"], { kinds: [], sources })
   client.setQueryData(["status"], {})
   client.setQueryData(["notification-channels"], channels)

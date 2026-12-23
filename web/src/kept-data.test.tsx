@@ -96,7 +96,7 @@ describe("a refresh that fails", () => {
 
   it("keeps the list of Exporters", async () => {
     answers["/api/exporters"] = () =>
-      json({ listeners: [], started: new Date().toISOString(), exporters: [{ address: "192.0.2.1", name: "Core", approval: "ignored", seen: true, lastSeen: new Date().toISOString() }] })
+      json({ now: new Date().toISOString(), listeners: [], started: new Date().toISOString(), exporters: [{ address: "192.0.2.1", name: "Core", approval: "ignored", seen: true, lastSeen: new Date().toISOString() }] })
     await show(<ExportersRow />, /^Exporters/)
     expect(await screen.findByRole("link", { name: "Core, open its page" })).toBeTruthy()
     answers["/api/exporters"] = busy

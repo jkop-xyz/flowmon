@@ -157,7 +157,8 @@ function ExporterView({ address }: { address: string }) {
     )
   }
 
-  const now = query.dataUpdatedAt
+  // By the server's clock, as the times it is compared with are.
+  const now = Date.parse(query.data.now)
   const receiving = isReceiving(exporter, now)
   const name = exporter.name || exporter.address
   const approved = exporter.approval === "approved"

@@ -168,7 +168,9 @@ func build(opts Options) (http.Handler, *router) {
 		writeJSON(w, http.StatusOK, struct {
 			collector.Status
 			Pipeline *ingest.Stats `json:"pipeline,omitempty"`
-		}{st, ps})
+			// Now is this server's clock, which the other times are by: a reader's own may differ.
+			Now time.Time `json:"now"`
+		}{st, ps, opts.Now()})
 	})
 	registerExporters(rt, opts)
 	registerInterfaces(rt, opts)

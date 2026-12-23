@@ -52,9 +52,9 @@ export function ExportersRow() {
   }
 
   const { droppedOverExporterLimit, maxExporters, droppedOverPendingLimit, maxPending } = query.data
-  // "Now" is when the data was fetched, so relative times and the receiving badge are
-  // consistent with the snapshot and rendering stays pure.
-  const now = query.dataUpdatedAt
+  // "Now" is when the data was read, by the server's clock, so relative times and the receiving
+  // badge are consistent with the snapshot, whatever the browser's clock says.
+  const now = Date.parse(query.data.now)
   const summary = exportersSummary(query.data.exporters, now, noWan.size)
   const shown = query.data.exporters.filter((e) => !selected || e.address === selected)
   // A waiting Exporter needs a decision, so it comes first.

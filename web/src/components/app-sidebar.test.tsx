@@ -34,7 +34,7 @@ function Shell() {
 
 function renderShell({ permissions = admin, exporters = [] as ExporterStatus[], at = "/" } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
-  client.setQueryData(["exporters"], { exporters })
+  client.setQueryData(["exporters"], { now: new Date().toISOString(), exporters })
   client.setQueryData(["sources"], { kinds: [], sources: [] })
   client.setQueryData(["status"], {})
   client.setQueryData(["notification-channels"], [])

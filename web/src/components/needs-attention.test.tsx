@@ -67,6 +67,8 @@ type World = {
   unreachable?: boolean
   routeros?: RouterOSOverview
   publicUrl?: string
+  /** The server's clock when it answered. */
+  serverNow?: string
 }
 
 function Block() {
@@ -85,9 +87,10 @@ function renderBlock({
   unreachable = false,
   routeros = { devices: [], notices: [] },
   publicUrl = "",
+  serverNow = new Date().toISOString(),
 }: World) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
-  client.setQueryData(["exporters"], { exporters, listeners: [{ address: "0.0.0.0:2055" }] })
+  client.setQueryData(["exporters"], { now: serverNow, started: new Date(0).toISOString(), exporters, listeners: [{ address: "0.0.0.0:2055" }] })
   client.setQueryData(["sources"], { kinds: [], sources })
   client.setQueryData(["status"], { collection: { approvedExporters: 1, quiet: false, warnAfterSeconds: 300, ...collection } })
   if (!loading.includes("channels")) client.setQueryData(["notification-channels"], channels)
@@ -250,6 +253,22 @@ describe("Needs attention", () => {
     expect(within(rows[3]).getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/notifications/channels")
     expect(rows[4].textContent).toContain("Phone bypassed AdGuard Home 3× to 3 addresses")
     expect(within(rows[4]).getByRole("link", { name: "See Activity" }).getAttribute("href")).toBe("/activity")
+  })
+
+  it("measures how long a router is silent by the server's clock, not the browser's", () => {
+    // The browser is 20 minutes ahead of the server.
+    const server = Date.now() - 20 * 60_000
+    const ago = (minutes: number) => new Date(server - minutes * 60_000).toISOString()
+    renderBlock({
+      dismissed: true,
+      serverNow: new Date(server).toISOString(),
+      exporters: [
+        exporter("198.51.100.1", "approved", { name: "edge-router", lastSeen: ago(1) }),
+        exporter("198.51.100.2", "approved", { name: "garage", lastSeen: ago(7) }),
+      ],
+    })
+    expect(screen.getByText("garage").closest("p")?.textContent).toMatch(/^garage sent its last Flows 7 min/)
+    expect(screen.queryByText("edge-router")).toBeNull()
   })
 
   it("counts a Channel whose latest message failed, but not one that works again", () => {

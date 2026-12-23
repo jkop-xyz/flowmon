@@ -39,7 +39,7 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_OIDC_ADMIN_GROUP`, `FLOWMON_OIDC_OPERATOR_GROUP`, `FLOWMON_OIDC_VIEWER_GROUP` | none | Groups that give a role at every sign-in. With none set, the role stored in Flowmon applies |
 | `FLOWMON_OIDC_CREATE_USERS` | `false` | Make a user at the first sign-in of an unknown account. Otherwise it is refused: "Ask an admin to add you" |
 | `FLOWMON_OIDC_BUTTON_LABEL` | `Sign in with SSO` | Text of the login button |
-| `FLOWMON_NO_FLOWS_WARNING` | `5m` | Warn in the UI when no Flows arrive for this long; `off` disables it |
+| `FLOWMON_NO_FLOWS_WARNING` | `5m` | Warn in the UI when no Flows arrive for this long, and name an approved Exporter that sent nothing for this long; `off` disables both |
 | `FLOWMON_METRICS_TOKEN` (or `_FILE`) | none | Bearer token required on `/metrics`; without it, `/metrics` is open |
 | `FLOWMON_BACKUP_TOKEN` (or `_FILE`) | none | Bearer token that downloads Flow Store backups from `/api/flow-store/backup` without logging in, for scheduled backups. A user's [API token](api-tokens.md) with the `backup` permission works too, while the App Store is up |
 | `FLOWMON_GEOIP_DIR` | `/data/geoip` | Your own GeoIP MMDB files (country, city or ASN, from MaxMind or DB-IP). They win over downloads |
