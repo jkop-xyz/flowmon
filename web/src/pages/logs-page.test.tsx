@@ -367,6 +367,39 @@ describe("the list of lines", () => {
   })
 })
 
+describe("the search box", () => {
+  const login = { ...line, message: "Authentication successful", fields: { accountName: "alice" } }
+  const lastSearch = () => new URL(logRequests().at(-1)!, "http://x").searchParams
+
+  it("searches messages and fields unless told otherwise, and says which field has the text", async () => {
+    renderLogs({ permissions: admin, lines: [login], sources: [syslog] })
+    await screen.findByText("Authentication successful")
+    await userEvent.type(screen.getByRole("textbox", { name: "Search messages and fields" }), "alice{Enter}")
+    await vi.waitFor(() => expect(lastSearch().get("anywhere")).toBe("alice"))
+    expect(lastSearch().has("q")).toBe(false)
+    expect(await screen.findByText("accountName: alice")).toBeTruthy()
+    expect(new URL(requests("/api/logs/histogram").at(-1)!, "http://x").searchParams.get("anywhere")).toBe("alice")
+    expect(new URL(requests("/api/logs/facets").at(-1)!, "http://x").searchParams.get("anywhere")).toBe("alice")
+  })
+
+  it("searches only messages when that is picked, replacing the other search", async () => {
+    renderLogs({ permissions: admin, lines: [login], sources: [syslog], at: "/logs?anywhere=alice" })
+    await screen.findByText("accountName: alice")
+    await userEvent.click(screen.getByRole("combobox", { name: "Search mode" }))
+    await userEvent.click(await screen.findByRole("option", { name: "Message" }))
+    await userEvent.click(screen.getByRole("button", { name: "Search" }))
+    await vi.waitFor(() => expect(lastSearch().get("q")).toBe("alice"))
+    expect(lastSearch().has("anywhere")).toBe(false)
+  })
+
+  it("opens a link that searches messages as it was meant", async () => {
+    renderLogs({ permissions: admin, lines: [login], sources: [syslog], at: "/logs?q=successful" })
+    const box = await screen.findByRole("textbox", { name: "Search message text" })
+    expect((box as HTMLInputElement).value).toBe("successful")
+    expect(lastSearch().get("q")).toBe("successful")
+  })
+})
+
 describe("Delete lines", () => {
   const open = async (at: string, permissions = admin, sources: unknown[] = [syslog]) => {
     renderLogs({ permissions, lines: [line], sources, at })

@@ -180,6 +180,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
             onShowTop={showTop}
             actions={actions}
             hideHost={hideHost}
+            anywhere={view.anywhere}
           />
         ) : view.group ? (
           <Refreshing loading={facets.isPlaceholderData}>
@@ -194,7 +195,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
         ) : (
           <>
             <Refreshing loading={lines.isPlaceholderData}>
-              <LogTable lines={all} actions={actions} hideHost={hideHost} />
+              <LogTable lines={all} actions={actions} hideHost={hideHost} anywhere={view.anywhere} />
             </Refreshing>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
               <span className="tabular-nums">
@@ -258,7 +259,7 @@ function GroupedView({
   const dimension = view.group as Dimension
   const q = new URLSearchParams(query)
   q.delete(dimension)
-  return <LogGroups hideHost={hideHost} api={api} dimension={dimension} groups={facets} query={q} range={range} actions={actions} />
+  return <LogGroups hideHost={hideHost} api={api} dimension={dimension} groups={facets} query={q} range={range} actions={actions} anywhere={view.anywhere} />
 }
 
 /**
@@ -267,6 +268,7 @@ function GroupedView({
  */
 function TailView({
   hideHost,
+  anywhere,
   tail,
   stream,
   atTop,
@@ -276,6 +278,7 @@ function TailView({
   actions,
 }: {
   hideHost?: boolean
+  anywhere?: string
   tail: ReturnType<typeof useLogTail>["tail"]
   stream: Stream
   atTop: boolean
@@ -311,7 +314,7 @@ function TailView({
       {lines.length === 0 ? (
         stream.state !== "refused" && <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
       ) : (
-        <LogTable lines={lines} actions={actions} hideHost={hideHost} />
+        <LogTable lines={lines} actions={actions} hideHost={hideHost} anywhere={anywhere} />
       )}
     </div>
   )

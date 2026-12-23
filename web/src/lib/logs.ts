@@ -77,6 +77,8 @@ export type Grouping = (typeof groupings)[number]
  * keeps in the URL its own way). It lives in the URL, so a view can be shared.
  */
 export type LogView = {
+  /** The message, host, app, unit, container, sender or a field's value contains this text, ignoring case. */
+  anywhere: string
   /** Message contains this text, ignoring case. */
   q: string
   /** Message matches this RE2 expression. */
@@ -105,6 +107,7 @@ export type LogView = {
 }
 
 export const emptyView: LogView = {
+  anywhere: "",
   q: "",
   regex: "",
   severity: "",
@@ -148,13 +151,14 @@ export function storeOwnLines(on: boolean) {
 /** The filters a link can set that no menu shows. */
 const originKeys = ["device", "address", "mention"] as const
 
-const viewKeys = ["q", "regex", "severity", ...dimensions, "field", "trace", ...originKeys, "group", "session", "own"] as const
+const viewKeys = ["anywhere", "q", "regex", "severity", ...dimensions, "field", "trace", ...originKeys, "group", "session", "own"] as const
 
 /** The view a URL names; what it names badly is left unset. */
 export function parseLogView(params: URLSearchParams): LogView {
   const severity = params.get("severity") ?? ""
   const group = params.get("group") ?? ""
   return {
+    anywhere: params.get("anywhere") ?? "",
     q: params.get("q") ?? "",
     regex: params.get("regex") ?? "",
     severity: severityNames.find((s) => s === severity) ?? "",
@@ -178,7 +182,7 @@ export function parseLogView(params: URLSearchParams): LogView {
 export function withLogView(params: URLSearchParams, view: LogView): URLSearchParams {
   const next = new URLSearchParams(params)
   for (const key of viewKeys) next.delete(key)
-  for (const key of ["q", "regex", "severity", ...dimensions, "trace", ...originKeys, "group", "session"] as const) {
+  for (const key of ["anywhere", "q", "regex", "severity", ...dimensions, "trace", ...originKeys, "group", "session"] as const) {
     if (view[key]) next.set(key, view[key])
   }
   for (const f of view.fields) next.append("field", f)
@@ -201,7 +205,7 @@ export function logQuery(view: LogView, window?: { from: Date; to: Date }, mayHi
     p.set("from", window.from.toISOString())
     p.set("to", window.to.toISOString())
   }
-  for (const key of ["severity", ...dimensions, "q", "regex", "trace", ...originKeys] as const) {
+  for (const key of ["severity", ...dimensions, "anywhere", "q", "regex", "trace", ...originKeys] as const) {
     if (view[key]) p.set(key, view[key])
   }
   for (const f of view.fields) p.append("field", f)
@@ -276,7 +280,8 @@ export const deletedWords = (d: DeletedLines) =>
 export function filterWords(view: LogView): string[] {
   return [
     view.severity && `${view.severity} or more severe`,
-    view.q && `with “${view.q}”`,
+    view.anywhere && `with “${view.anywhere}”`,
+    view.q && `with “${view.q}” in the message`,
     view.regex && `matching ${view.regex}`,
     view.host && `from host ${view.host}`,
     view.app && `from app ${view.app}`,
@@ -302,6 +307,42 @@ export function logTailURL(api: LogApi, query: URLSearchParams) {
 /** Lines as JSON Lines, one JSON object per line, newest first as shown. For attaching to a bug report. */
 export function toJSONL(lines: LogLine[]): string {
   return lines.map((l) => JSON.stringify(l)).join("\n") + (lines.length > 0 ? "\n" : "")
+}
+
+/** The field that keeps a journal entry's cursor, which a search anywhere skips (internal/logstore CursorField). */
+const cursorField = "__CURSOR"
+
+/** The part of a long value around `at`, so that a match in it can be seen. */
+function excerpt(value: string, at: number, length: number): string {
+  const around = 30
+  const from = Math.max(0, at - around)
+  const to = Math.min(value.length, at + length + around)
+  return `${from > 0 ? "…" : ""}${value.slice(from, to)}${to < value.length ? "…" : ""}`
+}
+
+/**
+ * Where a line has the text of a search anywhere, when its message doesn't: the first of its
+ * properties and fields, and the value around the text. `shown` are the values its row shows anyway.
+ */
+export function matchOutsideMessage(line: LogLine, text: string, shown: (string | undefined)[] = []): { name: string; value: string } | undefined {
+  const needle = text.toLowerCase()
+  const has = (v: string | undefined) => !!v && v.toLowerCase().includes(needle)
+  if (!needle || [line.message, ...shown].some(has)) return
+  const fields = Object.entries(line.fields ?? {}).filter(([name]) => name !== cursorField)
+  const places: [string, string | undefined][] = [
+    ["host", line.host],
+    ["app", line.app],
+    ["unit", line.unit],
+    ["container", line.container],
+    ...fields.sort(([a], [b]) => a.localeCompare(b)),
+    ["sender", line.sender],
+    ["traceId", line.traceId],
+    ["spanId", line.spanId],
+  ]
+  const found = places.find(([, v]) => has(v))
+  if (!found) return
+  const [name, value = ""] = found
+  return { name, value: excerpt(value, value.toLowerCase().indexOf(needle), needle.length) }
 }
 
 /** A line's own message and where it came from: the unit if it has one, else the app. */

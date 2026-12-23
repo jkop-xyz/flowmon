@@ -70,7 +70,7 @@ export const extraResultKinds: ExtraResultKind[] = [
     build: (query) => ({
       title: `Search logs for “${query}”`,
       detail: "Log Lines containing it",
-      path: `/logs?${withLogView(new URLSearchParams(), { ...emptyView, q: query })}`,
+      path: `/logs?${withLogView(new URLSearchParams(), { ...emptyView, anywhere: query })}`,
     }),
   },
 ]

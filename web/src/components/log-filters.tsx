@@ -24,36 +24,57 @@ const defaultMenus: { dim: Dimension; label: string }[] = [
   { dim: "container", label: "Container" },
 ]
 
-type SearchMode = "text" | "regex"
+/** What the search box searches, each a filter of the view; one at a time. */
+type SearchMode = "anywhere" | "q" | "regex"
 
-/** Text and regex search, applied together when submitted. `onSearch` is called when that changes neither. */
+const searchModes: Record<SearchMode, { name: string; label: string; placeholder: string; title: string }> = {
+  anywhere: {
+    name: "Everything",
+    label: "Search messages and fields",
+    placeholder: "Search messages and fields",
+    title: "Lines with this text in the message, the host, app, unit, container or sender, or the value of any field, ignoring case",
+  },
+  q: { name: "Message", label: "Search message text", placeholder: "Search messages", title: "Messages containing this text, ignoring case" },
+  regex: {
+    name: "Regex",
+    label: "Search message by regex",
+    placeholder: "Regular expression (RE2)",
+    title: "Messages matching this RE2 expression. Searches at most the newest 24 hours. Start with (?i) to ignore case.",
+  },
+}
+
+/** The search box, applied when submitted. `onSearch` is called when that changes nothing. */
 function SearchBox({ view, onChange, onSearch }: { view: LogView; onChange: (v: LogView) => void; onSearch: () => void }) {
-  const [mode, setMode] = useState<SearchMode>(view.regex ? "regex" : "text")
-  const [draft, setDraft] = useState(view.regex || view.q)
+  const [mode, setMode] = useState<SearchMode>(view.regex ? "regex" : view.q ? "q" : "anywhere")
+  const [draft, setDraft] = useState(view.regex || view.q || view.anywhere)
+  const { label, placeholder, title } = searchModes[mode]
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const next = { q: mode === "text" ? draft : "", regex: mode === "regex" ? draft : "" }
+    const next = { anywhere: "", q: "", regex: "", [mode]: draft }
     // The same search again asks for what has arrived since.
-    if (next.q === view.q && next.regex === view.regex) onSearch()
+    if (next.anywhere === view.anywhere && next.q === view.q && next.regex === view.regex) onSearch()
     else onChange({ ...view, ...next })
   }
   return (
-    <form noValidate onSubmit={submit} className="flex min-w-[15rem] flex-1 gap-2" role="search">
+    <form noValidate onSubmit={submit} className="flex min-w-full flex-1 gap-2 sm:min-w-[15rem]" role="search">
       <Select value={mode} onValueChange={(v) => setMode(v as SearchMode)}>
-        <SelectTrigger size="sm" aria-label="Search mode" className="w-[5.5rem] shrink-0">
+        <SelectTrigger size="sm" aria-label="Search mode" className="w-[7rem] shrink-0">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="text">Text</SelectItem>
-          <SelectItem value="regex">Regex</SelectItem>
+          {Object.entries(searchModes).map(([value, { name }]) => (
+            <SelectItem key={value} value={value}>
+              {name}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
       <Input
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        aria-label={mode === "text" ? "Search message text" : "Search message by regex"}
-        placeholder={mode === "text" ? "Search messages" : "Regular expression (RE2)"}
-        title={mode === "text" ? "Messages containing this text, ignoring case" : "Messages matching this RE2 expression. Searches at most the newest 24 hours. Start with (?i) to ignore case."}
+        aria-label={label}
+        placeholder={placeholder}
+        title={title}
         className={mode === "regex" ? "h-8 font-mono" : "h-8"}
       />
       <Button type="submit" size="sm">
@@ -183,7 +204,7 @@ export function LogFilters({
     <div className="flex flex-col gap-3">
       {/* Remounts when the URL's search changes (a "filter on this" or a shared link), so the box follows. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <SearchBox key={`${view.q}|${view.regex}`} view={view} onChange={onChange} onSearch={onSearch} />
+        <SearchBox key={`${view.anywhere}|${view.q}|${view.regex}`} view={view} onChange={onChange} onSearch={onSearch} />
         {!wide && (
           <FilterSheet set={set} description="Log lines that match every filter set here. Each applies as you pick it." open={sheetOpen} onOpenChange={setSheetOpen}>
             {menus}
