@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -351,13 +352,45 @@ type timing struct {
 	late        uint64
 	future      uint64
 
-	durations []sample // recent Flow durations, for the Watermark
-	nextDur   int
+	durations durations
+}
+
+// durations are the last durationSamples Flow durations of the last WatermarkWindow. They
+// are kept in order as they come and go, because the Watermark is read for every Flow.
+type durations struct {
+	recent []sample        // oldest first
+	sorted []time.Duration // the durations of recent, shortest first
 }
 
 type sample struct {
 	at  time.Time
 	dur time.Duration
+}
+
+func (d *durations) add(s sample) {
+	if len(d.recent) == durationSamples {
+		d.dropOldest()
+	}
+	d.recent = append(d.recent, s)
+	i, _ := slices.BinarySearch(d.sorted, s.dur)
+	d.sorted = slices.Insert(d.sorted, i, s.dur)
+}
+
+func (d *durations) dropOldest() {
+	i, _ := slices.BinarySearch(d.sorted, d.recent[0].dur)
+	d.sorted = slices.Delete(d.sorted, i, i+1)
+	d.recent = d.recent[1:]
+}
+
+// p99 is the 99th percentile of the durations as of now, or 0 without any.
+func (d *durations) p99(now time.Time) time.Duration {
+	for len(d.recent) > 0 && now.Sub(d.recent[0].at) > WatermarkWindow {
+		d.dropOldest()
+	}
+	if len(d.sorted) == 0 {
+		return 0
+	}
+	return d.sorted[len(d.sorted)*99/100]
 }
 
 // arrival says whether a Flow arrived in time to be kept.
@@ -387,13 +420,7 @@ func (p *Pipeline) observe(exporter netip.Addr, f *flow.Flow, now time.Time) arr
 		t.late++
 		return arrivedLate
 	}
-	d := sample{at: now, dur: f.End.Sub(f.Start)}
-	if len(t.durations) < durationSamples {
-		t.durations = append(t.durations, d)
-	} else {
-		t.durations[t.nextDur] = d
-		t.nextDur = (t.nextDur + 1) % durationSamples
-	}
+	t.durations.add(sample{at: now, dur: f.End.Sub(f.Start)})
 	t.flows++
 	if f.TimeEstimated {
 		t.estimated++
@@ -414,18 +441,7 @@ func (p *Pipeline) watermarkLocked(t *timing, now time.Time) time.Duration {
 	if p.opts.WatermarkOverride > 0 {
 		return p.opts.WatermarkOverride
 	}
-	var ds []time.Duration
-	for _, s := range t.durations {
-		if now.Sub(s.at) <= WatermarkWindow {
-			ds = append(ds, s.dur)
-		}
-	}
-	var p99 time.Duration
-	if len(ds) > 0 {
-		sort.Slice(ds, func(i, j int) bool { return ds[i] < ds[j] })
-		p99 = ds[(len(ds)*99)/100]
-	}
-	return min(max(p99, 0), WatermarkCap) + WatermarkMargin
+	return min(max(t.durations.p99(now), 0), WatermarkCap) + WatermarkMargin
 }
 
 // Watermark returns an Exporter's Watermark: how long after a bucket ends its data may
