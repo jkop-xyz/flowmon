@@ -1,9 +1,11 @@
 package interfaces
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -168,6 +170,53 @@ func TestAnyUpgradeKeepsTheRolesThatWereShown(t *testing.T) {
 			}
 		}
 	}
+}
+
+// slowNames holds every write of a name until it is let go.
+type slowNames struct {
+	Persister
+	started, release chan struct{}
+}
+
+func (s *slowNames) ReplaceMapping(ctx context.Context, m flowstore.MappingRecord, byName map[string]string, byIndex map[uint32]string) error {
+	close(s.started)
+	<-s.release
+	return s.Persister.ReplaceMapping(ctx, m, byName, byIndex)
+}
+
+// Ingest reports the names of every Options Template record itself, so one that is no news
+// must not wait for the write of another.
+func TestANameThatIsNoNewsDoesNotWaitForTheStore(t *testing.T) {
+	m := &memory{fail: func() bool { return false }}
+	r := load(t, m)
+	router2 := netip.MustParseAddr("192.168.88.2")
+	name := func(e netip.Addr, index uint32, name, source string) {
+		if _, err := r.SetName(ctx, e, index, name, source, t0); err != nil {
+			t.Error(err)
+		}
+	}
+	name(exp, 1, "ether1", SourceOptions)
+	name(exp, 2, "ether2", SourceOptions)
+	name(exp, 2, "Fiber", SourceUser)
+
+	slow := &slowNames{Persister: m, started: make(chan struct{}), release: make(chan struct{})}
+	r.store = slow
+	var written, reported = make(chan struct{}), make(chan struct{})
+	go func() { defer close(written); name(router2, 1, "ether1", SourceSNMP) }()
+	<-slow.started
+	go func() {
+		defer close(reported)
+		name(exp, 1, "ether1", SourceOptions)
+		name(exp, 2, "ether2", SourceOptions) // the user's name stays
+	}()
+	select {
+	case <-reported:
+	case <-time.After(5 * time.Second):
+		t.Error("a name that was reported again waits for another name's store write")
+	}
+	close(slow.release)
+	<-written
+	<-reported
 }
 
 // The mapping history grows with every reconnect, and the replay of it is most of the work of

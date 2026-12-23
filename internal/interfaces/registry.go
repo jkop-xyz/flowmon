@@ -211,6 +211,10 @@ func (r *Registry) SetName(ctx context.Context, exporter netip.Addr, index uint3
 		return false, ErrBadName
 	}
 	exporter = exporter.Unmap()
+	// Asked before writeMu too: a name that is reported again must not wait for a store write.
+	if r.keepsName(exporter, index, name, source, now) {
+		return false, nil
+	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	if r.keepsName(exporter, index, name, source, now) {
