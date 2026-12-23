@@ -183,12 +183,12 @@ function FlowStoreDetails({ info, now }: { info: FlowStoreInfo; now: number }) {
       {cap?.over && (
         <Alert variant="destructive">
           <AlertTriangle />
-          <AlertTitle>Over the size cap, with nothing left that may be dropped</AlertTitle>
+          <AlertTitle>Over the size cap, with nothing that may be dropped now</AlertTitle>
           <AlertDescription>
-            The size cap only drops raw Flows and minute Rollups older than a day. What's left (today's raw Flows, the last
-            day of minute Rollups and the hour Rollups) takes more than{" "}
-            <code className="font-mono">FLOWMON_FLOW_STORE_MAX_GB</code> allows, so the Flow Store keeps growing. Raise the
-            cap, or shorten the minute and hour Rollup retention.
+            The size cap only drops raw Flows, DNS Queries and minute Rollups older than a day. A raw day goes about 3 hours
+            after it ends, once no late Flow can reach it, and until then no minute Rollups go in its place. If this lasts
+            longer, what's left takes more than <code className="font-mono">FLOWMON_FLOW_STORE_MAX_GB</code> allows, and the
+            Flow Store keeps growing: raise the cap, or shorten the minute and hour Rollup retention.
           </AlertDescription>
         </Alert>
       )}

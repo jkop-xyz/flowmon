@@ -1,6 +1,7 @@
 package flowdatatest
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 // that Flow for the whole day, and Reprocess would rebuild the day's Rollups from it.
 var lateCases = []testCase{
 	{"TheDiskCapKeepsADayALateFlowCanStillReach", testLateCap},
+	{"TheDiskCapDropsNoMinutesWhileARawDayOnlyWaits", testLateCapMinutes},
 	{"RetentionKeepsADayAWaitingFlowCanStillReach", testLateRetention},
 }
 
@@ -61,6 +63,76 @@ func testLateCap(t *testing.T, newEngine NewEngine) {
 		t.Errorf("dropped %v, want the raw day too", dropped)
 	}
 	hour("from the Rollups")
+}
+
+// Yesterday's raw day, or its DNS Queries, would bring the Flow Data under the cap, and can't
+// go yet. Minute Rollups are gone for good, so none may go in its place.
+func testLateCapMinutes(t *testing.T, newEngine NewEngine) {
+	day := t0.Truncate(24 * time.Hour)
+	end := day.Add(24 * time.Hour)
+	lateFor := ingest.New(ingest.Options{}).LateFor()
+	for _, table := range []flowdata.Table{flowdata.TableFlows, flowdata.TableDNS} {
+		t.Run(string(table), func(t *testing.T) {
+			var flows []flow.Flow
+			for d := range 5 {
+				at := day.AddDate(0, 0, -d).Add(12 * time.Hour)
+				for i := range 2000 {
+					f := outbound(at.Add(time.Duration(i)*time.Second), at.Add(time.Duration(i)*time.Second), uint64(1000+i))
+					f.SrcPort, f.LocalPort = uint16(1024+i), uint16(1024+i)
+					f.Fields = []byte{byte(i), byte(i >> 8), byte(i * 31), 7, 1, 2, 3}
+					flows = append(flows, f)
+				}
+			}
+			s := loadBuilt(t, newEngine, flows...)
+			if table == flowdata.TableDNS {
+				for d := range 2 {
+					var qs []flowdata.DNSQuery
+					for i := range 5000 {
+						qs = append(qs, query(day.AddDate(0, 0, -d).Add(time.Duration(i)*time.Second), "192.168.88.44", fmt.Sprintf("host-%d.example", i*7919), fmt.Sprintf("198.51.100.%d", i%250+1)))
+					}
+					must(t, s.WriteDNS(ctx, qs))
+				}
+			}
+			must(t, s.Compact(ctx))
+			_, err := s.BuildTopRemote(ctx, end.Add(lateFor), 37*time.Minute)
+			must(t, err)
+			for d := range 5 {
+				if d == 0 && table == flowdata.TableFlows {
+					continue // the day that waits
+				}
+				_, err := s.DropDay(ctx, flowdata.TableFlows, day.AddDate(0, 0, -d))
+				must(t, err)
+			}
+			size, err := s.Size(ctx)
+			must(t, err)
+
+			var c flowdata.Cap
+			// The day before is past waiting for: it goes, as ever.
+			if table == flowdata.TableDNS {
+				dropped, err := c.Enforce(ctx, s, size-1, end.Add(time.Hour), lateFor)
+				must(t, err)
+				eq(t, "dropped while an older day is left", dropped, []string{flowdata.PartitionName(table, day.AddDate(0, 0, -1))})
+				size, err = s.Size(ctx)
+				must(t, err)
+			}
+			for _, since := range []time.Duration{0, time.Hour, lateFor} {
+				dropped, err := c.Enforce(ctx, s, size-1, end.Add(since), lateFor)
+				must(t, err)
+				eq(t, fmt.Sprintf("dropped %v after the day ended", since), len(dropped), 0)
+				st := c.Status()
+				eq(t, "over and waiting for a move", [2]bool{st.Over, st.Waiting}, [2]bool{true, false})
+			}
+			// The store was away: Flows wait for it, and the day waits longer.
+			dropped, err := c.Enforce(ctx, s, size-1, end.Add(9*time.Hour), lateFor+8*time.Hour)
+			must(t, err)
+			eq(t, "dropped after an outage of 8 hours", len(dropped), 0)
+
+			dropped, err = c.Enforce(ctx, s, size-1, end.Add(lateFor+time.Second), lateFor)
+			must(t, err)
+			eq(t, "dropped once no Flow can come", dropped, []string{flowdata.PartitionName(table, day)})
+			eq(t, "over the cap then", c.Status().Over, false)
+		})
+	}
 }
 
 func testLateRetention(t *testing.T, newEngine NewEngine) {

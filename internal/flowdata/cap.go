@@ -14,10 +14,11 @@ type CapStatus struct {
 	// Checked is when the cap was last enforced.
 	Checked time.Time
 	// Over is set when the Flow Store was still above Max after dropping everything the
-	// cap may drop.
+	// cap may drop now.
 	Over bool
 	// Waiting is set when the cap found days it may drop that the Flow Store would not drop
-	// yet, because Flow Data is moving between engines and Domain Rollups are behind them.
+	// yet, because Flow Data is moving between engines and Domain Rollups are behind them. A day
+	// that waits for late Flows doesn't set it.
 	Waiting bool
 	// LastDrop is when the cap last dropped data, and Dropped the partitions it dropped then.
 	LastDrop time.Time
@@ -57,9 +58,10 @@ const capKeepMinute = 24 * time.Hour
 // lateFor ago (ingest's Pipeline.LateFor): a late Flow would bring the day back with only
 // itself in it, and Reprocess would rebuild the day's Rollups from that. Nor does it drop a
 // DNS day that recent, the last day of minute Rollups, or hour Rollups, which hold the long
-// history and take little space. When that isn't enough the Flow Data stays above max,
-// Status says so, and a later call drops the day once no Flow can come. While Hold says so it
-// does nothing, and Status stays as it was.
+// history and take little space. While such a raw or DNS day waits, it drops no minute
+// Rollups either: they can't be rebuilt once their raw day is gone, and the day that waits
+// may be enough. Then the Flow Data stays above max, Status says so, and a later call drops
+// the day once no Flow can come. While Hold says so it does nothing, and Status stays as it was.
 func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, lateFor time.Duration) ([]string, error) {
 	var dropped []string
 	over, waiting, held := false, false, false
@@ -120,29 +122,28 @@ type dayOf struct {
 
 // capVictim picks the next day the cap drops: days of DNS Queries, then raw days, then
 // minute days oldest first. A day's minute Domain Rollups and Interface Counters go
-// with, or before, that day's minute Rollups.
+// with, or before, that day's minute Rollups. No minute day goes while a day of DNS Queries
+// or raw Flows that has ended only waits for late Flows.
 func capVictim(ctx context.Context, st Store, now time.Time, lateFor time.Duration, skip map[dayOf]bool) (Table, time.Time, bool, error) {
-	settled := func(t Table) ([]time.Time, error) {
-		days, err := st.Days(ctx, t)
-		if err != nil {
-			return nil, err
-		}
-		var out []time.Time
-		for _, d := range days {
-			if d.Add(24*time.Hour).Before(now.Add(-lateFor)) && !skip[dayOf{t, d}] {
-				out = append(out, d)
-			}
-		}
-		return out, nil
-	}
+	late := false
 	for _, t := range []Table{TableDNS, TableFlows} {
-		days, err := settled(t)
+		days, err := st.Days(ctx, t)
 		if err != nil {
 			return "", time.Time{}, false, err
 		}
-		if len(days) > 0 {
-			return t, days[0], true, nil
+		for _, d := range days {
+			end := d.Add(24 * time.Hour)
+			if end.Before(now.Add(-lateFor)) {
+				if !skip[dayOf{t, d}] {
+					return t, d, true, nil
+				}
+			} else if !end.After(now) {
+				late = true
+			}
 		}
+	}
+	if late {
+		return "", time.Time{}, false, nil
 	}
 	type victim struct {
 		t    Table
