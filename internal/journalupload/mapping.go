@@ -13,7 +13,7 @@ import (
 
 // CursorField is the field that keeps an entry's journal cursor on its Log Line. The
 // Journal Source reads it back after a restart to know what it has already stored.
-const CursorField = "__CURSOR"
+const CursorField = logstore.CursorField
 
 // CutField names, on a Log Line, the fields whose values the limits cut short.
 const CutField = "flowmon_cut"

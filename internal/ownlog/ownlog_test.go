@@ -253,6 +253,13 @@ func TestRingFiltersAndFacets(t *testing.T) {
 	if p, _ = r.Search(ctx, logstore.Filter{Text: "BOO"}, ""); len(p.Lines) != 1 {
 		t.Error("text search is not case-insensitive")
 	}
+	r.Add(logstore.LogLine{Time: time.Now(), App: "sources", Message: "polled", Fields: map[string]string{"kind": "AdGuard"}})
+	if p, _ = r.Search(ctx, logstore.Filter{Anywhere: "adguard"}, ""); msgs(p.Lines) != "polled" {
+		t.Errorf("a field's value isn't searched: got %s", msgs(p.Lines))
+	}
+	if p, _ = r.Search(ctx, logstore.Filter{Text: "adguard"}, ""); len(p.Lines) != 0 {
+		t.Error("text searches more than the message")
+	}
 }
 
 func TestRingTailFollowsAndSurvivesARestartCursor(t *testing.T) {

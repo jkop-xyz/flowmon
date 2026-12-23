@@ -96,6 +96,17 @@ func where(f logstore.Filter) (string, []any) {
 	if f.Text != "" {
 		add(`contains(lower(message), lower(?))`, f.Text)
 	}
+	if f.Anywhere != "" {
+		var ors []string
+		var oargs []any
+		for _, col := range []string{"message", "host", "app", "unit", "container", "sender"} {
+			ors = append(ors, `contains(lower(`+col+`), lower(?))`)
+			oargs = append(oargs, f.Anywhere)
+		}
+		ors = append(ors, `trace_id = lower(?)`, `span_id = lower(?)`,
+			`len(list_filter(map_entries(fields), lambda e: e.key <> '`+logstore.CursorField+`' AND contains(lower(e.value), lower(?)))) > 0`)
+		add(`(`+strings.Join(ors, ` OR `)+`)`, append(oargs, f.Anywhere, f.Anywhere, f.Anywhere)...)
+	}
 	if f.Regex != "" {
 		add(`regexp_matches(message, ?)`, f.Regex)
 	}
