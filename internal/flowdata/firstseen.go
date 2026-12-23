@@ -50,12 +50,19 @@ type SeenKey struct {
 	Value     string
 }
 
-// Unseen is one UnseenOf question. An engine looks up which of Keys have a row and which
-// of MACs have one first seen by a given time, and Answer turns that into what the Devices
-// did for the first time.
+// SeenValue is what a first-seen row says a Device did.
+type SeenValue struct {
+	Dimension SeenDimension
+	Value     string
+}
+
+// Unseen is one UnseenOf question. An engine looks up which of MACs have a row for which of
+// Values and which have one first seen by a given time, and Answer turns that into what the
+// Devices did for the first time. The two are apart because a Device can have hundreds of
+// MACs, each of which can have done any of Values.
 type Unseen struct {
-	Keys []SeenKey
-	MACs []string
+	MACs   []string
+	Values []SeenValue
 
 	obs      []Seen
 	deviceOf func(mac string) string
@@ -76,19 +83,15 @@ func NewUnseen(obs []Seen, devs Devices) Unseen {
 		}
 		return mac
 	}}
-	keys, devices := map[SeenKey]bool{}, map[string]bool{}
+	values, devices := map[SeenValue]bool{}, map[string]bool{}
 	for _, o := range obs {
-		dev := u.deviceOf(o.MAC)
-		macs := append([]string{dev}, macsOf[dev]...)
-		if !devices[dev] {
+		if dev := u.deviceOf(o.MAC); !devices[dev] {
 			devices[dev] = true
-			u.MACs = append(u.MACs, macs...)
+			u.MACs = append(append(u.MACs, dev), macsOf[dev]...)
 		}
-		if k := (SeenKey{dev, o.Dimension, o.Value}); !keys[k] {
-			keys[k] = true
-			for _, m := range macs {
-				u.Keys = append(u.Keys, SeenKey{m, o.Dimension, o.Value})
-			}
+		if v := (SeenValue{o.Dimension, o.Value}); !values[v] {
+			values[v] = true
+			u.Values = append(u.Values, v)
 		}
 	}
 	return u
@@ -96,7 +99,7 @@ func NewUnseen(obs []Seen, devs Devices) Unseen {
 
 // Answer returns the observations none of whose Device's MACs has a row for, each once and
 // under the Device's MAC, and the Devices with a MAC in knownMACs. have and knownMACs are
-// what the engine found of Keys and MACs.
+// what the engine found of MACs and Values.
 func (u Unseen) Answer(have map[SeenKey]bool, knownMACs map[string]bool) (unseen []Seen, known map[string]bool) {
 	seen := map[SeenKey]bool{}
 	for k := range have {

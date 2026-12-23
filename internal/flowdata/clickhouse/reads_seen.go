@@ -142,21 +142,22 @@ func (s *Store) UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.
 	u := flowdata.NewUnseen(obs, devs)
 	have := map[flowdata.SeenKey]bool{}
 	tbl := s.qual(tblSeen)
-	for chunk := range slices.Chunk(u.Keys, seenChunk) {
-		var a args
-		tuples := make([]string, len(chunk))
-		for j, k := range chunk {
-			tuples[j] = "(" + a.add(k.MAC) + ", " + a.add(string(k.Dimension)) + ", " + a.add(k.Value) + ")"
-		}
-		if err := s.scanSeen(ctx, `SELECT mac, dimension, value FROM `+tbl+` WHERE (mac, dimension, value) IN (`+strings.Join(tuples, ", ")+`) GROUP BY mac, dimension, value`, a,
-			func(k flowdata.SeenKey) { have[k] = true }); err != nil {
-			return nil, nil, err
-		}
-	}
 	knownMACs := map[string]bool{}
-	for chunk := range slices.Chunk(u.MACs, seenChunk) {
+	for macs := range slices.Chunk(u.MACs, seenChunk) {
+		for values := range slices.Chunk(u.Values, seenChunk) {
+			var a args
+			in := a.in("mac", macs)
+			tuples := make([]string, len(values))
+			for i, v := range values {
+				tuples[i] = "(" + a.add(string(v.Dimension)) + ", " + a.add(v.Value) + ")"
+			}
+			if err := s.scanSeen(ctx, `SELECT mac, dimension, value FROM `+tbl+` WHERE `+in+` AND (dimension, value) IN (`+strings.Join(tuples, ", ")+`) GROUP BY mac, dimension, value`, a,
+				func(k flowdata.SeenKey) { have[k] = true }); err != nil {
+				return nil, nil, err
+			}
+		}
 		var a args
-		in := a.in("mac", chunk)
+		in := a.in("mac", macs)
 		if err := s.scanSeen(ctx, `SELECT mac, '', '' FROM `+tbl+` WHERE `+in+` GROUP BY mac HAVING min(first_seen) <= `+a.time(knownBy), a,
 			func(k flowdata.SeenKey) { knownMACs[k.MAC] = true }); err != nil {
 			return nil, nil, err

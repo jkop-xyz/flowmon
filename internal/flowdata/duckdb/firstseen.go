@@ -149,32 +149,35 @@ func (s *Store) OldestRollup(ctx context.Context) (time.Time, error) {
 
 const seenChunk = 200
 
+// placeholders is n of one, separated by commas.
+func placeholders(one string, n int) string {
+	return strings.TrimSuffix(strings.Repeat(one+", ", n), ", ")
+}
+
 // UnseenOf returns what of obs no MAC of the same Device has a first-seen row for yet, under
 // the Device's MAC, and which of the Devices have a row first seen at or before knownBy: a
 // Device that is newer is a new Device, and what it does first is not news.
 func (s *Store) UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time, devs flowdata.Devices) (unseen []flowdata.Seen, known map[string]bool, err error) {
 	u := flowdata.NewUnseen(obs, devs)
 	have := map[flowdata.SeenKey]bool{}
-	for chunk := range slices.Chunk(u.Keys, seenChunk) {
-		args := make([]any, 0, 3*len(chunk))
-		tuples := make([]string, len(chunk))
-		for j, k := range chunk {
-			tuples[j] = "(?, ?, ?)"
-			args = append(args, k.MAC, string(k.Dimension), k.Value)
-		}
-		if err := s.scanSeen(ctx, `SELECT mac, dimension, value FROM first_seen WHERE (mac, dimension, value) IN (`+strings.Join(tuples, ", ")+`)`, args,
-			func(k flowdata.SeenKey) { have[k] = true }); err != nil {
-			return nil, nil, err
-		}
-	}
 	knownMACs := map[string]bool{}
-	for chunk := range slices.Chunk(u.MACs, seenChunk) {
-		args := make([]any, len(chunk))
-		marks := make([]string, len(chunk))
-		for j, m := range chunk {
-			args[j], marks[j] = m, "?"
+	for macs := range slices.Chunk(u.MACs, seenChunk) {
+		inMACs := `mac IN (` + placeholders("?", len(macs)) + `)`
+		macArgs := make([]any, len(macs))
+		for i, m := range macs {
+			macArgs[i] = m
 		}
-		if err := s.scanSeen(ctx, `SELECT mac, '', '' FROM first_seen WHERE mac IN (`+strings.Join(marks, ", ")+`) GROUP BY mac HAVING min(first_seen) <= ?`, append(args, knownBy.UTC()),
+		for values := range slices.Chunk(u.Values, seenChunk) {
+			args := slices.Clone(macArgs)
+			for _, v := range values {
+				args = append(args, string(v.Dimension), v.Value)
+			}
+			if err := s.scanSeen(ctx, `SELECT mac, dimension, value FROM first_seen WHERE `+inMACs+` AND (dimension, value) IN (`+placeholders("(?, ?)", len(values))+`)`, args,
+				func(k flowdata.SeenKey) { have[k] = true }); err != nil {
+				return nil, nil, err
+			}
+		}
+		if err := s.scanSeen(ctx, `SELECT mac, '', '' FROM first_seen WHERE `+inMACs+` GROUP BY mac HAVING min(first_seen) <= ?`, append(macArgs, knownBy.UTC()),
 			func(k flowdata.SeenKey) { knownMACs[k.MAC] = true }); err != nil {
 			return nil, nil, err
 		}
