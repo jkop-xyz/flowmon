@@ -36,13 +36,14 @@ func remoteAddr(r *http.Request) netip.Addr {
 
 // ClientIP is the address of the browser. When the request came from a trusted proxy,
 // X-Forwarded-For is walked from the right, skipping trusted proxies, so a client can't
-// spoof its address by sending the header itself.
+// spoof its address by sending the header itself. Some proxies add a header line of their
+// own after the client's instead of extending it, so all lines are read as one list.
 func (p Proxies) ClientIP(r *http.Request) netip.Addr {
 	addr := remoteAddr(r)
 	if !p.trusted(addr) {
 		return addr
 	}
-	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(hops) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
 		if err != nil {
@@ -58,7 +59,9 @@ func (p Proxies) ClientIP(r *http.Request) netip.Addr {
 }
 
 // IsHTTPS reports whether the browser reached Flowmon over HTTPS: directly, or through a
-// trusted proxy that says so in X-Forwarded-Proto.
+// trusted proxy that says so in X-Forwarded-Proto. The first value is the browser's side of
+// a chain of proxies. A client that sends the header itself only changes the Secure
+// attribute of its own cookies.
 func (p Proxies) IsHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
