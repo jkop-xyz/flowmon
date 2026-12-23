@@ -87,28 +87,6 @@ func TestARoleSetAfterARenameCoversTheFlowsBeforeIt(t *testing.T) {
 	allAre(t, "cleared, then renamed back", classes(r, 1, before, after, t0.Add(4*time.Hour)), classify.IfUnknown)
 }
 
-func TestARenameWhoseRoleWasNotSavedIsFinishedAtStart(t *testing.T) {
-	s := openStore(t)
-	f := &failingRoles{Persister: s}
-	r, _ := Load(ctx, f)
-	_, _ = r.SetName(ctx, exp, 1, "ether1", SourceSNMP, t0)
-	setRoles(t, r, map[uint32]Role{1: RoleWAN})
-	f.fail = 1
-	if _, err := r.SetName(ctx, exp, 1, "Fiber", SourceUser, t0.Add(time.Hour)); err == nil {
-		t.Fatal("the failure isn't reported")
-	}
-	if got := r.RoleAt(exp, 1, t0.Add(2*time.Hour)); got != classify.IfWAN {
-		t.Errorf("until it is saved: %v", got)
-	}
-	r2, err := Load(ctx, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := r2.RoleAt(exp, 1, t0.Add(2*time.Hour)); got != classify.IfWAN {
-		t.Errorf("after a restart: %v", got)
-	}
-}
-
 func TestARenameToANameInUseLeavesRolesWithTheirNames(t *testing.T) {
 	r, _ := Load(ctx, nil)
 	_, _ = r.SetName(ctx, exp, 1, "wan", SourceUser, t0)

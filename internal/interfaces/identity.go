@@ -10,14 +10,16 @@ import (
 // identity is one Interface through its names and numbers. Its role is stored under its
 // name.
 type identity struct {
-	names   []string // oldest first; the last is the one it has, or had when its last number went
-	numbers int      // how many interface numbers stand for it now
+	name  string    // the one it has, or had when its last number went
+	was   string    // the name before it
+	since time.Time // when it got name
+	// renamed is the names it had when the user gave it another, oldest first (restore).
+	renamed []string
+	numbers int // how many interface numbers stand for it now
 	// handedOver is set when the user gave its last number a name another Interface had: they
 	// are moving names between numbers, and this one waits for its new number.
 	handedOver bool
 }
-
-func (id *identity) name() string { return id.names[len(id.names)-1] }
 
 // span is the Interface a number stands for from a time on. A nil one is a number that
 // kept the name the user gave it while its Interface went to another number: it isn't
@@ -57,17 +59,18 @@ func (ids identities) at(index uint32, t time.Time) *identity {
 	return nil
 }
 
-func (ids identities) rename(id *identity, name string) {
-	if len(id.names) > 0 {
-		if id.name() == name {
-			return
-		}
-		if old := id.name(); ids.byName[old] == id {
-			delete(ids.byName, old)
-			ids.past[old] = id
-		}
+func (ids identities) rename(id *identity, name, source string, at time.Time) {
+	if id.name == name {
+		return
 	}
-	id.names = append(id.names, name)
+	if ids.byName[id.name] == id {
+		delete(ids.byName, id.name)
+		ids.past[id.name] = id
+	}
+	if id.name != "" && source == SourceUser {
+		id.renamed = append(id.renamed, id.name)
+	}
+	id.was, id.name, id.since = id.name, name, at
 	ids.byName[name] = id
 	delete(ids.past, name)
 }
@@ -162,11 +165,13 @@ func identify(mappings map[uint32][]mapping) identities {
 		} else if o := newest[s.name]; !held && o != nil && o != n && o.last == s.name && !o.reported && o.id != nil && o.id.numbers == 1 {
 			id, o.lostTo = o.id, o.id
 			stand(o, nil, s.from)
+		} else if id != nil {
+			id.renamed = nil // only the name says that it is this one, not what it was called before
 		}
 		if id == nil {
 			id = &identity{}
 		}
-		ids.rename(id, s.name)
+		ids.rename(id, s.name, s.source, s.from)
 		n.name, n.reported, n.since, n.lostTo = s.name, s.source != SourceUser, s.from, nil
 		stand(n, id, s.from)
 		if n.reported {
@@ -183,7 +188,7 @@ func identify(mappings map[uint32][]mapping) identities {
 		// number the user named, that is the one place left for it.
 		for _, i := range slices.Sorted(maps.Keys(numbers)) {
 			if o := numbers[i]; o.lostTo == prev && ids.byName[o.name] == nil {
-				ids.rename(prev, o.name)
+				ids.rename(prev, o.name, SourceUser, s.from)
 				stand(o, prev, s.from)
 				o.lostTo, newest[o.last] = nil, o
 				break
@@ -198,41 +203,67 @@ func identify(mappings map[uint32][]mapping) identities {
 	return ids
 }
 
-// settle puts an Exporter's roles where they belong: each under the name its Interface has
-// now, or on the number of one with no name of its own. A name that has a role keeps it. It
-// returns the names that took the role of a past name. Settling again changes nothing.
-func (ids identities) settle(byName map[string]Role, byIndex map[uint32]Role) (names map[string]Role, indexes map[uint32]Role, renamed []string) {
-	names, indexes = map[string]Role{}, map[uint32]Role{}
-	for name, role := range byName {
-		if ids.past[name] == nil {
-			names[name] = role
+// carry takes the role of each Interface that got its name at t along from the name before,
+// and drops the roles of past names. old is the Interfaces before that: a role that another
+// one left on the name is not taken.
+func (ids identities) carry(byName map[string]Role, old identities, t time.Time) map[string]Role {
+	out := maps.Clone(byName)
+	if out == nil {
+		out = map[string]Role{}
+	}
+	for name, id := range ids.byName {
+		if id.was != "" && id.since.Equal(t) && old.byName[name] != nil {
+			delete(out, name)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(ids.byName)) {
-		if names[name] != "" {
-			continue
+	ids.dropPast(out)
+	for name, id := range ids.byName {
+		if role := byName[id.was]; role != "" && id.since.Equal(t) {
+			out[name] = role
 		}
+	}
+	return out
+}
+
+// fold moves the role a number held onto the name of its Interface, once it stands for one.
+// A name that has a role keeps it.
+func (ids identities) fold(byName map[string]Role, byIndex map[uint32]Role) {
+	for _, index := range slices.Sorted(maps.Keys(byIndex)) {
+		if id := ids.now(index); id != nil {
+			if byName[id.name] == "" {
+				byName[id.name] = byIndex[index]
+			}
+			delete(byIndex, index)
+		}
+	}
+}
+
+// keep puts the role of a name on the numbers that have the name, but stand for no known
+// Interface. It stays under the name too.
+func (ids identities) keep(byName map[string]Role, byIndex map[uint32]Role) {
+	for index, name := range ids.alone {
+		if role := byName[name]; role != "" && ids.byName[name] == nil {
+			byIndex[index] = role
+		}
+	}
+}
+
+// restore gives an Interface without a role the one on the last name the user took from it,
+// and drops the roles of past names. It returns the names that got a role.
+func (ids identities) restore(byName map[string]Role) (restored []string) {
+	for _, name := range slices.Sorted(maps.Keys(ids.byName)) {
 		id := ids.byName[name]
-		for i := len(id.names) - 1; i >= 0; i-- {
-			if past := id.names[i]; ids.past[past] == id && byName[past] != "" {
-				names[name] = byName[past]
-				renamed = append(renamed, name)
-				break
+		for _, was := range slices.Backward(id.renamed) {
+			if byName[name] == "" && ids.past[was] == id && byName[was] != "" {
+				byName[name] = byName[was]
+				restored = append(restored, name)
 			}
 		}
 	}
-	for index, name := range ids.alone {
-		// Its Interface has a role under the new name, so this one was set for the number.
-		if id := ids.past[name]; id != nil && byName[id.name()] != "" && byName[name] != "" {
-			indexes[index] = byName[name]
-		}
-	}
-	for _, index := range slices.Sorted(maps.Keys(byIndex)) {
-		if id := ids.now(index); id == nil {
-			indexes[index] = byIndex[index]
-		} else if names[id.name()] == "" {
-			names[id.name()] = byIndex[index]
-		}
-	}
-	return names, indexes, renamed
+	ids.dropPast(byName)
+	return restored
+}
+
+func (ids identities) dropPast(byName map[string]Role) {
+	maps.DeleteFunc(byName, func(name string, _ Role) bool { return ids.past[name] != nil })
 }

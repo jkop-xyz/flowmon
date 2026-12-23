@@ -46,23 +46,19 @@ func (s *Store) InterfaceMappings(ctx context.Context) ([]MappingRecord, error) 
 	return out, rows.Err()
 }
 
-// ReplaceMapping ends the current mapping of an interface number at m.ValidFrom (if
-// there is one) and starts m.
-func (s *Store) ReplaceMapping(ctx context.Context, m MappingRecord) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+// ReplaceMapping ends the current mapping of an interface number at m.ValidFrom (if there is
+// one), starts m, and replaces all roles of the Exporter, as SetInterfaceRoles does: all of
+// it or nothing, so a stored role always fits the stored names.
+func (s *Store) ReplaceMapping(ctx context.Context, m MappingRecord, byName map[string]string, byIndex map[uint32]string) error {
+	return s.setInterfaceRoles(ctx, m.Exporter, byName, byIndex, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE interface_mappings SET valid_to = ? WHERE exporter = ? AND if_index = ? AND valid_to IS NULL`,
+			m.ValidFrom.UTC(), m.Exporter.String(), m.Index); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO interface_mappings VALUES (?, ?, ?, ?, ?, NULL)`,
+			m.Exporter.String(), m.Index, m.Name, m.Source, m.ValidFrom.UTC())
 		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE interface_mappings SET valid_to = ? WHERE exporter = ? AND if_index = ? AND valid_to IS NULL`,
-		m.ValidFrom.UTC(), m.Exporter.String(), m.Index); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO interface_mappings VALUES (?, ?, ?, ?, ?, NULL)`,
-		m.Exporter.String(), m.Index, m.Name, m.Source, m.ValidFrom.UTC()); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // InterfaceRoles returns every Interface Role: exporter → interface name → role.

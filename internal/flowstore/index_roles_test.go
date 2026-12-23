@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/duckfile"
 )
@@ -41,4 +42,43 @@ func TestRolesByNameSurviveTheIndexRolesMigration(t *testing.T) {
 	if len(byName[router]) != 1 || byIndex[router][4] != "lan" {
 		t.Errorf("replaced both: %v %v", byName, byIndex)
 	}
+}
+
+// A name and the roles that move with it are stored together: when the name can't be stored,
+// the roles stay as they were.
+func TestANameAndItsRolesAreStoredTogether(t *testing.T) {
+	s := openAt(t, filepath.Join(t.TempDir(), "flows.duckdb"))
+	router := netip.MustParseAddr("192.0.2.1")
+	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	name := func(name, role string, at time.Time) error {
+		return s.ReplaceMapping(ctx, MappingRecord{Exporter: router, Index: 1, Name: name, Source: "user", ValidFrom: at}, map[string]string{name: role}, nil)
+	}
+	if err := name("ether1", "wan", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE interface_mappings RENAME TO away`); err != nil {
+		t.Fatal(err)
+	}
+	if err := name("Fiber", "lan", at.Add(time.Hour)); err == nil {
+		t.Fatal("the name was stored without its table")
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE away RENAME TO interface_mappings`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(names int, name, role string) {
+		t.Helper()
+		ms, err := s.InterfaceMappings(ctx)
+		if err != nil || len(ms) != names || ms[names-1].Name != name || !ms[names-1].ValidTo.IsZero() {
+			t.Errorf("names %+v, %v", ms, err)
+		}
+		roles, err := s.InterfaceRoles(ctx)
+		if err != nil || len(roles[router]) != 1 || roles[router][name] != role {
+			t.Errorf("roles %v, %v; want %s for %s", roles, err, role, name)
+		}
+	}
+	check(1, "ether1", "wan")
+	if err := name("Fiber", "lan", at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check(2, "Fiber", "lan")
 }

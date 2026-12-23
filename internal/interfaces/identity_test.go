@@ -118,6 +118,36 @@ func TestARenumberThatIsUndoneGivesTheRoleBack(t *testing.T) {
 	})
 }
 
+// Number 2 gave up "lan" before number 1 got it, in the same instant: both are renames.
+func TestTwoRenamesInTheSameInstantKeepTheirOrder(t *testing.T) {
+	r, _ := Load(ctx, openStore(t))
+	report(t, r, 1, "wan", t0)
+	report(t, r, 2, "lan", t0)
+	setRoles(t, r, map[uint32]Role{1: RoleWAN, 2: RoleLAN})
+	rename(t, r, 2, "Office", hour(1))
+	rename(t, r, 1, "lan", hour(1))
+	bothWays(t, r, func(t *testing.T, r *Registry) {
+		wantRoles(t, "renamed", r, map[uint32]Role{1: RoleWAN, 2: RoleLAN})
+		allAre(t, "number 1", classes(r, 1, hour(0), hour(2)), classify.IfWAN)
+	})
+}
+
+// Number 1 kept the user's name when its Interface went to number 2.
+func TestARoleSetByNameOnANumberOfNoKnownInterface(t *testing.T) {
+	r, _ := Load(ctx, openStore(t))
+	report(t, r, 1, "ether1", t0)
+	rename(t, r, 1, "Fiber", hour(1))
+	report(t, r, 2, "ether1", hour(2))
+	for _, byName := range []map[string]Role{{"Fiber": RoleLAN, "ether1": RoleWAN}, {"Fiber": RoleLAN}, {"ether1": RoleWAN}} {
+		if err := r.SetRoles(ctx, exp, byName, nil); err != nil {
+			t.Fatal(err)
+		}
+		bothWays(t, r, func(t *testing.T, r *Registry) {
+			wantRoles(t, fmt.Sprint(byName), r, map[uint32]Role{1: byName["Fiber"], 2: byName["ether1"]})
+		})
+	}
+}
+
 // PPPoE comes back under a new number, and nothing takes the old one, which keeps its name.
 func TestRenamingTheNewNumberOfARenumberKeepsTheRole(t *testing.T) {
 	r, _ := Load(ctx, openStore(t))
@@ -238,8 +268,8 @@ func TestARoleRestoredAtStartIsRecordedOnce(t *testing.T) {
 		if err := s.SaveExporterRecord(ctx, flowstore.ExporterRecord{Address: exp, Status: string(exporters.StatusApproved), Role: string(exporters.RoleEdge), ClassificationMode: mode}); err != nil {
 			t.Fatal(err)
 		}
-		_ = s.ReplaceMapping(ctx, flowstore.MappingRecord{Exporter: exp, Index: 1, Name: "ether1", Source: SourceSNMP, ValidFrom: t0})
-		_ = s.ReplaceMapping(ctx, flowstore.MappingRecord{Exporter: exp, Index: 1, Name: "Fiber", Source: SourceUser, ValidFrom: hour(1)})
+		_ = s.ReplaceMapping(ctx, flowstore.MappingRecord{Exporter: exp, Index: 1, Name: "ether1", Source: SourceSNMP, ValidFrom: t0}, nil, nil)
+		_ = s.ReplaceMapping(ctx, flowstore.MappingRecord{Exporter: exp, Index: 1, Name: "Fiber", Source: SourceUser, ValidFrom: hour(1)}, nil, nil)
 		if err := s.SetInterfaceRoles(ctx, exp, map[string]string{"ether1": "wan"}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -267,7 +297,7 @@ func TestRolesMarkedByHandAfterARenumberSurviveAnUpgrade(t *testing.T) {
 	for _, m := range []flowstore.MappingRecord{{Index: 1, Name: "ether1", Source: SourceSNMP, ValidFrom: t0}, {Index: 2, Name: "ether2", Source: SourceSNMP, ValidFrom: t0},
 		{Index: 1, Name: "Fiber", Source: SourceUser, ValidFrom: hour(1)}, {Index: 2, Name: "ether1", Source: SourceSNMP, ValidFrom: hour(2)}} {
 		m.Exporter = exp
-		if err := s.ReplaceMapping(ctx, m); err != nil {
+		if err := s.ReplaceMapping(ctx, m, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -295,7 +325,11 @@ func (m *memory) InterfaceMappings(context.Context) ([]flowstore.MappingRecord, 
 	return m.mappings, nil
 }
 
-func (m *memory) ReplaceMapping(_ context.Context, n flowstore.MappingRecord) error {
+func (m *memory) ReplaceMapping(_ context.Context, n flowstore.MappingRecord, names map[string]string, indexes map[uint32]string) error {
+	if m.fail() {
+		return errors.New("disk full")
+	}
+	m.names, m.indexes = names, indexes
 	for i := range m.mappings {
 		if m.mappings[i].Index == n.Index && m.mappings[i].ValidTo.IsZero() {
 			m.mappings[i].ValidTo = n.ValidFrom
@@ -327,8 +361,8 @@ func (m *memory) RestoreInterfaceRoles(ctx context.Context, e netip.Addr, names 
 }
 
 // One Interface is marked WAN once. Whatever is renamed and renumbered after that, there is
-// never a second WAN, and a restart changes no role at any time, not even when the write of
-// the roles failed just before it.
+// never a second WAN, and a restart changes no role at any time, not even when a write
+// failed just before it.
 func TestAnyRenamesAndRenumbersLeaveOneWAN(t *testing.T) {
 	for seed := range uint64(3000) {
 		rnd := rand.New(rand.NewPCG(seed, 1))
