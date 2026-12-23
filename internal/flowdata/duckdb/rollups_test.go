@@ -161,3 +161,40 @@ func TestReprocessReclassifiesOneExporter(t *testing.T) {
 		t.Errorf("raw direction %v %v", dir, err)
 	}
 }
+
+// Retention drops days while the store mover or a reprocess compacts. The drop waits for one
+// table, not for all of them, and a table that is gone is nobody's work any more.
+func TestCompactWhileADayIsDropped(t *testing.T) {
+	s := open(t)
+	const days = 20
+	day := func(i int) time.Time { return t0.AddDate(0, 0, i-days) }
+	for range 3 {
+		for i := range days {
+			if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, day(i), day(i), 100)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	compacted := make(chan error, 1)
+	// Both wait for the write lock, so the drop comes while Compact has most tables to do.
+	s.file.Lock()
+	dropped := make(chan error, 1)
+	go func() {
+		_, err := s.DropDay(ctx, flowdata.TableRollupMinute, day(days-2))
+		dropped <- err
+	}()
+	go func() { compacted <- s.Compact(ctx) }()
+	s.file.Unlock()
+	if err := <-dropped; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-compacted; err != nil {
+		t.Errorf("Compact while a day was dropped: %v", err)
+	}
+	if err := s.Compact(ctx); err != nil {
+		t.Errorf("the next Compact: %v", err)
+	}
+	if n, err := s.CountDay(ctx, flowdata.TableRollupMinute, day(days-1)); err != nil || n != 1 {
+		t.Errorf("the day after the dropped one has %d rows for one key (%v)", n, err)
+	}
+}

@@ -3,7 +3,8 @@ package duckdb
 import (
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,39 +75,52 @@ func (s *Store) ensureRollup(ctx context.Context, g flowdata.Granularity, period
 }
 
 // Compact merges the partial rows each write batch appends, so every key has one row
-// per bucket again. It rewrites only tables written to since the last compaction.
+// per bucket again. It rewrites only tables written to since the last compaction. A table
+// stays dirty until it is rewritten, so what an error leaves is done by the next call, and
+// two calls at once both return with every table done.
 func (s *Store) Compact(ctx context.Context) error {
 	s.mu.Lock()
-	var names []string
-	for n := range s.dirty {
-		names = append(names, n)
-	}
-	s.dirty = map[string]bool{}
+	names := slices.Sorted(maps.Keys(s.dirty))
 	s.mu.Unlock()
-	sort.Strings(names)
-
 	for _, name := range names {
-		compact := s.compactTable
-		if _, _, ok := parseDomainTable(name); ok {
-			compact = s.compactDomainTable
-		}
-		if _, _, ok := parseIfaceTable(name); ok {
-			compact = s.compactIfaceTable
-		}
-		if err := compact(ctx, name); err != nil {
-			s.mu.Lock()
-			s.dirty[name] = true // try again next time
-			s.mu.Unlock()
+		if err := s.compact(ctx, name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) compactTable(ctx context.Context, name string) error {
-	// Writes and compaction exclude each other, so no row appended mid-rewrite is lost.
-	s.file.Lock()
+// compact rewrites table name unless it is dropped, or compacted by another call, by the
+// time the write lock is free. Writes and drops take the same lock, so no row appended
+// mid-rewrite is lost.
+func (s *Store) compact(ctx context.Context, name string) error {
+	if err := s.file.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.file.Unlock()
+	s.mu.Lock()
+	dirty := s.dirty[name]
+	s.mu.Unlock()
+	if !dirty {
+		return nil
+	}
+	rewrite := s.compactTable
+	if _, _, ok := parseDomainTable(name); ok {
+		rewrite = s.compactDomainTable
+	}
+	if _, _, ok := parseIfaceTable(name); ok {
+		rewrite = s.compactIfaceTable
+	}
+	if err := rewrite(ctx, name); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.dirty, name)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) compactTable(ctx context.Context, name string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -156,7 +170,9 @@ func (s *Store) buildDayTopBeforeDrop(ctx context.Context, day time.Time) error 
 // dropTable drops a raw day or Rollup table, and the tables also that go with it, and
 // removes it from its catalog.
 func (s *Store) dropTable(ctx context.Context, name, catalog string, also ...string) error {
+	// Held until the maps below are updated too, so whoever takes it next knows the tables are gone.
 	s.file.Lock()
+	defer s.file.Unlock()
 	err := func() error {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -173,7 +189,6 @@ func (s *Store) dropTable(ctx context.Context, name, catalog string, also ...str
 		}
 		return tx.Commit()
 	}()
-	s.file.Unlock()
 	if err != nil {
 		return fmt.Errorf("dropping %s: %w", name, err)
 	}

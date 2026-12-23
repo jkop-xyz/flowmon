@@ -22,6 +22,7 @@ import (
 // involved. An engine can pass these before it has any reads.
 var writeCases = []testCase{
 	{"RollupRowsSumPerKeyAfterCompact", testRollupSums},
+	{"ACancelledCompactLeavesNothingBehind", testCompactCancelled},
 	{"RollupsSpreadAFlowOverItsMinutes", testRollupSpread},
 	{"InternalFlowsAreRolledUpForBothHosts", testRollupInternal},
 	{"RollupsKeepTheEstimatesOfSampledFlows", testRollupSampled},
@@ -737,4 +738,24 @@ func testWriteHealth(t *testing.T, newEngine NewEngine) {
 	eq(t, "minute rows", len(min), 2)
 	eq(t, "sum of the minutes", sumColumn(t, flowdata.TableHealthMinute, min, "value"), 40.0)
 	eq(t, "hour", rows(t, s, flowdata.TableHealthHour, day0), []flowdata.Row{{h, "ap", "cpu", 40.0, uint32(2), 10.0, 30.0}})
+}
+
+// What a cancelled Compact didn't get to is done by the next one. A store move counts rows
+// after a Compact, so rows left behind would make a day differ from its copy for good.
+func testCompactCancelled(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	for range 3 {
+		must(t, s.Write(ctx, []flow.Flow{outbound(t0, t0, 100)}))
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_ = s.Compact(cancelled)
+	must(t, s.Compact(ctx))
+	for _, tb := range []flowdata.Table{flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+		n, err := s.CountDay(ctx, tb, t0)
+		must(t, err)
+		if n != 1 {
+			t.Errorf("%s has %d rows for one key", tb, n)
+		}
+	}
 }

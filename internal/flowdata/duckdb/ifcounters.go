@@ -161,8 +161,6 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 }
 
 func (s *Store) compactIfaceTable(ctx context.Context, name string) error {
-	s.file.Lock()
-	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

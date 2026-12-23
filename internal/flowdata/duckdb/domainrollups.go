@@ -339,8 +339,6 @@ func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 }
 
 func (s *Store) compactDomainTable(ctx context.Context, name string) error {
-	s.file.Lock()
-	defer s.file.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
