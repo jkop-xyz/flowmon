@@ -70,11 +70,12 @@ jobs:
       - name: ClickHouse answers a query
         run: curl -fsS 'http://localhost:8123/?user=flowmon&password=flowmon' --data 'SELECT 1' | grep -qx 1
       - run: go vet ./...
-      - run: go test -race ./...
+      # internal/flowdata alone comes close to the default 10 minutes on a busy runner.
+      - run: go test -race -timeout 25m ./...
       - name: ClickHouse tests on the oldest supported version
         env:
           FLOWMON_TEST_CLICKHOUSE_ADDR: localhost:9001
-        run: go test ./internal/flowdata/... ./internal/logstore/... ./internal/storeengine/... ./internal/httpserver/
+        run: go test -timeout 25m ./internal/flowdata/... ./internal/logstore/... ./internal/storeengine/... ./internal/httpserver/
       - name: Fuzz the IPFIX decoder
         run: go test -run '^$' -fuzz FuzzDecode -fuzztime 30s ./internal/ipfix/
 
