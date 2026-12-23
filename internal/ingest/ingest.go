@@ -283,6 +283,21 @@ func (p *Pipeline) OldestWaiting() time.Time {
 	return time.Time{}
 }
 
+// LateFor is how long after its end a Flow can still be written: accepted from now on, or
+// accepted before and waiting for the Flow Store. A day that ended longer ago gets no more
+// Flows. A Watermark can grow until a Flow arrives, so the largest one counts, not today's.
+func (p *Pipeline) LateFor() time.Duration {
+	watermark := WatermarkCap + WatermarkMargin
+	if p.opts.WatermarkOverride > 0 {
+		watermark = p.opts.WatermarkOverride
+	}
+	var waited time.Duration
+	if oldest := p.OldestWaiting(); !oldest.IsZero() {
+		waited = max(p.opts.Now().Sub(oldest), 0)
+	}
+	return watermark + LateLimit + waited
+}
+
 // Stats are pipeline counters.
 type Stats struct {
 	Written uint64 `json:"written"`

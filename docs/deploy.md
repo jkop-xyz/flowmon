@@ -178,7 +178,7 @@ If Postgres (or the SQLite file) stops answering, Flowmon keeps collecting and s
 The Flow Store grows with traffic and raw retention: raw Flows take by far the most space. Settings shows its size, how far back raw Flows reach, and DuckDB's memory use.
 
 - **`FLOWMON_FLOW_STORE_MAX_GB`** caps it, for a small disk or SD card. Every ten minutes, while the Flow Store is over the cap, Flowmon drops the oldest day of DNS Queries (from DNS Data Sources such as AdGuard Home), then the next, and then the oldest day of raw Flows, before their retention ends. When no raw day is left to drop, it drops minute Rollup days older than a day. It never drops:
-  - a raw day that may still receive late Flows (until its Watermark passes),
+  - a raw day that may still receive late Flows: for 2 hours 37 minutes after it ends (2 hours plus `FLOWMON_WATERMARK`, if you set that), and longer while Flows wait for a Flow Store that is busy or away. If the cap can't be met without that day, the Flow Store stays over it until then,
   - today's raw Flows or DNS Queries, or the last day of minute Rollups,
   - hour Rollups, which hold the long history and take little space.
 

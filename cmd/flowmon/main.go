@@ -913,7 +913,7 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 		}
 		start = time.Now()
 		r := retention()
-		dropped, err := flowdata.ApplyRetention(ctx, data, r, time.Now(), pipeline.MaxWatermark())
+		dropped, err := flowdata.ApplyRetention(ctx, data, r, time.Now(), pipeline.LateFor())
 		if err != nil && ctx.Err() == nil {
 			logger.Error("applying retention", "err", err)
 		}
@@ -926,7 +926,7 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 		}
 		if maxBytes > 0 {
 			wasOver := diskCap.Status().Over
-			dropped, err := diskCap.Enforce(ctx, data, maxBytes, time.Now(), pipeline.MaxWatermark())
+			dropped, err := diskCap.Enforce(ctx, data, maxBytes, time.Now(), pipeline.LateFor())
 			if err != nil && ctx.Err() == nil {
 				logger.Error("applying the Flow Store size cap", "err", err)
 			}
@@ -934,7 +934,7 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 				logger.Warn("the Flow Store size cap dropped data before its retention ended", "tables", dropped, "max_bytes", maxBytes)
 			}
 			if over := diskCap.Status().Over; over && !wasOver {
-				logger.Warn("the Flow Store is over its size cap and nothing more may be dropped: raise FLOWMON_FLOW_STORE_MAX_GB or shorten minute and hour Rollup retention", "max_bytes", maxBytes)
+				logger.Warn("the Flow Store is over its size cap and nothing more may be dropped yet: a raw day is kept for about 3 hours after it ends, for late Flows. If this lasts, raise FLOWMON_FLOW_STORE_MAX_GB or shorten minute and hour Rollup retention", "max_bytes", maxBytes)
 			} else if !over && wasOver {
 				logger.Info("the Flow Store is back under its size cap")
 			}

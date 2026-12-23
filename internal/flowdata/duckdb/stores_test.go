@@ -27,12 +27,12 @@ func (s *stores) Reprocess(ctx context.Context, exporter netip.Addr, from time.T
 	return flowdata.Reprocess(ctx, s.engine, exporter, from, classify, progress, s.state.SaveDeviceAddresses)
 }
 
-func (s *stores) ApplyRetention(ctx context.Context, r flowdata.Retention, now time.Time, safeAfter time.Duration) ([]string, error) {
-	return flowdata.ApplyRetention(ctx, s.engine, r, now, safeAfter)
+func (s *stores) ApplyRetention(ctx context.Context, r flowdata.Retention, now time.Time, lateFor time.Duration) ([]string, error) {
+	return flowdata.ApplyRetention(ctx, s.engine, r, now, lateFor)
 }
 
-func (s *stores) EnforceCap(ctx context.Context, max int64, now time.Time, safeAfter time.Duration) ([]string, error) {
-	return s.cap.Enforce(ctx, s.engine, max, now, safeAfter)
+func (s *stores) EnforceCap(ctx context.Context, max int64, now time.Time, lateFor time.Duration) ([]string, error) {
+	return s.cap.Enforce(ctx, s.engine, max, now, lateFor)
 }
 
 func (s *stores) CapStatus() flowdata.CapStatus { return s.cap.Status() }
