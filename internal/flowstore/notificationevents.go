@@ -339,6 +339,8 @@ func (s *Store) UpdateNotificationDeliveries(ctx context.Context, ds []Notificat
 
 // NotificationEventQuery filters the log. Zero fields don't filter.
 type NotificationEventQuery struct {
+	// IDs keeps only the Events with these ids; empty keeps all.
+	IDs     []string
 	Kind    string
 	Rule    string
 	Subject string
@@ -366,6 +368,12 @@ func (s *Store) NotificationEvents(ctx context.Context, q NotificationEventQuery
 	add := func(cond string, v any) {
 		where = append(where, cond)
 		args = append(args, v)
+	}
+	if len(q.IDs) > 0 {
+		where = append(where, "id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(q.IDs)), ",")+")")
+		for _, id := range q.IDs {
+			args = append(args, id)
+		}
 	}
 	if q.Kind != "" {
 		add("kind = ?", q.Kind)

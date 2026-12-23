@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -399,7 +400,8 @@ func (r *Reports) domainsSection(ctx context.Context, p Period) (partOut, error)
 	return partOut{"## Top Registrable Domains\n\n" + numbered(lines), "**Top Registrable Domains**\n\n" + numbered(lines[:min(3, len(lines))])}, nil
 }
 
-// loggedEvents returns every Event of the given kinds recorded in [from, to), oldest first.
+// loggedEvents returns every Event of the given kinds recorded in [from, to), oldest first. A
+// zero to is no end.
 func (r *Reports) loggedEvents(ctx context.Context, from, to time.Time, kinds ...string) ([]flowstore.NotificationEvent, error) {
 	var out []flowstore.NotificationEvent
 	for _, k := range kinds {
@@ -530,67 +532,165 @@ func (r *Reports) notificationsSection(ctx context.Context, p Period, logs bool)
 		"**Notifications**: " + countOf(total, "Event", "Events") + "."}, nil
 }
 
+const (
+	flowsProblem  = "No Flows arrived from any Exporter"
+	unnamedSource = "A Data Source"
+)
+
 // episode is a stretch of trouble.
 type episode struct {
 	Name  string
 	Start time.Time
-	End   time.Time
+	// End is zero when no Event says when it ended.
+	End time.Time
 	// Open is trouble that hadn't ended when the period did.
 	Open bool
 }
 
+// healthSection tells the problems of the period from their Events. A problem from before the
+// period is in it when it ended later, or when its detector still holds it as going on. The
+// log alone can't tell: a problem ends without an Event when its Source or the last Exporter
+// is switched off or removed, or while its Rule is off.
 func (r *Reports) healthSection(ctx context.Context, p Period) (partOut, error) {
-	evs, err := r.loggedEvents(ctx, p.From, p.To, KindFlowsStopped, KindFlowsResumed, KindSourceUnhealthy, KindSourceRecovered)
+	problems, err := r.loggedEvents(ctx, p.From, p.To, KindFlowsStopped, KindSourceUnhealthy)
 	if err != nil {
 		return partOut{}, err
 	}
-	open := map[string]time.Time{}
-	var eps []episode
-	nameOf := map[string]string{}
-	for _, ev := range evs {
-		key := ev.Rule + ":" + ev.Subject
-		switch ev.Kind {
-		case KindFlowsStopped:
-			nameOf[key] = "No Flows arrived from any Exporter"
-		case KindSourceUnhealthy, KindSourceRecovered:
-			var d SourceData
-			if json.Unmarshal([]byte(ev.Payload), &d) == nil && d.Name != "" {
-				nameOf[key] = "Data Source " + d.Name
-			} else if nameOf[key] == "" {
-				nameOf[key] = "A Data Source"
-			}
-		}
-		if _, ok := nameOf[key]; !ok {
-			nameOf[key] = "No Flows arrived from any Exporter"
-		}
-		switch ev.Kind {
-		case KindFlowsStopped, KindSourceUnhealthy:
-			if _, ok := open[key]; !ok {
-				open[key] = ev.At
-			}
-		case KindFlowsResumed, KindSourceRecovered:
-			start, ok := open[key]
-			if !ok {
-				start = p.From
-			}
-			delete(open, key)
-			eps = append(eps, episode{Name: nameOf[key], Start: start, End: ev.At})
+	ends, err := r.loggedEvents(ctx, p.From, time.Time{}, KindFlowsResumed, KindSourceRecovered)
+	if err != nil {
+		return partOut{}, err
+	}
+	ongoing, err := r.ongoingProblems(ctx)
+	if err != nil {
+		return partOut{}, err
+	}
+
+	logged := map[string]bool{}
+	for _, ev := range problems {
+		logged[ev.ID] = true
+	}
+	endOf := map[string]flowstore.NotificationEvent{}
+	var missing []string
+	for _, ev := range ends {
+		id := problemEndedBy(ev)
+		endOf[id] = ev
+		if !logged[id] {
+			missing = append(missing, id)
 		}
 	}
-	for key, start := range open {
-		eps = append(eps, episode{Name: nameOf[key], Start: start, End: p.To, Open: true})
+	for id := range ongoing {
+		if _, ended := endOf[id]; !ended && !logged[id] {
+			missing = append(missing, id)
+		}
+	}
+	earlier, err := r.eventsByID(ctx, missing)
+	if err != nil {
+		return partOut{}, err
+	}
+	for _, ev := range earlier {
+		if ev.At.Before(p.From) {
+			problems = append(problems, ev)
+		}
+		logged[ev.ID] = true
+	}
+
+	var eps []episode
+	for _, ev := range problems {
+		ep := episode{Name: problemName(ev), Start: ev.At}
+		end, ended := endOf[ev.ID]
+		_, goingOn := ongoing[ev.ID]
+		switch {
+		case ended && end.At.Before(p.To):
+			ep.End = end.At
+		case ended, goingOn:
+			ep.End, ep.Open = p.To, true
+		}
+		eps = append(eps, ep)
+	}
+	// The log no longer has the Event these began with.
+	for id, end := range endOf {
+		if !logged[id] && end.At.Before(p.To) {
+			eps = append(eps, episode{Name: problemName(end), Start: p.From, End: end.At})
+		}
+	}
+	for id, ep := range ongoing {
+		if !logged[id] && ep.Start.Before(p.To) {
+			ep.End = p.To
+			eps = append(eps, ep)
+		}
 	}
 	if len(eps) == 0 {
 		return partOut{"## Health\n\nNo Exporter or Data Source was silent or failing.", "**Health**: all well."}, nil
 	}
-	slices.SortStableFunc(eps, func(a, b episode) int { return a.Start.Compare(b.Start) })
+	slices.SortStableFunc(eps, func(a, b episode) int { return cmp.Or(a.Start.Compare(b.Start), strings.Compare(a.Name, b.Name)) })
 	var lines []string
 	for _, e := range eps {
-		line := fmt.Sprintf("**%s** for %s, from %s", md(e.Name), formatDuration(e.End.Sub(e.Start)), e.Start.In(r.loc).Format("Mon 2 Jan 15:04"))
-		if e.Open {
-			line += ", still the case at the end of the period"
+		from := e.Start.In(r.loc).Format("Mon 2 Jan 15:04")
+		line := fmt.Sprintf("**%s** for %s, from %s.", md(e.Name), formatDuration(e.End.Sub(e.Start)), from)
+		switch {
+		case e.End.IsZero():
+			line = fmt.Sprintf("**%s** from %s. When it ended wasn't recorded.", md(e.Name), from)
+		case e.Open:
+			line = strings.TrimSuffix(line, ".") + ", still the case at the end of the period."
 		}
-		lines = append(lines, line+".")
+		lines = append(lines, line)
 	}
 	return partOut{"## Health\n\n" + bullets(lines), "**Health**: " + countOf(len(eps), "problem", "problems") + "."}, nil
+}
+
+// ongoingProblems returns the problems the detectors hold as reported and not ended, by the
+// id of their Event.
+func (r *Reports) ongoingProblems(ctx context.Context) (map[string]episode, error) {
+	out := map[string]episode{}
+	flows, err := r.store.NotificationState(ctx, flowsStateKey)
+	if err != nil {
+		return nil, err
+	}
+	if kind, since := stateValue(flows[flowsStateKey]); kind == KindFlowsStopped {
+		out[flowsEventID(kind, unixString(since))] = episode{Name: flowsProblem, Start: since, Open: true}
+	}
+	sources, err := r.store.NotificationState(ctx, sourceStatePrefix)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range sources {
+		if kind, since := stateValue(value); kind == KindSourceUnhealthy {
+			out[sourceEventID(strings.TrimPrefix(key, sourceStatePrefix), kind, unixString(since))] = episode{Name: unnamedSource, Start: since, Open: true}
+		}
+	}
+	return out, nil
+}
+
+// problemEndedBy is the id of the Event of the problem that ev, a recovery, ended.
+func problemEndedBy(ev flowstore.NotificationEvent) string {
+	since := ev.ID[strings.LastIndex(ev.ID, ":")+1:]
+	if ev.Kind == KindFlowsResumed {
+		return flowsEventID(KindFlowsStopped, since)
+	}
+	return sourceEventID(ev.Subject, KindSourceUnhealthy, since)
+}
+
+func problemName(ev flowstore.NotificationEvent) string {
+	if ev.Kind == KindFlowsStopped || ev.Kind == KindFlowsResumed {
+		return flowsProblem
+	}
+	var d SourceData
+	if json.Unmarshal([]byte(ev.Payload), &d) == nil && d.Name != "" {
+		return "Data Source " + d.Name
+	}
+	return unnamedSource
+}
+
+func (r *Reports) eventsByID(ctx context.Context, ids []string) ([]flowstore.NotificationEvent, error) {
+	var out []flowstore.NotificationEvent
+	for chunk := range slices.Chunk(ids, 500) {
+		page, _, err := r.store.NotificationEvents(ctx, flowstore.NotificationEventQuery{IDs: chunk, Limit: len(chunk)})
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range page {
+			out = append(out, l.NotificationEvent)
+		}
+	}
+	return out, nil
 }

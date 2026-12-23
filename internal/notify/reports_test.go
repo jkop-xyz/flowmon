@@ -429,9 +429,12 @@ func TestReportSectionsReadTheEventLog(t *testing.T) {
 	}
 	day := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
 	add("1", "new_device", KindNewDevice, "aa", day.Add(3*time.Hour), NewDeviceData{Device: DeviceRef{MAC: "aa:bb:cc:dd:ee:01", Name: "Camera"}})
-	add("2", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(10*time.Hour), SourceData{Name: "AdGuard"})
-	add("3", "source_unhealthy", KindSourceRecovered, "src1", day.Add(10*time.Hour+30*time.Minute), SourceData{Name: "AdGuard"})
-	add("4", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(23*time.Hour), SourceData{Name: "AdGuard"})
+	add("source:src1:unhealthy:1", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(10*time.Hour), SourceData{Name: "AdGuard"})
+	add("source:src1:recovered:1", "source_unhealthy", KindSourceRecovered, "src1", day.Add(10*time.Hour+30*time.Minute), SourceData{Name: "AdGuard"})
+	add("source:src1:unhealthy:2", "source_unhealthy", KindSourceUnhealthy, "src1", day.Add(23*time.Hour), SourceData{Name: "AdGuard"})
+	if err := r.store.SetNotificationState(ctx, map[string]string{"source:src1": "unhealthy:2"}); err != nil {
+		t.Fatal(err)
+	}
 	add("5", "new_device", KindNewDevice, "bb", day.Add(-time.Hour), NewDeviceData{Device: DeviceRef{MAC: "aa:bb:cc:dd:ee:02", Name: "Outside"}})
 
 	d := reportDef{ID: "x", Name: "N", Schedule: Schedule{Frequency: Daily}, Sections: []Section{SectionNew, SectionNotifications, SectionHealth, SectionDevices, SectionDestinations}}

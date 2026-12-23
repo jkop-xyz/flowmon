@@ -25,6 +25,10 @@ const DefaultSourceFailureWait = 2 * time.Minute
 
 const sourceStatePrefix = "source:"
 
+// sourceEventID is the id of the Event that a Source is unhealthy, or recovered, from the
+// failure that began at since.
+func sourceEventID(id, kind, since string) string { return "source:" + id + ":" + kind + ":" + since }
+
 // Check emits Data Source failing for a Source that has been failing for After, and
 // Data Source recovered when it is OK again. A Source that was switched off or deleted
 // while unhealthy is forgotten without a message. The state holds the failures that were
@@ -48,9 +52,9 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 		title := d.KindTitle(src.Kind)
 		data := SourceData{Name: src.Name, Kind: title, KindID: src.Kind}
 		switch {
-		case src.Enabled && h.State == datasource.StateFailing && now.Sub(h.Since) >= wait && word != "unhealthy":
+		case src.Enabled && h.State == datasource.StateFailing && now.Sub(h.Since) >= wait && word != KindSourceUnhealthy:
 			data.Error = h.Error
-			reported, err := emitProblem(ctx, d.Emit, Event{ID: "source:" + src.ID + ":unhealthy:" + unixString(h.Since), Rule: string(TemplateSourceUnhealthy),
+			reported, err := emitProblem(ctx, d.Emit, Event{ID: sourceEventID(src.ID, KindSourceUnhealthy, unixString(h.Since)), Rule: string(TemplateSourceUnhealthy),
 				Kind: KindSourceUnhealthy, Subject: src.ID, Time: now, Data: data, Diagnosis: h.Diagnosis})
 			if err != nil {
 				return err
@@ -58,17 +62,17 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 			if !reported {
 				continue
 			}
-			if err := d.State.SetNotificationState(ctx, map[string]string{key: "unhealthy:" + unixString(h.Since)}); err != nil {
+			if err := d.State.SetNotificationState(ctx, map[string]string{key: KindSourceUnhealthy + ":" + unixString(h.Since)}); err != nil {
 				return err
 			}
-		case word == "unhealthy" && src.Enabled && h.State == datasource.StateOK:
+		case word == KindSourceUnhealthy && src.Enabled && h.State == datasource.StateOK:
 			data.Down = formatDuration(now.Sub(since))
-			if err := d.Emit.Emit(ctx, Event{ID: "source:" + src.ID + ":recovered:" + unixString(since), Rule: string(TemplateSourceUnhealthy),
+			if err := d.Emit.Emit(ctx, Event{ID: sourceEventID(src.ID, KindSourceRecovered, unixString(since)), Rule: string(TemplateSourceUnhealthy),
 				Kind: KindSourceRecovered, Subject: src.ID, Time: now, Data: data}); err != nil {
 				return err
 			}
 			set[key] = ""
-		case word == "unhealthy" && (!src.Enabled || h.State == datasource.StateDisabled):
+		case word == KindSourceUnhealthy && (!src.Enabled || h.State == datasource.StateDisabled):
 			set[key] = ""
 		}
 	}

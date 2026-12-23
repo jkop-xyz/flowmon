@@ -256,7 +256,7 @@ Notifications → Reports → **New Report** makes a summary that arrives on a s
 | Busiest Devices, countries, ASN Owners, Domains | The same Rollup queries as the Overview and Devices pages, traffic with the internet, top 10 |
 | New this period | New Device and first-time Events recorded in the period, including ones a learning period kept from being sent |
 | Notifications sent | Events recorded per Rule |
-| Health | Flows stopped and Data Source failing Events in the period, paired with their recoveries, and for how long. Flows stopped is about all Exporters together, as the Rule is |
+| Health | Flows stopped and Data Source failing Events, paired with their recoveries, and for how long. A problem that began before the period is in every Report until it ends. One that ends without a recovery, because the Data Source or the last Exporter was switched off or removed or the Rule was off, is only in the Report for the period it began in. Once the log no longer keeps the Event a Data Source's failure began with (90 days), the Report can't name the Data Source. Flows stopped is about all Exporters together, as the Rule is |
 
 - **Restarts and missed Reports**: the end of the last period a Report started is stored, so a Report is never sent twice for a period. If Flowmon was down at the Report's time, it sends the latest period once when it starts, not one per missed period. A newly made or switched-on Report doesn't send periods from before.
 - **Watermark**: a Report waits until the Watermark has passed the end of its period, so Rollups are final.
