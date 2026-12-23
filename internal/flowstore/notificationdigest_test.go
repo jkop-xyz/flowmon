@@ -12,11 +12,11 @@ func TestNotificationDigest(t *testing.T) {
 	s := open(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	n := 0
-	add := func(at time.Time, rule, kind, subject, body string, deliveries ...NotificationDelivery) {
+	add := func(at time.Time, rule, kind, subject, payload string, deliveries ...NotificationDelivery) {
 		t.Helper()
 		n++
 		id := fmt.Sprintf("e%d", n)
-		e := NotificationEvent{ID: id, At: at, Rule: rule, Kind: kind, Subject: subject, Title: fmt.Sprintf("%s %d", kind, n), Body: body, Payload: "{}"}
+		e := NotificationEvent{ID: id, At: at, Rule: rule, Kind: kind, Subject: subject, Title: fmt.Sprintf("%s %d", kind, n), Payload: payload}
 		for i := range deliveries {
 			deliveries[i].Event, deliveries[i].Batch = id, id
 		}
@@ -24,13 +24,19 @@ func TestNotificationDigest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 300 bypasses by one phone in the last 5 hours, to two servers: more than one page of the log.
+	// 300 bypasses by one phone in the last 5 hours, to three servers: more than one page of the log.
 	for i := range 300 {
-		add(now.Add(-time.Duration(i)*time.Minute), "dns", "bypass", "phone", fmt.Sprintf("Phone asked 192.0.2.%d to 9.9.9.%d instead of AdGuard Home", i, i%2))
+		add(now.Add(-time.Duration(i)*time.Minute), "dns", "bypass", "phone", fmt.Sprintf(`{"Server":"198.51.100.1","Servers":["198.51.100.1","198.51.100.%d"]}`, 2+i%2))
 	}
-	// The same phone 12 and 13 hours ago, 7 hours before the oldest of those: a run of its own.
-	add(now.Add(-12*time.Hour), "dns", "bypass", "phone", "")
-	add(now.Add(-13*time.Hour), "dns", "bypass", "phone", "")
+	// The same phone 12 and 13 hours ago, the second logged by 2.8.0, which named one server: a
+	// Device's bypasses are one run. The day's Event of a bypass that goes on is nothing new.
+	add(now.Add(-12*time.Hour), "dns", "bypass", "phone", `{"Servers":["198.51.100.1"]}`)
+	add(now.Add(-13*time.Hour), "dns", "bypass", "phone", `{"Device":{"Name":"a \"Server\":\"x\""},"Server":"198.51.100.4"}`)
+	add(now.Add(-14*time.Hour), "dns", "bypass", "phone", `{"Servers":["198.51.100.9"],"Ongoing":true}`)
+	add(now.Add(-14*time.Hour), "dns", "bypass", "tv", `{"Servers":["198.51.100.9"],"Ongoing":true}`)
+	// A gap of 7 hours starts a new run of any other kind.
+	add(now.Add(-12*time.Hour), "dev", "new_device", "net", "{}")
+	add(now.Add(-20*time.Hour), "dev", "new_device", "net", "{}")
 	// A Data Source failing is a problem; a Channel's failure on an older Event comes after a newer success.
 	add(now.Add(-time.Hour), "health", "unhealthy", "adguard", "", NotificationDelivery{Channel: "ops", State: DeliverySent})
 	add(now.Add(-2*time.Hour), "health", "unhealthy", "adguard", "", NotificationDelivery{Channel: "ops", State: DeliveryFailed, Error: "timeout"},
@@ -44,14 +50,14 @@ func TestNotificationDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Events != 305 {
-		t.Errorf("events %d, want 305", d.Events)
+	if d.Events != 309 {
+		t.Errorf("events %d, want 309", d.Events)
 	}
 	var runs []string
 	for _, r := range d.Runs {
 		runs = append(runs, fmt.Sprintf("%s/%s %d× %d addresses problem=%v", r.Kind, r.Subject, r.Count, r.Addresses, r.Problem))
 	}
-	if want := "[bypass/phone 300× 2 addresses problem=false unhealthy/adguard 3× 0 addresses problem=true bypass/phone 2× 0 addresses problem=false]"; fmt.Sprint(runs) != want {
+	if want := "[bypass/phone 302× 4 addresses problem=false unhealthy/adguard 3× 0 addresses problem=true new_device/net 1× 0 addresses problem=false new_device/net 1× 0 addresses problem=false]"; fmt.Sprint(runs) != want {
 		t.Errorf("runs\n%v\nwant\n%s", runs, want)
 	}
 	if d.Runs[0].Title != "bypass 1" || !d.Runs[0].Newest.Equal(now) {

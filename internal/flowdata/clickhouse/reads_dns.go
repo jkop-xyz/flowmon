@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
@@ -304,12 +302,12 @@ func (s *Store) DNSServers(ctx context.Context, addrs []string, from, to time.Ti
 	return out, rows.Err()
 }
 
-// DNSUses lists which Devices sent DNS (port 53, or 853 for DNS over TLS) to which servers
-// in [from, to). Raw Flows only. Flows with no Device are left out.
+// DNSUses lists which Local Hosts sent DNS (port 53, or 853 for DNS over TLS) to which
+// servers in [from, to), with their Devices. Raw Flows only.
 func (s *Store) DNSUses(ctx context.Context, from, to time.Time, devs flowdata.Devices) ([]flowdata.DNSUse, error) {
-	rows, err := s.read.Query(s.rctx(ctx), `SELECT `+mergedMAC(devs, "local_mac")+` AS mac, peer, peer_port, count(), max(end_ts) FROM `+s.qual("flows")+`
-		WHERE `+dnsFlows(from, to)+` AND local_mac != ''
-		GROUP BY mac, peer, peer_port ORDER BY mac, peer, peer_port`)
+	rows, err := s.read.Query(s.rctx(ctx), `SELECT `+deviceExpr(devs, "local_mac")+` AS mac, local_host, peer, peer_port, count(), max(end_ts) FROM `+s.qual("flows")+`
+		WHERE `+dnsFlows(from, to)+` AND local_host IS NOT NULL
+		GROUP BY mac, local_host, peer, peer_port ORDER BY mac, local_host, peer, peer_port`)
 	if err != nil {
 		return nil, fmt.Errorf("dns uses: %w", err)
 	}
@@ -318,38 +316,25 @@ func (s *Store) DNSUses(ctx context.Context, from, to time.Time, devs flowdata.D
 	for rows.Next() {
 		var u flowdata.DNSUse
 		var mac string
-		var server *string
+		var host, server *string
 		var flows uint64
-		if err := rows.Scan(&mac, &server, &u.Port, &flows, &u.Last); err != nil {
+		if err := rows.Scan(&mac, &host, &server, &u.Port, &flows, &u.Last); err != nil {
 			return nil, err
 		}
 		var err error
-		if u.MAC, err = flow.ParseMAC(mac); err != nil {
+		if mac != "" {
+			if u.MAC, err = flow.ParseMAC(mac); err != nil {
+				continue
+			}
+		}
+		if u.Host, err = netip.ParseAddr(*host); err != nil {
 			continue
 		}
 		if u.Server, err = netip.ParseAddr(*server); err != nil {
 			continue
 		}
-		u.Flows, u.Server, u.Last = int(flows), u.Server.Unmap(), u.Last.UTC()
+		u.Flows, u.Host, u.Server, u.Last = int(flows), u.Host.Unmap(), u.Server.Unmap(), u.Last.UTC()
 		out = append(out, u)
 	}
 	return out, rows.Err()
-}
-
-// mergedMAC is the MAC col counts as: its merge target, or itself. MACs come from
-// flow.MAC, so they hold only hex digits and colons and are safe as literals.
-func mergedMAC(d flowdata.Devices, col string) string {
-	if len(d.Merged) == 0 {
-		return col
-	}
-	macs := make([]flow.MAC, 0, len(d.Merged))
-	for m := range d.Merged {
-		macs = append(macs, m)
-	}
-	sort.Slice(macs, func(i, j int) bool { return macs[i].String() < macs[j].String() })
-	from, to := make([]string, len(macs)), make([]string, len(macs))
-	for i, m := range macs {
-		from[i], to[i] = `'`+m.String()+`'`, `'`+d.Merged[m].String()+`'`
-	}
-	return `transform(` + col + `, [` + strings.Join(from, ", ") + `], [` + strings.Join(to, ", ") + `], ` + col + `)`
 }

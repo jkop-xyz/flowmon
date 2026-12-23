@@ -730,6 +730,9 @@ func serve(stderr io.Writer) int {
 		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: both, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: component("notify")},
 		&notify.LogsDetector{State: store, Emit: engine, Rules: store, Logs: logEngine, SourceName: sourceName, Logger: component("notify")},
 		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: both.DNSUses, Name: nameDevice,
+			Enabled: func(ctx context.Context) (bool, error) {
+				return engine.RuleEnabled(ctx, string(notify.TemplateDNSBypass))
+			},
 			Sources:    dnsServerAddrs,
 			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},
 		&notify.FirstSeenDetector{State: store, Emit: engine, Seen: both, Name: nameDevice, ASNOwner: data.ASNName,

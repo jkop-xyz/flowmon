@@ -6,6 +6,7 @@ package flowjoin
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
@@ -27,12 +28,35 @@ func (j Joined) MinuteTraffic(ctx context.Context, kind flowdata.TrafficKind, fr
 	return j.Store.MinuteTraffic(ctx, kind, from, to, byPeer, only, devs)
 }
 
+// addressHeld is how long an address counts as the Device's that used it last.
+const addressHeld = 24 * time.Hour
+
+// DNSUses lists which Local Hosts sent DNS to which servers. A use whose Flows carry no MAC
+// is the Device's that had the address, so a phone whose traffic two Exporters see, only one
+// of them with MACs, is one Device.
 func (j Joined) DNSUses(ctx context.Context, from, to time.Time) ([]flowdata.DNSUse, error) {
 	devs, err := j.State.DeviceState(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return j.Store.DNSUses(ctx, from, to, devs)
+	uses, err := j.Store.DNSUses(ctx, from, to, devs)
+	if err != nil || !slices.ContainsFunc(uses, func(u flowdata.DNSUse) bool { return u.MAC.IsZero() }) {
+		return uses, err
+	}
+	held, err := j.State.DevicesByAddress(ctx, from.Add(-addressHeld))
+	if err != nil {
+		return nil, err
+	}
+	for i := range uses {
+		u := &uses[i]
+		if m := held[u.Host]; u.MAC.IsZero() && !slices.Contains(devs.Routers, m) {
+			if into, ok := devs.Merged[m]; ok {
+				m = into
+			}
+			u.MAC = m
+		}
+	}
+	return uses, nil
 }
 
 func (j Joined) ObserveSeen(ctx context.Context, src flowdata.SeenSource, g flowdata.Granularity, from, to time.Time) ([]flowdata.Seen, error) {

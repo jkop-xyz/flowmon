@@ -230,6 +230,12 @@ func (e *Engine) rule(ctx context.Context, id string) (flowstore.NotificationRul
 	return flowstore.NotificationRule{}, false, nil
 }
 
+// RuleEnabled says whether the Rule with this id exists and is on.
+func (e *Engine) RuleEnabled(ctx context.Context, id string) (bool, error) {
+	r, ok, err := e.rule(ctx, id)
+	return ok && r.Enabled, err
+}
+
 // reasons deliveries are suppressed.
 const (
 	ReasonMuted    = "muted"

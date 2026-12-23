@@ -11,7 +11,7 @@ import (
 const EventRunGap = 6 * time.Hour
 
 // EventRun is a run of Events of one Rule, kind and subject: each within EventRunGap of
-// the one before it.
+// the one before it. DNS bypass Events about one subject are one run whatever the gap.
 type EventRun struct {
 	Rule, Kind, Subject string
 	// Title is the newest Event's.
@@ -44,10 +44,19 @@ type NotificationDigest struct {
 	Channels []ChannelDelivery
 }
 
-// bypassServer is the server a DNS bypass Event's body names (see the bypass template).
-const bypassServer = `\bto (\S+) instead of\b`
+// The parts of a DNS bypass Event's payload the digest reads (notify.DNSBypassData). A quote
+// inside a value is escaped, so a name can't be taken for one of them.
+const (
+	// bypassServers is the list of the servers it names, and bypassServer the only one an
+	// Event of Flowmon 2.8.0 or before names.
+	bypassServers = `"Servers":\[([^\]]*)\]`
+	bypassServer  = `"Server":"([^"]+)"`
+	// bypassOngoing marks the daily Event of a bypass that was reported before.
+	bypassOngoing = `"Ongoing":true`
+)
 
 // NotificationDigest sums the Events since from, leaving out those of the kinds in exclude.
+// Runs leave out the daily Events of a DNS bypass that goes on: they tell nothing new.
 func (s *Store) NotificationDigest(ctx context.Context, from time.Time, exclude []string) (NotificationDigest, error) {
 	cond, args := `occurred >= ?`, []any{from.UTC()}
 	for _, k := range exclude {
@@ -61,15 +70,17 @@ func (s *Store) NotificationDigest(ctx context.Context, from time.Time, exclude 
 	// A run starts at each Event more than EventRunGap older than the next newer one of its key.
 	rows, err := s.db.QueryContext(ctx, `WITH e AS (
 			SELECT occurred, rowid AS r, rule, kind, subject, title,
-				CASE WHEN kind = 'bypass' THEN nullif(regexp_extract(body, '`+bypassServer+`', 1), '') END AS address,
+				CASE WHEN kind <> 'bypass' THEN []::VARCHAR[]
+					WHEN regexp_matches(payload, '`+bypassServers+`') THEN regexp_extract_all(regexp_extract(payload, '`+bypassServers+`', 1), '"([^"]+)"', 1)
+					ELSE regexp_extract_all(payload, '`+bypassServer+`', 1) END AS servers,
 				kind IN ('stopped', 'unhealthy') OR id IN (SELECT event FROM notification_deliveries WHERE state = 'failed') AS problem,
-				coalesce(lag(occurred) OVER k - occurred > to_microseconds(?), true) AS starts
-			FROM notification_events WHERE `+cond+`
+				coalesce(kind <> 'bypass' AND lag(occurred) OVER k - occurred > to_microseconds(?), true) AS starts
+			FROM notification_events WHERE `+cond+` AND NOT (kind = 'bypass' AND contains(payload, '`+bypassOngoing+`'))
 			WINDOW k AS (PARTITION BY rule, kind, subject ORDER BY occurred DESC, rowid DESC)
 		), runs AS (
 			SELECT *, sum(starts::INTEGER) OVER (PARTITION BY rule, kind, subject ORDER BY occurred DESC, r DESC) AS run FROM e
 		)
-		SELECT rule, kind, subject, first(title ORDER BY occurred DESC, r DESC), count(*), max(occurred), count(DISTINCT address), bool_or(problem)
+		SELECT rule, kind, subject, first(title ORDER BY occurred DESC, r DESC), count(*), max(occurred), len(list_distinct(flatten(list(servers)))), bool_or(problem)
 		FROM runs GROUP BY rule, kind, subject, run ORDER BY max(occurred) DESC, max(r) DESC`,
 		append([]any{EventRunGap.Microseconds()}, args...)...)
 	if err != nil {

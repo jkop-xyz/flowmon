@@ -28,6 +28,7 @@ One goroutine sends the deliveries that are due. A delivery is marked sent only 
 
 - **Cooldown** per Rule and subject, default one hour. A repeat inside it is recorded and marked suppressed. A recovery is never held back, and an alert after a recovery is a new problem, not a repeat.
 - **Batching** for Rules whose Events come in bursts about one subject (DNS that bypasses AdGuard Home): the first Event waits ten minutes, and Events of the same Rule and subject that arrive meanwhile go out in its message. Alerts about one thing, such as Flows stopping, are not held.
+- **A state that goes on** (DNS that bypasses AdGuard Home) is sent when it begins and recorded once a day while it lasts, marked suppressed. Without the daily Event, Activity would show nothing for a bypass that began before the time range on screen.
 - **Mute** a subject (a Device) for an hour, a day, a week or until unmuted. Muted Events are recorded and marked suppressed.
 
 Every suppressed Event stays in the Activity log with its reason, so noise control can be checked rather than trusted.

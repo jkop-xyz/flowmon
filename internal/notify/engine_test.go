@@ -668,7 +668,7 @@ func TestDNSBypassIsReportedForOtherServersOnceUntilTheyStopForADay(t *testing.T
 	adguard, router, other := netip.MustParseAddr("192.168.88.2"), netip.MustParseAddr("192.168.88.1"), netip.MustParseAddr("8.8.8.8")
 	var uses []flowdata.DNSUse
 	meant, settled := map[netip.Addr]bool{adguard: true}, true
-	d := &DNSBypassDetector{State: r.store, Emit: r.eng, Sources: func() (map[netip.Addr]bool, bool) { return meant, settled },
+	d := &DNSBypassDetector{State: r.store, Emit: r.eng, Enabled: func(context.Context) (bool, error) { return true, nil }, Sources: func() (map[netip.Addr]bool, bool) { return meant, settled },
 		IsExporter: func(a netip.Addr) bool { return a == router },
 		Uses:       func(context.Context, time.Time, time.Time) ([]flowdata.DNSUse, error) { return uses, nil },
 		Name:       func(_ context.Context, m flow.MAC) DeviceRef { return DeviceRef{MAC: m.String(), Name: "Phone"} }}

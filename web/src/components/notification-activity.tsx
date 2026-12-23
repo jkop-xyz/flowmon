@@ -100,6 +100,7 @@ const reasons: Record<string, string> = {
   muted: "muted",
   cooldown: "repeated within the Rule's cooldown",
   learning: "still learning what is normal",
+  ongoing: "reported before and still going on",
 }
 
 /** Why a delivery failed: its diagnosis's headline, or the error's own text when it has none. */
@@ -302,6 +303,9 @@ export function ActivityFeed() {
       { replace: true },
     )
   const kinds = (rules.data ?? []).flatMap((r) => r.kinds)
+  // The Rules that would record what the page shows. With all of them off, an empty page says nothing.
+  const watching = (rules.data ?? []).filter((r) => !kind || r.kinds.some((k) => k.kind === kind))
+  const off = watching.length > 0 && watching.every((r) => !r.enabled)
   // Grouped in the browser: the Events are already here, and the Needs attention list groups
   // the same Events with the same function. A group the loaded pages cut off counts what is loaded.
   // A page can repeat an Event that arrived while it was read, so each shows once.
@@ -345,10 +349,20 @@ export function ActivityFeed() {
         <QueryError title="Couldn't load the Activity" error={events.error} />
       ) : groups.length === 0 ? (
         <EmptyState icon={BellRing} title="Nothing recorded">
+          {off && (
+            <p>
+              {!kind ? "Every Rule is off" : watching.length === 1 ? `The Rule "${watching[0].name}" is off` : "Every Rule for this kind of Event is off"}
+              , so Flowmon records nothing new here. Switch it on under{" "}
+              <Link to="/notifications/rules" className="underline underline-offset-4">
+                Rules
+              </Link>
+              .
+            </p>
+          )}
           <p>
             {kind || device || problemsOnly
               ? `No ${problemsOnly ? "problems" : "Events"} match these filters ${range.phrase}.`
-              : `No Events ${range.phrase}. A new Device, Flows that stop or a Data Source that fails shows up here, with what was sent where.`}
+              : `No Events ${range.phrase}.${off ? "" : " A new Device, Flows that stop or a Data Source that fails shows up here, with what was sent where."}`}
           </p>
         </EmptyState>
       ) : (
