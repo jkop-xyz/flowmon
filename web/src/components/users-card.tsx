@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, KeyRound, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { AuditHistoryLink } from "@/components/audit-log-card"
+import { Link } from "@/components/link"
 import { UserNotificationsSheet } from "@/components/user-notifications"
 import { UserTokensSheet } from "@/components/user-tokens-sheet"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
