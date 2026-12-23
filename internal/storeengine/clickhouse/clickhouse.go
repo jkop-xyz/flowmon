@@ -127,7 +127,8 @@ const (
 )
 
 // Ping connects, signs in, checks the version, then proves the user can create, write,
-// read and drop a table in the database by doing it with a scratch table.
+// read and drop a table in the database by doing it with a scratch table, and read the system
+// tables Flowmon needs.
 func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -213,6 +214,13 @@ func Ping(ctx context.Context, v storeengine.Values) storeengine.Result {
 	}
 	if err := conn.Exec(ctx, "DROP TABLE "+table); err != nil {
 		return fail(fmt.Sprintf("drop tables in database %q", db), "DROP TABLE", err)
+	}
+	grants, err := missingGrants(ctx, conn, v[User])
+	if err != nil {
+		return fail("read system tables", "SELECT", err)
+	}
+	if len(grants) > 0 {
+		return storeengine.Result{Outcome: storeengine.MissingRight, Version: version, Message: grantMessage(v[User], grants)}
 	}
 	return storeengine.Result{Outcome: storeengine.OK, Version: version,
 		Message: fmt.Sprintf("Connected to ClickHouse %s. User %q can create, write, read, alter, optimize, truncate and drop tables in database %q.", version, v[User], db)}

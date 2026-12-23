@@ -116,14 +116,17 @@ func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
 		stageMu: newTurn(), rewriteMu: newTurn(), domainMu: newTurn(), fillMu: newTurn()}
 	s.own = chconn.NewOwner(pools[2], s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
 	s.long = chconn.NewPatient(long, s.own)
-	if err := s.init(ctx); err != nil {
+	if err := s.init(ctx, v[chconn.User]); err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) init(ctx context.Context) error {
+func (s *Store) init(ctx context.Context, user string) error {
+	if err := chconn.CheckRights(ctx, s.read, user, "Flow Data"); err != nil {
+		return err
+	}
 	var exists uint64
 	if err := s.write.QueryRow(ctx, `SELECT count() FROM system.databases WHERE name = ?`, s.db).Scan(&exists); err != nil {
 		return fmt.Errorf("Flow Data: %w", err)

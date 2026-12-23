@@ -103,14 +103,17 @@ func Open(ctx context.Context, v storeengine.Values) (*Engine, error) {
 	e := &Engine{read: pools[0], write: pools[1], pools: append(pools, long), db: v[chconn.Database]}
 	e.own = chconn.NewOwner(pools[2], e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
 	e.long = chconn.NewPatient(long, e.own)
-	if err := e.init(ctx); err != nil {
+	if err := e.init(ctx, v[chconn.User]); err != nil {
 		e.Close()
 		return nil, err
 	}
 	return e, nil
 }
 
-func (e *Engine) init(ctx context.Context) error {
+func (e *Engine) init(ctx context.Context, user string) error {
+	if err := chconn.CheckRights(ctx, e.read, user, "log store"); err != nil {
+		return err
+	}
 	// CREATE DATABASE needs a right a user who works only inside it may lack, so look first.
 	var exists uint64
 	if err := e.write.QueryRow(ctx, `SELECT count() FROM system.databases WHERE name = ?`, e.db).Scan(&exists); err != nil {

@@ -128,7 +128,7 @@ func TestEveryFailureCanBeTriedAgain(t *testing.T) {
 		}
 	}
 	exec("GRANT ALL ON " + db + ".* TO " + name)
-	exec("GRANT SELECT ON system.* TO " + name)
+	exec("GRANT SELECT ON system.parts, SELECT ON system.mutations, SELECT ON system.processes TO " + name)
 	p, v := clickhousetest.NewProxy(t, user)
 	e := open(t, v)
 	var want []string

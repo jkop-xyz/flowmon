@@ -54,7 +54,7 @@ Flowmon uses host networking (see [the deploy guide](deploy.md)), so it reaches 
 
 ## Users and rights
 
-Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`, `SELECT`, `ALTER` (partition swaps, deletes and mutations), `OPTIMIZE`, `TRUNCATE` and `DROP` on that database, and `CREATE DATABASE` if the database doesn't exist yet. **Test** checks each of these and names the first one that is missing. The user also needs `SELECT` on the `system` tables, which show what a day holds and which statements still run. **Test** doesn't check that one. `clickhouse-users.xml`:
+Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`, `SELECT`, `ALTER` (partition swaps, deletes and mutations), `OPTIMIZE`, `TRUNCATE` and `DROP` on that database, and `CREATE DATABASE` if the database doesn't exist yet. The user also needs `SELECT` on three `system` tables: `parts` (what a day holds), `mutations` (deletes that wait) and `processes` (Flowmon's own statements that still run). **Test** checks each right and names the first one that is missing. `clickhouse-users.xml`:
 
 ```xml
 <clickhouse><users><flowmon>
@@ -62,9 +62,16 @@ Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`,
   <networks><ip>::/0</ip></networks>
   <profile>default</profile><quota>default</quota>
   <access_management>0</access_management>
-  <grants><query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON flowmon.* TO flowmon</query><query>GRANT SELECT ON system.* TO flowmon</query></grants>
+  <grants>
+    <query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON flowmon.* TO flowmon</query>
+    <query>GRANT SELECT ON system.parts TO flowmon</query>
+    <query>GRANT SELECT ON system.mutations TO flowmon</query>
+    <query>GRANT SELECT ON system.processes TO flowmon</query>
+  </grants>
 </flowmon></users></clickhouse>
 ```
+
+Flowmon 2.8.0 didn't read `system.processes`, and its Log Store didn't read `system.mutations`. When you upgrade from it, add the missing grants first. Without them Flowmon starts but can't open the store. Its own log gives the `GRANT` to run, and so does **Test**. It tries again every 30 seconds, so it goes on by itself once the right is there. Flows wait in memory meanwhile, up to 100,000 of them.
 
 Only one Flowmon may use a database: a second one is refused. The Log Store can share the database.
 

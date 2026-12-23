@@ -202,7 +202,9 @@ func TestTheDocumentedRightsAreEnough(t *testing.T) {
 	conn := clickhousetest.Open(t, v)
 	for _, q := range []string{
 		`GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON ` + v[chconn.Database] + `.* TO ` + u[chconn.User],
-		`GRANT SELECT ON system.* TO ` + u[chconn.User],
+		`GRANT SELECT ON system.parts TO ` + u[chconn.User],
+		`GRANT SELECT ON system.mutations TO ` + u[chconn.User],
+		`GRANT SELECT ON system.processes TO ` + u[chconn.User],
 	} {
 		if err := conn.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -219,4 +221,31 @@ func TestTheDocumentedRightsAreEnough(t *testing.T) {
 	if err := s.settle(ctx, key); err != nil {
 		t.Error(err)
 	}
+}
+
+// Flowmon 2.8.0 got by without system.processes. After an upgrade the error says what to run.
+func TestOpenNamesTheGrantThatIsMissing(t *testing.T) {
+	v := clickhousetest.NewDatabase(t)
+	u := clickhousetest.NewUser(t, v, "test")
+	conn := clickhousetest.Open(t, v)
+	exec := func(q string) {
+		t.Helper()
+		if err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := u[chconn.User]
+	exec(`GRANT ALL ON ` + v[chconn.Database] + `.* TO ` + name)
+	exec(`GRANT SELECT ON system.parts, SELECT ON system.mutations TO ` + name)
+	grant := `GRANT SELECT ON system.processes TO ` + name
+	s, err := Open(ctx, u)
+	if err == nil {
+		s.Close()
+		t.Fatal("it opened, and can't tell what an earlier run left running")
+	}
+	if !strings.Contains(err.Error(), grant) || strings.Contains(err.Error(), "system.parts") {
+		t.Errorf("%v\ndoesn't name %q alone", err, grant)
+	}
+	exec(grant)
+	open(t, u)
 }
