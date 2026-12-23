@@ -4,6 +4,7 @@ import { AlertTriangle, Download } from "lucide-react"
 import { Meter, Stat, StatGrid } from "@/components/stat"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Status } from "@/components/status"
 import { useCan } from "@/hooks/use-can"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -46,9 +47,10 @@ export function FlowStoreRow() {
       <p className="text-sm text-muted-foreground">
         {info?.location ? `Raw Flows and Rollups are in ${info.location}.` : "Raw Flows, Rollups, Exporters and Interfaces."}
       </p>
+      <RefreshError what="the Flow Store's status" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the Flow Store's status" error={query.error} />
       ) : (
         <FlowStoreDetails info={query.data} now={query.dataUpdatedAt} />

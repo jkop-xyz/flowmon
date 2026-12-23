@@ -6,6 +6,7 @@ import { NamedSource } from "@/components/named"
 import { Meter, Stat, StatGrid } from "@/components/stat"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { type LogStoreInfo } from "@/lib/api"
@@ -44,9 +45,10 @@ export function LogStoreRow() {
       }
     >
       <p className="text-sm text-muted-foreground">Log Lines from your servers and apps, in a file of their own.</p>
+      <RefreshError what="the Log Store's status" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the Log Store's status" error={query.error} />
       ) : (
         <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />

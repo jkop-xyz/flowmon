@@ -4,6 +4,7 @@ import { useArrival } from "@/hooks/use-arrival"
 import { useLocation } from "react-router"
 import { Button } from "@/components/ui/button"
 import { FormError, QueryError, Section, SectionHeading, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { useConfirm } from "@/hooks/use-confirm"
 import { classificationHistoryId } from "@/lib/anchors"
 import { decodeHash } from "@/lib/rows"
@@ -42,7 +43,7 @@ export function ClassificationHistory({ address }: { address: string }) {
       </Section>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <Section>
         {heading}
@@ -55,6 +56,7 @@ export function ClassificationHistory({ address }: { address: string }) {
     <div id={anchor} tabIndex={-1} className="scroll-mt-4 outline-none">
       <Section>
         {heading}
+        <RefreshError what="the classification history" query={query} />
         {changes.length === 0 ? (
           <p className="text-sm text-muted-foreground">No classification changes recorded.</p>
         ) : (

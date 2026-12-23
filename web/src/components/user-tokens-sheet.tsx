@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { TokenTable } from "@/components/api-tokens-card"
 import { FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { useConfirm } from "@/hooks/use-confirm"
 import { useSaveMutation } from "@/lib/query-client"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -40,9 +41,10 @@ function UserTokens({ user }: { user: Account }) {
   }, { success: (t) => `Revoked "${t.name}" of ${user.username}.`, failed: "Couldn't revoke the token" })
   return (
     <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-4">
+      <RefreshError what="the tokens" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={2} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the tokens" error={query.error} />
       ) : (
         <TokenTable

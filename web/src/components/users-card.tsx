@@ -7,6 +7,7 @@ import { AuditHistoryLink } from "@/components/audit-log-card"
 import { UserNotificationsSheet } from "@/components/user-notifications"
 import { UserTokensSheet } from "@/components/user-tokens-sheet"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -244,9 +245,10 @@ export function UsersCard() {
           }}
         />
       )}
+      <RefreshError what="the users" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the users" error={query.error} />
       ) : (
         <ResponsiveTable

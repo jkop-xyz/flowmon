@@ -203,7 +203,7 @@ describe("an Exporter's page", () => {
       await client.refetchQueries({ queryKey: ["exporters"] })
       await new Promise((r) => setTimeout(r, 5))
     })
-    expect(screen.getByText("Couldn't refresh the Exporter")).toBeTruthy()
+    expect(screen.getByText(/^Couldn't refresh the Exporter/)).toBeTruthy()
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Name of interface 2" }).value).toBe("ether1-w")
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PUT")).toEqual([])
   })

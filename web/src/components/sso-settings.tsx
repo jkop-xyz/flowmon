@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { EnvLock, SettingValue } from "@/components/collection-settings"
 import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { choiceNaming } from "@/lib/choice"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -37,9 +38,10 @@ export function SSOSettingsRow() {
       hint="Authentik, Authelia, Keycloak, Pocket ID, Zitadel, Google and the like, with their two-factor sign-in. Passwords keep working next to it."
     >
       <p className="text-sm text-muted-foreground">Let people sign in with the identity provider you already run.</p>
+      <RefreshError what="the single sign-on settings" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={4} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the single sign-on settings" error={query.error} />
       ) : (
         <SSOForm settings={query.data} />

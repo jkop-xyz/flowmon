@@ -32,6 +32,7 @@ import { useGeoIP, usesDBIP } from "@/lib/geoip"
 import { Page, QueryError, SectionSkeleton } from "@/components/page"
 import { Refreshing } from "@/components/refreshing"
 import { EstimateNote } from "@/components/estimate"
+import { RefreshError } from "@/components/refresh-error"
 import { TopList } from "@/components/top-list"
 import { explorerFor } from "@/lib/explorer-link"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
@@ -295,9 +296,10 @@ function BandwidthCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col">
+        <RefreshError what="bandwidth" query={query} className="mb-4" />
         {query.isPending ? (
           <Skeleton className="h-72 w-full" />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load bandwidth" error={query.error} />
         ) : (
           <TrafficChart
@@ -362,9 +364,10 @@ function CountriesCard({ className }: { className?: string }) {
         <CardDescription>Where Remote IPs are, by bytes sent and received.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what="the busiest countries" query={countries} />
         {countries.isPending ? (
           <Skeleton className="aspect-[2.2] w-full" />
-        ) : countries.isError ? (
+        ) : countries.isLoadingError ? (
           <QueryError title="Couldn't load the busiest countries" error={countries.error} />
         ) : (
           <div className="grid items-start gap-6 lg:grid-cols-[3fr_2fr]">
@@ -434,9 +437,10 @@ function TopCard({
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what={`the busiest ${what}`} query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={5} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title={`Couldn't load the busiest ${what}`} error={query.error} />
         ) : (
           <TopList dimension={dimension} items={query.data.result.items} mono={mono} updatedAt={query.dataUpdatedAt} />

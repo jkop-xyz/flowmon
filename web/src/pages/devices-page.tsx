@@ -10,6 +10,7 @@ import { NamedHost, PlainAddress } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
@@ -128,9 +129,10 @@ export function LocalHostsPage() {
           </>
         }
       >
+        <RefreshError what="Local Hosts" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={8} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load Local Hosts" error={query.error} />
         ) : items.length === 0 && quietShown.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Flows in this time range yet.</p>
@@ -245,9 +247,10 @@ function HostLabelsCard() {
           <LabelForm onDone={() => setAdding(false)} />
         </Section>
       )}
+      <RefreshError what="Host Labels" query={labels} />
       {labels.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : labels.isError ? (
+      ) : labels.isLoadingError ? (
         <QueryError title="Couldn't load Host Labels" error={labels.error} />
       ) : labels.data.labels.length === 0 ? (
         !adding && (

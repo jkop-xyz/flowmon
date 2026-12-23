@@ -101,7 +101,7 @@ function AuditLinkRow() {
       to="/settings/audit"
       title="Audit log"
       summary={
-        query.isSuccess && (
+        query.data !== undefined && (
           <SettingValue>
             {query.data ? (
               <>

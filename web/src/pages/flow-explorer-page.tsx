@@ -7,6 +7,7 @@ import { FilterSheet } from "@/components/filter-sheet"
 import { FlowGroupTable } from "@/components/flow-groups"
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
 import { Field, Page, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -154,10 +155,11 @@ export function FlowExplorerPage() {
             Flows of the Device <span className="font-mono text-ident">{filters.device}</span>, at every address it used.
           </p>
         )}
+        <RefreshError what={group ? "the groups" : "Flows"} query={group ? groups : query} />
         {group ? (
           groups.isPending ? (
             <SectionSkeleton rows={10} />
-          ) : groups.isError ? (
+          ) : groups.isLoadingError ? (
             <QueryError title="Couldn't load the groups" error={groups.error} />
           ) : groups.data.groups.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -175,7 +177,7 @@ export function FlowExplorerPage() {
           )
         ) : query.isPending ? (
           <SectionSkeleton rows={10} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load Flows" error={query.error} />
         ) : query.data.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">

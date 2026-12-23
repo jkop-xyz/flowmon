@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { GuardedSheet } from "@/components/guarded-sheet"
+import { RefreshError } from "@/components/refresh-error"
 import { useDraft } from "@/hooks/use-draft"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
@@ -459,11 +460,10 @@ export function ReportsTab() {
   if (channels.isLoadingError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
   if (users.isLoadingError) return <QueryError title="Couldn't load the users" error={users.error} />
   if (sections.isLoadingError) return <QueryError title="Couldn't load the sections" error={sections.error} />
-  const stale = reports.error ?? channels.error ?? users.error ?? sections.error
   const edited = reports.data.find((r) => r.id === editing)
   return (
     <div className="flex flex-col gap-4">
-      {stale && <QueryError title="Couldn't refresh the Reports" error={stale} />}
+      <RefreshError what="the Reports" query={[reports, channels, users, sections]} />
       <Section
         description="A summary that arrives on a schedule, such as last week's WAN usage."
         hintLabel="Reports"

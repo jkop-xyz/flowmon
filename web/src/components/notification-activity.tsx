@@ -7,7 +7,8 @@ import { Diagnosis } from "@/components/diagnosis"
 import { LocalHostName, NameWithAddress } from "@/components/named"
 import { Refreshing } from "@/components/refreshing"
 import { MuteButton } from "@/components/notification-mute"
-import { EmptyState, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { EmptyState, FormError, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Status, StatusDots } from "@/components/status"
 import { Button } from "@/components/ui/button"
@@ -336,9 +337,10 @@ export function ActivityFeed() {
           </Badge>
         )}
       </div>
+      <RefreshError what="the Activity" query={events} />
       {events.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : events.isError ? (
+      ) : events.isLoadingError ? (
         <QueryError title="Couldn't load the Activity" error={events.error} />
       ) : groups.length === 0 ? (
         <EmptyState icon={BellRing} title="Nothing recorded">
@@ -373,6 +375,7 @@ export function ActivityFeed() {
               </Button>
             )}
           </div>
+          <FormError error={events.isFetchNextPageError ? events.error : null} />
         </>
       )}
     </div>

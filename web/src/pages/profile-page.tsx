@@ -8,6 +8,7 @@ import { SSORow } from "@/components/sso-card"
 import { TwoFactorRow } from "@/components/two-factor-card"
 import { UserNotificationsRow } from "@/components/user-notifications"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -28,9 +29,10 @@ export function ProfilePage() {
   const query = useQuery(profileQuery())
   return (
     <Page narrow className="max-w-3xl">
+      <RefreshError what="your profile" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load your profile" error={query.error} />
       ) : (
         <RowList>
@@ -184,9 +186,10 @@ function SessionsRow() {
       }
     >
       <p className="text-sm text-muted-foreground">Where you are signed in. End one you don't recognise or no longer use.</p>
+      <RefreshError what="your sessions" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={2} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load your sessions" error={query.error} />
       ) : (
         <ResponsiveTable

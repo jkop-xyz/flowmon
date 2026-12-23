@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router"
 import { BarList, BarRow } from "@/components/bar-list"
 import { InfoHint } from "@/components/info-hint"
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DomainItem, type DomainResult } from "@/lib/api"
 import { domainsQuery } from "@/lib/queries"
@@ -27,9 +28,10 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
         <CardDescription>{host ? "The sites it talked to." : "The busiest sites."}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what="the busiest domains" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={5} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load the busiest domains" error={query.error} />
         ) : query.data.dnsSources === 0 && query.data.result.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">

@@ -4,6 +4,7 @@ import { Link } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { type ReconDirection, type SNMPView } from "@/lib/api"
@@ -18,9 +19,10 @@ export function SNMPSection({ address }: { address: string }) {
   return (
     <Section>
       <SectionHeading title="SNMP" aside={src && <SourceState source={src} now={query.dataUpdatedAt} />} />
+      <RefreshError what="its SNMP source" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={1} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load its SNMP source" error={query.error} />
       ) : src ? (
         <p className="text-sm text-muted-foreground">
@@ -87,7 +89,7 @@ function ReconciliationTable({ address }: { address: string }) {
       </Section>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <Section>
         {heading}
@@ -100,6 +102,7 @@ function ReconciliationTable({ address }: { address: string }) {
   return (
     <Section>
       {heading}
+      <RefreshError what="the Reconciliation" query={query} />
       {data.interfaces.length === 0 ? (
         <p className="text-sm text-muted-foreground">Mark a WAN Interface above to reconcile its counters.</p>
       ) : (

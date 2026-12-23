@@ -5,6 +5,7 @@ import { Link } from "react-router"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { Field, FieldError, FormActions, FormError, QueryError, SavedNote, SectionSkeleton, WriteGate } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -78,9 +79,10 @@ export function LocalNetworksRow() {
       }
     >
       <p className="text-sm text-muted-foreground">Addresses in these ranges are Local Hosts; everything else is a Remote IP.</p>
+      <RefreshError what="the settings" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
         <WriteGate permission="settings:write">
@@ -221,9 +223,10 @@ export function RetentionRow() {
       }
     >
       <p className="text-sm text-muted-foreground">How long each kind of data is kept.</p>
+      <RefreshError what="the settings" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
         <WriteGate permission="settings:write">
@@ -310,9 +313,10 @@ export function InternetLineRow() {
       hint="The Overview shows how full the line is against these, from the router's WAN Interface counters. Empty, it uses the interface's own speed."
     >
       <p className="text-sm text-muted-foreground">Your line's download and upload speed, as your provider sells it.</p>
+      <RefreshError what="the settings" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={1} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
         <WriteGate permission="settings:write">
@@ -335,9 +339,10 @@ export function PublicURLRow() {
       hint="Notifications link to it, so a tap on a message opens the right page. Empty, messages are sent without links."
     >
       <p className="text-sm text-muted-foreground">The address you open Flowmon at, such as https://flowmon.example.net.</p>
+      <RefreshError what="the settings" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={1} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
         <WriteGate permission="settings:write">
@@ -409,9 +414,10 @@ export function LearningPeriodRow() {
       }
     >
       <p className="text-sm text-muted-foreground">How long a new Flowmon records first-time Events in Activity without sending them.</p>
+      <RefreshError what="the settings" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={1} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the settings" error={query.error} />
       ) : (
         <WriteGate permission="settings:write">

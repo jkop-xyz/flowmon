@@ -6,6 +6,7 @@ import { Link, useLocation, useParams } from "react-router"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
 import { NamedHost, NamedRemote, PlainAddress, RowTitleLink } from "@/components/named"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -228,7 +229,7 @@ export function DNSPage() {
       </Page>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <Page>
         <QueryError title="Couldn't load DNS" error={query.error} />
@@ -239,6 +240,7 @@ export function DNSPage() {
   if (query.data.dnsSources === 0 && s.queries === 0) {
     return (
       <Page>
+        <RefreshError what="DNS" query={query} />
         <Card>
           <CardContent>
             <DNSOff />
@@ -249,6 +251,7 @@ export function DNSPage() {
   }
   return (
     <Page refreshing={query.isPlaceholderData}>
+      <RefreshError what="DNS" query={query} />
       <Card>
         <CardHeader>
           <CardTitle>Lookups</CardTitle>
@@ -404,7 +407,7 @@ export function DNSDomainPage() {
         </Button>
       }
       facts={
-        query.isSuccess && (
+        query.data && (
           <>
             <span>
               {formatNumber(query.data.result.queries)} lookups of it and the names under it, {range.phrase}
@@ -414,9 +417,10 @@ export function DNSDomainPage() {
         )
       }
     >
+      <RefreshError what={domain} query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={4} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title={`Couldn't load ${domain}`} error={query.error} />
       ) : (
         <DetailTabs label={`${domain}: sections`} tabs={tabs} />

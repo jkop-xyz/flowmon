@@ -4,6 +4,7 @@ import { Link } from "react-router"
 import { CollectorCard } from "@/components/collector-card"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
 import { EmptyState, QueryError } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { SetUpRouter } from "@/components/set-up-router"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -42,7 +43,7 @@ export function ExportersRow() {
       </CollapsibleRow>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <CollapsibleRow {...row} attention>
         <QueryError title="Couldn't load Exporters" error={query.error} />
@@ -66,6 +67,7 @@ export function ExportersRow() {
       action={canWrite && <SetUpRouter listeners={query.data.listeners} />}
       attention={summary.tone === "warning"}
     >
+      <RefreshError what="the Exporters" query={query} />
       <RowHelp href="/guide/mikrotik">
         An Exporter appears here as soon as its first packet arrives, with every Template it sends. Open one to approve
         it, name its Interfaces and see what it sends.

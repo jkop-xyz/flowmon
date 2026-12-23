@@ -3,6 +3,7 @@ import { X } from "lucide-react"
 import { Link, useLocation } from "react-router"
 
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { TopList } from "@/components/top-list"
 import { Button } from "@/components/ui/button"
 import { type TopDimension, type WANLoad } from "@/lib/api"
@@ -39,9 +40,10 @@ function WindowList({
   return (
     <section className="flex min-w-0 flex-col gap-2">
       <h3 className="text-sm font-medium">{title}</h3>
+      <RefreshError what={`the busiest ${what}`} query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={5} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title={`Couldn't load the busiest ${what}`} error={query.error} />
       ) : (
         <TopList dimension={dimension} items={query.data.result.items} search={search} />

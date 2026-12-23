@@ -8,6 +8,7 @@ import { Status } from "@/components/status"
 import { focusField } from "@/lib/diagnosis"
 import { AddButton } from "@/components/add-button"
 import { ChoiceHint, ChoiceTitle, Field, FormActions, FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { choiceNaming } from "@/lib/choice"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, missing, useFieldErrors } from "@/lib/field-errors"
@@ -69,9 +70,10 @@ export function StorageEnginesRow() {
           </div>
         ))}
       </dl>
+      <RefreshError what="the connections" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={2} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the connections" error={query.error} />
       ) : (
         <>

@@ -8,7 +8,8 @@ import { LogHistogram } from "@/components/log-histogram"
 import { ActiveFilters, LogFilters } from "@/components/log-filters"
 import { LogSessionSheet } from "@/components/log-session-sheet"
 import { LogTable, type LineActions } from "@/components/log-table"
-import { QueryError, Section, SectionSkeleton } from "@/components/page"
+import { FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
 import { useLogTail } from "@/hooks/use-log-tail"
@@ -137,6 +138,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
             onSeverity={(severity) => apply({ ...view, severity })}
           />
         )}
+        {!tailing && <RefreshError what="log lines" query={view.group ? facets : lines} />}
         {tailing ? (
           <TailView
             tail={tail}
@@ -148,11 +150,11 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
           />
         ) : view.group ? (
           <Refreshing loading={facets.isPlaceholderData}>
-            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.error} pending={facets.isPending} query={filterQuery} range={range} actions={actions} hideHost={hideHost} />
+            <GroupedView api={api} view={view} facets={facetsOf(facets.data, view.group)} error={facets.isLoadingError ? facets.error : null} pending={facets.isPending} query={filterQuery} range={range} actions={actions} hideHost={hideHost} />
           </Refreshing>
         ) : lines.isPending ? (
           <SectionSkeleton rows={10} />
-        ) : lines.isError ? (
+        ) : lines.isLoadingError ? (
           <QueryError title="Couldn't load log lines" error={lines.error} />
         ) : all.length === 0 ? (
           <p className="text-sm text-muted-foreground">No log lines match in this time range.</p>
@@ -171,6 +173,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
                 </Button>
               )}
             </div>
+            <FormError error={lines.isFetchNextPageError ? lines.error : null} />
             {cutShort.has("regexRange") && searched && (
               <p className="text-xs text-muted-foreground">
                 A regex searches at most the newest 24 hours: here {formatDateTime(searched.from)} to {formatDateTime(searched.to)}.
