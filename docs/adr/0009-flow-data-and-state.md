@@ -26,6 +26,6 @@ Retention and the disk cap never drop a Set. First-seen records are the history 
 ## Consequences
 
 - A table that holds a month (hour Rollups) lists each of its days. Dropping a day of it frees nothing until its last day, as retention dropped the whole month before.
-- Rollup counts from `CountDay` are exact only after `Compact`.
+- Rollup counts from `CountDay` are exact whether or not `Compact` ran: the partial rows it merges count once per key.
 - Top Remote IPs and Device Health readings are now dropped a day at a time, so they can stay up to a day longer than their retention.
 - "Flow Data" is a name in the code and in this ADR only. The UI, the footer and the docs keep saying Flow Store.
