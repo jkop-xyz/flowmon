@@ -1756,7 +1756,10 @@ export function fetchDeviceLabels(signal?: AbortSignal) {
 export const setDeviceLabel = (mac: string, name: string) =>
   putJSON<{ mac: string; name: string }>(`/api/device-labels/${encodeURIComponent(mac)}`, { name })
 
-/** A DNS server a Local Host or Device sent to; "other" ones bypass the DNS Data Sources. */
+/**
+ * A DNS server a Local Host or Device sent to. `bypass` says that this bypasses the DNS Data Sources,
+ * as the DNS bypass Rule has it: false for what AdGuard Home or an Exporter itself asked.
+ */
 export type DNSServer = {
   server: string
   port: number
@@ -1764,6 +1767,7 @@ export type DNSServer = {
   bytes: number
   last: string
   kind: "source" | "exporter" | "other"
+  bypass: boolean
 }
 
 export function fetchDNSServers(host: string, range: RangeParams, signal?: AbortSignal) {

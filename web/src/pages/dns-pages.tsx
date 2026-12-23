@@ -427,17 +427,17 @@ export function DNSDomainPage() {
 
 const serverKinds: Record<DNSServer["kind"], string> = { source: "AdGuard Home", exporter: "Exporter", other: "Other" }
 
-/** The DNS servers a Local Host or Device sent to, from raw Flows; "other" ones bypass AdGuard Home. */
+/** The DNS servers a Local Host or Device sent to, from raw Flows, with a warning when some bypass AdGuard Home. */
 function DNSServers({ host }: { host: string }) {
   const { range } = useTimeRange()
   const query = useQuery(dnsServersQuery(range, host))
   const servers = query.data?.servers ?? []
   if (servers.length === 0) return null
-  const others = servers.filter((s) => s.kind === "other")
+  const others = servers.filter((s) => s.bypass)
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">DNS servers</h3>
-      {others.length > 0 && query.data!.dnsSources > 0 && (
+      {others.length > 0 && (
         <Alert variant="warning">
           <AlertTriangle />
           <AlertDescription>

@@ -153,8 +153,8 @@ Activity shows one row for each Device. Switching the Rule on reports the bypass
 What the Rule can't tell:
 
 - DNS over HTTPS uses port 443 and looks like any other web traffic, so it isn't reported.
-- A server isn't reported while Flowmon may not know all of AdGuard Home's addresses (see [DNS from AdGuard Home](deploy.md#dns-from-adguard-home)).
-- DNS that AdGuard Home's own address or an Exporter's sends on is not a bypass, so it isn't reported.
+- A server isn't reported while Flowmon may not know all of AdGuard Home's addresses (see [DNS from AdGuard Home](deploy.md#dns-from-adguard-home)). When that is because a source's hostname was never found, the Rule names the source, and so does Activity while it is empty.
+- DNS that AdGuard Home's own address or an Exporter's sends on is not a bypass, so it isn't reported, and the Device page doesn't warn of it.
 - A host that asks more than 100 servers within a day, such as one that resolves names itself, gets no Event for each further one. The next Event says that there were more.
 
 ### First-time detection
