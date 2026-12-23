@@ -47,7 +47,14 @@ type Engine struct {
 	committed atomic.Uint64
 	// last is the batch Append was last asked to store, for StoredDays. writeMu guards it.
 	last lastBatch
+	// unsettled is the last import or drop of a day when it got no answer (settle), and
+	// imports numbers the staging tables. writeMu guards both.
+	unsettled *unsettledSwap
+	imports   int
 }
+
+// unsettledSwap is a swap that got no answer: its statement, and the staging table it reads.
+type unsettledSwap struct{ stmt, staging string }
 
 // lastBatch is a batch with an ID, the first arrival id of its first try, and how many tries
 // it had. Every id from first on belongs to one of its tries.
@@ -120,17 +127,24 @@ func (e *Engine) init(ctx context.Context) error {
 	if err := e.migrate(ctx); err != nil {
 		return err
 	}
+	if err := e.dropStaging(ctx); err != nil {
+		return err
+	}
+	// Such a swap may bring lines with newer ids.
+	if err := chconn.EndSwaps(ctx, e.read, e.db, "log store"); err != nil {
+		return err
+	}
 	var top uint64
 	if err := e.long.QueryRow(ctx, chconn.Count, `SELECT max(id) FROM `+e.table()).Scan(&top); err != nil {
 		return fmt.Errorf("log store: reading the newest id: %w", err)
 	}
 	e.nextID.Store(top)
 	e.committed.Store(top)
-	return e.dropStaging(ctx)
+	return nil
 }
 
-// dropStaging removes the staging tables of imports that a crash left behind. Only the
-// owner of the database runs it.
+// dropStaging removes the staging tables of imports that an earlier run left behind. Only the
+// owner of the database runs it. It doesn't wait for a swap that still reads one: EndSwaps does.
 func (e *Engine) dropStaging(ctx context.Context) error {
 	rows, err := e.write.Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND startsWith(name, 'log_lines_import_')`, e.db)
 	if err != nil {
@@ -147,7 +161,7 @@ func (e *Engine) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		err := e.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"` SYNC")
+		err := e.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"`")
 		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}
@@ -182,7 +196,6 @@ func (e *Engine) Close() error {
 }
 
 func (e *Engine) table() string        { return "`" + e.db + "`.log_lines" }
-func (e *Engine) importTable() string  { return "`" + e.db + "`.log_lines_import_" + e.own.Instance() }
 func (e *Engine) migrations() string   { return "`" + e.db + "`.logstore_migrations" }
 func partitionID(day time.Time) string { return logstore.Day(day).Format("20060102") }
 
@@ -347,6 +360,9 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	if err := e.owned(); err != nil {
 		return err
 	}
+	if err := e.settle(ctx); err != nil {
+		return appendErr(err, false)
+	}
 	ictx, cancel := context.WithTimeout(ctx, insertLimit)
 	defer cancel()
 	id := logstore.BatchID(ctx)
@@ -452,16 +468,57 @@ func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 	if err := e.owned(); err != nil {
 		return err
 	}
+	if err := e.settle(ctx); err != nil {
+		return err
+	}
 	return e.dropPartition(ctx, day)
 }
 
 func (e *Engine) dropPartition(ctx context.Context, day time.Time) error {
+	if err := e.swap(ctx, `DROP PARTITION ID '`+partitionID(day)+`'`, ""); err != nil {
+		return fmt.Errorf("dropping %s: %w", partitionID(day), err)
+	}
+	return nil
+}
+
+// swap replaces or drops the partition of a day. writeMu is held.
+func (e *Engine) swap(ctx context.Context, change, staging string) error {
+	// What led here may have taken hours, in which another Flowmon can have taken over.
 	if err := e.owned(); err != nil {
 		return err
 	}
-	if err := e.long.Exec(ctx, chconn.Swap, `ALTER TABLE `+e.table()+` DROP PARTITION ID '`+partitionID(day)+`'`); err != nil {
-		return fmt.Errorf("dropping %s: %w", partitionID(day), err)
+	stmt := `ALTER TABLE ` + e.table() + ` ` + change
+	err := e.long.Exec(ctx, chconn.Swap, stmt)
+	if err != nil && !chconn.Answered(err) {
+		e.unsettled = &unsettledSwap{stmt, staging}
 	}
+	return err
+}
+
+// errSwapping means the server is still working on a swap that was given up on.
+var errSwapping = errors.New("log store: the ClickHouse server is still replacing a day")
+
+// settle fails while the server may still carry out a swap that got no answer, which would
+// remove what is written to its day meanwhile. writeMu is held.
+func (e *Engine) settle(ctx context.Context) error {
+	if e.unsettled == nil {
+		return nil
+	}
+	if e.unsettled.staging != "" {
+		// Without its staging table, a swap that hasn't reached the server yet fails there. One
+		// that is running keeps the lines it reads.
+		if err := e.long.Exec(ctx, chconn.Cleanup, `DROP TABLE IF EXISTS `+e.unsettled.staging); err != nil {
+			return err
+		}
+	}
+	running, err := chconn.SwapRunning(e.rctx(ctx), e.read, e.unsettled.stmt)
+	if err != nil {
+		return err
+	}
+	if running {
+		return errSwapping
+	}
+	e.unsettled = nil
 	return nil
 }
 

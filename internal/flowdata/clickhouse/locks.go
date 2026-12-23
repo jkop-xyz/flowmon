@@ -66,8 +66,8 @@ func sortedKeys(keys []dayKey) []dayKey {
 	return uniq
 }
 
-// acquire holds every key with weight n until the returned function is called. It gives
-// up, holding nothing, when ctx ends first.
+// acquire holds every key with weight n until the returned function is called, once no swap
+// of theirs is under way on the server. It gives up, holding nothing, when ctx ends first.
 func (s *Store) acquire(ctx context.Context, keys []dayKey, n int64) (unlock func(), err error) {
 	uniq := sortedKeys(keys)
 	var held []*semaphore.Weighted
@@ -83,6 +83,12 @@ func (s *Store) acquire(ctx context.Context, keys []dayKey, n int64) (unlock fun
 			return nil, err
 		}
 		held = append(held, l)
+	}
+	for _, k := range uniq {
+		if err := s.settle(ctx, k); err != nil {
+			release()
+			return nil, err
+		}
 	}
 	return release, nil
 }

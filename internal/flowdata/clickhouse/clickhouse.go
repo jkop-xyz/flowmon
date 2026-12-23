@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
@@ -50,11 +51,12 @@ type Store struct {
 	own         *chconn.Owner
 	closeOnce   sync.Once
 
-	// stageMu serialises the use of the per-instance staging tables, and the builds that
-	// read-modify-write a partition.
+	// stageMu lets one ReplaceDay or build fill its staging table at a time. A store move
+	// replaces every Table of a day at once.
 	stageMu turn
-	// rewriteMu serialises RewriteDay, whose calls share a staging table per Table, and
-	// arrivals keeps what is written to a day meanwhile.
+	// stages numbers the staging tables, so that no two uses share a name.
+	stages atomic.Uint64
+	// rewriteMu serialises RewriteDay, and arrivals keeps what is written to a day meanwhile.
 	rewriteMu turn
 	arrivals  flowdata.Arrivals[dayKey]
 	// domainMu keeps the Domain Rollup builder and a rebuild after reprocessing apart.
@@ -66,6 +68,10 @@ type Store struct {
 	dayLocks map[dayKey]*semaphore.Weighted
 	asns     map[uint32]string
 	dirty    map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
+	// unsettled are the days whose last swap got no answer (settle), and leftover the staging
+	// tables that could not be dropped yet.
+	unsettled map[dayKey]unsettledSwap
+	leftover  []string
 
 	// beforeInsert, set by tests, fails an insert into a table before it is sent.
 	beforeInsert func(table string) error
@@ -105,7 +111,7 @@ func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
 		}
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	s := &Store{read: pools[0], write: pools[1], pools: append(pools, long), db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
+	s := &Store{read: pools[0], write: pools[1], pools: append(pools, long), db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{}, unsettled: map[dayKey]unsettledSwap{},
 		topBuilt: map[period]bool{}, topDirty: map[period]bool{},
 		stageMu: newTurn(), rewriteMu: newTurn(), domainMu: newTurn(), fillMu: newTurn()}
 	s.own = chconn.NewOwner(pools[2], s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
@@ -140,6 +146,9 @@ func (s *Store) init(ctx context.Context) error {
 	if err := s.dropStaging(ctx); err != nil {
 		return err
 	}
+	if err := chconn.EndSwaps(ctx, s.read, s.db, "Flow Data"); err != nil {
+		return err
+	}
 	if err := s.loadASNNames(ctx); err != nil {
 		return err
 	}
@@ -165,8 +174,10 @@ func (s *Store) qual(name string) string { return "`" + s.db + "`." + name }
 // table is the qualified name of a Table's ClickHouse table.
 func (s *Store) table(sp *spec) string { return s.qual(sp.name) }
 
-func (s *Store) stagingName(sp *spec) string {
-	return s.qual("stg_" + s.own.Instance() + "_" + sp.name)
+// stagingName is a new name for a staging table of table name. A statement that was given
+// up on can still run on the server later, and must not find the staging table of another use.
+func (s *Store) stagingName(name string) string {
+	return s.qual(fmt.Sprintf("stg_%s_%d_%s", s.own.Instance(), s.stages.Add(1), name))
 }
 
 // Extra tables, besides the one of each Table.
@@ -246,8 +257,8 @@ func insertCtx(ctx context.Context) context.Context {
 // owned fails when another Flowmon has taken the database over.
 func (s *Store) owned() error { return s.own.Err() }
 
-// dropStaging removes the staging tables of runs a crash left behind. Only the owner of
-// the database runs it.
+// dropStaging removes the staging tables an earlier run left behind. Only the owner of the
+// database runs it. It doesn't wait for a swap that still reads one: EndSwaps does.
 func (s *Store) dropStaging(ctx context.Context) error {
 	rows, err := s.write.Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND startsWith(name, 'stg_')`, s.db)
 	if err != nil {
@@ -264,7 +275,7 @@ func (s *Store) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		err := s.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`")+" SYNC")
+		err := s.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`"))
 		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}

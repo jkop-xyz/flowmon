@@ -493,23 +493,22 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 	if err := e.owned(); err != nil {
 		return 0, err
 	}
-	staging := e.importTable()
-	// SYNC waits until nobody reads the table, which nothing here needs: the CREATE below
-	// fails if one is still there.
-	drop := func(ctx context.Context) error {
-		err := e.long.Exec(ctx, chconn.Cleanup, `DROP TABLE IF EXISTS `+staging+` SYNC`)
-		if errors.Is(err, chconn.ErrTooLong) {
-			return nil
-		}
-		return err
-	}
-	if err := drop(ctx); err != nil {
+	if err := e.settle(ctx); err != nil {
 		return 0, err
 	}
+	// Every import has a staging table of its own: a statement that was given up on can still
+	// run on the server later.
+	e.imports++
+	staging := fmt.Sprintf("`%s`.log_lines_import_%s_%d", e.db, e.own.Instance(), e.imports)
+	defer func() {
+		if e.unsettled != nil {
+			return // settle drops it
+		}
+		_ = e.long.Exec(context.WithoutCancel(ctx), chconn.Cleanup, `DROP TABLE IF EXISTS `+staging+` SYNC`)
+	}()
 	if err := e.long.Exec(ctx, chconn.Build, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
 		return 0, err
 	}
-	defer func() { _ = drop(context.WithoutCancel(ctx)) }()
 	e.last.mixed = true
 	n, top, err := e.fill(ctx, staging, day, lines)
 	if err != nil {
@@ -519,11 +518,7 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		// An empty day has no partition.
 		return 0, e.dropPartition(ctx, day)
 	}
-	// Filling it may have taken hours, in which another Flowmon can have taken over.
-	if err := e.owned(); err != nil {
-		return 0, err
-	}
-	if err := e.long.Exec(ctx, chconn.Swap, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
+	if err := e.swap(ctx, `REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging, staging); err != nil {
 		return 0, fmt.Errorf("replacing %s: %w", partitionID(day), err)
 	}
 	if top > e.committed.Load() {

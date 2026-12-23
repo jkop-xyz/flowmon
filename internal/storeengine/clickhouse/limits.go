@@ -24,7 +24,7 @@ const (
 	Migration
 	// Swap swaps, drops or empties a day or a table. It moves no rows, and the server ends
 	// one that waits for a lock (lock_acquire_timeout, 2 minutes). Flowmon gives up on it
-	// last of all: one that ran later could swap in what the staging table holds by then.
+	// last of all: until the server is done with it, nothing may write to that day (SwapRunning).
 	Swap
 	// Merge is an OPTIMIZE. Given up on, it is asked for again; nothing depends on it.
 	Merge

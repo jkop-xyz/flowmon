@@ -1,0 +1,222 @@
+package clickhouse
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
+	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhousetest"
+)
+
+// swapDayFlows is how many Flows the day of beginSwap holds, before the swap and after it.
+const swapDayFlows = 10
+
+func someFlows(first, n int) []flow.Flow {
+	var fs []flow.Flow
+	for i := range n {
+		f := outbound(t0)
+		f.SrcPort = uint16(first + i)
+		fs = append(fs, f)
+	}
+	return fs
+}
+
+func rawRows(first, n int) flowdata.Rows {
+	fs := someFlows(first, n)
+	var rows []flowdata.Row
+	for i := range fs {
+		rows = append(rows, flowdata.FlowRow(&fs[i]))
+	}
+	return stream(rows...)
+}
+
+// beginSwap replaces a day of Flows of s, and comes back while the server waits for a mutation
+// of that day before it swaps the new rows in.
+func beginSwap(t *testing.T, s *Store, direct storeengine.Values) (cancel func(), ended chan error, mutated func() bool) {
+	t.Helper()
+	if err := s.Write(ctx, someFlows(0, swapDayFlows)); err != nil {
+		t.Fatal(err)
+	}
+	mutated = clickhousetest.Busy(t, direct, "flows", "domain")
+	c, cancel := context.WithCancel(ctx)
+	ended = make(chan error, 1)
+	go func() { ended <- s.ReplaceDay(c, flowdata.TableFlows, day, rawRows(100, swapDayFlows)) }()
+	clickhousetest.AwaitSwap(t, direct)
+	return cancel, ended, mutated
+}
+
+// wantFlows waits until the mutation is done and a late swap has had its chance.
+func wantFlows(t *testing.T, s *Store, mutated func() bool, want int64) {
+	t.Helper()
+	for !mutated() {
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := count(t, s, flowdata.TableFlows); n != want {
+		t.Errorf("the day holds %d Flows, want %d", n, want)
+	}
+}
+
+func quickClaims(t *testing.T) {
+	beat, stale := chconn.Beat, chconn.Stale
+	chconn.Beat, chconn.Stale = 100*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { chconn.Beat, chconn.Stale = beat, stale })
+}
+
+// Flowmon ended while the server still had a day to replace. The next start doesn't store
+// Flows that the server would then replace too.
+func TestOpenWaitsForTheSwapOfAnEarlierRun(t *testing.T) {
+	limit(t, chconn.Cleanup, time.Second)
+	quickClaims(t)
+	v := clickhousetest.NewDatabase(t)
+	proxy, via := clickhousetest.NewProxy(t, v)
+	_, ended, mutated := beginSwap(t, open(t, via), v)
+	proxy.Down()
+	if err := <-ended; err == nil {
+		t.Fatal("the swap got its answer")
+	}
+	s := open(t, v)
+	if err := s.Write(ctx, someFlows(200, 5)); err != nil {
+		t.Fatal(err)
+	}
+	wantFlows(t, s, mutated, swapDayFlows+5)
+}
+
+// An Open that has waited long enough fails and says why, and so does the next one until the
+// server is done.
+func TestOpenFailsWhileAnEarlierSwapGoesOn(t *testing.T) {
+	quickClaims(t)
+	v := clickhousetest.NewDatabase(t)
+	proxy, via := clickhousetest.NewProxy(t, v)
+	_, ended, mutated := beginSwap(t, open(t, via), v)
+	proxy.Down()
+	<-ended
+	old := chconn.SwapWait
+	chconn.SwapWait = 300 * time.Millisecond
+	t.Cleanup(func() { chconn.SwapWait = old })
+	for range 2 {
+		if s, err := Open(ctx, v); err == nil {
+			s.Close()
+			t.Fatal("opened while the server still replaces a day")
+		} else if !strings.Contains(err.Error(), "still replacing a day") {
+			t.Fatal(err)
+		}
+		if mutated() {
+			t.Fatal("the mutation ended too soon for this test")
+		}
+	}
+	chconn.SwapWait = old
+	open(t, v)
+}
+
+// The call that replaces a day ends before the server has done it. Flows written afterwards
+// stay, and the day has the rows it was given or the ones it had.
+func TestWritesWaitForASwapThatWasGivenUpOn(t *testing.T) {
+	v := clickhousetest.NewDatabase(t)
+	s := open(t, v)
+	cancel, ended, mutated := beginSwap(t, s, v)
+	cancel()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Fatal("the swap got its answer")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the call goes on after its context has ended")
+	}
+	short, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer stop()
+	if err := s.Write(short, someFlows(200, 1)); err == nil && !mutated() {
+		t.Error("a write went into a day that is about to be replaced")
+	}
+	if err := s.Write(ctx, someFlows(201, 5)); err != nil {
+		t.Fatal(err)
+	}
+	wantFlows(t, s, mutated, swapDayFlows+5)
+}
+
+// A statement of a call that was given up on can reach the server while the next call is at
+// work. It changes nothing for that one.
+func TestALateStatementLeavesTheNextCallAlone(t *testing.T) {
+	for _, statement := range []string{"CREATE TABLE", "TRUNCATE TABLE", "INSERT INTO", "REPLACE PARTITION", "DROP TABLE"} {
+		t.Run(statement, func(t *testing.T) {
+			limit(t, chconn.Cleanup, 200*time.Millisecond)
+			proxy, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
+			s := open(t, v)
+			proxy.Late(statement, time.Second)
+			c, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			_ = s.ReplaceDay(c, flowdata.TableFlows, day, rawRows(0, 3))
+			cancel()
+			proxy.Late("", 0)
+			if err := s.ReplaceDay(ctx, flowdata.TableFlows, day, func(yield func([]flowdata.Row) error) error {
+				err := rawRows(100, 10)(yield)
+				time.Sleep(1500 * time.Millisecond)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if n := count(t, s, flowdata.TableFlows); n != 10 {
+				t.Errorf("the day holds %d of 10 Flows", n)
+			}
+		})
+	}
+}
+
+// The count of a day's DNS Names was given up on, and the server does it all the same while
+// the next try counts them again. No name is counted twice.
+func TestDNSNamesAreCountedOnceAfterACountWasGivenUpOn(t *testing.T) {
+	limit(t, chconn.Cleanup, 200*time.Millisecond)
+	proxy, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
+	s := open(t, v)
+	if err := s.WriteDNS(ctx, []flowdata.DNSQuery{{Time: t0, Source: "dns", Client: netip.MustParseAddr("192.168.88.2"), Name: "www.example.com", Registrable: "example.com", Type: "A", Status: "NOERROR"}}); err != nil {
+		t.Fatal(err)
+	}
+	rows := stream(export(t, s, flowdata.TableDNS)...)
+	proxy.Late("countIf(d.blocked)", time.Second)
+	c, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if err := s.ReplaceDay(c, flowdata.TableDNS, day, rows); err == nil {
+		t.Fatal("the count got its answer")
+	}
+	proxy.Late("", 0)
+	if err := s.ReplaceDay(ctx, flowdata.TableDNS, day, rows); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	var n uint64
+	if err := s.read.QueryRow(ctx, `SELECT sum(lookups) FROM `+s.qual(tblDNSNames)).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d lookups of a name that was looked up once: %v", n, err)
+	}
+}
+
+// The rights docs/clickhouse.md names are enough to open, write, swap and wait for a swap.
+func TestTheDocumentedRightsAreEnough(t *testing.T) {
+	v := clickhousetest.NewDatabase(t)
+	u := clickhousetest.NewUser(t, v, "test")
+	conn := clickhousetest.Open(t, v)
+	for _, q := range []string{
+		`GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON ` + v[chconn.Database] + `.* TO ` + u[chconn.User],
+		`GRANT SELECT ON system.* TO ` + u[chconn.User],
+	} {
+		if err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := open(t, u)
+	for _, c := range longCalls(t, s) {
+		if err := c.call(); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	key := dayKey{"flows", partitionID(day)}
+	s.unsettled[key] = unsettledSwap{stmt: "ALTER TABLE x", stg: s.stagingName("flows")}
+	if err := s.settle(ctx, key); err != nil {
+		t.Error(err)
+	}
+}

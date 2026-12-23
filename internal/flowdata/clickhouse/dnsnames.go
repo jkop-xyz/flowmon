@@ -42,7 +42,9 @@ func (s *Store) dnsNamesMigration() []string {
 	}
 }
 
-// rebuildDNSNames makes the DNS Names of partition id what the DNS rows of that day say.
+// rebuildDNSNames makes the DNS Names of partition id what the DNS rows of that day say. The
+// day is held exclusively. They are counted in a staging table, so a count that is given up on,
+// and that the server may still be adding to, never adds to those of the next try.
 func (s *Store) rebuildDNSNames(ctx context.Context, id string) error {
 	if !partitionIDPattern.MatchString(id) {
 		return fmt.Errorf("partition id %q is not a day", id)
@@ -50,13 +52,14 @@ func (s *Store) rebuildDNSNames(ctx context.Context, id string) error {
 	if err := s.owned(); err != nil {
 		return err
 	}
-	names := s.qual(tblDNSNames)
-	err := s.long.Exec(ctx, chconn.Swap, `ALTER TABLE `+names+` DROP PARTITION ID '`+id+`'`)
-	if err == nil {
-		err = s.long.Exec(ctx, chconn.Build, `INSERT INTO `+names+` `+dnsNamesSelect(s.table(specByTable[flowdata.TableDNS]), `d._partition_id = '`+id+`'`))
-	}
+	stg, err := s.stage(ctx, tblDNSNames)
 	if err != nil {
+		return err
+	}
+	defer s.dropStage(stg)
+	dns := specByTable[flowdata.TableDNS]
+	if err := s.long.Exec(ctx, chconn.Build, `INSERT INTO `+stg+` `+dnsNamesSelect(s.table(dns), `d._partition_id = '`+id+`'`)); err != nil {
 		return fmt.Errorf("rebuilding DNS Names of %s: %w", id, err)
 	}
-	return nil
+	return s.swapPartition(ctx, dayKey{dns.name, id}, tblDNSNames, id, stg)
 }

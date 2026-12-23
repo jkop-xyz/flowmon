@@ -205,11 +205,11 @@ func (s *Store) buildTopRemote(ctx context.Context, p period) error {
 		return err
 	}
 	defer done()
-	stg, err := s.stage(ctx, sp, s.stagingName(sp))
+	stg, err := s.stage(ctx, sp.name)
 	if err != nil {
 		return err
 	}
-	defer s.clearStage(stg)
+	defer s.dropStage(stg)
 	// The day's other periods stay as they are.
 	if err := s.long.Exec(ctx, chconn.Build, `INSERT INTO `+stg+` SELECT * FROM `+s.table(sp)+` WHERE _partition_id = ? AND period != `+micro(start), id); err != nil {
 		return fmt.Errorf("building Top Remote IPs: %w", err)
@@ -217,7 +217,7 @@ func (s *Store) buildTopRemote(ctx context.Context, p period) error {
 	if err := s.long.Exec(ctx, chconn.Build, `INSERT INTO `+stg+` (`+sp.colNames()+`) `+s.topRemoteSQL(p)); err != nil {
 		return fmt.Errorf("building Top Remote IPs: %w", err)
 	}
-	if err := s.swapPartition(ctx, sp, id, stg); err != nil {
+	if err := s.swapPartition(ctx, dayKey{sp.name, id}, sp.name, id, stg); err != nil {
 		return err
 	}
 	if err := s.write.Exec(ctx, `INSERT INTO `+s.qual(tblBuilt)+` (granularity, period, built_at) SELECT ?, `+micro(start)+`, now64(6, 'UTC')`, p.gran); err != nil {

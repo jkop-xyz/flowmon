@@ -54,7 +54,7 @@ Flowmon uses host networking (see [the deploy guide](deploy.md)), so it reaches 
 
 ## Users and rights
 
-Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`, `SELECT`, `ALTER` (partition swaps, deletes and mutations), `OPTIMIZE`, `TRUNCATE` and `DROP` on that database, and `CREATE DATABASE` if the database doesn't exist yet. **Test** checks each of these and names the first one that is missing. `clickhouse-users.xml`:
+Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`, `SELECT`, `ALTER` (partition swaps, deletes and mutations), `OPTIMIZE`, `TRUNCATE` and `DROP` on that database, and `CREATE DATABASE` if the database doesn't exist yet. **Test** checks each of these and names the first one that is missing. The user also needs `SELECT` on the `system` tables, which show what a day holds and which statements still run. **Test** doesn't check that one. `clickhouse-users.xml`:
 
 ```xml
 <clickhouse><users><flowmon>
@@ -62,7 +62,7 @@ Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`,
   <networks><ip>::/0</ip></networks>
   <profile>default</profile><quota>default</quota>
   <access_management>0</access_management>
-  <grants><query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON flowmon.* TO flowmon</query></grants>
+  <grants><query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON flowmon.* TO flowmon</query><query>GRANT SELECT ON system.* TO flowmon</query></grants>
 </flowmon></users></clickhouse>
 ```
 

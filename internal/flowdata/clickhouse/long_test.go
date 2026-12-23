@@ -462,7 +462,7 @@ func TestADayIsNotSwappedAfterTheDatabaseIsLost(t *testing.T) {
 	if n, err := s.CountDay(ctx, flowdata.TableFlows, day); err != nil || n != 1 {
 		t.Errorf("the day holds %d Flows, want 1: %v", n, err)
 	}
-	if err := s.dropPartition(ctx, specByTable[flowdata.TableFlows], partitionID(day)); !errors.Is(err, ErrLostOwnership) {
+	if err := s.dropPartition(ctx, dayKey{"flows", partitionID(day)}, "flows", partitionID(day)); !errors.Is(err, ErrLostOwnership) {
 		t.Errorf("a drop ended with %v", err)
 	}
 }

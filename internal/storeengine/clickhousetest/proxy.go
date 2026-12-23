@@ -28,6 +28,9 @@ type Proxy struct {
 	// Connections that send slow hear nothing back for delay.
 	slow  []byte
 	delay time.Duration
+	// What has late in it reaches the server after lateBy, whether or not the client waits.
+	late   []byte
+	lateBy time.Duration
 	// A silent proxy keeps connections open and passes nothing on.
 	silent bool
 }
@@ -98,6 +101,14 @@ func (p *Proxy) Slow(marker string, delay time.Duration) {
 	p.slow, p.delay = []byte(marker), delay
 }
 
+// Late makes the statements that have marker in them reach the server only after delay, even
+// when the client that sent them is gone by then. An empty marker ends that for new ones.
+func (p *Proxy) Late(marker string, delay time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.late, p.lateBy = []byte(marker), delay
+}
+
 // Silence makes the server look gone without a word, as after a power cut: connections stay
 // open, and nothing passes in either direction.
 func (p *Proxy) Silence() {
@@ -137,7 +148,12 @@ func (p *Proxy) serve(c net.Conn) {
 				if len(p.slow) > 0 && bytes.Contains(buf[:n], p.slow) {
 					slowUntil.Store(time.Now().Add(p.delay).UnixNano())
 				}
+				var wait time.Duration
+				if len(p.late) > 0 && bytes.Contains(buf[:n], p.late) {
+					wait = p.lateBy
+				}
 				p.mu.Unlock()
+				time.Sleep(wait)
 				if p.isSilent() {
 					continue
 				}
