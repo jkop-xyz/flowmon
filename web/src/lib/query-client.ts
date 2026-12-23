@@ -1,6 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, useMutation, type UseMutationOptions } from "@tanstack/react-query"
 
-import { ApiError } from "@/lib/api"
+import { ApiError, dropRequestsUnderWay, UserGone } from "@/lib/api"
+import type { User } from "@/lib/auth"
 import { isUnreachable } from "@/lib/connection"
 import { healthQuery, roots } from "@/lib/queries"
 import { toast } from "@/lib/toast"
@@ -76,11 +77,31 @@ function endSession(client: QueryClient, error: unknown) {
   return false
 }
 
+/**
+ * Drops all the page holds of the user who left: what was read, the saves that wait, the messages with
+ * their Undo, and the answers still to come. The gate's own queries stay.
+ */
+export function forgetUserData(client: QueryClient) {
+  dropRequestsUnderWay()
+  client.getMutationCache().clear()
+  toast.clear()
+  client.removeQueries({ predicate: (q) => q.queryKey[0] !== roots.session[0] && q.queryKey[0] !== roots.setup[0] })
+}
+
 export function createQueryClient(): QueryClient {
+  // Who is signed in, as the last session check said.
+  let username: string | undefined
   const client: QueryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
     // A 401 from any query means the session ended: re-check it, which shows the login page.
     queryCache: new QueryCache({
+      // However a session ends, and whoever is next, the session check says so before the page does.
+      onSuccess: (data, query) => {
+        if (query.queryKey[0] !== roots.session[0]) return
+        const now = (data as User | null)?.username
+        if (username && username !== now) forgetUserData(client)
+        username = now
+      },
       onError: (error, query) => {
         void endSession(client, error)
         // Whether Flowmon is out of reach is the health check's call, not this query's: ask it now.
@@ -109,7 +130,7 @@ export function createQueryClient(): QueryClient {
       },
       onError: (error, variables, _result, mutation) => {
         const meta = mutation.meta
-        if (!meta || endSession(client, error)) return
+        if (!meta || error instanceof UserGone || endSession(client, error)) return
         try {
           toast.error(`${meta.failed(variables)}: ${error.message}`, { show: meta.show?.(variables) })
         } catch (e) {

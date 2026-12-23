@@ -36,7 +36,7 @@ export function ProfilePage() {
         <QueryError title="Couldn't load your profile" error={query.error} />
       ) : (
         <RowList>
-          <AccountRow profile={query.data.profile} now={query.dataUpdatedAt} />
+          <AccountRow key={query.data.profile.username} profile={query.data.profile} now={query.dataUpdatedAt} />
           <UserNotificationsRow />
           <PasswordRow />
           <TwoFactorRow />
