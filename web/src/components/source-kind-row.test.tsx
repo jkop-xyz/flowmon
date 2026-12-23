@@ -293,4 +293,32 @@ describe("a Data Source's form", () => {
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(input("b", "name").value).toBe("Beta 2")
   })
+
+  it("keeps edits when a source of its kind is added, and through the refresh that follows a save", async () => {
+    await show(source("a", "Alpha"), source("b", "Beta"))
+    await userEvent.click(screen.getByRole("button", { name: /^Beta/ }))
+    await replace(input("b", "url"), "http://192.0.2.77")
+    await userEvent.click(screen.getByRole("button", { name: /^Add/ }))
+    await waitFor(() => expect(input("new", "url")).toBeTruthy())
+    await userEvent.type(input("new", "url"), "http://192.0.2.3")
+    await userEvent.click(within(input("new", "name").closest("form")!).getByRole("button", { name: "Add" }))
+    await waitFor(() => expect(input("made", "url")).toBeTruthy())
+    await replace(input("a", "name"), "Alpha 2")
+    // The refresh also brings a change someone else made to Beta.
+    sources = sources.map((s) => (s.id === "b" ? { ...s, name: "Beta renamed", health: { ...s.health, state: "failing" } } : s))
+    await save("a")
+    await waitFor(() => expect(input("b", "name").value).toBe("Beta renamed"))
+    expect(input("b", "url").value).toBe("http://192.0.2.77")
+  })
+
+  it("keeps a key that is shown once through a poll that fails", async () => {
+    await show(source("a", "Alpha"))
+    await userEvent.type(input("a", "password"), "made-by-flowmon")
+    await save("a")
+    expect(await screen.findByText("made-by-flowmon")).toBeTruthy()
+    onGet = () => Promise.reject(new Error("the store is busy"))
+    await poll()
+    expect(await screen.findByText("the store is busy", undefined, { timeout: 3000 })).toBeTruthy()
+    expect(screen.getByText("made-by-flowmon")).toBeTruthy()
+  })
 })
