@@ -23,8 +23,8 @@ type DomainOptions struct {
 		DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]flowdata.DNSServer, error)
 	}
 	// DNSServerAddrs are the addresses of the DNS Data Sources (AdGuard Home), which a
-	// Local Host's DNS is expected to go to.
-	DNSServerAddrs func(ctx context.Context) map[netip.Addr]bool
+	// Local Host's DNS is expected to go to. settled is false while some may be missing.
+	DNSServerAddrs func() (addrs map[netip.Addr]bool, settled bool)
 	// IsExporter says whether an address is an Exporter's, which may relay DNS.
 	IsExporter func(netip.Addr) bool
 	// DNSSources counts the configured DNS Data Sources, enabled or not.
@@ -160,9 +160,14 @@ func registerDomains(rt *router, opts Options) {
 		if queryError(w, r, opts.Logger, "dns servers", err) {
 			return
 		}
-		known := map[netip.Addr]bool{}
+		known, dnsSources := map[netip.Addr]bool{}, 0
 		if do.DNSServerAddrs != nil {
-			known = do.DNSServerAddrs(r.Context())
+			var settled bool
+			// While an address may be missing, a server that isn't known may be one of the
+			// DNS Data Sources too, so the page isn't told that there is one to bypass.
+			if known, settled = do.DNSServerAddrs(); settled {
+				dnsSources = len(known)
+			}
 		}
 		type server struct {
 			flowdata.DNSServer
@@ -181,7 +186,7 @@ func registerDomains(rt *router, opts Options) {
 			}
 			out = append(out, server{s, kind})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"servers": out, "dnsSources": len(known)})
+		writeJSON(w, http.StatusOK, map[string]any{"servers": out, "dnsSources": dnsSources})
 	})
 	rt.handle(auth.Read, "GET /api/remote-ips/{ip}/names", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {

@@ -487,6 +487,7 @@ func (r *Reports) notificationsSection(ctx context.Context, p Period, logs bool)
 	}
 	counts := map[string]int{}
 	total := 0
+	goingOn := map[string]bool{} // the bypasses reported before the period
 	q := flowstore.NotificationEventQuery{From: p.From, To: p.To, Limit: 500}
 	if !logs {
 		q.ExcludeKinds = LogKinds
@@ -498,6 +499,14 @@ func (r *Reports) notificationsSection(ctx context.Context, p Period, logs bool)
 			return partOut{}, err
 		}
 		for _, l := range page {
+			if l.Kind == KindDNSBypass {
+				if b := bypassOf(l); b.Ongoing {
+					if since, err := time.Parse(time.RFC3339, b.Since); err != nil || since.Before(p.From) {
+						goingOn[l.Subject] = true
+					}
+					continue // nothing new
+				}
+			}
 			name := names[l.Rule]
 			if name == "" {
 				name = "Deleted rule"
@@ -509,8 +518,16 @@ func (r *Reports) notificationsSection(ctx context.Context, p Period, logs bool)
 			break
 		}
 	}
+	still, stillShort := "", ""
+	if n := len(goingOn); n > 0 {
+		text := fmt.Sprintf("%d Devices or Local Hosts that bypassed AdGuard Home before still do", n)
+		if n == 1 {
+			text = "1 Device or Local Host that bypassed AdGuard Home before still does"
+		}
+		still, stillShort = "\n\n"+text+".", " "+text+"."
+	}
 	if total == 0 {
-		return partOut{"## Notifications sent\n\nNo Events were recorded.", "**Notifications**: no Events."}, nil
+		return partOut{"## Notifications sent\n\nNo Events were recorded." + still, "**Notifications**: no Events." + stillShort}, nil
 	}
 	keys := slices.SortedFunc(func(yield func(string) bool) {
 		for k := range counts {
@@ -528,8 +545,8 @@ func (r *Reports) notificationsSection(ctx context.Context, p Period, logs bool)
 	for _, k := range keys {
 		lines = append(lines, fmt.Sprintf("**%s**: %d", md(k), counts[k]))
 	}
-	return partOut{"## Notifications sent\n\n" + countOf(total, "Event was", "Events were") + " recorded.\n\n" + bullets(lines),
-		"**Notifications**: " + countOf(total, "Event", "Events") + "."}, nil
+	return partOut{"## Notifications sent\n\n" + countOf(total, "Event was", "Events were") + " recorded.\n\n" + bullets(lines) + still,
+		"**Notifications**: " + countOf(total, "Event", "Events") + "." + stillShort}, nil
 }
 
 const (

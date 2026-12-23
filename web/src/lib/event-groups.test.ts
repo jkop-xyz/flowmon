@@ -14,11 +14,15 @@ const event = (minutesAgo: number, over: Partial<NotificationEvent> = {}): Notif
   subject: "02:00:00:00:00:01",
   title: "Phone bypasses AdGuard Home",
   body: "Phone sent DNS to 198.51.100.53 instead of AdGuard Home (3 Flows).",
+  servers: ["198.51.100.53"],
   deliveries: [],
   ...over,
 })
-const bypassTo = (minutesAgo: number, server: string) =>
-  event(minutesAgo, { body: `Phone sent DNS to ${server} instead of AdGuard Home (1 Flow).` })
+const bypassTo = (minutesAgo: number, ...servers: string[]) => event(minutesAgo, { servers })
+const day = 24 * 60
+/** The day's Event of a bypass that was reported before. */
+const goesOn = (daysAgo: number, ...servers: string[]) =>
+  event(daysAgo * day, { title: "Phone still bypasses AdGuard Home", servers, ongoing: true })
 
 describe("groupEvents", () => {
   it("counts repeats of one Rule and subject as one group and counts the addresses", () => {
@@ -40,8 +44,21 @@ describe("groupEvents", () => {
   })
 
   it("starts a new group after a gap wider than the window", () => {
-    const groups = groupEvents([event(10), event(20), event(20 + 7 * 60)])
+    const over = { kind: "new_device" }
+    const groups = groupEvents([event(10, over), event(20, over), event(20 + 7 * 60, over)])
     expect(groups.map((g) => g.events.length)).toEqual([2, 1])
+  })
+
+  it("has one group for a Device's DNS bypass, however long it goes on", () => {
+    const week = [0, 1, 2, 3, 4, 5].map((n) => goesOn(n, "198.51.100.1", "198.51.100.2"))
+    const [g, ...rest] = groupEvents([...week, bypassTo(6 * day, "198.51.100.1")])
+    expect(rest).toEqual([])
+    expect(groupSummary(g)).toBe("Phone still bypasses AdGuard Home to 2 addresses")
+    // Without the day it began, as in a shorter range.
+    expect(groupSummary(groupEvents(week)[0])).toBe("Phone still bypasses AdGuard Home to 2 addresses")
+    // New servers on the way are news, and counted.
+    const more = groupEvents([...week, bypassTo(5.5 * day, "198.51.100.3", "198.51.100.4"), bypassTo(6 * day, "198.51.100.1")])
+    expect(more.map(groupSummary)).toEqual(["Phone bypassed AdGuard Home 2× to 4 addresses"])
   })
 
   it("orders groups by their newest Event and leaves a single Event's title alone", () => {

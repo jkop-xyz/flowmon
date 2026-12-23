@@ -333,8 +333,12 @@ type EventView struct {
 	// Diagnosis is the error the Event reports, as it was classified when it happened: a
 	// Data Source failing Event's. Absent for an Event that reports none, or one logged
 	// before diagnoses were kept.
-	Diagnosis  *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
-	Deliveries []DeliveryView       `json:"deliveries"`
+	Diagnosis *diagnosis.Diagnosis `json:"diagnosis,omitempty"`
+	// Servers are the DNS servers a bypass Event names, and Ongoing says that its bypass was
+	// reported before and goes on. Absent for other kinds.
+	Servers    []string       `json:"servers,omitempty"`
+	Ongoing    bool           `json:"ongoing,omitempty"`
+	Deliveries []DeliveryView `json:"deliveries"`
 }
 
 // EventPage is a page of the log.
@@ -368,13 +372,17 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 		v.RuleName, v.KindLabel = label(l.Rule, l.Kind)
 		path := pathOfLink(l.Link)
 		if path != "" {
-			v.Link = &EventLink{Label: eventLinks[l.Kind].Label, Path: path}
+			v.Link = &EventLink{Label: linkLabel(l.Kind, path), Path: path}
 		}
 		v.MoreLinks = moreLinks(l.Kind, l.At, path, who)
 		if l.Diagnosis != "" {
 			var reported struct{ Error string }
 			_ = json.Unmarshal([]byte(l.Payload), &reported)
 			v.Diagnosis = diagnosis.Load(l.Diagnosis, reported.Error)
+		}
+		if l.Kind == KindDNSBypass {
+			b := bypassOf(l)
+			v.Servers, v.Ongoing = b.Servers, b.Ongoing
 		}
 		for _, d := range l.Deliveries {
 			dv := DeliveryView{Channel: d.Channel, ChannelName: chans[d.Channel].Name, State: d.State, Attempts: d.Attempts, Error: d.Error,
@@ -406,6 +414,17 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 		page.Events = append(page.Events, v)
 	}
 	return page, nil
+}
+
+// bypassOf is the data of a logged bypass Event. One logged by Flowmon 2.8.0 or before names
+// one server.
+func bypassOf(l flowstore.LoggedEvent) DNSBypassData {
+	var d DNSBypassData
+	_ = json.Unmarshal([]byte(l.Payload), &d)
+	if len(d.Servers) == 0 && d.Server != "" {
+		d.Servers = []string{d.Server}
+	}
+	return d
 }
 
 // labeller returns what names a Rule and an Event kind of it: "Deleted rule" and the kind

@@ -20,6 +20,7 @@ const event = (n: number, over: Partial<NotificationEventWire> = {}): Notificati
   subject: "02:00:00:00:00:01",
   title: "Phone bypasses AdGuard Home",
   body: `Phone sent DNS to 198.51.100.${n} instead of AdGuard Home (1 Flow).`,
+  servers: [`198.51.100.${n}`],
   deliveries: [],
   ...over,
 })
@@ -39,6 +40,7 @@ let sources: unknown[] = []
 /** Devices by MAC, as /api/devices/<mac> answers. */
 let devices: Record<string, unknown> = {}
 let hostNames: Record<string, unknown> = {}
+let rules: unknown[] = []
 
 /** What the server does with `problems`, `limit` and `offset`. */
 function serve(url: string) {
@@ -54,6 +56,7 @@ beforeEach(() => {
   sources = []
   devices = {}
   hostNames = {}
+  rules = []
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
@@ -62,7 +65,8 @@ beforeEach(() => {
         requested.push(url)
         return json(serve(url))
       }
-      if (url.includes("/rules") || url.includes("/mutes")) return json([])
+      if (url.includes("/rules")) return json(rules)
+      if (url.includes("/mutes")) return json([])
       if (url.startsWith("/api/sources")) return json({ kinds: [], sources })
       if (url.startsWith("/api/devices/")) {
         const device = devices[decodeURIComponent(url.slice("/api/devices/".length))]
@@ -78,11 +82,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderActivity() {
+function renderActivity(at = "/activity") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <ConfirmProvider>
           <ActivityFeed />
         </ConfirmProvider>
@@ -229,6 +233,22 @@ describe("Activity", () => {
     await open("Old AP is failing")
     expect(await screen.findByText(`Syslog source "Old AP" can't be read.`)).toBeTruthy()
     expect(screen.getByRole("group", { name: "UDP port 5514 is already in use" })).toBeTruthy()
+  })
+
+  it("says that the Rule is off when there is nothing to show", async () => {
+    const rule = (id: string, name: string, enabled: boolean) => ({ id, name, enabled, kinds: [{ kind: id, label: name }] })
+    events = []
+    rules = [rule("bypass", "DNS that bypasses AdGuard Home", false), rule("new_device", "New Device", true)]
+    renderActivity("/activity?kind=bypass")
+    expect(await screen.findByText(/The Rule "DNS that bypasses AdGuard Home" is off, so Flowmon records nothing new here/)).toBeTruthy()
+    cleanup()
+    renderActivity()
+    expect(await screen.findByText("Nothing recorded")).toBeTruthy()
+    expect(screen.queryByText(/is off/)).toBeNull()
+    cleanup()
+    rules = [rule("bypass", "DNS that bypasses AdGuard Home", false)]
+    renderActivity()
+    expect(await screen.findByText(/Every Rule is off/)).toBeTruthy()
   })
 
   it("says why a delivery failed in words, and the raw text for an error it can't read", async () => {

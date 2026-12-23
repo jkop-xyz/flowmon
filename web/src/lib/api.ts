@@ -1456,6 +1456,10 @@ export type NotificationEvent = {
   note?: string
   /** The error a Data Source failing Event reports, as it was classified when it happened. */
   diagnosis?: Diagnosis
+  /** The DNS servers a bypass Event names; absent for other kinds. */
+  servers?: string[]
+  /** The day's Event of a bypass that was reported before and goes on. */
+  ongoing?: boolean
   deliveries: NotificationDelivery[]
 }
 
@@ -1485,7 +1489,10 @@ export async function fetchNotificationEvents(q: NotificationEventQuery, signal?
   return { events: events.map(parseEvent), total }
 }
 
-/** A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. */
+/**
+ * A run of Events of one Rule, kind and subject, each within 6 hours of the one before it. A subject's
+ * DNS bypass Events are one run, without the daily ones of a bypass that goes on.
+ */
 export type EventRun = {
   rule: string
   ruleName: string

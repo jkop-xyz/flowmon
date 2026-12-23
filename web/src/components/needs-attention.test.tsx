@@ -49,6 +49,7 @@ const event = (n: number, over: Partial<NotificationEvent> = {}): NotificationEv
   subject: "02:00:00:00:00:01",
   title: "Phone bypasses AdGuard Home",
   body: `Phone sent DNS to 198.51.100.${n} instead of AdGuard Home (1 Flow).`,
+  servers: [`198.51.100.${n}`],
   deliveries: [],
   ...over,
 })

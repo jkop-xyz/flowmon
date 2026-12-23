@@ -17,10 +17,13 @@ type DNSServer struct {
 	Last   time.Time `json:"last"`
 }
 
-// DNSUse is one Device's DNS to one server, from raw Flows.
+// DNSUse is one Local Host's DNS to one server, from raw Flows.
 type DNSUse struct {
-	// MAC is the Device, with merged MACs counted as the Device they belong to.
-	MAC    flow.MAC
+	// MAC is the Local Host's Device, with merged MACs counted as the Device they belong to.
+	// It is zero when no Device is known: no MAC, or a router hop's.
+	MAC flow.MAC
+	// Host is the address it sent from.
+	Host   netip.Addr
 	Server netip.Addr
 	Port   uint16
 	Flows  int

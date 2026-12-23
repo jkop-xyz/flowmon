@@ -36,9 +36,10 @@ func (f *fakeDomains) RemoteNames(_ context.Context, ip netip.Addr, _, _ time.Ti
 
 func TestDomainEndpoints(t *testing.T) {
 	fd := &fakeDomains{}
+	settled := true
 	h := New(Options{UI: builtUI, Domains: &DomainOptions{Store: fd, DNSSources: func() int { return 2 },
-		DNSServerAddrs: func(context.Context) map[netip.Addr]bool {
-			return map[netip.Addr]bool{netip.MustParseAddr("192.168.88.2"): true}
+		DNSServerAddrs: func() (map[netip.Addr]bool, bool) {
+			return map[netip.Addr]bool{netip.MustParseAddr("192.168.88.2"): true}, settled
 		},
 		IsExporter: func(a netip.Addr) bool { return a == netip.MustParseAddr("192.168.88.1") }}})
 	rec := get(t, h, "/api/domains?preset=1h&host=192.168.88.44&limit=5")
@@ -64,6 +65,11 @@ func TestDomainEndpoints(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("dns servers lack %s: %s", want, rec.Body)
 		}
+	}
+	// While a source's address is unknown, the page can't say that a server isn't one.
+	settled = false
+	if body := get(t, h, "/api/dns-servers?preset=1h&host=device:3c:5a:b4:00:00:44").Body.String(); !strings.Contains(body, `"dnsSources":0`) || !strings.Contains(body, `"kind":"source"`) {
+		t.Errorf("dns servers while a source is unresolved: %s", body)
 	}
 	if rec := get(t, h, "/api/remote-ips/151.101.0.81/names"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"www.bbc.co.uk"`) {
 		t.Errorf("names: %d %s", rec.Code, rec.Body)

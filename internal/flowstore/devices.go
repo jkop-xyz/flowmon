@@ -141,6 +141,20 @@ func (s *Store) DevicesAt(ctx context.Context, addr netip.Addr) ([]DeviceAddress
 	return s.queryDeviceAddresses(ctx, `WHERE address = ? ORDER BY last_seen DESC, mac`, addr.Unmap().String())
 }
 
+// DevicesByAddress returns the Device that used each address last, for the addresses used
+// since then.
+func (s *Store) DevicesByAddress(ctx context.Context, since time.Time) (map[netip.Addr]flow.MAC, error) {
+	ds, err := s.queryDeviceAddresses(ctx, `WHERE last_seen >= ? ORDER BY last_seen, mac DESC`, since.UTC())
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[netip.Addr]flow.MAC, len(ds))
+	for _, d := range ds {
+		out[d.Address] = d.MAC
+	}
+	return out, nil
+}
+
 // IsRouterMAC reports whether mac is a known router hop.
 func (s *Store) IsRouterMAC(ctx context.Context, mac flow.MAC) (bool, error) {
 	var n int
