@@ -137,3 +137,38 @@ func TestMadeUpCookiesDoNotKeepSessionsOutOfTheCache(t *testing.T) {
 		t.Error("a made-up cookie counts as an ended session")
 	}
 }
+
+// The password changes after a sign-in has checked the one it was given, and before it has
+// its session. The sign-in gets none.
+func TestASignInEndsWhenThePasswordChangesMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	s, err := appstore.Open(ctx, appstore.Config{Driver: appstore.SQLite, Path: filepath.Join(t.TempDir(), "a.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	hash, _ := HashPassword("correct horse battery")
+	u, err := s.CreateUser(ctx, "admin", hash, "admin", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	m := NewManager(func() *appstore.Store {
+		if asked++; asked == 2 { // for the session; the first is for the user
+			if err := s.SetPassword(ctx, u.ID, "x"); err != nil {
+				t.Error(err)
+			}
+		}
+		return s
+	}, Options{Now: func() time.Time { return t0 }})
+	w, err := login(m, "admin", "correct horse battery")
+	if !errors.Is(err, ErrBadCredentials) || len(w.Result().Cookies()) > 0 {
+		t.Errorf("signed in: %v, cookies %v", err, w.Result().Cookies())
+	}
+	if asked != 2 {
+		t.Errorf("the store was asked for %d times, so this test changes the password at the wrong time", asked)
+	}
+	if left, err := s.UserSessions(ctx, u.ID, t0); err != nil || len(left) > 0 {
+		t.Errorf("%d sessions: %v", len(left), err)
+	}
+}

@@ -95,7 +95,7 @@ func TestSessionsAndPasswordReset(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		u, _ := s.CreateUser(ctx, "admin", "old", "admin", t0)
 		sess := Session{TokenHash: "abc", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0, ClientIP: "192.168.88.44", UserAgent: "test"}
-		if err := s.CreateSession(ctx, sess); err != nil {
+		if err := s.CreateSession(ctx, sess, "old"); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.SessionByTokenHash(ctx, "abc", t0.Add(time.Minute))
@@ -125,9 +125,58 @@ func TestSessionsAndPasswordReset(t *testing.T) {
 			t.Errorf("unknown user: %v", err)
 		}
 
-		_ = s.CreateSession(ctx, Session{TokenHash: "old", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0, LastSeenAt: t0})
+		_ = s.CreateSession(ctx, Session{TokenHash: "old", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0, LastSeenAt: t0}, "new")
 		if n, err := s.DeleteExpiredSessions(ctx, t0.Add(time.Second)); err != nil || n != 1 {
 			t.Errorf("expired cleanup: %d %v", n, err)
+		}
+	})
+}
+
+// A sign-in read the account before a change to it. Its session isn't stored after the change,
+// nor while the change waits to be committed.
+func TestCreateSessionNeedsTheAccountAsItWasRead(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		if _, err := s.CreateUser(ctx, "admin", "h", "admin", t0); err != nil {
+			t.Fatal(err)
+		}
+		create := func(u User) error {
+			return s.CreateSession(ctx, Session{TokenHash: u.ID, UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0}, u.PasswordHash)
+		}
+		for name, change := range map[string]func(id string) error{
+			"password": func(id string) error { return s.SetPassword(ctx, id, "new") },
+			"disabled": func(id string) error { return s.UpdateUser(ctx, id, UserChange{Disabled: ptr(true)}) },
+			"deleted":  func(id string) error { return s.DeleteUser(ctx, id) },
+		} {
+			u, err := s.CreateUser(ctx, name, "old", "viewer", t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := change(u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := create(u); !errors.Is(err, ErrNotFound) || hasSession(s, u.ID) {
+				t.Errorf("%s: a session was stored: %v", name, err)
+			}
+		}
+		u, err := s.CreateUser(ctx, "late", "old", "viewer", t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, s.q(`UPDATE users SET password_hash = 'new' WHERE id = ?`), u.ID); err != nil {
+			t.Fatal(err)
+		}
+		created := make(chan error, 1)
+		go func() { created <- create(u) }()
+		time.Sleep(200 * time.Millisecond)
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-created; !errors.Is(err, ErrNotFound) || hasSession(s, u.ID) {
+			t.Errorf("a session was stored beside the change: %v", err)
 		}
 	})
 }
@@ -185,7 +234,7 @@ func TestParseURL(t *testing.T) {
 
 // A password is written into the URL as it is, with each character that means something in
 // a URL. Whatever comes of it, no text made from the URL has a part of the password.
-func TestNoTextQuotesThePasswordOfThePostgresURL(t *testing.T) {
+func TestPostgresURLInTexts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	texts := func(raw string) []string {
@@ -250,6 +299,13 @@ func TestPostgresURLErrorsSayWhatToDo(t *testing.T) {
 	}
 	if err := TestConnection(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "sslmode") {
 		t.Errorf("the reason the driver gives is lost: %v", err)
+	}
+	// Read as host 127.0.0.1 and port 1, where nothing answers.
+	if cfg, err = ParseURL("postgres://127.0.0.1:1/lab#main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := TestConnection(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("%v", err)
 	}
 	for _, good := range []string{
 		"postgres://flowmon:a%23b%2Fc%3Fd%40e@192.0.2.10/lab",

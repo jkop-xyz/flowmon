@@ -8,7 +8,11 @@ import (
 
 func newSession(t *testing.T, s *Store, userID, token string) {
 	t.Helper()
-	if err := s.CreateSession(ctx, Session{TokenHash: token, UserID: userID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0}); err != nil {
+	u, err := s.UserByID(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(ctx, Session{TokenHash: token, UserID: userID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0}, u.PasswordHash); err != nil {
 		t.Fatal(err)
 	}
 }

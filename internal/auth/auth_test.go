@@ -123,7 +123,7 @@ func TestClientIPReadsEveryForwardedForLine(t *testing.T) {
 	}
 }
 
-func TestWrongPasswordsCountForTheAddressTheProxySaw(t *testing.T) {
+func TestLoginLimitsUseTheClientIP(t *testing.T) {
 	m, _, _ := setup(t)
 	m.opts.Proxies = Proxies{Trusted: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}}
 	limited := 0

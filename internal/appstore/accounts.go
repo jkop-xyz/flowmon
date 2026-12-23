@@ -359,10 +359,26 @@ type Session struct {
 	UserAgent  string
 }
 
-// CreateSession stores a session.
-func (s *Store) CreateSession(ctx context.Context, sess Session) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, client_ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)`),
-		sess.TokenHash, sess.UserID, sess.CreatedAt.UnixMilli(), sess.ExpiresAt.UnixMilli(), sess.LastSeenAt.UnixMilli(), sess.ClientIP, sess.UserAgent)
+// CreateSession stores a session for a user who signed in while passwordHash was their
+// password's. If it isn't any more, or the user is disabled or gone, it stores nothing and
+// fails with ErrNotFound: what changed the account has ended its sessions, and this one
+// would come after that.
+func (s *Store) CreateSession(ctx context.Context, sess Session, passwordHash string) error {
+	lock := ""
+	if s.driver == Postgres {
+		lock = " FOR SHARE" // wait for a change that isn't committed yet, as SQLite does for any write
+	}
+	res, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, client_ip, user_agent)
+		SELECT CAST(? AS TEXT), id, CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS TEXT), CAST(? AS TEXT)
+		FROM users WHERE id = ? AND password_hash = ? AND disabled = 0`+lock),
+		sess.TokenHash, sess.CreatedAt.UnixMilli(), sess.ExpiresAt.UnixMilli(), sess.LastSeenAt.UnixMilli(), sess.ClientIP, sess.UserAgent, sess.UserID, passwordHash)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrNotFound
+	}
 	return err
 }
 

@@ -172,6 +172,7 @@ func (m *Manager) reservePassword(a *attempt, r *http.Request, src string, user 
 var (
 	ErrBadCredentials = errors.New("auth: wrong username or password")
 	ErrRateLimited    = errors.New("auth: too many failed logins")
+	ErrAccountChanged = errors.New("auth: the account changed during the sign-in")
 	ErrNoStore        = errors.New("auth: the App Store isn't available")
 	ErrNoSession      = errors.New("auth: not logged in")
 	// ErrUnavailable means the App Store is set up but not answering.
@@ -246,7 +247,9 @@ func (m *Manager) Login(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return appstore.User{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	user.LastLoginAt = a.now
-	if err := m.StartSession(ctx, w, r, user); err != nil {
+	if err := m.StartSession(ctx, w, r, user); errors.Is(err, ErrAccountChanged) {
+		return appstore.User{}, ErrBadCredentials // as if the change had come first
+	} else if err != nil {
 		return user, err
 	}
 	m.rememberDevice(w, r, user.ID, passwordStamp(user.PasswordHash), a.now)
@@ -280,7 +283,8 @@ func spent(l *Limiter, key string, now time.Time) bool {
 	return !ok
 }
 
-// StartSession creates a session for user and sets its cookie.
+// StartSession creates a session for user and sets its cookie. It fails with
+// ErrAccountChanged if the account isn't the one that was read into user any more.
 func (m *Manager) StartSession(ctx context.Context, w http.ResponseWriter, r *http.Request, user appstore.User) error {
 	store := m.store()
 	if store == nil {
@@ -299,7 +303,9 @@ func (m *Manager) StartSession(ctx context.Context, w http.ResponseWriter, r *ht
 	if err := store.CreateSession(ctx, appstore.Session{
 		TokenHash: hashToken(token), UserID: user.ID, CreatedAt: now, ExpiresAt: now.Add(m.opts.TTL), LastSeenAt: now,
 		ClientIP: m.opts.Proxies.ClientIP(r).String(), UserAgent: ua,
-	}); err != nil {
+	}, user.PasswordHash); errors.Is(err, appstore.ErrNotFound) {
+		return ErrAccountChanged
+	} else if err != nil {
 		return err
 	}
 	http.SetCookie(w, m.cookie(r, token, now.Add(m.opts.TTL)))

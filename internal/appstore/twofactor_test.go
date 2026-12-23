@@ -68,7 +68,7 @@ func TestTwoFactorStore(t *testing.T) {
 		}
 
 		// Disabling keeps sessions; an admin's reset ends them and removes everything.
-		if err := s.CreateSession(ctx, Session{TokenHash: "tok", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(1e12), LastSeenAt: t0}); err != nil {
+		if err := s.CreateSession(ctx, Session{TokenHash: "tok", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(1e12), LastSeenAt: t0}, u.PasswordHash); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.DisableTOTP(ctx, u.ID); err != nil {

@@ -297,7 +297,9 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 		return user, method, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	user.LastLoginAt = now
-	if err := m.StartSession(ctx, w, r, user); err != nil {
+	if err := m.StartSession(ctx, w, r, user); errors.Is(err, ErrAccountChanged) {
+		return appstore.User{}, "", ErrBadChallenge
+	} else if err != nil {
 		return user, method, err
 	}
 	m.rememberDevice(w, r, user.ID, stamp, now)
