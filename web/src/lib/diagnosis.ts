@@ -105,11 +105,19 @@ const words: Record<DiagnosisData["code"], (p: Record<string, string>, raw: stri
       "Nothing arrived in that time. Check that the sender still sends here, or raise Quiet after for a sender that is quiet by nature.",
     fixes: [],
   }),
-  secrets_unreadable: () => ({
-    headline: "Its passwords can't be decrypted",
-    cause: "secret.key changed since they were saved, so the source is off. Enter them again.",
-    fixes: ["credentials"],
-  }),
+  secrets_unreadable: (p) =>
+    p.generated === "true"
+      ? {
+          headline: "Its key can't be decrypted",
+          cause:
+            "secret.key changed since the key was made, so the source is off. Rotate the key, then turn the source on and give the sender the new key.",
+          fixes: [],
+        }
+      : {
+          headline: "Its passwords can't be decrypted",
+          cause: "secret.key changed since they were saved, so the source is off. Enter them again.",
+          fixes: ["credentials"],
+        },
   unknown_kind: (p) => ({
     headline: `This version of Flowmon doesn't know ${p.kind ? `"${p.kind}" sources` : "this kind of source"}`,
     cause: "A newer Flowmon added it, so it is off. Upgrade Flowmon, or delete it.",

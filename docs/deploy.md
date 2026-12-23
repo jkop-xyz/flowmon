@@ -209,7 +209,7 @@ Back up the `/data` volume as a whole. It holds:
 | `logs.duckdb` | the Log Store: Log Lines. Back it up with the rest of the volume; the Flow Store's backup download doesn't include it |
 | `flowmon.db` | the App Store, when you chose the built-in SQLite |
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
-| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, and browsers lose their device cookie |
+| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, the keys of OTLP logs and Journal sources have to be rotated and given to their senders, and browsers lose their device cookie |
 | `geoip-downloads/` | downloaded GeoIP databases. No need to back them up; they are downloaded again |
 
 If Flow Data lives in ClickHouse (see [Running Flowmon with ClickHouse](clickhouse.md)), backups cover both places: `flows.duckdb` still holds the settings, Exporters, Devices and Interfaces, and its download doesn't include the raw Flows and Rollups in ClickHouse. Back those up with ClickHouse's `BACKUP`, next to the `/data` backup, and restore both from the same time.
