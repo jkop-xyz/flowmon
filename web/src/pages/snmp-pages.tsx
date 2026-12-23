@@ -229,6 +229,7 @@ export function SNMPDevicePage() {
         </>
       }
     >
+      <RefreshError what="the SNMP device" query={query} />
       <DetailTabs label={`${d.source.name}: sections`} tabs={tabs} />
     </Page>
   )

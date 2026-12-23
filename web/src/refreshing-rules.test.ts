@@ -69,7 +69,9 @@ describe("failed refresh rule", () => {
   })
 
   it("says so above content that a failed refresh left on screen", () => {
-    const wrong = drawn.flatMap((f) => {
+    // By component: two in one file often call their query the same.
+    const parts = drawn.flatMap((f) => f.text.split(/\n(?=(?:export )?(?:function|const) )/).map((text) => ({ name: f.name, text })))
+    const wrong = parts.flatMap((f) => {
       const said = [...f.text.matchAll(/<RefreshError\b[^]*?\/>/g)].map((m) => m[0]).join("\n")
       const replaced = new Set([...f.text.matchAll(/\b(\w+)\.isLoadingError(?: \?|\) (?:\{|return))/g)].map((m) => m[1]))
       return [...replaced].filter((q) => !new RegExp(`\\b${q}\\b`).test(said)).map((q) => `${f.name}: ${q}`)

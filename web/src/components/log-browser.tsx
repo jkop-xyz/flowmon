@@ -94,7 +94,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
   const last = pages[pages.length - 1]
   const cutShort = new Set<LogCutShort>(pages.flatMap((p) => p.cutShort))
   const searched = pages[0]?.searched
-  const noLinesAtAll = !isFiltered(view) && !tailing && !view.group && lines.isSuccess && all.length === 0
+  const noLinesAtAll = !isFiltered(view) && !tailing && !view.group && !!lines.data && all.length === 0
   const shown: LogLine[] = tail.mode === "off" ? all : tail.lines
   const hideHost = hide?.includes("host")
 

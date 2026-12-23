@@ -28,7 +28,7 @@ export function ClassificationHistory({ address }: { address: string }) {
   // Opened from a chart's link: here comes into view once the list is in.
   const { hash, key } = useLocation()
   const anchor = classificationHistoryId(address)
-  useArrival(anchor, query.isSuccess && decodeHash(hash) === `#${anchor}`, key)
+  useArrival(anchor, !!query.data && decodeHash(hash) === `#${anchor}`, key)
   const heading = (
     <SectionHeading
       title="Classification history"

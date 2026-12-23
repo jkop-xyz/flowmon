@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AuditLogCard } from "@/components/audit-log-card"
 import { PublicURLRow } from "@/components/collection-settings"
+import { ClassificationHistory } from "@/components/classification-history"
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { classificationHistoryId } from "@/lib/anchors"
 import { clockTime } from "@/lib/format"
-import { exportersQuery, healthQuery, settingsQuery } from "@/lib/queries"
+import { classificationHistoryQuery, exportersQuery, healthQuery, settingsQuery } from "@/lib/queries"
 import { createQueryClient } from "@/lib/query-client"
 import { ExportersRow } from "@/pages/exporters-page"
 import { DESKTOP, stubViewport } from "@/test/viewport"
@@ -42,10 +44,10 @@ afterEach(() => {
 })
 
 /** Opened by hand, since a link's arrival moves the focus a frame later, away from what is typed. */
-const show = async (ui: ReactNode, row?: RegExp) => {
+const show = async (ui: ReactNode, row?: RegExp, at = "/") => {
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <TooltipProvider>
           <ConfirmProvider>{ui}</ConfirmProvider>
         </TooltipProvider>
@@ -101,6 +103,25 @@ describe("a refresh that fails", () => {
     await act(() => client.refetchQueries({ queryKey: exportersQuery().queryKey }))
     expect(await screen.findByText("the store is busy")).toBeTruthy()
     expect(screen.getByRole("link", { name: "Core, open its page" })).toBeTruthy()
+  })
+
+  it("doesn't take the focus back to a linked list once it is over", async () => {
+    const address = "192.0.2.1"
+    const { queryKey } = classificationHistoryQuery(address)
+    const url = `/api/exporters/${address}/classification-changes`
+    answers[url] = () => json({ changes: [] })
+    await show(<ClassificationHistory address={address} />, undefined, `/#${classificationHistoryId(address)}`)
+    await waitFor(() => expect(document.activeElement?.id).toBe(classificationHistoryId(address)))
+    ;(document.activeElement as HTMLElement).blur()
+
+    answers[url] = busy
+    await act(() => client.refetchQueries({ queryKey }))
+    expect(await screen.findByText("the store is busy")).toBeTruthy()
+    answers[url] = () => json({ changes: [] })
+    await act(() => client.refetchQueries({ queryKey }))
+    await waitFor(() => expect(screen.queryByText("the store is busy")).toBeNull())
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    expect(document.activeElement).toBe(document.body)
   })
 
   it("keeps what is loaded when Load more fails, and says why at the button", async () => {

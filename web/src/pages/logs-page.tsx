@@ -24,7 +24,7 @@ export function LogsPage() {
   const hasLogSource = (sources.data?.sources ?? []).some((s) => sources.data?.kinds.find((k) => k.name === s.kind)?.category === "logs")
   const logKind = sources.data?.kinds.find((k) => k.category === "logs")
   const addLink = logKind ? sourcesLink(logKind.name) : "/sources"
-  const showEmpty = !hasLogSource && sources.isSuccess
+  const showEmpty = !!sources.data && !hasLogSource
 
   return (
     <Page
