@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -217,6 +219,15 @@ func TestConnection(ctx context.Context, cfg Config) error {
 // the URL, and can only guess where the password in it ends.
 func withoutURL(cfg Config, err error) error {
 	if err != nil && cfg.misread {
+		// The reason, without the address it names.
+		var errno syscall.Errno
+		var dns *net.DNSError
+		switch {
+		case errors.As(err, &errno):
+			return fmt.Errorf("%s. %w", errno, errMisread)
+		case errors.As(err, &dns):
+			return fmt.Errorf("%s. %w", dns.Err, errMisread)
+		}
 		return errMisread
 	}
 	pe, ok := errors.AsType[*pgconn.ParseConfigError](err)

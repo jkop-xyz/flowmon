@@ -60,8 +60,7 @@ func (p Proxies) ClientIP(r *http.Request) netip.Addr {
 
 // IsHTTPS reports whether the browser reached Flowmon over HTTPS: directly, or through a
 // trusted proxy that says so in X-Forwarded-Proto. The first value is the browser's side of
-// a chain of proxies. A client that sends the header itself only changes the Secure
-// attribute of its own cookies.
+// a chain of proxies. It decides only the Secure attribute of that browser's cookies.
 func (p Proxies) IsHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
