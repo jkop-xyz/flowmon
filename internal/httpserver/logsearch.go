@@ -28,22 +28,25 @@ type LogSearchLimits struct {
 	// TailMaxAge is how long one tail stream lasts before it ends; the browser reconnects
 	// from the last event ID, which checks the caller again from the start.
 	TailMaxAge time.Duration
+	// TailKeepAlive is how often a tail says where it is, which also keeps a proxy from
+	// ending a quiet stream.
+	TailKeepAlive time.Duration
 }
 
 const (
-	defaultLogTimeout   = 10 * time.Second
-	defaultRegexRange   = 24 * time.Hour
-	defaultTailPoll     = 500 * time.Millisecond
-	defaultTailMaxAge   = time.Hour
-	tailKeepAlive       = 15 * time.Second
-	tailPage            = 500
-	defaultTailBacklog  = logstore.DefaultLimit
-	defaultFacetLimit   = 50
-	maxFacetLimit       = 1000
-	maxLogParamValues   = 50
-	cutShortTimeout     = "timeout"
-	cutShortRegexRange  = "regexRange"
-	cutShortSessionSize = "limit"
+	defaultLogTimeout    = 10 * time.Second
+	defaultRegexRange    = 24 * time.Hour
+	defaultTailPoll      = 500 * time.Millisecond
+	defaultTailMaxAge    = time.Hour
+	defaultTailKeepAlive = 15 * time.Second
+	tailPage             = 500
+	defaultTailBacklog   = logstore.DefaultLimit
+	defaultFacetLimit    = 50
+	maxFacetLimit        = 1000
+	maxLogParamValues    = 50
+	cutShortTimeout      = "timeout"
+	cutShortRegexRange   = "regexRange"
+	cutShortSessionSize  = "limit"
 	// cutShortStore means the Log Store couldn't be read, so System logs shows the ring buffer only.
 	cutShortStore = "store"
 )
@@ -60,6 +63,9 @@ func (l LogSearchLimits) withDefaults() LogSearchLimits {
 	}
 	if l.TailMaxAge <= 0 {
 		l.TailMaxAge = defaultTailMaxAge
+	}
+	if l.TailKeepAlive <= 0 {
+		l.TailKeepAlive = defaultTailKeepAlive
 	}
 	return l
 }
@@ -476,7 +482,9 @@ func withoutSource(ls []logstore.LogLine, source string) []logstore.LogLine {
 // tailLogs streams new lines as Server-Sent Events until the client goes away, Flowmon
 // stops, the stream reaches lim.TailMaxAge, or the caller no longer holds the route's permission (checked on
 // every tick). Each "lines" event carries a JSON array and the cursor as its id, so a
-// reconnecting EventSource sends Last-Event-ID and resumes without a gap or a repeat.
+// reconnecting EventSource sends Last-Event-ID and resumes without a gap or a repeat. A
+// "position" event has only the id: at the start and as the keep-alive, because lines that
+// match may not come for days.
 func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes, lim LogSearchLimits, q logQuery) {
 	src := lr.src
 	rc := http.NewResponseController(w)
@@ -544,7 +552,21 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 	if _, err := fmt.Fprint(w, "retry: 2000\n\n"); err != nil || rc.Flush() != nil {
 		return
 	}
-	if len(backlog) > 0 && !send(backlog, cur) {
+	position := func() bool {
+		event := ": keep-alive\n\n" // an empty Log Store has no position
+		if cur != "" {
+			event = fmt.Sprintf("id: %s\nevent: position\ndata: {}\n\n", cur)
+		}
+		if _, err := fmt.Fprint(w, event); err != nil {
+			return false
+		}
+		return rc.Flush() == nil
+	}
+	if len(backlog) > 0 {
+		if !send(backlog, cur) {
+			return
+		}
+	} else if !position() {
 		return
 	}
 
@@ -563,7 +585,7 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 	defer expired.Stop()
 	tick := time.NewTicker(lim.TailPoll)
 	defer tick.Stop()
-	keepAlive := time.NewTicker(tailKeepAlive)
+	keepAlive := time.NewTicker(lim.TailKeepAlive)
 	defer keepAlive.Stop()
 	for {
 		select {
@@ -572,10 +594,7 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 		case <-expired.C:
 			return
 		case <-keepAlive.C:
-			if !stillAllowed() {
-				return
-			}
-			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil || rc.Flush() != nil {
+			if !stillAllowed() || !position() {
 				return
 			}
 		case <-tick.C:

@@ -42,6 +42,9 @@ class FakeSource extends EventTarget {
   lines(id: string, ...messages: string[]) {
     this.dispatchEvent(new MessageEvent("lines", { data: JSON.stringify(messages.map((message) => ({ message }))), lastEventId: id }))
   }
+  position(id: string) {
+    this.dispatchEvent(new MessageEvent("position", { data: "{}", lastEventId: id }))
+  }
 }
 
 let client: QueryClient
@@ -99,6 +102,28 @@ describe("useLogTail", () => {
     })
     expect(result.current.stream.state).toBe("open")
     expect(result.current.tail).toMatchObject({ mode: "live", lines: [{ message: "two" }, { message: "one" }] })
+  })
+
+  it("opens a stream again from where it was, also when no line matched since", async () => {
+    const { result } = tail()
+    const after = () => new URL(source().url, "http://x").searchParams.get("after")
+    act(() => {
+      source().opened()
+      source().position("5")
+      source().failed()
+    })
+    await wait(1000)
+    expect(after()).toBe("5")
+    act(() => {
+      source().opened()
+      source().lines("7", "one")
+      source().position("9")
+      source().failed()
+    })
+    await wait(1000)
+    expect(FakeSource.all).toHaveLength(3)
+    expect(after()).toBe("9")
+    expect(result.current.tail).toMatchObject({ mode: "live", lines: [{ message: "one" }] })
   })
 
   it("leaves a stream that only ended to the browser", async () => {

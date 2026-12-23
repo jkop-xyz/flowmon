@@ -32,7 +32,7 @@ async function refusal(path: string, answer: Response) {
  *
  * The browser reconnects on its own after a stream that ended, but gives up when the answer is
  * an error, as from a proxy while Flowmon restarts. The stream is then opened again from the
- * last line it sent, with a pause that grows, until the server says it won't have it.
+ * last position it gave, with a pause that grows, until the server says it won't have it.
  */
 export function useLogTail(api: LogApi, query: string) {
   const queryClient = useQueryClient()
@@ -73,6 +73,9 @@ export function useLogTail(api: LogApi, query: string) {
         last = event.lastEventId
         setStream(open)
         dispatch({ type: "lines", lines: JSON.parse(event.data) as LogLine[] })
+      })
+      source.addEventListener("position", (e) => {
+        last = (e as MessageEvent<string>).lastEventId
       })
       source.addEventListener("reset", () => {
         source?.close()
