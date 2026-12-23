@@ -369,14 +369,10 @@ func serve(stderr io.Writer) int {
 		},
 		Logger: component("devices"),
 	})
-	// Domain Attribution: the lookups of the last day, then each one AdGuard Home sources
+	// Domain Attribution: the lookups stored before, then each one AdGuard Home sources
 	// store as they come.
 	attributor := domains.NewAttributor()
-	if qs, err := data.DNSQueries(ctx, time.Now().Add(-domains.Window), time.Now().Add(time.Minute), 10_000_000); err != nil {
-		logger.Error("loading DNS Queries for Domain Attribution", "err", err)
-	} else {
-		attributor.Add(lookupsFrom(qs))
-	}
+	loadLookups(ctx, logger, data, attributor, time.Now())
 	attribute := func(f *flow.Flow) {
 		if f.Domain == "" && (f.Direction == flow.DirectionInbound || f.Direction == flow.DirectionOutbound) {
 			f.Domain = attributor.Name(f.Local, f.Peer, f.Start)
@@ -982,6 +978,16 @@ func check(stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// loadLookups gives a the stored lookups that can still name a Flow exported at now or later.
+func loadLookups(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor, now time.Time) {
+	qs, err := store.DNSQueries(ctx, now.Add(-domains.Reach), now.Add(time.Minute), 10_000_000)
+	if err != nil {
+		logger.Error("loading DNS Queries for Domain Attribution", "err", err)
+		return
+	}
+	a.Add(lookupsFrom(qs))
 }
 
 // lookupsFrom turns stored DNS Queries into what Domain Attribution needs. Blocked
