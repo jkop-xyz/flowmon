@@ -59,6 +59,10 @@ type Manager struct {
 
 	mu    sync.Mutex
 	cache map[string]cached
+	// revokes counts the times sessions were dropped from cache because they ended or
+	// their user changed. A session read from the App Store is cached only when it is the
+	// same after as before, so what was read before a change doesn't outlive it.
+	revokes uint64
 	// touched is when each API token's last use was written.
 	touched map[string]time.Time
 	// pending holds password logins waiting for their second factor, by token hash.
@@ -333,6 +337,7 @@ func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (appstore.U
 
 	m.mu.Lock()
 	hit, ok := m.cache[key]
+	revokes := m.revokes
 	m.mu.Unlock()
 	if ok && now.Sub(hit.checked) < m.opts.CacheTTL {
 		return hit.user, nil
@@ -369,37 +374,86 @@ func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (appstore.U
 		return outage(err)
 	}
 	if user.Disabled {
+		m.forget(key)
 		return appstore.User{}, ErrNoSession
 	}
 	// Extend the session at most once per cache period, not on every request.
 	_ = store.TouchSession(ctx, key, now, now.Add(m.opts.TTL))
 
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.revokes != revokes {
+		return user, nil // the next request reads it again
+	}
 	if len(m.cache) > 1000 {
 		m.cache = map[string]cached{}
 	}
 	m.cache[key] = cached{user: user, checked: now}
-	m.mu.Unlock()
 	return user, nil
 }
 
+// forget drops a session the App Store was just found not to have. It isn't counted in
+// revokes, or requests with made-up cookies would keep real sessions out of the cache.
 func (m *Manager) forget(key string) {
 	m.mu.Lock()
 	delete(m.cache, key)
 	m.mu.Unlock()
 }
 
+// revoke drops the cached sessions ended says have ended. The App Store must already have
+// ended or changed them: a request reading it before that is kept from caching what it read.
+func (m *Manager) revoke(ended func(key, userID string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.revokes++
+	for key, c := range m.cache {
+		if ended(key, c.user.ID) {
+			delete(m.cache, key)
+		}
+	}
+}
+
 // Revoke drops every cached session of a user, so a changed role, a disabled account
 // or a new password takes effect on their next request instead of when the cache
 // expires. The App Store must already have ended or changed their sessions.
 func (m *Manager) Revoke(userID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for key, c := range m.cache {
-		if c.user.ID == userID {
-			delete(m.cache, key)
+	m.revoke(func(_, id string) bool { return id == userID })
+}
+
+// WatchInterval is how often Watch looks for sessions that ended elsewhere.
+const WatchInterval = 5 * time.Second
+
+// Watch drops cached sessions that something else ended in the App Store, every interval
+// until ctx is done. `flowmon admin reset-password` and reset-2fa run in a process of
+// their own, so nothing calls Revoke for them.
+func (m *Manager) Watch(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.dropEnded(ctx)
 		}
 	}
+}
+
+// dropEnded asks the App Store which sessions it has and drops the others from the cache.
+// While it doesn't answer they stay, as they do in Authenticate.
+func (m *Manager) dropEnded(ctx context.Context) {
+	m.mu.Lock()
+	n := len(m.cache)
+	m.mu.Unlock()
+	store := m.store()
+	if n == 0 || store == nil || !m.opts.Available() {
+		return
+	}
+	live, err := store.SessionHashes(ctx)
+	if err != nil {
+		return
+	}
+	m.revoke(func(key, _ string) bool { return !live[key] })
 }
 
 // TokenHash returns the key of the request's session, or "" without a cookie.
@@ -413,7 +467,9 @@ func (m *Manager) TokenHash(r *http.Request) string {
 
 // EndSession ends the session with the given token hash.
 func (m *Manager) EndSession(ctx context.Context, tokenHash string) error {
-	m.forget(tokenHash)
+	// After the App Store ended it, and also when it couldn't: this server's memory at
+	// least no longer vouches for it.
+	defer m.revoke(func(key, _ string) bool { return key == tokenHash })
 	if store := m.store(); store != nil {
 		return store.DeleteSession(ctx, tokenHash)
 	}
@@ -429,13 +485,7 @@ func (m *Manager) EndOtherSessions(ctx context.Context, userID, keepTokenHash st
 	if err := store.DeleteOtherSessions(ctx, userID, keepTokenHash); err != nil {
 		return err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for key, c := range m.cache {
-		if c.user.ID == userID && key != keepTokenHash {
-			delete(m.cache, key)
-		}
-	}
+	m.revoke(func(key, id string) bool { return id == userID && key != keepTokenHash })
 	return nil
 }
 
@@ -453,10 +503,8 @@ func (m *Manager) Logout(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil || c.Value == "" {
 		return nil
 	}
-	key := hashToken(c.Value)
-	m.forget(key)
-	if store := m.store(); store != nil {
-		return store.DeleteSession(ctx, key)
+	if err := m.EndSession(ctx, hashToken(c.Value)); !errors.Is(err, ErrNoStore) {
+		return err
 	}
 	return nil
 }

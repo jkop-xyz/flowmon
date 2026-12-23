@@ -383,6 +383,24 @@ func (s *Store) SessionByTokenHash(ctx context.Context, tokenHash string, now ti
 	return sess, nil
 }
 
+// SessionHashes returns the token hashes of all sessions.
+func (s *Store) SessionHashes(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT token_hash FROM sessions`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out[h] = true
+	}
+	return out, rows.Err()
+}
+
 // TouchSession extends a session's expiry (sliding sessions).
 func (s *Store) TouchSession(ctx context.Context, tokenHash string, seen, expires time.Time) error {
 	_, err := s.db.ExecContext(ctx, s.q(`UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?`), seen.UnixMilli(), expires.UnixMilli(), tokenHash)
