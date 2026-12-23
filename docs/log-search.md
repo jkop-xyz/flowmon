@@ -8,7 +8,7 @@ Filters, the same on `GET /api/logs`, `/api/logs/facets` and `/api/logs/tail`. A
 |---|---|
 | `from`, `to` | RFC 3339 times; `from` is included, `to` is not. |
 | `source`, `host`, `app`, `unit`, `container` | Exact value; repeat the parameter to match any of several. |
-| `excludeSource` | A Data Source ID whose lines are left out, whatever `source` says; repeat for several. The Logs page sends `excludeSource=flowmon` to hide Flowmon's own lines until asked. |
+| `excludeSource` | A Data Source ID whose lines are left out, whatever `source` says; repeat for several. The Logs page sends `excludeSource=flowmon` when **Flowmon's own lines** is off. |
 | `severity` | Minimum severity, by name (`warning`) or number (`4`); more severe lines match too. |
 | `q` | Message contains this text, ignoring case. |
 | `regex` | Message matches this RE2 expression, case sensitive unless it starts with `(?i)`. Searches at most the newest 24 hours of the range. |

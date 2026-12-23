@@ -72,7 +72,7 @@ export function LogFilters({
   labels = {},
   ownLines,
 }: {
-  /** Offers a switch for Flowmon's own lines, which are hidden by default. */
+  /** Offers a switch that hides Flowmon's own lines. */
   ownLines?: boolean
   /** Dimensions with no menu, and no grouping. */
   hide?: Dimension[]
@@ -171,7 +171,7 @@ export function LogFilters({
         </label>
         {ownLines && (
           <label className="flex items-center gap-2 text-sm">
-            <Switch checked={view.own || view.source === flowmonSource} disabled={view.source === flowmonSource} onCheckedChange={(on) => onChange({ ...view, own: on })} aria-label="Flowmon's own lines" />
+            <Switch checked={view.own !== false || view.source === flowmonSource} disabled={view.source === flowmonSource} onCheckedChange={(on) => onChange({ ...view, own: on })} aria-label="Flowmon's own lines" />
             Flowmon's own lines
           </label>
         )}

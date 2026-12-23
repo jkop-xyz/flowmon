@@ -21,6 +21,8 @@ import {
   isFiltered,
   logQuery,
   parseLogView,
+  readOwnLines,
+  storeOwnLines,
   toJSONL,
   withLogView,
   type Dimension,
@@ -35,8 +37,11 @@ import { logFacetsQuery, logLinesQuery } from "@/lib/queries"
 /** The view, kept in the URL next to the time range, so a filtered view can be linked to and survives a reload. */
 function useLogView() {
   const [params, setParams] = useSearchParams()
-  const view = useMemo(() => parseLogView(params), [params])
-  const setView = (next: LogView) => setParams((prev) => withLogView(prev, next), { replace: true })
+  const named = useMemo(() => parseLogView(params), [params])
+  const view = useMemo(() => ({ ...named, own: named.own ?? readOwnLines() }), [named])
+  // The URL says whether Flowmon's own lines show only once a link or the switch did.
+  const setView = (next: LogView) =>
+    setParams((prev) => withLogView(prev, { ...next, own: next.own === view.own ? named.own : next.own }), { replace: true })
   return { view, setView }
 }
 
@@ -48,10 +53,12 @@ export type LogBrowserProps = {
   hide?: Dimension[]
   /** Another name for a dimension's menu. */
   labels?: Partial<Record<Dimension, string>>
-  /** Flowmon's own lines are hidden until a switch asks for them (for those who may read them). */
+  /** Offers a switch that hides Flowmon's own lines (for those who may read them). */
   ownLines?: boolean
   /** Shown instead of the card when no line exists at all and nothing is filtered. */
   emptyWhenNoLines?: ReactNode
+  /** Said above the lines, but not above `emptyWhenNoLines`. */
+  notice?: ReactNode
   /** Adds a Download button that saves the shown lines as JSON Lines under this file name prefix. */
   downloadAs?: string
   /** Notes below the table: why lines may be missing. */
@@ -61,7 +68,7 @@ export type LogBrowserProps = {
 }
 
 /** The table, filters, Live tail, groups and Sessions of Log Lines, over whichever API it is given. */
-export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, downloadAs, notes, histogram }: LogBrowserProps) {
+export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, notice, downloadAs, notes, histogram }: LogBrowserProps) {
   const { range } = useTimeRange()
   const { view, setView } = useLogView()
 
@@ -102,6 +109,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
 
   return (
     <>
+      {notice}
       <Section
         title="Log lines"
         description={
@@ -124,7 +132,10 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
           facets={facets.data}
           tailOn={tailing}
           onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
-          onChange={apply}
+          onChange={(next) => {
+            if (next.own !== undefined && next.own !== view.own) storeOwnLines(next.own)
+            apply(next)
+          }}
           hide={hide}
           labels={labels}
           ownLines={ownLines}
@@ -133,7 +144,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
         {histogram && !tailing && (
           <LogHistogram
             view={view}
-            hideOwn={ownLines}
+            mayHideOwn={ownLines}
             subject={logsWindowSubject(view, all)}
             onSeverity={(severity) => apply({ ...view, severity })}
           />

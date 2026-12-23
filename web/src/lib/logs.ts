@@ -99,8 +99,8 @@ export type LogView = {
   group: Grouping | ""
   /** The span ID whose Session is open. */
   session: string
-  /** Flowmon's own lines are shown too (Logs hides them until asked). */
-  own: boolean
+  /** Whether Flowmon's own lines are shown too; undefined follows what this browser last chose (readOwnLines). */
+  own?: boolean
 }
 
 export const emptyView: LogView = {
@@ -119,11 +119,30 @@ export const emptyView: LogView = {
   mention: "",
   group: "",
   session: "",
-  own: false,
 }
 
 /** The Data Source ID of Flowmon's own logs, which a Rule never matches (internal/logstore FlowmonSource). */
 export const flowmonSource = "flowmon"
+
+const ownLinesKey = "flowmon-logs-own"
+
+/** Whether the Logs page shows Flowmon's own lines when its address doesn't say: yes, unless this browser switched them off. */
+export function readOwnLines(): boolean {
+  try {
+    return localStorage.getItem(ownLinesKey) !== "0"
+  } catch {
+    // Storage can be unavailable (private mode, blocked cookies); show them.
+    return true
+  }
+}
+
+export function storeOwnLines(on: boolean) {
+  try {
+    localStorage.setItem(ownLinesKey, on ? "1" : "0")
+  } catch {
+    // Not remembered; the address still says it.
+  }
+}
 
 /** The filters a link can set that no menu shows. */
 const originKeys = ["device", "address", "mention"] as const
@@ -150,7 +169,7 @@ export function parseLogView(params: URLSearchParams): LogView {
     mention: params.get("mention") ?? "",
     group: groupings.find((g) => g === group) ?? "",
     session: params.get("session") ?? "",
-    own: params.get("own") === "1",
+    own: params.has("own") ? params.get("own") !== "0" : undefined,
   }
 }
 
@@ -162,7 +181,7 @@ export function withLogView(params: URLSearchParams, view: LogView): URLSearchPa
     if (view[key]) next.set(key, view[key])
   }
   for (const f of view.fields) next.append("field", f)
-  if (view.own) next.set("own", "1")
+  if (view.own !== undefined) next.set("own", view.own ? "1" : "0")
   return next
 }
 
@@ -173,9 +192,9 @@ export function isFiltered(view: LogView): boolean {
 
 /**
  * The filters as the log search API takes them. `window` bounds the time; Live tail has none.
- * `hideOwn` leaves Flowmon's own lines out, unless the view asks for them or for that Data Source.
+ * `mayHideOwn` leaves Flowmon's own lines out when the view hides them, unless it asks for that Data Source.
  */
-export function logQuery(view: LogView, window?: { from: Date; to: Date }, hideOwn = false): URLSearchParams {
+export function logQuery(view: LogView, window?: { from: Date; to: Date }, mayHideOwn = false): URLSearchParams {
   const p = new URLSearchParams()
   if (window) {
     p.set("from", window.from.toISOString())
@@ -185,7 +204,7 @@ export function logQuery(view: LogView, window?: { from: Date; to: Date }, hideO
     if (view[key]) p.set(key, view[key])
   }
   for (const f of view.fields) p.append("field", f)
-  if (hideOwn && !view.own && view.source !== flowmonSource) p.append("excludeSource", flowmonSource)
+  if (mayHideOwn && view.own === false && view.source !== flowmonSource) p.append("excludeSource", flowmonSource)
   return p
 }
 

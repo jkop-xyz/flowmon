@@ -70,6 +70,7 @@ const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices"
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock.mockReset())
+  localStorage.clear()
   // Radix's Select, which the filter menus are, needs these in jsdom.
   Element.prototype.scrollIntoView = () => {}
   Element.prototype.hasPointerCapture = () => false
@@ -100,17 +101,43 @@ describe("the links on Logs", () => {
 })
 
 describe("Logs and Flowmon's own lines", () => {
-  it("asks for the lines without Flowmon's own by default, and with them once the switch is on", async () => {
-    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+  const excluded = () => logRequests().map((u) => new URL(u, "http://x").searchParams.getAll("excludeSource").join())
+  const own = () => screen.getByRole("switch", { name: "Flowmon's own lines" })
+  const open = async (at?: string) => {
+    cleanup()
+    fetchMock.mockClear()
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog], at })
     await screen.findByText("session opened")
     expect(logRequests().length).toBeGreaterThan(0)
-    expect(logRequests().every((u) => new URL(u, "http://x").searchParams.getAll("excludeSource").join() === "flowmon")).toBe(true)
+  }
+
+  it("shows them until they are switched off, and remembers that", async () => {
+    await open()
+    expect(excluded().some(Boolean)).toBe(false)
 
     fetchMock.mockClear()
-    await userEvent.click(screen.getByRole("switch", { name: "Flowmon's own lines" }))
+    await userEvent.click(own())
     await screen.findByText("session opened")
-    expect(logRequests().length).toBeGreaterThan(0)
-    expect(logRequests().some((u) => new URL(u, "http://x").searchParams.has("excludeSource"))).toBe(false)
+    expect(excluded()).toContain("flowmon")
+    expect(own().getAttribute("aria-checked")).toBe("false")
+
+    await open()
+    expect(excluded().every((s) => s === "flowmon")).toBe(true)
+    // A link that asks for them, such as from Diagnostics, still shows them.
+    await open("/logs?own=1")
+    expect(excluded().some(Boolean)).toBe(false)
+
+    await open()
+    await userEvent.click(own())
+    await open()
+    expect(excluded().some(Boolean)).toBe(false)
+  })
+
+  it("says that no sender is set up while only Flowmon's own lines show", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [] })
+    await screen.findByText("session opened")
+    expect(screen.getByText(/new lines come only from Flowmon itself/)).toBeTruthy()
+    expect(screen.getByRole("link", { name: "Add a log sender" }).getAttribute("href")).toBe("/sources#kind-otlp")
   })
 
   it("offers the switch only to someone who may read Flowmon's own logs", async () => {
