@@ -296,7 +296,6 @@ export function TrafficChart<K extends string>({
           boundary={selectable.boundary ?? box}
           onDismiss={picked.dismiss}
           onClear={() => picked.select(null)}
-          clearButton={!selectable.state}
         />
       )}
       {empty && (

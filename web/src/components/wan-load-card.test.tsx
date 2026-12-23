@@ -114,13 +114,26 @@ describe("the WAN load card", () => {
     expect(zoomed.get("to")).toMatch(/^2026-12-17T16:\d\d:00Z$/)
   })
 
-  it("keeps the window when a link in the panel is pressed, and has one Clear button", async () => {
+  it("has a Clear button on the popover that clears the window, and the panel with it", async () => {
+    const user = userEvent.setup()
+    renderCard()
+    const chart = screen.getByRole("group", { name: /^Chart\./ })
+    chart.focus()
+    await user.keyboard("{ArrowLeft}")
+    const popover = await screen.findByRole("group", { name: /^Selected window/ })
+    await screen.findByRole("heading", { name: /^Who used the line/ })
+    await user.click(within(popover).getByRole("button", { name: "Clear" }))
+    expect(screen.queryByRole("group", { name: /^Selected window/ })).toBeNull()
+    expect(screen.queryByRole("heading", { name: /^Who used the line/ })).toBeNull()
+    expect(document.activeElement).toBe(chart)
+  })
+
+  it("keeps the window when a link in the panel is pressed", async () => {
     const user = userEvent.setup()
     renderCard()
     screen.getByRole("group", { name: /^Chart\./ }).focus()
     await user.keyboard("{ArrowLeft}")
     await screen.findByRole("group", { name: /^Selected window/ })
-    expect(screen.getAllByRole("button", { name: "Clear the selection" })).toHaveLength(1)
     const remotes = (await screen.findByRole("heading", { name: "Remote IPs" })).parentElement!
     await user.click(await within(remotes).findByRole("link", { name: /198\.51\.100\.10/ }))
     expect(screen.getByLabelText("page").textContent).toBe("/remote/198.51.100.10")
