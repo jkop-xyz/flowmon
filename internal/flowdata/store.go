@@ -108,7 +108,8 @@ type Store interface {
 	InterfacePeaks(ctx context.Context, ifaces []InterfaceRef, from, to time.Time, step time.Duration) ([]InterfacePeak, error)
 	// LatestHealth leaves HealthNow.Boot nil: when a device booted is state.
 	LatestHealth(ctx context.Context, source string) (map[string]HealthNow, error)
-	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]HealthPoint, error)
+	// HealthSeries is a device's readings over [from, to), in buckets of step.
+	HealthSeries(ctx context.Context, source string, from, to time.Time) (points []HealthPoint, step time.Duration, err error)
 	SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]SNMPHour, error)
 	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]InterfaceHour, error)
 	ObserveSeen(ctx context.Context, src SeenSource, g Granularity, from, to time.Time, devs Devices) ([]Seen, error)

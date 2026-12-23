@@ -80,7 +80,7 @@ func (r *Router) Flows(ctx context.Context, q FlowQuery) (FlowPage, error) {
 	return r.read().Flows(ctx, q)
 }
 
-func (r *Router) HealthSeries(ctx context.Context, source string, from time.Time, to time.Time) ([]HealthPoint, error) {
+func (r *Router) HealthSeries(ctx context.Context, source string, from time.Time, to time.Time) (points []HealthPoint, step time.Duration, err error) {
 	return r.read().HealthSeries(ctx, source, from, to)
 }
 

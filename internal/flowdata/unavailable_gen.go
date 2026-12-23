@@ -129,7 +129,7 @@ func (u Unavailable) Flows(_ context.Context, _ FlowQuery) (r0 FlowPage, err err
 	return
 }
 
-func (u Unavailable) HealthSeries(_ context.Context, _ string, _ time.Time, _ time.Time) (r0 []HealthPoint, err error) {
+func (u Unavailable) HealthSeries(_ context.Context, _ string, _ time.Time, _ time.Time) (points []HealthPoint, step time.Duration, err error) {
 	err = u.err
 	return
 }

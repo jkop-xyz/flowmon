@@ -175,6 +175,8 @@ func (s *Store) Counts(ctx context.Context, t flowdata.Table, from, to time.Time
 	switch t {
 	case flowdata.TableIfaceHour:
 		tables, what = s.tablesOf(s.ifaceTables, ifaceTable, flowdata.Hour, from, to), "seconds"
+	case flowdata.TableHealthHour:
+		tables, what = []string{string(t)}, "n"
 	case flowdata.TableRollupMinute:
 		tables = s.rollupTablesFor(flowdata.Minute, from, to)
 	case flowdata.TableRollupHour:

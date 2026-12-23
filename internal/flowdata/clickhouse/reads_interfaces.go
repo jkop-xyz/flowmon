@@ -221,24 +221,29 @@ func (s *Store) LatestHealth(ctx context.Context, source string) (map[string]flo
 	return out, rows.Err()
 }
 
-// HealthSeries returns a device's readings over [from, to): minute buckets for ranges
-// under a day, hour buckets otherwise. Buckets without a poll are left out.
-func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, error) {
+// HealthSeries returns a device's readings over [from, to), and how wide the buckets are: a
+// minute for ranges under a day, an hour otherwise or where the minutes are gone
+// (flowdata.HealthGranularity). Buckets without a poll are left out.
+func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, time.Duration, error) {
 	if !to.After(from) || to.Sub(from) > flowdata.MaxRange {
-		return nil, flowdata.ErrInvalidRange
+		return nil, 0, flowdata.ErrInvalidRange
 	}
-	table, sel, g := specByTable[flowdata.TableHealthMinute], `bucket, metric, value`, time.Minute
-	if to.Sub(from) >= 24*time.Hour {
-		table, sel, g = specByTable[flowdata.TableHealthHour], `bucket, metric, sum(total) / sum(n)`, time.Hour
+	g, err := flowdata.HealthGranularity(ctx, s, from, to)
+	if err != nil {
+		return nil, 0, err
+	}
+	table, sel := specByTable[flowdata.TableHealthMinute], `bucket, metric, value`
+	if g == flowdata.Hour {
+		table, sel = specByTable[flowdata.TableHealthHour], `bucket, metric, sum(total) / sum(n)`
 	}
 	var a args
-	q := `SELECT ` + sel + ` FROM ` + s.table(table) + ` WHERE source = ` + a.add(source) + ` AND bucket >= ` + a.time(from.UTC().Truncate(g)) + ` AND bucket < ` + a.time(to)
-	if g == time.Hour {
+	q := `SELECT ` + sel + ` FROM ` + s.table(table) + ` WHERE source = ` + a.add(source) + ` AND bucket >= ` + a.time(from.UTC().Truncate(g.Bucket())) + ` AND bucket < ` + a.time(to)
+	if g == flowdata.Hour {
 		q += ` GROUP BY bucket, metric`
 	}
 	rows, err := s.read.Query(s.rctx(ctx), q+` ORDER BY bucket`, a...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []flowdata.HealthPoint{}
@@ -247,7 +252,7 @@ func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.T
 		var metric string
 		var v float64
 		if err := rows.Scan(&t, &metric, &v); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		t = t.UTC()
 		if len(out) == 0 || !out[len(out)-1].T.Equal(t) {
@@ -255,7 +260,7 @@ func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.T
 		}
 		out[len(out)-1].Metrics[metric] = v
 	}
-	return out, rows.Err()
+	return out, g.Bucket(), rows.Err()
 }
 
 // SNMPHours returns an interface's hours in [from, to), oldest first.

@@ -42,20 +42,24 @@ func (s *Store) LatestHealth(ctx context.Context, source string) (map[string]flo
 	return out, rows.Err()
 }
 
-// HealthSeries returns a device's readings over [from, to): minute buckets for ranges
-// under a day, hour buckets otherwise. Buckets without a poll are left out.
-func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, error) {
+// HealthSeries returns a device's readings over [from, to), and how wide the buckets are: a
+// minute for ranges under a day, an hour otherwise or where the minutes are gone
+// (flowdata.HealthGranularity). Buckets without a poll are left out.
+func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, time.Duration, error) {
 	if !to.After(from) || to.Sub(from) > flowdata.MaxRange {
-		return nil, flowdata.ErrInvalidRange
+		return nil, 0, flowdata.ErrInvalidRange
+	}
+	g, err := flowdata.HealthGranularity(ctx, s, from, to)
+	if err != nil {
+		return nil, 0, err
 	}
 	q := `SELECT bucket, metric, value FROM health_minute WHERE source = ? AND bucket >= ? AND bucket < ?`
-	g := time.Minute
-	if to.Sub(from) >= 24*time.Hour {
-		q, g = `SELECT bucket, metric, total / n FROM health_hour WHERE source = ? AND bucket >= ? AND bucket < ?`, time.Hour
+	if g == flowdata.Hour {
+		q = `SELECT bucket, metric, total / n FROM health_hour WHERE source = ? AND bucket >= ? AND bucket < ?`
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY bucket`, source, from.UTC().Truncate(g), to.UTC())
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY bucket`, source, from.UTC().Truncate(g.Bucket()), to.UTC())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []flowdata.HealthPoint{}
@@ -64,7 +68,7 @@ func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.T
 		var metric string
 		var v float64
 		if err := rows.Scan(&t, &metric, &v); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		t = t.UTC()
 		if len(out) == 0 || !out[len(out)-1].T.Equal(t) {
@@ -72,7 +76,7 @@ func (s *Store) HealthSeries(ctx context.Context, source string, from, to time.T
 		}
 		out[len(out)-1].Metrics[metric] = v
 	}
-	return out, rows.Err()
+	return out, g.Bucket(), rows.Err()
 }
 
 // WriteHealth records a poll's readings in its minute and hour (series.HealthWriter). A
