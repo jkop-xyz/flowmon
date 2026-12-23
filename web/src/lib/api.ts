@@ -321,7 +321,8 @@ export type TopItem = {
 export type TopResult = {
   from: string
   to: string
-  source: Source
+  /** "day" only for Remote IPs, from their daily lists. */
+  source: Source | "day"
   items: TopItem[]
   totalBytes: number
   estimatedBytes: number
@@ -565,6 +566,7 @@ export const retryGeoIP = () => postJSON<GeoIPStatus>("/api/geoip/refresh", {})
 
 /** Where an answer about Remote IPs came from, and what it can't include. */
 export type Coverage = {
+  /** The time really counted: whole hours or days when lists were used, so it can be wider than the range asked for. */
   from: string
   to: string
   /** raw is exact; hour and day are the Top Remote IPs lists. */
@@ -928,8 +930,11 @@ export type PeerRow = {
 }
 
 export type HostPeers = {
+  /** The time counted: whole hours or days when it isn't exact. */
   from: string
   to: string
+  /** Which lists answered when it isn't exact. */
+  source?: "hour" | "day"
   /** False when raw Flows can't answer: Peers come from the summaries, without services. */
   exact: boolean
   /** Why it isn't exact: the range is longer than a day, or starts before the raw Flows kept. */

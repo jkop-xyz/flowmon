@@ -9,6 +9,7 @@ import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { HostPeers, PeerRow } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
+import { countedNote } from "@/lib/format"
 import { DevicePage } from "@/pages/device-page"
 import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 import { LocalHostPage } from "@/pages/host-pages"
@@ -258,6 +259,7 @@ describe("Talked to", () => {
       from: iso,
       to: iso,
       exact: false,
+      source: "hour",
       items: [
         row({
           peer: "198.51.100.1",
@@ -275,7 +277,7 @@ describe("Talked to", () => {
     const t = await table()
     expect(
       screen.getByText(
-        "Approximate: this range is longer than a day, so these rows come from summaries without services. Choose 24 hours or less for services.",
+        "Approximate: this range is longer than a day, so these rows come from summaries without services. Choose 24 hours or less for services. " + countedNote({ source: "hour", from: iso, to: iso }),
       ),
     ).toBeTruthy()
     expect(t.getAllByRole("row").slice(1)).toHaveLength(2) // Peers, whatever ?by= says
@@ -288,12 +290,12 @@ describe("Talked to", () => {
   })
 
   it("says Flowmon no longer keeps the raw Flows when the range starts before them", async () => {
-    peers = { from: iso, to: iso, exact: false, reason: "retention", items: [rows[3]!] }
+    peers = { from: iso, to: iso, exact: false, source: "hour", reason: "retention", items: [rows[3]!] }
     renderAt("/hosts/192.0.2.7?tab=talked-to&range=24h")
     await table()
     expect(
       screen.getByText(
-        "Approximate: Flowmon no longer keeps the raw Flows from that far back, so these rows come from summaries without services.",
+        "Approximate: Flowmon no longer keeps the raw Flows from that far back, so these rows come from summaries without services. " + countedNote({ source: "hour", from: iso, to: iso }),
       ),
     ).toBeTruthy()
     expect(screen.queryByText(/Choose 24 hours/)).toBeNull()

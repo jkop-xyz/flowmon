@@ -154,6 +154,8 @@ func TestHostPeersEndpoint(t *testing.T) {
 			Reason    string
 			Truncated bool
 			Items     []flowdata.PeerRow
+			Source    flowdata.Source
+			From, To  time.Time
 		}
 	}
 	read := func(path string) answer {
@@ -194,6 +196,15 @@ func TestHostPeersEndpoint(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "local 192.168.1.20,remote 8.8.8.8,local 192.168.1.0/30" {
 		t.Errorf("fallback order: %v", got)
+	}
+	// The lists count whole hours, so the Local Peers beside them are read over the same time.
+	a = read("/api/local-hosts/peers?host=2001:db8::a&from=2026-11-01T10:55:00Z&to=2026-11-01T11:05:00Z")
+	from, to := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC), time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	if a.Result.Source != flowdata.SourceHour || !a.Result.From.Equal(from) || !a.Result.To.Equal(to) {
+		t.Errorf("fallback over ten minutes says %s from %s to %s", a.Result.Source, a.Result.From, a.Result.To)
+	}
+	if !f.hq.From.Equal(from) || !f.hq.To.Equal(to) {
+		t.Errorf("Local Peers read from %s to %s", f.hq.From, f.hq.To)
 	}
 	for _, path := range []string{"/api/local-hosts/peers", "/api/local-hosts/peers?host=x"} {
 		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {

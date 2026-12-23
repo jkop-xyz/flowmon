@@ -144,6 +144,10 @@ func (r *Router) ReconciliationHours(ctx context.Context, source string, exporte
 	return r.read().ReconciliationHours(ctx, source, exporter, ifName, ifIndexes, from, to)
 }
 
+func (r *Router) RemoteCoverage(ctx context.Context, q RemoteQuery) (Coverage, error) {
+	return r.read().RemoteCoverage(ctx, q)
+}
+
 func (r *Router) RemoteIP(ctx context.Context, ip netip.Addr, q RemoteQuery) (RemoteDetail, error) {
 	return r.read().RemoteIP(ctx, ip, q)
 }

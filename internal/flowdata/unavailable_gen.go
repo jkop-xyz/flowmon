@@ -219,6 +219,11 @@ func (u Unavailable) RecordSeen(_ context.Context, _ []Seen) (err error) {
 	return
 }
 
+func (u Unavailable) RemoteCoverage(_ context.Context, _ RemoteQuery) (r0 Coverage, err error) {
+	err = u.err
+	return
+}
+
 func (u Unavailable) RemoteIP(_ context.Context, _ netip.Addr, _ RemoteQuery) (r0 RemoteDetail, err error) {
 	err = u.err
 	return

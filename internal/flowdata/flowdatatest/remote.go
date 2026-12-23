@@ -15,6 +15,7 @@ var remoteCases = []testCase{
 	{"TopRemoteKeepsTopByBytesAndByFlowsPlusOther", testRemoteKeeps},
 	{"TopRemoteSpreadsAndRebuildsAfterLateFlows", testRemoteLate},
 	{"TopRemoteIPsFromRawFlowsAndLists", testRemoteQueries},
+	{"RemoteIPsOverAShortPastWindowSayWhichHoursTheyCount", testRemoteWholePeriods},
 	{"TopRemoteIPsSortByEachColumn", testRemoteSort},
 	{"TopRemoteIPsTiesAreOrderedByAddress", testRemoteTies},
 	{"TopRemoteIPsOfLocalHosts", testRemoteLocalHosts},
@@ -240,4 +241,54 @@ func testRemoteSampled(t *testing.T, newEngine NewEngine) {
 	lists, err := s.TopRemoteIPs(ctx, q)
 	must(t, err)
 	eq(t, "lists", [3]any{lists.Source, lists.EstimatedBytes, lists.Items[0].EstimatedBytes}, [3]any{flowdata.SourceHour, 100_000.0, 100_000.0})
+}
+
+// Lists can't be cut, so an answer from them counts whole hours or days, and says which.
+func testRemoteWholePeriods(t *testing.T, newEngine NewEngine) {
+	day := t0.Truncate(24 * time.Hour)
+	var fs []flow.Flow
+	for m := range 24 * 60 { // 1,000 bytes a minute, all day
+		when := day.Add(time.Duration(m) * time.Minute)
+		fs = append(fs, peerFlow("198.51.100.8", when, when, 1000))
+	}
+	now := day.Add(10 * 24 * time.Hour)
+	fs = append(fs, peerFlow("198.51.100.8", now.Add(-10*time.Minute), now.Add(-10*time.Minute), 7))
+	s := load(t, newEngine, fs...)
+	_, err := s.BuildTopRemote(ctx, now, 5*time.Minute)
+	must(t, err)
+	ask := func(what string, from, to, asOf, wantFrom, wantTo time.Time, src flowdata.Source, bytes float64) {
+		t.Helper()
+		q := flowdata.RemoteQuery{From: from, To: to, Now: asOf}
+		list, err := s.TopRemoteIPs(ctx, q)
+		must(t, err)
+		d, err := s.RemoteIP(ctx, addr("198.51.100.8"), q)
+		must(t, err)
+		cov, err := s.RemoteCoverage(ctx, q)
+		must(t, err)
+		eq(t, what+": list", [2]any{list.Source, list.TotalBytes}, [2]any{src, bytes})
+		eq(t, what+": detail", [2]any{d.Source, d.SentBytes}, [2]any{src, bytes})
+		for of, c := range map[string]flowdata.Coverage{"list": list.Coverage, "detail": d.Coverage, "coverage": cov} {
+			sameTime(t, what+": "+of+" from", c.From, wantFrom)
+			sameTime(t, what+": "+of+" to", c.To, wantTo)
+		}
+		if src == flowdata.SourceRaw {
+			return
+		}
+		// What it counts is what the Rollups hold for the time it names.
+		tp := top(t, s, flowdata.TopQuery{Dimension: flowdata.TopLocalHosts, From: cov.From, To: cov.To})
+		eq(t, what+": Rollups over the same time", tp.TotalBytes, bytes)
+	}
+	at := func(hour, minute int) time.Time { return day.Add(time.Duration(hour*60+minute) * time.Minute) }
+	ask("raw", at(10, 55), at(11, 5), now, at(10, 55), at(11, 5), flowdata.SourceRaw, 10_000)
+	drop(t, s, day, flowdata.TableFlows)
+	later := day.Add(100 * 24 * time.Hour)
+	ask("ten minutes over two hours", at(10, 55), at(11, 5), now, at(10, 0), at(12, 0), flowdata.SourceHour, 120_000)
+	ask("a whole hour", at(10, 0), at(11, 0), now, at(10, 0), at(11, 0), flowdata.SourceHour, 60_000)
+	ask("an hour from a day's list", at(10, 0), at(11, 0), later, day, day.Add(24*time.Hour), flowdata.SourceDay, 1_440_000)
+	// The last hours have no list yet, so raw Flows count them to the minute.
+	ask("up to now", at(10, 30), now, now, at(10, 0), now, flowdata.SourceHour, 14*60_000+7)
+	// Nothing was counted before the first list.
+	none, err := s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: day.Add(-5 * time.Hour), To: day.Add(-4 * time.Hour), Now: now})
+	must(t, err)
+	eq(t, "before the first list", none.TotalBytes, 0.0)
 }

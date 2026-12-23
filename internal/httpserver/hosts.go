@@ -26,6 +26,7 @@ type HostOptions struct {
 		HostTraffic(ctx context.Context, q flowdata.HostQuery) (flowdata.HostTrafficResult, error)
 		HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error)
 		HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.PeersResult, error)
+		RemoteCoverage(ctx context.Context, q flowdata.RemoteQuery) (flowdata.Coverage, error)
 		TopRemoteIPs(ctx context.Context, q flowdata.RemoteQuery) (flowdata.RemoteResult, error)
 	}
 	Directory *hosts.Directory
@@ -235,7 +236,7 @@ func registerHosts(rt *router, opts Options) {
 		}
 		if !res.Exact {
 			reason := res.Reason
-			if res, ok = peersFromLists(w, r, opts, q, pq); !ok {
+			if res, ok = peersFromLists(w, r, opts, q); !ok {
 				return
 			}
 			res.Reason = reason
@@ -256,12 +257,16 @@ func registerHosts(rt *router, opts Options) {
 			}
 			limit = n
 		}
-		addrs, err := ho.Store.HostAddresses(r.Context(), q)
-		if queryError(w, r, opts.Logger, "local host addresses", err) {
+		rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, Limit: limit, Now: opts.Now()}
+		if !remoteSort(w, r, &rq) {
 			return
 		}
-		rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs, Limit: limit, Now: opts.Now()}
-		if !remoteSort(w, r, &rq) {
+		cov, err := ho.Store.RemoteCoverage(r.Context(), rq)
+		if queryError(w, r, opts.Logger, "local host remote IPs", err) {
+			return
+		}
+		rq.LocalHosts, err = ho.Store.HostAddresses(r.Context(), during(q, cov))
+		if queryError(w, r, opts.Logger, "local host addresses", err) {
 			return
 		}
 		res, err := ho.Store.TopRemoteIPs(r.Context(), rq)
@@ -273,19 +278,23 @@ func registerHosts(rt *router, opts Options) {
 }
 
 // peersFromLists answers a Talked to table from Top Remote IPs and the Local Peers of the
-// Rollups, for a range raw Flows can't answer. Their rows have no service.
-func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flowdata.HostQuery, pq flowdata.PeersQuery) (flowdata.PeersResult, bool) {
+// Rollups, for a range raw Flows can't answer. Their rows have no service. The Remote IP
+// lists count whole hours or days, and the Local Peers are read over the same time.
+func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flowdata.HostQuery) (flowdata.PeersResult, bool) {
 	ho := opts.Hosts
-	res := flowdata.PeersResult{From: q.From.UTC(), To: q.To.UTC(), Items: []flowdata.PeerRow{}}
-	addrs := pq.LocalHosts
-	if q.MAC != "" {
-		var err error
-		if addrs, err = ho.Store.HostAddresses(r.Context(), q); queryError(w, r, opts.Logger, "local host addresses", err) {
-			return res, false
-		}
+	res := flowdata.PeersResult{Items: []flowdata.PeerRow{}}
+	rq := flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, Limit: peerListRows, Now: opts.Now()}
+	cov, err := ho.Store.RemoteCoverage(r.Context(), rq)
+	if queryError(w, r, opts.Logger, "local host remote IPs", err) {
+		return res, false
 	}
-	remote, err := ho.Store.TopRemoteIPs(r.Context(), flowdata.RemoteQuery{From: q.From, To: q.To, Exporter: q.Exporter, LocalHosts: addrs,
-		Limit: peerListRows, Now: opts.Now()})
+	res.From, res.To, res.Source = cov.From, cov.To, cov.Source
+	q = during(q, cov)
+	rq.LocalHosts, err = ho.Store.HostAddresses(r.Context(), q)
+	if queryError(w, r, opts.Logger, "local host addresses", err) {
+		return res, false
+	}
+	remote, err := ho.Store.TopRemoteIPs(r.Context(), rq)
 	if queryError(w, r, opts.Logger, "local host remote IPs", err) {
 		return res, false
 	}
@@ -305,6 +314,15 @@ func peersFromLists(w http.ResponseWriter, r *http.Request, opts Options, q flow
 	slices.SortStableFunc(res.Items, func(a, b flowdata.PeerRow) int { return cmp.Compare(b.TotalBytes, a.TotalBytes) })
 	res.Truncated = remote.Count > len(remote.Items) || len(detail.LocalPeers) == peerListRows
 	return res, true
+}
+
+// during is q over the time cov counts, cut to the longest range a query accepts.
+func during(q flowdata.HostQuery, cov flowdata.Coverage) flowdata.HostQuery {
+	q.From, q.To = cov.From, cov.To
+	if longest := q.To.Add(-flowdata.MaxRange); q.From.Before(longest) {
+		q.From = longest
+	}
+	return q
 }
 
 // peerListRows is how many Remote IPs and how many Local Peers the fallback lists.

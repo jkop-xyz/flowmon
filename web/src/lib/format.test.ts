@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { formatBitsAxis, niceTicks } from "./format"
+import { countedNote, formatBitsAxis, niceTicks } from "./format"
 
 describe("niceTicks", () => {
   it("rounds the top up to a clean step above the highest point", () => {
@@ -28,5 +28,15 @@ describe("formatBitsAxis", () => {
     expect(formatBitsAxis(150e6)).toBe("150 Mbit/s")
     expect(formatBitsAxis(2.5e9)).toBe("2.50 Gbit/s")
     expect(formatBitsAxis(0)).toBe("0 bit/s")
+  })
+})
+
+describe("countedNote", () => {
+  const from = "2026-11-18T10:00:00Z"
+  const to = "2026-11-18T12:00:00Z"
+  const times = `from ${new Date(from).toLocaleString()} to ${new Date(to).toLocaleString()}.`
+  it("names the whole hours or days a list's answer counts", () => {
+    expect(countedNote({ source: "hour", from, to })).toBe(`Counts whole hours, ${times}`)
+    expect(countedNote({ source: "day", from, to })).toBe(`Counts whole days (UTC), ${times}`)
   })
 })
