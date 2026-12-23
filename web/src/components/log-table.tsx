@@ -171,7 +171,7 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
           th: { className: "w-[9rem]" },
           className: "truncate",
           td: () => ({ onClick: (e) => e.stopPropagation() }),
-          cell: (line) => line.device && <DeviceLink device={line.device} />,
+          cell: (line) => line.device && <DeviceLink device={line.device} sender={line.sender} />,
           phone: "hidden",
         },
         cols.app && {
@@ -246,7 +246,7 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
       filter: () => actions.filterDimension("source", line.source),
     },
     { name: "sender", value: line.sender, node: ipNode("sender") },
-    ...(line.device ? [{ name: "device", value: line.device.mac, node: <DeviceLink key="device" device={line.device} />, filter: () => actions.filterDevice(line.device!.mac) }] : []),
+    ...(line.device ? [{ name: "device", value: line.device.mac, node: <DeviceLink key="device" device={line.device} sender={line.sender} />, filter: () => actions.filterDevice(line.device!.mac) }] : []),
     { name: "host", value: line.host, filter: () => actions.filterDimension("host", line.host) },
     { name: "app", value: line.app, filter: () => actions.filterDimension("app", line.app) },
     { name: "unit", value: line.unit ?? "", filter: () => actions.filterDimension("unit", line.unit!) },

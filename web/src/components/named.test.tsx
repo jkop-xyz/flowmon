@@ -6,6 +6,7 @@ import type { ReactNode } from "react"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { DeviceLink } from "@/components/log-links"
 import { LocalHostName, NamedExporter, NamedHost, NamedRemote, NamedSource } from "@/components/named"
 import type { HostName } from "@/lib/api"
 import { expectLinksCarryOnlyShared, sharedQuery, strayQuery } from "@/test/in-app-links"
@@ -50,6 +51,23 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+})
+
+describe("a log line's Device", () => {
+  const device = { mac: "02:00:5e:00:00:20", vendor: "Acme" }
+
+  it("is called what its own page calls it: by reverse DNS before its vendor", async () => {
+    serve({ hosts: { "192.0.2.20": { name: "vpn.example.com", source: "dns", status: "resolved" } } })
+    renderWith(<DeviceLink device={device} sender="192.0.2.20" />)
+    const link = await screen.findByRole("link", { name: "vpn.example.com" })
+    expect(link.getAttribute("href")).toBe(`/devices/${device.mac}`)
+  })
+
+  it("falls back to its vendor", async () => {
+    serve({ hosts: { "192.0.2.20": { status: "none" } } })
+    renderWith(<DeviceLink device={device} sender="192.0.2.20" />)
+    expect(await screen.findByRole("link", { name: "Acme device" })).toBeTruthy()
+  })
 })
 
 describe("NamedHost", () => {

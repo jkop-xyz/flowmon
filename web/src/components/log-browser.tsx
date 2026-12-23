@@ -147,6 +147,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
         <LogFilters
           view={view}
           facets={facets.data}
+          onScreen={shown}
           tailOn={tailing}
           onTail={(on) => dispatch({ type: on ? "start" : "stop" })}
           onChange={(next) => {

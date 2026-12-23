@@ -47,7 +47,7 @@ export function DetailTabs({ tabs, label }: { tabs: DetailTab[]; label: string }
     <Tabs.Root value={value} onValueChange={select} className="flex min-w-0 flex-col gap-4">
       <Tabs.List
         aria-label={label}
-        className="-mx-1 flex min-w-0 gap-1 overflow-x-auto border-b px-1 [scrollbar-width:thin]"
+        className="-mx-1 flex min-w-0 gap-1 overflow-x-auto overflow-y-hidden border-b px-1 [scrollbar-width:thin]"
       >
         {tabs.map((t) => (
           <Tabs.Trigger
