@@ -55,16 +55,12 @@ func sameSums(a, b []float64) bool {
 // Differ lists the days on which this side and other differ, Table by Table: in how many
 // rows each holds, and in the sums of the numeric columns (SumColumns), which catch a write
 // that landed half, or not at all, on a row that was already there. The Sets are compared
-// by their rows and sums. It compacts both first.
+// by their rows and sums. Neither side is compacted for it: the last comparison is made while
+// writes wait, and DuckDB would rewrite the hour Rollups of a whole month.
 func (s *Side) Differ(ctx context.Context, other storemove.Side, days []time.Time) ([]time.Time, error) {
 	o, ok := other.(*Side)
 	if !ok {
 		return nil, fmt.Errorf("can't compare with a %T", other)
-	}
-	for _, side := range []*Side{s, o} {
-		if err := side.Store.Compact(ctx); err != nil {
-			return nil, fmt.Errorf("compacting before a comparison: %w", err)
-		}
 	}
 	pa, err := s.tableDays(ctx)
 	if err != nil {
@@ -209,13 +205,8 @@ func (s *Side) CountDay(ctx context.Context, day time.Time) (int64, error) {
 // countParallel is how many counts run at once.
 const countParallel = 8
 
-// CountDays counts several days at once, asking only the Tables that have each day. It
-// compacts first, since a Rollup is counted by its rows and DuckDB holds a row per write
-// until it is compacted, where ClickHouse sums them as it reads.
+// CountDays counts several days at once, asking only the Tables that have each day.
 func (s *Side) CountDays(ctx context.Context, days []time.Time) (map[time.Time]int64, error) {
-	if err := s.Store.Compact(ctx); err != nil {
-		return nil, fmt.Errorf("compacting before a count: %w", err)
-	}
 	per, err := s.tableDays(ctx)
 	if err != nil {
 		return nil, err
@@ -317,6 +308,9 @@ type MoveSubject struct {
 	Opener func(ctx context.Context, id string) (*Side, error)
 	// Busy, when set, says why a move can't start now, such as a reprocess that is running.
 	Busy func() error
+	// Dir is where what arrives while a busy day is copied is kept, past what fits in
+	// memory; "" is the system's directory for temporary files.
+	Dir string
 }
 
 var (
@@ -336,7 +330,7 @@ func (s MoveSubject) Active() storemove.Side { return s.Router.Active() }
 
 // CopyDay replaces the day on every Table of the new engine (Router.copyDay).
 func (s MoveSubject) CopyDay(ctx context.Context, from, to storemove.Side, day time.Time) (int64, error) {
-	return s.Router.copyDay(ctx, from.(*Side), to.(*Side), day)
+	return s.Router.copyDay(ctx, from.(*Side), to.(*Side), day, s.Dir)
 }
 func (s MoveSubject) BeginDual(ctx context.Context, to storemove.Side, gate *storemove.Gate) error {
 	return s.Router.beginDual(ctx, to.(*Side), gate)

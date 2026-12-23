@@ -561,7 +561,7 @@ func serve(stderr io.Writer) int {
 		return 1
 	}
 	defer logMover.Close()
-	flowMover := newFlowMover(store, data, openFlowData, storage, holder, component("storemove"), func() error {
+	flowMover := newFlowMover(store, data, openFlowData, storage, holder, component("storemove"), cfg.DataDir, func() error {
 		if reprocessor.Status().Running {
 			return errors.New("a reprocess is running; start the move when it is done")
 		}
