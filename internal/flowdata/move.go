@@ -319,7 +319,10 @@ type MoveSubject struct {
 	Busy func() error
 }
 
-var _ storemove.Subject = MoveSubject{}
+var (
+	_ storemove.Subject = MoveSubject{}
+	_ storemove.Toucher = MoveSubject{}
+)
 
 func (s MoveSubject) Open(ctx context.Context, id string) (storemove.Side, error) {
 	side, err := s.Opener(ctx, id)
@@ -359,6 +362,9 @@ func (s MoveSubject) Ready() error {
 
 // TakeStale lists the days the new engine may lack data on, and forgets them.
 func (s MoveSubject) TakeStale() []time.Time { return s.Router.takeStale() }
+
+// TakeTouched lists the days written to or dropped since it was last asked.
+func (s MoveSubject) TakeTouched() []time.Time { return s.Router.takeTouched() }
 
 // Quiet says whether the move is copying (false) or not (true).
 func (s MoveSubject) Quiet(q bool) { s.Router.quietly(q) }

@@ -64,6 +64,11 @@ type Router struct {
 	// now (paused, or waiting), so the builders run on the old engine.
 	staleMu sync.Mutex
 	stale   map[time.Time]bool
+	// touched are the days changed on either engine during a move since the mover last asked
+	// (storemove.Toucher). A write notes its days when it begins and, before it lets go of the
+	// Gate, when it has ended on both, so with writes held every change is noted. staleMu
+	// guards it.
+	touched map[time.Time]bool
 	quiet   atomic.Bool
 
 	// replacing is held shared by a call that rewrites days (ReplaceDay, RewriteDay,
@@ -218,6 +223,27 @@ func (r *Router) takeStale() []time.Time {
 	return out
 }
 
+// touch notes days that a write or a drop changed.
+func (r *Router) touch(days ...time.Time) {
+	r.staleMu.Lock()
+	defer r.staleMu.Unlock()
+	if r.touched == nil {
+		r.touched = map[time.Time]bool{}
+	}
+	for _, d := range days {
+		r.touched[storemove.Day(d)] = true
+	}
+}
+
+// takeTouched returns the days changed since the last call.
+func (r *Router) takeTouched() []time.Time {
+	r.staleMu.Lock()
+	defer r.staleMu.Unlock()
+	out := slices.Collect(maps.Keys(r.touched))
+	r.touched = nil
+	return out
+}
+
 func (r *Router) cancelDual() {
 	r.mu.Lock()
 	r.target, r.gate = nil, nil
@@ -279,6 +305,8 @@ func (r *Router) write(ctx context.Context, rows int, days []time.Time, mk func(
 	if active, target, _ = r.targets(); target == nil {
 		return mk(false)(ctx, active.Store)
 	}
+	r.touch(days...)
+	defer r.touch(days...)
 	apply := mk(true)
 	if err := apply(ctx, active.Store); err != nil {
 		return err
@@ -633,6 +661,14 @@ func (r *Router) DropDay(ctx context.Context, t Table, day time.Time) (bool, err
 			r.logger.Warn("dropping a raw day that Domain Rollups haven't counted: the builders have been behind for too long", "day", day.Format("2006-01-02"), "counted_through", built)
 		}
 	}
+	// An hour Table drops its month with the last day of it.
+	first := storemove.Day(day).AddDate(0, 0, 1-day.UTC().Day())
+	var month []time.Time
+	for d := first; d.Month() == first.Month(); d = d.AddDate(0, 0, 1) {
+		month = append(month, d)
+	}
+	r.touch(month...)
+	defer r.touch(month...)
 	dropped, err := active.Store.DropDay(ctx, t, day)
 	if err != nil {
 		return dropped, err
@@ -785,6 +821,8 @@ func (r *Router) cut(ctx context.Context, from *Side, day time.Time, c *dayCopy)
 		return nil, err
 	}
 	defer r.opMu.Release(1)
+	held := time.NewTimer(storemove.HoldLimit)
+	defer held.Stop()
 	r.copy.Store(c)
 	var feeds []*feed
 	var begun []chan struct{}
@@ -816,6 +854,9 @@ func (r *Router) cut(ctx context.Context, from *Side, day time.Time, c *dayCopy)
 		case <-ctx.Done():
 			r.copy.CompareAndSwap(c, nil)
 			return nil, ctx.Err()
+		case <-held.C:
+			r.copy.CompareAndSwap(c, nil)
+			return nil, fmt.Errorf("the export of %s hadn't begun after %s, which is as long as writes may wait", feeds[i].table, storemove.HoldLimit)
 		}
 		select {
 		case <-feeds[i].done:

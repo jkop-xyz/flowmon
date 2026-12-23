@@ -327,7 +327,9 @@ func (r *Router) warn(err error, lines int) {
 func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (int64, error) {
 	day = Day(day)
 	r.appendMu.Lock()
-	n0, err := from.CountDay(ctx, day)
+	held, cancel := context.WithTimeout(ctx, storemove.HoldLimit)
+	n0, err := from.CountDay(held, day)
+	cancel()
 	if err != nil {
 		r.appendMu.Unlock()
 		return 0, err
