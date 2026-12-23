@@ -31,7 +31,8 @@ const (
 	// keep using it until their DHCP lease is renewed.
 	addressGrace = 24 * time.Hour
 	// listeningWait is how long an enabled Source may take to say which addresses it
-	// listens on before the ones already known have to do.
+	// listens on before the ones already known have to do, and how long one that is
+	// switched off may take to be found before it counts as having no address.
 	listeningWait = 15 * time.Minute
 )
 
@@ -65,7 +66,6 @@ type server struct {
 
 	next    time.Time // when host is looked up again
 	failing bool      // the last lookup failed
-	gone    bool      // the last lookup said that host doesn't exist
 }
 
 // NewServers returns a Servers that knows no address yet.
@@ -145,15 +145,13 @@ func (s *Servers) lookedUp(id, name, host string, addrs []netip.Addr, err error)
 		err = errors.New("the lookup gave no address")
 	}
 	if err != nil {
-		var dnsErr *net.DNSError
-		e.gone = errors.As(err, &dnsErr) && dnsErr.IsNotFound
 		e.next = s.now().Add(lookupRetry)
 		if !e.failing {
 			effect := "using the addresses it last had"
 			if e.resolved == nil {
 				effect = "DNS that bypasses AdGuard Home isn't reported until the lookup succeeds"
-				if e.gone && !e.enabled {
-					effect = "the source is off, so it counts as having no address"
+				if !e.enabled {
+					effect = "the source is off, so it counts as having no address from " + listeningWait.String() + " after Flowmon started"
 				}
 			}
 			s.logger.Warn("looking up an AdGuard Home source's address failed", "source", id, "name", name, "host", host, "err", err, "effect", effect)
@@ -164,7 +162,7 @@ func (s *Servers) lookedUp(id, name, host string, addrs []netip.Addr, err error)
 	if e.failing {
 		s.logger.Info("an AdGuard Home source's address was found", "source", id, "name", name, "host", host)
 	}
-	e.failing, e.gone = false, false
+	e.failing = false
 	e.next = s.now().Add(lookupEvery)
 	next := make([]netip.Addr, len(addrs))
 	for i, a := range addrs {
@@ -186,10 +184,7 @@ func (s *Servers) Listening(id, rawURL string, addrs []netip.Addr) {
 // serverLocked returns what is known of the Source, which starts again when its URL has
 // another host. Both a run and refresh can be the first to see a new URL.
 func (s *Servers) serverLocked(id, rawURL string) *server {
-	host := ""
-	if u, err := url.Parse(rawURL); err == nil {
-		host = u.Hostname()
-	}
+	host := hostOf(rawURL)
 	old := s.byID[id]
 	if old != nil && old.host == host {
 		return old
@@ -205,6 +200,14 @@ func (s *Servers) serverLocked(id, rawURL string) *server {
 	}
 	s.byID[id] = e
 	return e
+}
+
+func hostOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // leave lets addrs count for addressGrace more. Those the Source still has count anyway.
@@ -248,14 +251,26 @@ func (s *Servers) Addrs(sources []datasource.Status) (addrs map[netip.Addr]bool,
 				addrs[a] = true
 			}
 		}
+		waited := now.Sub(e.since) >= listeningWait
 		switch {
-		case e.host != "" && e.resolved == nil && (src.Enabled || !e.gone):
+		case e.host != hostOf(src.Settings["url"]), src.Enabled && !e.enabled:
+			settled = false // changed since the last refresh
+		case e.host != "" && e.resolved == nil && (src.Enabled || !waited):
 			settled = false
-		case src.Enabled && !e.heard && now.Sub(e.since) < listeningWait:
+		case src.Enabled && !e.heard && !waited:
 			settled = false
 		}
 	}
 	return addrs, settled
+}
+
+// Unresolved says whether Source id is on and its hostname has been looked up but never
+// found, which keeps Addrs from being settled until it is.
+func (s *Servers) Unresolved(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.byID[id]
+	return e != nil && e.enabled && e.failing && e.resolved == nil
 }
 
 // fieldDNSAddresses is the setting with the addresses the user added.

@@ -286,6 +286,9 @@ func (s *Store) DNSServers(ctx context.Context, q flowdata.DNSServersQuery) ([]f
 	} else {
 		subject = a.in("local_host", q.LocalHosts)
 	}
+	if len(q.Except) > 0 {
+		subject += " AND NOT ifNull(" + a.in("local_host", q.Except) + ", 0)"
+	}
 	rows, err := s.read.Query(s.rctx(ctx), `SELECT peer, peer_port, count(), sum(bytes), max(end_ts) FROM `+s.qual("flows")+`
 		WHERE `+dnsFlows(q.From, q.To)+` AND `+subject+`
 		GROUP BY peer, peer_port ORDER BY count() DESC, peer, peer_port LIMIT 20`, a...)

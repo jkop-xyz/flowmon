@@ -70,6 +70,34 @@ func RunDetectors(ctx context.Context, logger *slog.Logger, interval time.Durati
 type StateStore interface {
 	NotificationState(ctx context.Context, prefix string) (map[string]string, error)
 	SetNotificationState(ctx context.Context, values map[string]string) error
+	NotificationEventExists(ctx context.Context, id string) (bool, error)
+}
+
+// reportedState reads the problems saved as reported under prefix. It forgets those whose
+// Event, eventID of the key and value, the log doesn't have though it is kept that long:
+// Flowmon 2.8.0 also saved the ones it found while the Rule was off.
+func reportedState(ctx context.Context, st StateStore, prefix string, now time.Time, eventID func(key, kind, since string) string) (map[string]string, error) {
+	state, err := st.NotificationState(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range state {
+		kind, since := stateValue(value)
+		if now.Sub(since) >= Retention {
+			continue
+		}
+		reported, err := st.NotificationEventExists(ctx, eventID(key, kind, unixString(since)))
+		if err != nil {
+			return nil, err
+		}
+		if !reported {
+			if err := st.SetNotificationState(ctx, map[string]string{key: ""}); err != nil {
+				return nil, err
+			}
+			delete(state, key)
+		}
+	}
+	return state, nil
 }
 
 const timeFormat = "2006-01-02 15:04 UTC"

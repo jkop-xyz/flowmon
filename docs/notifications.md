@@ -148,13 +148,15 @@ One Event tells when a Device starts to send DNS elsewhere, and names every serv
 - Every later day has one Event that names the servers used since the last one. It is recorded in Activity as "reported before and still going on", and no Channel gets it. Days are the server's (`TZ`).
 - Once the Device has sent no DNS elsewhere for a day, the bypass is over, and the next one is reported as new.
 
+A Local Host without a known MAC counts by its address. Many hosts change their IPv6 address daily, and without a MAC each new address looks like another host. So each address has its Events in Activity, but a Channel gets at most one message in 24 hours for all such hosts of one IPv6 network (a /64). The others are marked "its IPv6 network had a message in the last 24 hours".
+
 Activity shows one row for each Device. Switching the Rule on reports the bypasses that go on at that moment.
 
 What the Rule can't tell:
 
 - DNS over HTTPS uses port 443 and looks like any other web traffic, so it isn't reported.
-- A server isn't reported while Flowmon may not know all of AdGuard Home's addresses (see [DNS from AdGuard Home](deploy.md#dns-from-adguard-home)).
-- DNS that AdGuard Home's own address or an Exporter's sends on is not a bypass, so it isn't reported.
+- A server isn't reported while Flowmon may not know all of AdGuard Home's addresses (see [DNS from AdGuard Home](deploy.md#dns-from-adguard-home)). When that is because a source's hostname was never found, the Rule names the source, and so does Activity while it is empty.
+- DNS that AdGuard Home's own address or an Exporter's sends on is not a bypass, so it isn't reported, and the Device page doesn't warn of it.
 - A host that asks more than 100 servers within a day, such as one that resolves names itself, gets no Event for each further one. The next Event says that there were more.
 
 ### First-time detection
@@ -173,7 +175,7 @@ The three first-time Rules start off. Flowmon keeps recording while they are off
 
 - **Cooldown**: after a Rule sent a message about a subject (a Device, a Data Source), repeats within its cooldown, one hour by default, are recorded but not sent. A "resumed" or "recovered" message is always sent, and an alert after it counts as new.
 - **Batching**: for DNS bypass, a message waits 10 minutes, and Events about one Device in that time go out in it.
-- **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. Muted Events are recorded and marked as suppressed.
+- **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. A Local Host without a known MAC is muted by its address, from the Activity row of its DNS bypass, and its page lifts the mute. An address it takes later is not muted. Muted Events are recorded and marked as suppressed.
 
 The Activity page lists every Event with what happened for each Channel: sent, pending (with when it tries again), failed with the Channel's answer, or suppressed with the reason. A failed send is tried again after 1, 5 and 30 minutes, then marked failed. If Flowmon stops while messages are pending, it sends them after it starts. A crash in the moment between a Channel accepting a message and Flowmon recording it can send that message twice.
 

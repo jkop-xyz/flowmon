@@ -241,6 +241,25 @@ func (s *Store) LastCountedNotificationEvent(ctx context.Context, rule, subject 
 	return at.UTC(), kind, err == nil, err
 }
 
+// CountedNotificationSubjects returns the subjects that a Rule has a counted Event about
+// after a time.
+func (s *Store) CountedNotificationSubjects(ctx context.Context, rule string, after time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT subject FROM notification_events WHERE rule = ? AND counted AND occurred > ?`, rule, after.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			return nil, err
+		}
+		out = append(out, subject)
+	}
+	return out, rows.Err()
+}
+
 // BatchKey says where a batched message goes: a Channel, and the user it is for if any.
 type BatchKey struct{ Channel, User string }
 

@@ -198,6 +198,11 @@ func (d *DNSBypassDetector) flush(ctx context.Context, state map[string]*bypass)
 			if e.Data.Ongoing {
 				ev.Hold = ReasonOngoing
 			}
+			if a, err := netip.ParseAddr(subject); err == nil && a.Is6() {
+				// Hosts change their IPv6 address, daily with privacy extensions, and without a
+				// MAC nothing says that it is the same host.
+				ev.Network, _ = a.Prefix(64)
+			}
 			if err := d.Emit.Emit(ctx, ev); err != nil {
 				errs = append(errs, err)
 				break

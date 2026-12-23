@@ -459,6 +459,7 @@ func serve(stderr io.Writer) int {
 		Retention:  func() time.Duration { return collectionSettings.Current().Retention.DNS },
 		Stored:     func(qs []flowdata.DNSQuery) { attributor.Add(lookupsFrom(qs)) },
 		Listening:  dnsServers.Listening,
+		Unresolved: dnsServers.Unresolved,
 		Logger:     component("datasource.adguard"),
 	})
 	// Shutdown waits for it, so a FillDomains cut short ends its mutation before the store closes.
@@ -692,7 +693,16 @@ func serve(stderr io.Writer) int {
 	}
 	engine := notify.NewEngine(notify.EngineOptions{Store: store, Channels: notifications, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL },
-		Traffic:   both, Logs: logEngine, SourceName: sourceName, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader})
+		Traffic:   both, Logs: logEngine, SourceName: sourceName, DeviceName: nameDevice, Watermark: pipeline.MaxWatermark, WAN: wanReader,
+		BypassHeldBy: func() []string {
+			var names []string
+			for _, src := range sources.List() {
+				if dnsServers.Unresolved(src.ID) {
+					names = append(names, src.Name)
+				}
+			}
+			return names
+		}})
 	if err := engine.Seed(ctx); err != nil {
 		logger.Error("creating the built-in notification rules", "err", err)
 	}

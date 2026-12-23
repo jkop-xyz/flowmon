@@ -105,4 +105,19 @@ func TestNotificationActivityRulesAndMutes(t *testing.T) {
 	if rec = c.do("GET", "/api/notifications/mutes", ""); rec.Body.String() != "[]\n" {
 		t.Errorf("mutes after: %q", rec.Body)
 	}
+	// A Local Host without a known MAC is muted by its address.
+	for _, addr := range []string{"192.0.2.44", "2001:db8::44"} {
+		if rec = c.do("POST", "/api/notifications/mutes", `{"subject":"`+addr+`","duration":"forever"}`); rec.Code != http.StatusOK {
+			t.Fatalf("mute %s: %d %s", addr, rec.Code, rec.Body)
+		}
+		if rec = c.do("GET", "/api/notifications/mutes", ""); !strings.Contains(rec.Body.String(), `"subject":"`+addr+`"`) {
+			t.Errorf("mutes lack %s: %s", addr, rec.Body)
+		}
+		if rec = c.do("DELETE", "/api/notifications/mutes/"+strings.ReplaceAll(addr, ":", "%3A"), ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("unmute %s: %d %s", addr, rec.Code, rec.Body)
+		}
+		if rec = c.do("GET", "/api/notifications/mutes", ""); rec.Body.String() != "[]\n" {
+			t.Errorf("mutes after unmuting %s: %q", addr, rec.Body)
+		}
+	}
 }

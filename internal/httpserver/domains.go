@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
@@ -187,22 +188,43 @@ func registerDomains(rt *router, opts Options) {
 				dnsSources = len(known)
 			}
 		}
+		kindOf := func(addr string) string {
+			a, _ := netip.ParseAddr(addr)
+			switch {
+			case known[a.Unmap()]:
+				return "source"
+			case do.IsExporter != nil && do.IsExporter(a.Unmap()):
+				return "exporter"
+			}
+			return "other"
+		}
+		// AdGuard Home's or an Exporter's own lookups bypass nothing, as the DNS bypass Rule
+		// has it, so what only such an address of the Device used is no bypass.
+		addrs := sq.LocalHosts
+		if sq.Device != nil {
+			addrs = sq.Device.Addresses
+		}
+		sq.Except = slices.DeleteFunc(slices.Clone(addrs), func(a string) bool { return kindOf(a) == "other" })
+		byClients := servers
+		if len(sq.Except) > 0 {
+			byClients, err = do.Store.DNSServers(r.Context(), sq)
+			if queryError(w, r, opts.Logger, "dns servers", err) {
+				return
+			}
+		}
 		type server struct {
 			flowdata.DNSServer
 			// Kind is "source" (a DNS Data Source), "exporter" or "other".
 			Kind string `json:"kind"`
+			// Bypass says that DNS to it bypasses the DNS Data Sources.
+			Bypass bool `json:"bypass"`
 		}
 		out := []server{}
 		for _, s := range servers {
-			a, _ := netip.ParseAddr(s.Server)
-			kind := "other"
-			switch {
-			case known[a.Unmap()]:
-				kind = "source"
-			case do.IsExporter != nil && do.IsExporter(a.Unmap()):
-				kind = "exporter"
-			}
-			out = append(out, server{s, kind})
+			kind := kindOf(s.Server)
+			bypass := kind == "other" && dnsSources > 0 &&
+				slices.ContainsFunc(byClients, func(c flowdata.DNSServer) bool { return c.Server == s.Server && c.Port == s.Port })
+			out = append(out, server{s, kind, bypass})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"servers": out, "dnsSources": dnsSources})
 	})

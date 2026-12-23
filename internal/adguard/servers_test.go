@@ -115,17 +115,69 @@ func TestASourceNeverResolvedIsNotSettled(t *testing.T) {
 	r.want(t, true, "192.0.2.53", "192.0.2.54")
 }
 
-func TestASwitchedOffSourceWhoseNameIsGoneHoldsNothingUp(t *testing.T) {
-	off := source("old", "http://old.example")
-	off.Enabled = false
-	r := newServersRig(source("one", "http://192.0.2.53:3000"), off)
-	r.Listening("one", "http://192.0.2.53:3000", nil)
-	r.dns.set("old.example", errTimeout)
+// A retired server's Source, switched off or left on.
+func TestASourceThatNeverResolves(t *testing.T) {
+	for name, err := range map[string]error{"timeout": errTimeout, "server failure": &net.DNSError{Err: "server misbehaving", IsTemporary: true},
+		"no such host": &net.DNSError{Err: "no such host", IsNotFound: true}} {
+		t.Run(name, func(t *testing.T) {
+			old := source("old", "http://old.example")
+			old.Enabled = false
+			r := newServersRig(source("one", "http://192.0.2.53:3000"), old)
+			r.Listening("one", "http://192.0.2.53:3000", nil)
+			r.dns.set("old.example", err)
+			r.after(0)
+			r.want(t, false, "192.0.2.53")
+			r.after(listeningWait - time.Second)
+			r.want(t, false, "192.0.2.53")
+			r.after(time.Second)
+			r.want(t, true, "192.0.2.53")
+
+			// One that is on holds for as long as it takes.
+			r.sources[1].Enabled = true
+			r.want(t, false, "192.0.2.53")
+			for range 60 {
+				r.after(12 * time.Hour)
+			}
+			r.want(t, false, "192.0.2.53")
+			if !r.Unresolved("old") || r.Unresolved("one") {
+				t.Errorf("unresolved: old %v, one %v; want old only", r.Unresolved("old"), r.Unresolved("one"))
+			}
+			r.dns.set("old.example", nil, "192.0.2.54")
+			r.Listening("old", "http://old.example", nil)
+			r.after(time.Minute)
+			r.want(t, true, "192.0.2.53", "192.0.2.54")
+			r.dns.set("old.example", err)
+			r.after(time.Hour)
+			if r.Unresolved("old") {
+				t.Error("unresolved while its last address is in use")
+			}
+		})
+	}
+}
+
+func TestAnEditedSourceIsNotSettledBeforeTheNextRefresh(t *testing.T) {
+	r := newServersRig(source("one", "http://192.0.2.53"))
+	r.Listening("one", "http://192.0.2.53", nil)
 	r.after(0)
-	r.want(t, false, "192.0.2.53")
-	r.dns.set("old.example", &net.DNSError{Err: "no such host", IsNotFound: true})
-	r.after(time.Minute)
 	r.want(t, true, "192.0.2.53")
+	r.sources[0] = source("one", "http://new.example")
+	r.want(t, false, "192.0.2.53")
+	r.sources[0] = source("one", "https://192.0.2.53:3000") // the same host
+	r.want(t, true, "192.0.2.53")
+
+	// Switched on again, it hasn't said yet where it listens.
+	off := source("two", "http://192.0.2.54")
+	off.Enabled = false
+	r = newServersRig(off)
+	r.after(0)
+	r.after(time.Hour)
+	r.want(t, true, "192.0.2.54")
+	r.sources[0].Enabled = true
+	r.want(t, false, "192.0.2.54")
+	r.after(time.Second)
+	r.want(t, false, "192.0.2.54")
+	r.after(listeningWait)
+	r.want(t, true, "192.0.2.54")
 }
 
 func TestAnAddressTheSourceLeftCountsForADay(t *testing.T) {
@@ -193,6 +245,7 @@ func TestARunPassesOnTheAddressesAdGuardHomeListensOn(t *testing.T) {
 		if err := p.poll(ctx); err != nil {
 			t.Fatal(err)
 		}
+		s.refresh(ctx, src)
 		(&serversRig{Servers: s, sources: src}).want(t, true, addrs...)
 	}
 	want("127.0.0.1", "192.0.2.53", "192.0.2.54", "2001:db8::1", "fe80::1")
@@ -203,6 +256,28 @@ func TestARunPassesOnTheAddressesAdGuardHomeListensOn(t *testing.T) {
 	want("127.0.0.1", "192.0.2.53", "192.0.2.54", "192.0.2.99", "2001:db8::1", "fe80::1")
 	if len(rep.failures) != 0 {
 		t.Errorf("failures %v", rep.failures)
+	}
+}
+
+// A Source whose hostname was never found says so itself, although no poll succeeds.
+func TestASourceWarnsWhileItHoldsBypassReportsBack(t *testing.T) {
+	r := newRig(t, 0)
+	unresolved := true
+	r.kind.opts.Unresolved = func(id string) bool { return id == "one" && unresolved }
+	p, rep := r.poller("one")
+	r.fake.Password = "changed"
+	if err := p.poll(ctx); err == nil {
+		t.Fatal("the poll succeeded")
+	}
+	if len(rep.warnings) != 1 || !strings.Contains(rep.warnings[0], "127.0.0.1") || !strings.Contains(rep.warnings[0], "bypasses AdGuard Home isn't reported") {
+		t.Errorf("warnings %q, want one that names the host and says what is held back", rep.warnings)
+	}
+	unresolved, r.fake.Password = false, "pw"
+	if err := p.poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.warnings) != 0 {
+		t.Errorf("warnings %q after the address was found", rep.warnings)
 	}
 }
 

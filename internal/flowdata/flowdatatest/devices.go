@@ -245,13 +245,22 @@ func testDeviceDNSServers(t *testing.T, newEngine NewEngine) {
 		dns("192.168.88.45", phoneMAC, "198.51.100.54"),
 		dns("192.168.88.45", flow.MAC{}, "198.51.100.55"),
 	)
-	servers, err := s.DNSServers(ctx, flowdata.DNSServersQuery{From: from, To: to, Device: traffic(t, s, phoneMAC, from, to, netip.Addr{})})
-	must(t, err)
-	var got []string
-	for _, d := range servers {
-		got = append(got, d.Server)
+	device := traffic(t, s, phoneMAC, from, to, netip.Addr{})
+	servers := func(q flowdata.DNSServersQuery) []string {
+		t.Helper()
+		q.From, q.To = from, to
+		found, err := s.DNSServers(ctx, q)
+		must(t, err)
+		var out []string
+		for _, d := range found {
+			out = append(out, d.Server)
+		}
+		return out
 	}
-	eq(t, "servers", got, []string{"198.51.100.52", "198.51.100.54", "198.51.100.55"})
+	eq(t, "servers", servers(flowdata.DNSServersQuery{Device: device}), []string{"198.51.100.52", "198.51.100.54", "198.51.100.55"})
+	eq(t, "servers, one address left out", servers(flowdata.DNSServersQuery{Device: device, Except: []string{"192.168.88.45"}}), []string{"198.51.100.52"})
+	eq(t, "servers of an address, another left out", servers(flowdata.DNSServersQuery{LocalHosts: []string{"192.168.88.45", "192.168.88.50"},
+		Except: []string{"192.168.88.50"}}), []string{"198.51.100.54", "198.51.100.55"})
 }
 
 func testDeviceTrafficRange(t *testing.T, newEngine NewEngine) {

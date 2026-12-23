@@ -13,6 +13,8 @@ type DNSServersQuery struct {
 	// LocalHosts are the subject's addresses; none matches nothing. Ignored when Device is set.
 	LocalHosts []string
 	Device     *DeviceTraffic
+	// Except leaves out what these addresses of the subject sent.
+	Except []string
 }
 
 // DNSServer is a server a Local Host sent DNS to (port 53, or 853 for DNS over TLS),

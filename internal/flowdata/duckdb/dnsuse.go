@@ -24,6 +24,9 @@ func (s *Store) DNSServers(ctx context.Context, q flowdata.DNSServersQuery) ([]f
 	if q.Device != nil {
 		subject = deviceWhere(a, q.Device, "local_mac", "local_host")
 	}
+	if len(q.Except) > 0 {
+		subject += ` AND NOT coalesce(` + inList(a, "local_host", q.Except) + `, FALSE)`
+	}
 	where := fmt.Sprintf(`end_ts >= %s AND start_ts < %s AND direction IN (2, 3) AND peer_port IN (53, 853) AND %s`,
 		a.add(q.From.UTC()), a.add(q.To.UTC()), subject)
 	parts := make([]string, len(tables))

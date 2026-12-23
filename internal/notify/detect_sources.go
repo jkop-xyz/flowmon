@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
@@ -38,7 +39,9 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 	if wait == 0 {
 		wait = DefaultSourceFailureWait
 	}
-	state, err := d.State.NotificationState(ctx, sourceStatePrefix)
+	state, err := reportedState(ctx, d.State, sourceStatePrefix, now, func(key, kind, since string) string {
+		return sourceEventID(strings.TrimPrefix(key, sourceStatePrefix), kind, since)
+	})
 	if err != nil {
 		return err
 	}
