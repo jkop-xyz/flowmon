@@ -24,9 +24,15 @@ const Skew = 10 * time.Second
 // for as long as a Flow can last, however many came after it.
 const longestFlow = rollup.MaxSpread
 
-// What is kept is bounded, and the oldest go first. A repeated name counts twice at most
-// (see thin), so perPair is reached only by that many changes of name within longestFlow.
+// Reach is how far back lookups can name a Flow exported now: to load at the start.
+const Reach = Window + longestFlow + Skew
+
+// What is kept is bounded, and the oldest go first.
 const (
+	// recent is how many of a pair's newest lookups are all kept. Each AdGuard Home source is
+	// polled on its own, so another name's lookup can still arrive in between them. Of the
+	// older ones, a repeated name counts twice at most (see thin).
+	recent  = 16
 	perPair = 64
 	// maxLookups is about 110 MB of them, most being the only one of their pair.
 	maxLookups = 500_000
@@ -46,9 +52,16 @@ type answerKey struct{ client, answer [16]byte }
 func keyOf(client, answer netip.Addr) answerKey { return answerKey{client.As16(), answer.As16()} }
 
 type seen struct {
-	at   int64 // Unix nanoseconds
+	at int64 // Unix nanoseconds
+	// name is unknown when a lookup arrived among forgotten ones: whether one of those
+	// came after it, and so names the Flows from here on, can't be told.
 	name unique.Handle[string]
+	// forgotten is when the newest forgotten lookup between the one before this and this one
+	// was; 0 when none was.
+	forgotten int64
 }
+
+var unknown = unique.Make("")
 
 // Attributor finds the names Flows' Remote IPs were looked up as. It is safe for
 // concurrent use.
@@ -57,6 +70,8 @@ type Attributor struct {
 	byPair  map[answerKey][]seen // newest last
 	lookups int                  // in all of byPair
 	max     int
+	// forgotten is when the newest lookup of the pairs dropped for max was.
+	forgotten int64
 }
 
 // NewAttributor returns an empty Attributor.
@@ -72,14 +87,18 @@ func (a *Attributor) Add(ls []Lookup) {
 		if l.Name == "" || !l.Client.IsValid() {
 			continue
 		}
-		s := seen{l.Time.UnixNano(), unique.Make(l.Name)}
+		s := seen{at: l.Time.UnixNano(), name: unique.Make(l.Name)}
 		for _, ans := range l.Answers {
 			ans = ans.Unmap()
 			if !ans.IsValid() || ans.IsUnspecified() {
 				continue // a blocked lookup's 0.0.0.0
 			}
 			k := keyOf(l.Client, ans)
-			a.set(k, insert(a.byPair[k], s))
+			list := a.byPair[k]
+			if len(list) == 0 && s.at <= a.forgotten {
+				continue // the pair may have had later ones
+			}
+			a.set(k, insert(list, s))
 		}
 		for a.lookups > a.max {
 			a.forgetOldest()
@@ -99,31 +118,43 @@ func (a *Attributor) set(k answerKey, list []seen) {
 
 func insert(list []seen, s seen) []seen {
 	i := len(list)
-	for i > 0 && list[i-1].at > s.at {
-		i--
-	}
-	for j := i - 1; j >= 0 && list[j].at == s.at; j-- {
-		if list[j].name == s.name {
+	for ; i > 0 && list[i-1].at >= s.at; i-- {
+		if list[i-1].at == s.at && list[i-1].name == s.name {
 			return list
 		}
 	}
-	list = thin(slices.Insert(list, i, s), i)
+	if i < len(list) {
+		if next := &list[i]; s.at > next.forgotten {
+			s.forgotten, next.forgotten = next.forgotten, 0
+		} else if i == 0 || list[i-1].name == s.name || list[i-1].name == unknown {
+			return list // it changes nothing that is known
+		} else {
+			s.name, s.forgotten = unknown, s.at
+		}
+	}
+	list = thin(slices.Insert(list, i, s))
 	if len(list) > perPair {
-		list = slices.Delete(list, 0, len(list)-perPair)
+		list = forget(list, 0)
 	}
 	return list
 }
 
-// thin removes what the lookup inserted at i made redundant: of a run of one name only the
+// thin forgets the redundant lookups before the recent ones: of a run of one name only the
 // first and the last say something, as long as they are within Window of each other.
-func thin(list []seen, i int) []seen {
-	for k := min(i+1, len(list)-2); k >= max(i-1, 1); k-- {
+func thin(list []seen) []seen {
+	for k := len(list) - recent - 1; k >= 1; k-- {
 		prev, next := list[k-1], list[k+1]
 		if prev.name == list[k].name && next.name == list[k].name && next.at-prev.at <= int64(Window) {
-			list = slices.Delete(list, k, k+1)
+			list = forget(list, k)
 		}
 	}
 	return list
+}
+
+// forget drops the lookup at k, which is not the last, and notes when it was.
+func forget(list []seen, k int) []seen {
+	list[k+1].forgotten = list[k].at
+	return slices.Delete(list, k, k+1)
 }
 
 // forgetOldest forgets the tenth of the pairs that were looked up longest ago.
@@ -134,6 +165,7 @@ func (a *Attributor) forgetOldest() {
 	}
 	slices.Sort(newest)
 	limit := newest[len(newest)/10]
+	a.forgotten = max(a.forgotten, limit)
 	for k, list := range a.byPair {
 		if list[len(list)-1].at <= limit {
 			a.set(k, nil)
@@ -163,18 +195,24 @@ func (a *Attributor) Name(client, remote netip.Addr, start time.Time) string {
 	return ""
 }
 
-// Prune forgets the lookups that can't name a Flow exported at now or later: those over
-// Window before the start of the longest one, and those a later lookup already hides from it.
+// Prune forgets the lookups that can name neither a Flow exported at now or later nor one
+// that started within Window before now, which a Reprocess may still name: those that a
+// later lookup hides from all of these, and a pair's last once it is past Reach.
 func (a *Attributor) Prune(now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	start := now.Add(-longestFlow).UnixNano()
+	hidden, gone := now.Add(-Window-Skew).UnixNano(), now.Add(-Reach).UnixNano()
 	for k, list := range a.byPair {
+		if list[len(list)-1].at < gone {
+			a.set(k, nil)
+			continue
+		}
 		i := 0
-		for i < len(list) && (start-list[i].at > int64(Window+Skew) || i+1 < len(list) && list[i+1].at <= start) {
+		for i+1 < len(list) && list[i+1].at < hidden {
 			i++
 		}
 		if i > 0 {
+			list[i].forgotten = list[i-1].at
 			a.set(k, slices.Clone(list[i:]))
 		}
 	}

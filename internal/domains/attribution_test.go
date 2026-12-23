@@ -2,7 +2,9 @@ package domains
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -146,7 +148,7 @@ func TestALongRunOfOneName(t *testing.T) {
 			}
 		}
 	}
-	if _, lookups := a.Size(); lookups > 5 {
+	if _, lookups := a.Size(); lookups > recent+4 {
 		t.Errorf("%d lookups kept of one name", lookups)
 	}
 	if got := a.Name(phone, cdn, end.Add(Window+time.Second)); got != "" {
@@ -194,5 +196,174 @@ func TestLookupsAreBounded(t *testing.T) {
 	a.Prune(last.Add(48 * time.Hour))
 	if pairs, lookups := a.Size(); pairs != 0 || lookups != 0 {
 		t.Errorf("%d lookups in %d pairs left after two days", lookups, pairs)
+	}
+}
+
+// Each AdGuard Home source is polled on its own, so a lookup can arrive after later ones.
+func TestALateLookupInsideARunOfAnotherName(t *testing.T) {
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	a := NewAttributor()
+	for _, s := range []int{0, 60, 120} {
+		a.Add([]Lookup{lookup(at(s), phone, "video.example", cdn)})
+	}
+	a.Add([]Lookup{lookup(at(30), phone, "ads.example", cdn)})
+	for s, want := range map[int]string{10: "video.example", 31: "ads.example", 61: "video.example", 121: "video.example"} {
+		if got := a.Name(phone, cdn, at(s)); got != want {
+			t.Errorf("a Flow at %d s gets %q, want %q", s, got, want)
+		}
+	}
+}
+
+// A lookup that arrives so late that what was looked up after it is partly forgotten must
+// not name the Flows that followed the forgotten ones.
+func TestAVeryLateLookupNamesNoFlowWrong(t *testing.T) {
+	const minutes = 10 * perPair
+	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	for _, c := range []struct {
+		name  string
+		names int
+		late  string
+	}{
+		{"one name", 1, "ads.example"},
+		{"one name, looked up again", 1, "n0.example"},
+		{"names in turn", 3, "ads.example"},
+	} {
+		a := NewAttributor()
+		name := func(m int) string { return fmt.Sprintf("n%d.example", m%c.names) }
+		for m := range minutes {
+			a.Add([]Lookup{lookup(at(m), phone, name(m), cdn)})
+			a.Prune(at(m))
+		}
+		for m := 0; m < minutes; m += 7 {
+			a.Add([]Lookup{lookup(at(m).Add(20*time.Second), phone, c.late, cdn)})
+			a.Prune(at(minutes))
+		}
+		for m := range minutes {
+			if got := a.Name(phone, cdn, at(m)); got != "" && got != name(m) {
+				t.Fatalf("%s: a Flow right after a lookup of %s is named %s", c.name, name(m), got)
+			}
+		}
+	}
+}
+
+// A pair forgotten for the memory limit doesn't come back with an older lookup, which later
+// ones may have replaced.
+func TestALateLookupOfAForgottenPair(t *testing.T) {
+	a := NewAttributor()
+	a.max = 100
+	a.Add([]Lookup{lookup(t0.Add(time.Minute), phone, "video.example", cdn)})
+	addr := netip.MustParseAddr("198.18.0.0")
+	for i := range 200 {
+		addr = addr.Next()
+		a.Add([]Lookup{lookup(t0.Add(time.Hour+time.Duration(i)*time.Second), laptop, "www.example.com", addr)})
+	}
+	a.Add([]Lookup{lookup(t0, phone, "ads.example", cdn)})
+	if got := a.Name(phone, cdn, t0.Add(2*time.Minute)); got != "" {
+		t.Errorf("a Flow that followed video.example is named %q", got)
+	}
+}
+
+// lastFour is Attribution as Flowmon 2.8.0 did it: the last four lookups of a pair, for a day.
+type lastFour []Lookup
+
+func (o *lastFour) add(l Lookup) {
+	i, _ := slices.BinarySearchFunc(*o, l, func(a, b Lookup) int { return a.Time.Compare(b.Time) })
+	*o = slices.Insert(*o, i, l)
+	*o = (*o)[max(0, len(*o)-4):]
+}
+
+func (o *lastFour) prune(now time.Time) {
+	*o = slices.DeleteFunc(*o, func(l Lookup) bool { return now.Sub(l.Time) > Window+Skew })
+}
+
+// followed is the name of the last of ls a Flow that started at start followed.
+func followed(ls []Lookup, start time.Time) string {
+	var last Lookup
+	for _, l := range ls {
+		if !l.Time.After(start.Add(Skew)) && l.Time.After(last.Time) {
+			last = l
+		}
+	}
+	if start.Sub(last.Time) > Window {
+		return ""
+	}
+	return last.Name
+}
+
+// Compared with every lookup that has arrived, a Flow never gets a wrong name, and always
+// gets one where Flowmon 2.8.0 gave it. The lookups are of one address and come from two
+// sources, the second polled every so often.
+func TestNamesAgainstEveryLookup(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		names  int
+		gap    time.Duration // between lookups, on average
+		poll   time.Duration // of the second source
+		age    time.Duration // how long ago the Flows started, at most
+		noName float64       // the share of Flows that may miss the name they followed
+	}{
+		{"in order, one name", 1, 5 * time.Minute, 0, longestFlow, 0},
+		{"in order, three names", 3, 5 * time.Minute, 0, longestFlow, 0.2},
+		{"polls 20 s apart", 2, 5 * time.Second, 20 * time.Second, time.Minute, 0},
+		{"polls 10 min apart", 2, time.Minute, 10 * time.Minute, 10 * time.Minute, 0},
+		{"polls that failed for hours", 2, time.Minute, 5 * time.Hour, longestFlow, 1},
+		{"Reprocess, one name every 5 h", 1, 5 * time.Hour, 0, Window, 0},
+		{"Reprocess, two names every 5 h", 2, 5 * time.Hour, 0, Window, 0},
+		{"Reprocess, two names every 5 h, late", 2, 5 * time.Hour, 12 * time.Hour, Window, 0},
+		{"Reprocess, one name every 10 min", 1, 10 * time.Minute, 0, Window, 0},
+		{"Reprocess, one name every 10 min, late", 1, 10 * time.Minute, time.Hour, Window, 0},
+		{"Reprocess, two names every 10 min, late", 2, 10 * time.Minute, time.Hour, Window, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var flows, wrong, missed, worse int
+			for seed := range uint64(20) {
+				rng := rand.New(rand.NewPCG(seed, 7))
+				a, before := NewAttributor(), lastFour{}
+				var arrived, waiting []Lookup
+				arrive := func(ls ...Lookup) {
+					a.Add(ls)
+					for _, l := range ls {
+						before.add(l)
+					}
+					arrived = append(arrived, ls...)
+				}
+				now, polled := t0, t0
+				for range 300 {
+					now = now.Add(time.Duration(rng.Int64N(int64(2*c.gap))) + 1)
+					l := lookup(now, phone, fmt.Sprintf("n%d.example", rng.IntN(c.names)), cdn)
+					if c.poll > 0 && rng.IntN(2) == 0 {
+						waiting = append(waiting, l)
+					} else {
+						arrive(l)
+					}
+					if now.Sub(polled) >= c.poll {
+						arrive(waiting...)
+						waiting, polled = nil, now
+					}
+					a.Prune(now)
+					before.prune(now)
+					for range 5 {
+						start := now.Add(-time.Duration(rng.Int64N(int64(c.age))))
+						want, got := followed(arrived, start), a.Name(phone, cdn, start)
+						flows++
+						switch {
+						case got == want:
+							continue
+						case got == "":
+							missed++
+						default:
+							wrong++
+						}
+						if followed(before, start) == want {
+							worse++
+						}
+					}
+				}
+			}
+			t.Logf("%d Flows: %d with a wrong name, %d without theirs; Flowmon 2.8.0 named %d of these right", flows, wrong, missed, worse)
+			if wrong > 0 || worse > 0 || float64(missed) > c.noName*float64(flows) {
+				t.Errorf("%d wrong, %d worse than 2.8.0, %d of %d without a name", wrong, worse, missed, flows)
+			}
+		})
 	}
 }
