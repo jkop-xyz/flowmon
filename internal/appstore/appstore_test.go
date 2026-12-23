@@ -257,6 +257,9 @@ func TestPostgresURLErrorsSayWhatToDo(t *testing.T) {
 		"postgres://192.0.2.10/lab?user=flow@srv&password=p@ss&application_name=flowmon@lab",
 		"postgres://flowmon@192.0.2.10/a%40b?sslmode=require&",
 		"postgresql://flowmon@[2001:db8::1]:5432/lab",
+		// Odd, but they connect.
+		"postgres://flowmon@192.0.2.10/lab#main",
+		"postgres://flowmon@192.0.2.10/a@b",
 	} {
 		if _, err := ParseURL(good); err != nil {
 			t.Errorf("%s: %v", good, err)

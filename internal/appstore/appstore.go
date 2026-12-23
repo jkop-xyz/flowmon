@@ -44,6 +44,8 @@ type Config struct {
 	Password string
 	// Schema is the Postgres schema to use (and create if missing). Empty uses "public".
 	Schema string
+	// misread is set when the URL has special characters that make its parts uncertain.
+	misread bool
 	// Logger gets the Debug records of migrations; nil logs nothing.
 	Logger *slog.Logger
 }
@@ -60,10 +62,10 @@ func ParseURL(raw string) (Config, error) {
 		return Config{Driver: SQLite, Path: p}, nil
 	case strings.HasPrefix(raw, "postgres://"), strings.HasPrefix(raw, "postgresql://"):
 		u, err := url.Parse(raw)
-		if err != nil || misread(raw, u) {
+		if err != nil {
 			return Config{}, errPostgresURL
 		}
-		cfg := Config{Driver: Postgres}
+		cfg := Config{Driver: Postgres, misread: misread(raw, u)}
 		q := u.Query()
 		cfg.Schema = q.Get("search_path")
 		q.Del("search_path")
@@ -76,15 +78,21 @@ func ParseURL(raw string) (Config, error) {
 
 // errPostgresURL quotes nothing of the URL, and leaves out the parse error, which does:
 // where the password ends in a URL that can't be read is anyone's guess.
-var errPostgresURL = errors.New("the Postgres URL can't be read. It must look like postgres://user:password@host:5432/database, " +
+var errPostgresURL = errors.New("the Postgres URL can't be read. " + postgresURLHint)
+
+// errMisread takes the place of the reason why a URL that misread is true for doesn't work.
+var errMisread = errors.New("the Postgres URL has special characters that aren't percent-encoded, so the server or the login may have been read wrongly. " + postgresURLHint)
+
+const postgresURLHint = "It must look like postgres://user:password@host:5432/database, " +
 	"with special characters percent-encoded: write # as %23, / as %2F, ? as %3F, @ as %40 and % as %25. " +
-	"Or leave the password out and put it in a file named by FLOWMON_DATABASE_PASSWORD_FILE")
+	"Or leave the password out and put it in a file named by FLOWMON_DATABASE_PASSWORD_FILE"
 
 // atSignParams are the query parameters whose value may hold a plain @.
 var atSignParams = []string{"user", "password", "application_name", "options"}
 
-// misread reports whether raw, which parsed as u, has a part that no Postgres URL has. A
-// #, / or ? in the password ends the host there, so the start of the password is read as
+// misread reports whether raw, which parsed as u, has a part that a Postgres URL has no use
+// for. It may work all the same, but no text may quote the host, port or path of u then: a
+// #, / or ? in the password would have ended the host there, so the start of the password is read as
 // the port and the rest, up to the real host's @, as a path, a query or a fragment.
 func misread(raw string, u *url.URL) bool {
 	if strings.Contains(raw, "#") || strings.Contains(u.EscapedPath(), "@") {
@@ -110,6 +118,9 @@ func (c Config) Redacted() string {
 	u, err := url.Parse(c.URL)
 	if err != nil {
 		return "postgres://(invalid)"
+	}
+	if c.misread {
+		return "postgres://(not shown: it has special characters that aren't percent-encoded)"
 	}
 	q := u.Query()
 	masked := false
@@ -168,7 +179,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	defer cancel()
 	if err := db.PingContext(pingCtx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("app store: connecting to %s: %w", cfg.Redacted(), withoutURL(err))
+		return nil, fmt.Errorf("app store: connecting to %s: %w", cfg.Redacted(), withoutURL(cfg, err))
 	}
 	if cfg.Driver == Postgres && cfg.Schema != "" {
 		if _, err := db.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS `+quoteIdent(cfg.Schema)); err != nil {
@@ -199,12 +210,15 @@ func TestConnection(ctx context.Context, cfg Config) error {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return withoutURL(db.PingContext(ctx))
+	return withoutURL(cfg, db.PingContext(ctx))
 }
 
 // withoutURL is err, or for a URL the driver refused only its reason: the driver quotes
 // the URL, and can only guess where the password in it ends.
-func withoutURL(err error) error {
+func withoutURL(cfg Config, err error) error {
+	if err != nil && cfg.misread {
+		return errMisread
+	}
 	pe, ok := errors.AsType[*pgconn.ParseConfigError](err)
 	if !ok {
 		return err
