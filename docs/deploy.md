@@ -36,6 +36,10 @@ Copy [`deploy/podman/flowmon.container`](../deploy/podman/flowmon.container) and
 
 The Quadlet declares its own health check (`HealthCmd=flowmon healthcheck`), because Podman ignores the image's `HEALTHCHECK` for OCI images. `Notify=healthy` makes systemd wait for it.
 
+## Stopping
+
+When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
+
 ## Why host networking
 
 Both files use host networking (`network_mode: host`, `Network=host`). This is deliberate:
@@ -180,7 +184,7 @@ The Flow Store grows with traffic and raw retention: raw Flows take by far the m
 
   Every Flow is rolled up as it is stored, and a day's Top Remote IPs are built before its raw Flows go, so charts and top lists keep their whole history. Only the Flow Explorer and exact Top Remote IPs reach back less far. Settings warns while the cap drops data early. If what's left is still over the cap, a banner says so on every page; raise the cap or shorten Rollup retention.
 
-  Dropped data's space is reused before the file grows, but the file doesn't shrink, so the file on disk can stay larger than the data. Leave headroom: the cap is checked every ten minutes and a backup needs space of its own (below).
+  Dropped data's space is reused before the file grows, but the file doesn't shrink, so the file on disk can stay larger than the data. Leave headroom: the cap is checked every ten minutes, it waits while a Reprocess runs, and a backup needs space of its own (below).
 - **`FLOWMON_FLOW_STORE_MEMORY_LIMIT`** (default `1GB`) bounds DuckDB's memory. Large queries spill to `/data/flows.duckdb.tmp/` rather than use more. Lower it on a small host, such as `400MB` on a Raspberry Pi with 1 GB.
 - **`FLOWMON_FLOW_STORE_THREADS`** limits DuckDB's threads (default: one per CPU). Lower it so queries leave CPU for collection on a small host.
 

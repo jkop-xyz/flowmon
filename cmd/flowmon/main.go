@@ -290,13 +290,15 @@ func serve(stderr io.Writer) int {
 	// Receivers write through the queue. It drains before the engine closes.
 	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
 	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: logRetentionDays})
-	defer func() {
+	closeLogs := sync.OnceFunc(func() {
+		logHandler.Detach()
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := logQueue.Close(closeCtx); err != nil {
 			logger.Warn("writing the last logs", "err", err)
 		}
-	}()
+	})
+	defer closeLogs()
 	// Flowmon's own records go to the Log Store too, from the ones logged on the way up.
 	if logStoreOK {
 		logHandler.Attach(logQueue)
@@ -306,7 +308,6 @@ func serve(stderr io.Writer) int {
 		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) },
 			func() { logHandler.Attach(logQueue) })
 	}
-	defer logHandler.Detach() // before the queue drains and closes
 	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
 			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
@@ -409,7 +410,6 @@ func serve(stderr io.Writer) int {
 		pipelineDone.Wait()
 	}()
 
-	go maintain(pipelineCtx, component("retention"), component("rollup"), store, data, diskCap, pipeline, func() flowdata.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 	go geo.Run(pipelineCtx)
 
 	classifier.SetInterfaces(interfaceClassification{registry, ifaceRegistry})
@@ -432,9 +432,7 @@ func serve(stderr io.Writer) int {
 		}
 		logger.Info("local networks changed", "networks", v.LocalNetworks)
 	})
-	// The DuckDB engine calls observe inside the rewrite of a day, which holds the file's
-	// write lock.
-	reprocessor := reprocess.New(data, store.SaveDeviceAddressesLocked, func(f *flow.Flow) {
+	reprocessor := reprocess.New(data, store.SaveDeviceAddresses, func(f *flow.Flow) {
 		peer := f.Peer
 		classifier.Classify(f, f.End)
 		// A Flow keeps the enrichment it was stored with, unless its Peer changed; then
@@ -447,6 +445,8 @@ func serve(stderr io.Writer) int {
 		assigner.Assign(f)
 		attribute(f)
 	}, component("reprocess"))
+	diskCap.Hold = func() bool { return reprocessor.Status().Running }
+	go maintain(pipelineCtx, component("retention"), component("rollup"), store, data, diskCap, pipeline, func() flowdata.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 
 	sourceEnv, err := datasource.FromEnviron(os.Environ())
 	if err != nil {
@@ -464,7 +464,7 @@ func serve(stderr io.Writer) int {
 	pipelineDone.Add(1)
 	go func() {
 		defer pipelineDone.Done()
-		fillDomains(pipelineCtx, component("domains"), data, attributor)
+		fillDomains(pipelineCtx, component("domains"), data, attributor, pipeline.OldestWaiting)
 	}()
 	// SNMP Data Sources feed an Exporter's interface names, as its own polling did.
 	snmpKind := snmp.NewSourceKind(snmp.SourceOptions{Writer: data, Interfaces: store, Health: data, HealthState: store, Logger: component("datasource.snmp"),
@@ -842,7 +842,13 @@ func serve(stderr io.Writer) int {
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = srv.Shutdown(shutdownCtx)
+	// The senders have stopped: ctx ended the syslog receivers, and the queue refuses whatever
+	// still comes. It closes while the last Flows are written, because with both stores on a
+	// server that is down that takes longer than some service managers wait, and the log
+	// would not say how many lines were lost. Flowmon's own last records go to stdout only.
+	go closeLogs()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("shutdown", "err", err)
 		return 1
 	}
@@ -981,28 +987,45 @@ func lookupsFrom(qs []flowdata.DNSQuery) []domains.Lookup {
 }
 
 // lateDNS is how far back the late pass looks for Flows stored before their lookup was
-// collected: AdGuard Home is polled every 15 s, and a poll can fail for a while.
+// collected: AdGuard Home is polled every 15 s, and a poll can fail for a while. For Flows
+// that waited to be written, it counts from when the oldest of them was received.
 const lateDNS = 10 * time.Minute
 
 // fillDomains gives domains to Flows stored before their lookup arrived, forgets
 // lookups too old to matter, then counts the Flows received DomainRollupDelay ago in
 // Domain Rollups, every minute.
-func fillDomains(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor) {
+func fillDomains(ctx context.Context, logger *slog.Logger, store flowdata.Store, a *domains.Attributor, oldestWaiting func() time.Time) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
+	// waited is when the oldest Flow was received that waited to be written when the late
+	// pass last ran; zero when none did. It may have been written since.
+	var waited time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		now := time.Now()
-		if n, err := store.FillDomains(ctx, now.Add(-lateDNS), a.Name); err != nil && ctx.Err() == nil {
+		now, waiting := time.Now(), oldestWaiting()
+		since := now
+		if !waited.IsZero() && waited.Before(now) {
+			since = waited
+		}
+		n, err := store.FillDomains(ctx, since.Add(-lateDNS), a.Name)
+		if err != nil && ctx.Err() == nil {
 			logger.Error("filling in domains", "err", err)
 		} else if n > 0 {
 			logger.Debug("domains filled in from late DNS", "flows", n)
 		}
+		if err == nil || waited.IsZero() {
+			waited = waiting
+		}
 		a.Prune(now)
+		// Domain Rollups count a Flow by when it was received, so they don't go past Flows
+		// that still wait to be written.
+		if !waiting.IsZero() && waiting.Before(now) {
+			now = waiting
+		}
 		if _, err := store.BuildDomainRollups(ctx, now); err != nil && ctx.Err() == nil {
 			logger.Error("building Domain Rollups", "err", err)
 		}

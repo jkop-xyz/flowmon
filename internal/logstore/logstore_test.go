@@ -3,6 +3,7 @@ package logstore_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -189,8 +190,8 @@ func TestQueueFillsInWhatTheSenderLeftOut(t *testing.T) {
 	}
 }
 
-func TestQueueCountsLinesTheEngineCouldNotStore(t *testing.T) {
-	eng := &slowEngine{release: make(chan struct{}), err: errors.New("disk full")}
+func TestQueueCountsLinesThatCannotBeStored(t *testing.T) {
+	eng := &slowEngine{release: make(chan struct{}), err: fmt.Errorf("%w: no", logstore.ErrInvalidLine)}
 	close(eng.release)
 	q := logstore.NewQueue(eng, logstore.QueueOptions{Capacity: 10, Logger: quiet()})
 	if err := q.Append("a", lines(4)); err != nil {

@@ -72,6 +72,16 @@ type budgetJSON struct {
 type queueJSON struct {
 	Queued   int `json:"queued"`
 	Capacity int `json:"capacity"`
+	// Retrying is why the Log Store takes no lines right now, while they wait in the queue.
+	Retrying string `json:"retrying,omitempty"`
+}
+
+func queueOf(st logstore.QueueStats) queueJSON {
+	out := queueJSON{Queued: st.Queued, Capacity: st.Capacity}
+	if st.Retrying != nil {
+		out.Retrying = st.Retrying.Error()
+	}
+	return out
 }
 
 // logStoreStatusJSON is the footer's and the banner's part of /api/status.
@@ -80,8 +90,32 @@ type logStoreStatusJSON struct {
 	UsedBytes  int64  `json:"usedBytes"`
 	MaxBytes   int64  `json:"maxBytes"`
 	OverBudget bool   `json:"overBudget"`
+	// Retrying is set while the Log Store takes no lines and they wait in the write queue.
+	Retrying bool `json:"retrying,omitempty"`
 	// MovingTo is the short name of the engine the Log Store is being moved to, while it is.
 	MovingTo string `json:"movingTo,omitempty"`
+}
+
+// statusDiskLimit is how long /api/status waits for the Log Store's size.
+const statusDiskLimit = 2 * time.Second
+
+// diskSoon is e's size, or the zero Disk when it doesn't say within statusDiskLimit. The
+// banners wait for /api/status, so a server that hangs must not hold it up, and connecting to
+// one goes on for seconds after ctx has ended.
+func diskSoon(ctx context.Context, e logstore.Engine) logstore.Disk {
+	ctx, cancel := context.WithTimeout(ctx, statusDiskLimit)
+	got := make(chan logstore.Disk, 1)
+	go func() {
+		defer cancel()
+		d, _ := e.Disk(ctx)
+		got <- d
+	}()
+	select {
+	case d := <-got:
+		return d
+	case <-ctx.Done():
+		return logstore.Disk{}
+	}
 }
 
 func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
@@ -89,9 +123,10 @@ func logStoreStatus(ctx context.Context, opts Options) *logStoreStatusJSON {
 	if lo == nil || lo.Engine == nil {
 		return nil
 	}
-	d, _ := lo.Engine.Disk(ctx)
+	d := diskSoon(ctx, lo.Engine)
 	st := lo.Keeper.Status()
-	out := &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over}
+	out := &logStoreStatusJSON{Engine: lo.Engine.Name(), UsedBytes: d.Used, MaxBytes: st.MaxBytes, OverBudget: st.Over,
+		Retrying: lo.Queue.Stats().Retrying != nil}
 	if lo.Mover != nil {
 		if m := lo.Mover.Status(); m.Target != "" {
 			out.MovingTo = engineNameOf(ctx, opts, m.Target)
@@ -124,7 +159,7 @@ func registerLogStore(rt *router, opts Options) {
 			path, location = "", lo.Mover.Describe(lo.Mover.Status().Active)
 		}
 		out := logStoreJSON{Engine: lo.Engine.Name(), Path: path, Location: location, UsedBytes: d.Used, FileBytes: d.File, MaxBytes: st.MaxBytes,
-			RetentionDays: lo.RetentionDays(), Days: len(days), Queue: queueJSON(lo.Queue.Stats()), Sources: []logSourceJSON{}, Unavailable: unavailable}
+			RetentionDays: lo.RetentionDays(), Days: len(days), Queue: queueOf(lo.Queue.Stats()), Sources: []logSourceJSON{}, Unavailable: unavailable}
 		if len(days) > 0 {
 			out.OldestDay = &days[0]
 		}

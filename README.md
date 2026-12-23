@@ -34,7 +34,7 @@ It is one container with embedded databases. Point your router at it and open th
 ## Run it
 
 ```sh
-docker run -d --name flowmon --network host -v flowmon-data:/data --restart unless-stopped ghcr.io/jkop-xyz/flowmon:latest
+docker run -d --name flowmon --network host --stop-timeout 45 -v flowmon-data:/data --restart unless-stopped ghcr.io/jkop-xyz/flowmon:latest
 ```
 
 1. Open <http://localhost:8080>. The first visit runs setup. Enter the one-time setup token from the logs (`docker logs flowmon`), choose where accounts and settings live (built-in SQLite, or your own PostgreSQL), and create the admin account.

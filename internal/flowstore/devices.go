@@ -84,12 +84,6 @@ func (s *Store) DeviceAddresses(ctx context.Context) ([]DeviceAddress, error) {
 func (s *Store) SaveDeviceAddresses(ctx context.Context, flows []flow.Flow) error {
 	s.file.Lock()
 	defer s.file.Unlock()
-	return s.SaveDeviceAddressesLocked(ctx, flows)
-}
-
-// SaveDeviceAddressesLocked is SaveDeviceAddresses for a caller that already holds the
-// file's write lock, as reprocessing does while the Flow Data engine rewrites a day.
-func (s *Store) SaveDeviceAddressesLocked(ctx context.Context, flows []flow.Flow) error {
 	type key struct {
 		mac  flow.MAC
 		addr netip.Addr

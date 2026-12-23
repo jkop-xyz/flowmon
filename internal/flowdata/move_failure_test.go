@@ -3,12 +3,14 @@ package flowdata_test
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
@@ -172,6 +174,46 @@ func TestAMoveWontStartFromAnEngineThatIsDown(t *testing.T) {
 	defer m.Close()
 	if err := m.Start(ctx, "other"); !errors.Is(err, storemove.ErrSourceDown) {
 		t.Errorf("Start from an engine that is down: %v", err)
+	}
+}
+
+// Flows that arrive before an engine that was down at start can be opened wait for it.
+func TestFlowsWaitForAnEngineThatIsDownAtStart(t *testing.T) {
+	old := flowdata.RetryWait
+	flowdata.RetryWait = time.Millisecond
+	t.Cleanup(func() { flowdata.RetryWait = old })
+	r := newRig(t)
+	engine := r.router.Active()
+	before := dump(t, engine.Store)
+	now := time.Now()
+	flows := []flow.Flow{{Exporter: netip.MustParseAddr("192.0.2.9"), Received: now, ExportTime: now, Start: now, End: now,
+		Src: netip.MustParseAddr("192.168.88.9"), Dst: netip.MustParseAddr("198.51.100.9"), Bytes: 100, Packets: 1}}
+	count := func() int64 {
+		n, err := engine.Store.CountDay(ctx, flowdata.TableFlows, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	had := count()
+	router := flowdata.NewRouter(&flowdata.Side{Store: flowdata.NewUnavailable(errors.New("connection refused"))}, nil)
+
+	wctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if err := router.Write(wctx, flows); !errors.Is(err, flowdata.ErrUnavailable) {
+		t.Errorf("a write that ran out of time: %v", err)
+	}
+	same(t, "after a write that ran out of time", dump(t, engine.Store), before)
+
+	done := make(chan error)
+	go func() { done <- router.Write(ctx, flows) }()
+	time.Sleep(20 * time.Millisecond)
+	router.SetActive(engine)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != had+1 {
+		t.Errorf("%d Flows stored once the engine was open, want 1", n-had)
 	}
 }
 

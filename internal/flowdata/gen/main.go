@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -94,7 +95,7 @@ func main() {
 		errName := ""
 		for _, r := range m.results {
 			if r.typ == "error" {
-				errName = r.name
+				errName = cmp.Or(r.name, "err") // as resultList names it
 			}
 		}
 		if errName != "" {

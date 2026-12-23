@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -95,5 +96,87 @@ func TestLogStoreCardOnAnUnavailableStoreAndMetricsWithoutFlowmonSource(t *testi
 	rec = get(t, New(Options{UI: builtUI, Metrics: &MetricsOptions{}, LogStore: lo}), "/metrics")
 	if body := rec.Body.String(); !strings.Contains(body, `flowmon_logstore_lines_refused_total{source="ds-otlp"} 1`) || strings.Contains(body, `source="flowmon"`) {
 		t.Errorf("metrics: %s", body)
+	}
+}
+
+// awayLogs is a Log Store that can be read but takes no lines, such as one on a full disk.
+type awayLogs struct{ logstore.Engine }
+
+func (awayLogs) Append(context.Context, []logstore.LogLine) error {
+	return fmt.Errorf("%w: not enough space", logstore.ErrNoAnswer)
+}
+
+func TestLogStoreThatTakesNoLinesIsNotReportedAsFine(t *testing.T) {
+	ctx := context.Background()
+	duck, err := logduckdb.Open(ctx, filepath.Join(t.TempDir(), "logs.duckdb"), logduckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer duck.Close()
+	eng := awayLogs{duck}
+	q := logstore.NewQueue(eng, logstore.QueueOptions{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	defer func() {
+		cctx, cancel := context.WithTimeout(ctx, time.Millisecond)
+		defer cancel()
+		_ = q.Close(cctx)
+	}()
+	h := New(Options{UI: builtUI, LogStore: &LogStoreOptions{Engine: eng, Keeper: &logstore.Keeper{Engine: eng}, Queue: q, RetentionDays: func() int { return 30 }}})
+	if body := get(t, h, "/api/status").Body.String(); strings.Contains(body, "retrying") {
+		t.Errorf("status before any line: %s", body)
+	}
+	if err := q.Append("ds-otlp", []logstore.LogLine{{Time: time.Now(), Message: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); q.Stats().Retrying == nil; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the queue never noticed")
+		}
+	}
+	if body := get(t, h, "/api/status").Body.String(); !strings.Contains(body, `"retrying":true`) {
+		t.Errorf("status: %s", body)
+	}
+	var info logStoreJSON
+	if err := json.Unmarshal(get(t, h, "/api/log-store").Body.Bytes(), &info); err != nil || info.Queue.Queued != 1 || !strings.Contains(info.Queue.Retrying, "not enough space") {
+		t.Errorf("card: %+v, %v", info.Queue, err)
+	}
+}
+
+// hangingDisk is a Log Store on a server that hangs.
+type hangingDisk struct{ logstore.Engine }
+
+func (hangingDisk) Name() string { return "clickhouse" }
+func (hangingDisk) Disk(context.Context) (logstore.Disk, error) {
+	time.Sleep(6 * time.Second) // as connecting does, whatever the context says
+	return logstore.Disk{}, context.DeadlineExceeded
+}
+func (hangingDisk) Append(ctx context.Context, _ []logstore.LogLine) error {
+	<-ctx.Done()
+	return fmt.Errorf("%w: %w", logstore.ErrNoAnswer, ctx.Err())
+}
+
+// While the Log Store's server hangs, /api/status answers soon and says so.
+func TestStatusWhileTheLogStoreHangs(t *testing.T) {
+	q := logstore.NewQueue(hangingDisk{}, logstore.QueueOptions{Logger: slog.New(slog.DiscardHandler)})
+	defer func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_ = q.Close(ctx)
+	}()
+	if err := q.Append("ds", []logstore.LogLine{{Message: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Options{UI: builtUI, LogStore: &LogStoreOptions{Engine: hangingDisk{}, Keeper: &logstore.Keeper{}, Queue: q, RetentionDays: func() int { return 30 }}})
+	for start := time.Now(); ; {
+		asked := time.Now()
+		rec := get(t, h, "/api/status")
+		if took := time.Since(asked); took > 4*time.Second {
+			t.Fatalf("/api/status took %s", took)
+		}
+		if strings.Contains(rec.Body.String(), `"retrying":true`) {
+			return
+		}
+		if time.Since(start) > 15*time.Second {
+			t.Fatal("the banner never came")
+		}
 	}
 }

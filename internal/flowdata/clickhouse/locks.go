@@ -12,11 +12,12 @@ import (
 // be thrown away. Ingest and the operations that replace or drop a day therefore share a
 // lock per (table, day). Writes hold the days they touch shared, so they never wait for
 // each other; a ReplaceDay, a DropDay, or a build that swaps a partition holds its day
-// exclusively across the stream and the swap. Ingest into other days goes on meanwhile.
-// The lock order is the sorted order of the keys, then stageMu.
+// exclusively across the stream and the swap. RewriteDay, for a day that is being written
+// to, holds it only at the start and the end. Ingest into other days goes on meanwhile.
+// The lock order is rewriteMu, domainMu, the sorted order of the keys, then stageMu.
 //
-// The lock is a weighted semaphore, which a context can cancel: ingest writes under a
-// deadline, and a wait for a long ReplaceDay must end with it instead of outliving it.
+// The lock is a weighted semaphore, which a context can cancel: ingest stops waiting when
+// Flowmon stops.
 
 type dayKey struct{ table, id string }
 

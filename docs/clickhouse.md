@@ -7,7 +7,7 @@ Flowmon keeps raw Flows, Rollups and logs in the built-in DuckDB unless you conn
 Stay on DuckDB unless one of these is true:
 
 - Flows arrive faster than about 1,000 a second for long stretches, or you keep weeks of raw Flows at that rate. A 100 Flows a second network is 8.6 million Flows a day and DuckDB copes.
-- Reprocessing an Exporter's days takes too long. Measured on one generated day of 8.6 million Flows, reprocessing took about 40 minutes on DuckDB and 3 minutes on ClickHouse.
+- Reprocessing an Exporter's days takes too long. One generated day of 8.6 million Flows took 3 minutes on ClickHouse. DuckDB needed about 40 minutes in an older version; it is much faster since, but was not measured again at that size.
 - You want the data on a separate machine or disk from Flowmon, or already run ClickHouse.
 
 ClickHouse adds a server to run, upgrade and back up. Flowmon needs ClickHouse 24.8 or newer.
@@ -32,6 +32,7 @@ services:
     image: ghcr.io/jkop-xyz/flowmon:latest
     network_mode: host
     restart: unless-stopped
+    stop_grace_period: 45s
     depends_on: [clickhouse]
     volumes:
       - flowmon-data:/data
@@ -70,6 +71,10 @@ Only one Flowmon may use a database: a second one is refused. The Log Store can 
 ## TLS
 
 Turn on `FLOWMON_CLICKHOUSE_TLS=true` (Settings has the same switch) and use the server's secure native port, `9440` by default. Flowmon checks the server's certificate against the system roots; for a private CA, add it to the image's trust store. `FLOWMON_CLICKHOUSE_TLS_SKIP_VERIFY=true` skips the check and should only be a stop-gap. Don't expose port 9000 beyond the host without TLS.
+
+## When ClickHouse goes away
+
+**The Log Store.** Lines that arrive while the server restarts, can't be reached or refuses them wait in Flowmon's memory, up to 100,000 lines or about 128 MiB, and are stored when it is back. After that log senders are told to keep theirs. Stopping Flowmon meanwhile loses what waits. [Logs](logs.md#when-the-log-store-is-down) has the details.
 
 ## Moving Flow Data
 

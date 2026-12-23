@@ -14,10 +14,10 @@ import { ofKind, useAttention, type AttentionItem } from "@/lib/attention"
 import { clockTime, formatBytes, formatSeconds } from "@/lib/format"
 import { statusQuery } from "@/lib/queries"
 
-/** Warnings above the pages: the App Store is down, Flows stopped arriving, the Flow Store outgrew its cap, or a router waits for approval (on Sources). */
+/** Warnings above the pages: the App Store is down, Flows stopped arriving, the Flow Store outgrew its cap, the Log Store takes no lines, or a router waits for approval (on Sources). */
 export function StatusBanners() {
   const query = useQuery(statusQuery())
-  const { appStore, collection, flowStore } = query.data ?? {}
+  const { appStore, collection, flowStore, logStore } = query.data ?? {}
   const now = query.dataUpdatedAt
   const waiting = ofKind(useAttention(), "exporter-waiting")
   const { pathname } = useLocation()
@@ -34,6 +34,7 @@ export function StatusBanners() {
       {collection?.quiet && !onOverview && <QuietBanner c={collection} now={now} />}
       {appStore?.configured && !appStore.available && <AppStoreBanner store={appStore} now={now} />}
       {flowStore?.overCap && <OverCapBanner s={flowStore} />}
+      {logStore?.retrying && <LogStoreBanner />}
     </>
   )
 }
@@ -168,6 +169,25 @@ function OverCapBanner({ s }: { s: FlowStoreCapStatus }) {
             Flow Store
           </Link>{" "}
           row under Settings, Storage.
+        </p>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+/** The Log Store's engine is away: new lines wait in memory and no new ones show in Logs. */
+function LogStoreBanner() {
+  return (
+    <Alert variant="warning" className={cn("mx-auto mb-6", pageWidth)}>
+      <DatabaseZap />
+      <AlertTitle>The Log Store isn't taking log lines</AlertTitle>
+      <AlertDescription>
+        <p>
+          New lines wait in memory and are stored once it does. See the{" "}
+          <Link to="/settings#log-store" className="underline underline-offset-4">
+            Log Store
+          </Link>{" "}
+          row under Settings, Storage, for the reason.
         </p>
       </AlertDescription>
     </Alert>

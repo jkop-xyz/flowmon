@@ -33,6 +33,9 @@ HealthTimeout=5s
 HealthStartPeriod=20s
 HealthRetries=3
 HealthOnFailure=kill
+# A stop waits up to 30 s for the last Flows to be written while the Flow Store doesn't answer.
+# (StopTimeout= says the same, but Podman before 5.0 rejects it.)
+PodmanArgs=--stop-timeout=45
 # The unit is "started" once the container reports healthy.
 Notify=healthy
 # podman auto-update pulls new images from the registry.

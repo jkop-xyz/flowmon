@@ -32,6 +32,7 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"Name", testName},
 		{"AppendRoundTrip", testRoundTrip},
 		{"AppendRejectsInvalidLines", testInvalid},
+		{"AppendStoresEqualBatches", testEqualBatches},
 		{"SearchFilters", testSearchFilters},
 		{"RegexAndTextOnMultilineMessages", testMultiline},
 		{"SearchPaging", testSearchPaging},
@@ -271,6 +272,23 @@ func testInvalid(t *testing.T, newEngine NewEngine) {
 		t.Errorf("a refused batch stored %d days", len(days))
 	}
 	must(t, e.Append(ctx, nil))
+}
+
+// Two batches with the same lines are two batches: a sender may say the same thing twice.
+func testEqualBatches(t *testing.T, newEngine NewEngine) {
+	e := newEngine(t)
+	ls := []logstore.LogLine{{Time: base, Message: "same"}, {Time: base.Add(-24 * time.Hour), Message: "same"}}
+	must(t, e.Append(ctx, ls))
+	must(t, e.Append(ctx, ls))
+	must(t, e.Append(logstore.WithBatchID(ctx, "one"), ls))
+	must(t, e.Append(logstore.WithBatchID(ctx, "two"), ls))
+	for _, l := range ls {
+		n, err := e.CountDay(ctx, l.Time)
+		must(t, err)
+		if n != 4 {
+			t.Errorf("%s holds %d lines, want 4", logstore.Day(l.Time).Format("2006-01-02"), n)
+		}
+	}
 }
 
 func testSearchFilters(t *testing.T, newEngine NewEngine) {

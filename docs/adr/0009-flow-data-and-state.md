@@ -13,7 +13,7 @@ A query that joined state to Flow Data in SQL can't do that when Flow Data is in
 
 ## Day operations
 
-Every Flow Data table is partitioned by UTC day behind `Days`, `CountDay`, `ExportDay`, `ImportDay`, `ReplaceDay` and `DropDay`. Retention, reprocessing and the disk cap are written once, in `flowdata`, with only these, so they work on any engine. Moving data between engines uses the same operations.
+Every Flow Data table is partitioned by UTC day behind `Days`, `CountDay`, `ExportDay`, `ImportDay`, `ReplaceDay` and `DropDay`. Retention and the disk cap are written once, in `flowdata`, with only these, so they work on any engine. Reprocessing is too, with `RewriteDay` and `Follow` added (`flowdata.ReprocessStore`), because it rewrites days that ingest is writing to. Moving data between engines uses the same operations.
 
 ## Sets: Flow Data with no day
 

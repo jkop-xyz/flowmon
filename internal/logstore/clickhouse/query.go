@@ -501,6 +501,7 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		return 0, err
 	}
 	defer drop()
+	e.last.mixed = true
 	n, top, err := e.fill(ctx, staging, day, lines)
 	if err != nil {
 		return 0, err
@@ -543,7 +544,7 @@ func (e *Engine) fill(ctx context.Context, table string, day time.Time, lines it
 			return 0, 0, lerr
 		}
 		if b == nil {
-			if b, err = e.write.PrepareBatch(ctx, `INSERT INTO `+table+` (`+insertColumns+`)`); err != nil {
+			if b, err = e.write.PrepareBatch(insertCtx(ctx, ""), `INSERT INTO `+table+` (`+insertColumns+`)`); err != nil {
 				return 0, 0, err
 			}
 		}

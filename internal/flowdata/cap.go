@@ -26,6 +26,11 @@ type CapStatus struct {
 
 // Cap enforces the disk cap and remembers what it did.
 type Cap struct {
+	// Hold, if set, says that the cap must wait, because a Reprocess runs: the rows it stages
+	// make the Flow Data larger until it is done, and dropping days wouldn't help that. Set it
+	// before the first Enforce.
+	Hold func() bool
+
 	mu     sync.Mutex
 	status CapStatus
 }
@@ -49,14 +54,21 @@ const capKeepMinute = 24 * time.Hour
 // Remote IPs are built before it goes, so only detail is lost. It never drops a raw day
 // that may still receive late Flows (it ended less than safeAfter, the largest Watermark,
 // ago), nor a DNS day that recent, the last day of minute Rollups, or hour Rollups, which
-// hold the long history and take little space. When that isn't enough, Status says so.
+// hold the long history and take little space. When that isn't enough, Status says so. While
+// Hold says so it does nothing, and Status stays as it was.
 func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, safeAfter time.Duration) ([]string, error) {
 	var dropped []string
-	over, waiting := false, false
+	over, waiting, held := false, false, false
 	skip := map[dayOf]bool{}
 	err := func() error {
 		for {
 			size, err := st.Size(ctx)
+			// Asked after Size, so a Reprocess that began since the last round is noticed too.
+			// It can also be why Size failed.
+			if c.Hold != nil && c.Hold() {
+				held = true
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -86,7 +98,7 @@ func (c *Cap) Enforce(ctx context.Context, st Store, max int64, now time.Time, s
 	}()
 	c.mu.Lock()
 	c.status.Max = max
-	if err == nil {
+	if err == nil && !held {
 		c.status.Checked, c.status.Over, c.status.Waiting = now, over, waiting
 	}
 	if len(dropped) > 0 {

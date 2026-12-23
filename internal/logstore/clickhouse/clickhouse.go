@@ -17,6 +17,7 @@ import (
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
 	"github.com/jkop-xyz/flowmon/internal/storeengine"
@@ -26,8 +27,7 @@ import (
 // Engine is the ClickHouse Log Store engine.
 type Engine struct {
 	// read serves queries and write serves inserts, drops, imports and deletes. They are
-	// separate pools, so a few slow reads can never starve a write of a connection: the
-	// Queue drops a batch whose Append fails.
+	// separate pools, so a few slow reads can never starve a write of a connection.
 	read, write driver.Conn
 	// db is the database name, which chconn.Open has checked is a plain identifier.
 	db string
@@ -41,11 +41,24 @@ type Engine struct {
 	nextID  atomic.Uint64
 	// committed is the highest id whose batch has been written.
 	committed atomic.Uint64
+	// last is the batch Append was last asked to store, for StoredDays. writeMu guards it.
+	last lastBatch
+}
+
+// lastBatch is a batch with an ID, the first arrival id of its first try, and how many tries
+// it had. Every id from first on belongs to one of its tries.
+type lastBatch struct {
+	id    string
+	first uint64
+	tries int
+	// mixed is set once an import took ids after first.
+	mixed bool
 }
 
 var (
 	_ logstore.Engine       = (*Engine)(nil)
 	_ logstore.SourcePruner = (*Engine)(nil)
+	_ logstore.Settler      = (*Engine)(nil)
 )
 
 // ErrInUse means another Flowmon holds the database. One Flowmon writes to a Log Store
@@ -138,6 +151,15 @@ func (e *Engine) dropStaging(ctx context.Context) error {
 // owned fails when another Flowmon has taken the database over.
 func (e *Engine) owned() error { return e.own.Err() }
 
+// Unavailable is set once another Flowmon has taken the database over, which only a restart
+// or a move to another engine ends: the write queue then refuses lines.
+func (e *Engine) Unavailable() error {
+	if err := e.owned(); err != nil {
+		return fmt.Errorf("%w: %w", logstore.ErrUnavailable, err)
+	}
+	return nil
+}
+
 // Name is "clickhouse".
 func (e *Engine) Name() string { return "clickhouse" }
 
@@ -195,6 +217,12 @@ ORDER BY (time, id)`
 var migrations = []func(e *Engine) []string{
 	func(e *Engine) []string {
 		return []string{fmt.Sprintf(logLinesDDL, e.table())}
+	},
+	// The table remembers the deduplication tokens of its last inserts, so a batch sent
+	// again after a lost answer is stored once (Append). An insert counts once per day it
+	// has lines of.
+	func(e *Engine) []string {
+		return []string{`ALTER TABLE ` + e.table() + ` MODIFY SETTING non_replicated_deduplication_window = 1000`}
 	},
 }
 
@@ -257,12 +285,44 @@ func appendRow(b driver.Batch, id uint64, l logstore.LogLine) error {
 		uint8(l.Severity), l.Message, fields, l.TraceID, l.SpanID)
 }
 
-// insertCtx lets one insert block span any number of days.
-func insertCtx(ctx context.Context) context.Context {
-	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_partitions_per_insert_block": 0}))
+// insertLimit is how long one insert may take. Without it, sending to a server that went
+// dark would block until the operating system gives the connection up.
+const insertLimit = time.Minute
+
+// insertCtx lets one insert block span any number of days. The server stores an insert
+// with a token once, however often it is sent. Without one it must not compare the insert
+// with earlier ones at all.
+func insertCtx(ctx context.Context, token string) context.Context {
+	s := ch.Settings{"max_partitions_per_insert_block": 0}
+	if token != "" {
+		// A user's profile can have deduplication off.
+		s["insert_deduplicate"], s["insert_deduplication_token"] = 1, token
+	} else {
+		s["insert_deduplicate"] = 0
+	}
+	return ch.Context(ctx, ch.WithSettings(s))
 }
 
-// Append stores a batch with one insert, whichever days its lines belong to.
+// appendErr says what a failed insert means. sent says the lines were already on their way:
+// the server may then have stored some of their days, whatever it answers.
+func appendErr(err error, sent bool) error {
+	var bad *proto.BlockError
+	if errors.As(err, &bad) || errors.Is(err, ch.ErrBatchInvalid) {
+		return fmt.Errorf("%w: %w", logstore.ErrInvalidLine, err) // the client can't encode a row
+	}
+	if sent {
+		err = fmt.Errorf("%w: %w", logstore.ErrMaybeStored, err)
+	}
+	var answer *ch.Exception
+	if !errors.As(err, &answer) {
+		err = fmt.Errorf("%w: %w", logstore.ErrNoAnswer, err)
+	}
+	return err
+}
+
+// Append stores a batch with one insert, whichever days its lines belong to. The batch ID
+// is the insert's deduplication token. A batch that is sent again gets new arrival ids,
+// which count only for the days the server didn't have yet.
 func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	if len(batch) == 0 {
 		return nil
@@ -279,9 +339,20 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	if err := e.owned(); err != nil {
 		return err
 	}
-	b, err := e.write.PrepareBatch(insertCtx(ctx), `INSERT INTO `+e.table()+` (`+insertColumns+`)`)
+	ictx, cancel := context.WithTimeout(ctx, insertLimit)
+	defer cancel()
+	id := logstore.BatchID(ctx)
+	if id == "" || id != e.last.id {
+		e.last = lastBatch{id: id, first: e.nextID.Load() + 1}
+	}
+	ictx = insertCtx(ictx, id)
+	if id != "" {
+		e.last.tries++
+		ictx = ch.Context(ictx, ch.WithQueryID(queryID(id, e.last.tries)))
+	}
+	b, err := e.write.PrepareBatch(ictx, `INSERT INTO `+e.table()+` (`+insertColumns+`)`)
 	if err != nil {
-		return err
+		return appendErr(err, false)
 	}
 	// Ids follow the batch's order.
 	var top uint64
@@ -289,14 +360,51 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 		top = e.nextID.Add(1)
 		if err := appendRow(b, top, l); err != nil {
 			_ = b.Abort()
-			return err
+			return appendErr(err, false)
 		}
 	}
 	if err := b.Send(); err != nil {
-		return err
+		return appendErr(err, true)
 	}
 	e.committed.Store(top)
 	return nil
+}
+
+func queryID(batchID string, try int) string { return fmt.Sprintf("flowmon-logs-%s-%d", batchID, try) }
+
+// StoredDays is which days of the batch Append was last asked to store are stored: they have
+// lines with the arrival ids of its tries. It fails while the server still runs one of them,
+// which can go on after its connection broke.
+func (e *Engine) StoredDays(ctx context.Context, batchID string) ([]time.Time, error) {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	if err := e.owned(); err != nil {
+		return nil, err
+	}
+	if batchID == "" || batchID != e.last.id || e.last.mixed {
+		return nil, fmt.Errorf("log store: what is stored of batch %q isn't known", batchID)
+	}
+	var running uint64
+	if err := e.write.QueryRow(e.rctx(ctx), `SELECT count() FROM system.processes WHERE startsWith(query_id, ?)`, "flowmon-logs-"+batchID+"-").Scan(&running); err != nil {
+		return nil, fmt.Errorf("log store: %w", err)
+	}
+	if running > 0 {
+		return nil, errors.New("log store: the server still works on the batch")
+	}
+	rows, err := e.write.Query(e.rctx(ctx), `SELECT DISTINCT toStartOfDay(time) FROM `+e.table()+` WHERE id >= ?`, e.last.first)
+	if err != nil {
+		return nil, fmt.Errorf("log store: %w", err)
+	}
+	defer rows.Close()
+	var out []time.Time
+	for rows.Next() {
+		var d time.Time
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		out = append(out, d.UTC())
+	}
+	return out, rows.Err()
 }
 
 // Days lists the days that hold lines, oldest first. A dropped day leaves empty active parts

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
+	"golang.org/x/sync/semaphore"
 )
 
 // Options configure the file's DuckDB instance.
@@ -50,7 +51,9 @@ type File struct {
 	// writeMu is the file's write lock, shared by Flow Data and the state: writes that
 	// read before they write, rewrites and drops of tables, and the checkpoint all take
 	// it, because DuckDB's CHECKPOINT fails while another transaction is writing.
-	writeMu sync.Mutex
+	// It is first come, first served, so a job that takes it again and again lets a waiting
+	// write in between.
+	writeMu *semaphore.Weighted
 }
 
 // Open opens (or creates) the file at path.
@@ -75,7 +78,7 @@ func Open(ctx context.Context, path string, opts Options) (*File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening flow store: %w", err)
 	}
-	f := &File{path: path, db: sql.OpenDB(Settle(connector)), connector: connector, logger: opts.Logger}
+	f := &File{path: path, db: sql.OpenDB(Settle(connector)), connector: connector, logger: opts.Logger, writeMu: semaphore.NewWeighted(1)}
 	if _, err := f.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+legacyTable+` (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL)`); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("flow store migrations: %w", err)
@@ -111,10 +114,13 @@ func (f *File) LegacyVersion() int { return f.legacy }
 
 // Lock takes the file's write lock. Flow Data and the state both take it around writes
 // that must not overlap each other or a checkpoint. It is not reentrant.
-func (f *File) Lock() { f.writeMu.Lock() }
+func (f *File) Lock() { _ = f.writeMu.Acquire(context.Background(), 1) }
+
+// LockContext is Lock, giving up when ctx ends first.
+func (f *File) LockContext(ctx context.Context) error { return f.writeMu.Acquire(ctx, 1) }
 
 // Unlock releases the lock Lock took.
-func (f *File) Unlock() { f.writeMu.Unlock() }
+func (f *File) Unlock() { f.writeMu.Release(1) }
 
 // Has reports whether the file has a table called name.
 func (f *File) Has(ctx context.Context, name string) (bool, error) {

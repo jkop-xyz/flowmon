@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 
+	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
@@ -309,7 +312,7 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 	defer unlock()
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
-	stg, err := s.stage(ctx, sp)
+	stg, err := s.stage(ctx, sp, s.stagingName(sp))
 	if err != nil {
 		return err
 	}
@@ -317,6 +320,12 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 	if err := s.load(ctx, stg, sp, rows); err != nil {
 		return err
 	}
+	return s.swapDay(ctx, t, sp, day, stg)
+}
+
+// swapDay makes the rows of the staging table stg the day, which is held exclusively.
+func (s *Store) swapDay(ctx context.Context, t flowdata.Table, sp *spec, day time.Time, stg string) error {
+	id := partitionID(day)
 	// Rows that belong to other days would be ignored by the swap; say so instead.
 	var total, inDay uint64
 	if err := s.write.QueryRow(ctx, `SELECT count(), countIf(_partition_id = ?) FROM `+stg, id).Scan(&total, &inDay); err != nil {
@@ -338,9 +347,111 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 	return nil
 }
 
-// stage returns this instance's empty staging table shaped like sp's table.
-func (s *Store) stage(ctx context.Context, sp *spec) (string, error) {
-	stg := s.stagingName(sp)
+// RewriteDay passes day through rw while writes to it go on. The day is held exclusively
+// only while the export of its rows begins, which is when ClickHouse chooses the parts it
+// reads, and for the last step. Rows written in between are kept in memory (arrivals) and
+// staged after each batch of the export, so few are left for that step.
+func (s *Store) RewriteDay(ctx context.Context, t flowdata.Table, day time.Time, rw flowdata.Rewrite) error {
+	sp, err := s.spec(t)
+	if err != nil {
+		return err
+	}
+	if err := s.owned(); err != nil {
+		return err
+	}
+	// Its staging table is its own: stageMu is taken after a day's lock, and this would
+	// have to hold it before.
+	s.rewriteMu.Lock()
+	defer s.rewriteMu.Unlock()
+	stg, err := s.stage(ctx, sp, s.qual("stg_"+s.own.Instance()+"_rewrite_"+sp.name))
+	if err != nil {
+		return err
+	}
+	defer s.clearStage(stg)
+
+	key := dayKey{sp.name, partitionID(day)}
+	unlock, err := s.lockDays(ctx, key)
+	if err != nil {
+		return err
+	}
+	unlock = sync.OnceFunc(unlock)
+	defer unlock()
+	had, err := s.hasDay(ctx, sp, key.id)
+	if err != nil {
+		return err
+	}
+	arrival := s.arrivals.Begin(key)
+	defer s.arrivals.End(key)
+	err = s.ExportDay(ctx, t, day, func(batch []flowdata.Row) error {
+		unlock() // the export has begun
+		batch, err := rw.Rows(batch)
+		if err != nil {
+			return err
+		}
+		return s.insertAll(ctx, stg, sp, append(batch, rw.Arrived(arrival.Take())...))
+	})
+	if err != nil {
+		return err
+	}
+	unlock()
+	rows := rw.Arrived(arrival.Take())
+	if rw.Add != nil {
+		rows = append(rows, rw.Add(false)...)
+	}
+	if err := s.insertAll(ctx, stg, sp, rows); err != nil {
+		return err
+	}
+
+	// The Domain Rollup builder waits until names given to the old rows are on the new ones.
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+	if err := s.swapRewritten(ctx, t, sp, day, stg, had, arrival, rw); err != nil {
+		return err
+	}
+	if since, name := arrival.Fill(); name != nil {
+		if _, err := s.FillDomains(ctx, since, name); err != nil {
+			return fmt.Errorf("naming the Flows of %s again: %w", key.id, err)
+		}
+	}
+	return nil
+}
+
+// swapRewritten is the last step of RewriteDay.
+func (s *Store) swapRewritten(ctx context.Context, t flowdata.Table, sp *spec, day time.Time, stg string, had bool, arrival *flowdata.Arrival, rw flowdata.Rewrite) error {
+	key := dayKey{sp.name, partitionID(day)}
+	unlock, err := s.lockDays(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	last := rw.Arrived(arrival.Take())
+	if rw.Add != nil {
+		last = append(last, rw.Add(true)...)
+	}
+	if has, err := s.hasDay(ctx, sp, key.id); err != nil || had && !has {
+		return err // the day was dropped meanwhile, and stays dropped
+	}
+	if err := s.insertAll(ctx, stg, sp, last); err != nil {
+		return err
+	}
+	return s.swapDay(ctx, t, sp, day, stg)
+}
+
+func (s *Store) hasDay(ctx context.Context, sp *spec, id string) (bool, error) {
+	ids, err := s.partitions(ctx, sp.name)
+	return slices.Contains(ids, id), err
+}
+
+// insertAll inserts rows into table name, a chunk at a time.
+func (s *Store) insertAll(ctx context.Context, name string, sp *spec, rows []flowdata.Row) error {
+	return s.load(ctx, name, sp, func(yield func([]flowdata.Row) error) error { return yield(rows) })
+}
+
+// Follow calls see with the Flows of every Write that lands, while it holds its days.
+func (s *Store) Follow(see func([]flow.Flow)) (stop func()) { return s.arrivals.Follow(see) }
+
+// stage empties the staging table stg, shaped like sp's table, and returns it.
+func (s *Store) stage(ctx context.Context, sp *spec, stg string) (string, error) {
 	if err := s.write.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+stg+` AS `+s.table(sp)); err != nil {
 		return "", fmt.Errorf("staging %s: %w", sp.name, err)
 	}

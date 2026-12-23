@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
 // FillDomains gives a domain to raw Flows that ended at or after since and have none:
@@ -26,9 +27,18 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 }
 
 func (s *Store) fillDomains(ctx context.Context, table string, since time.Time, name func(local, remote netip.Addr, start time.Time) string) (int, error) {
-	// Rows are only appended while the write lock is held, so rowids stay put.
 	s.file.Lock()
 	defer s.file.Unlock()
+	n, err := s.fillDomainsLocked(ctx, table, since, name)
+	if day, ok := rawDay(table); ok && err == nil {
+		s.arrivals.Filled(dayKey{flowdata.TableFlows, day}, since, name)
+	}
+	return n, err
+}
+
+// fillDomainsLocked needs the write lock: rows are only appended while it is held, so
+// rowids stay put.
+func (s *Store) fillDomainsLocked(ctx context.Context, table string, since time.Time, name func(local, remote netip.Addr, start time.Time) string) (int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT rowid, local_host, peer, start_ts FROM `+table+`
 		WHERE domain = '' AND end_ts >= ? AND direction IN (?, ?) AND local_host IS NOT NULL AND peer IS NOT NULL`,
 		since.UTC(), uint8(flow.DirectionInbound), uint8(flow.DirectionOutbound))

@@ -15,58 +15,72 @@ func (u Unavailable) ASNName(_ uint32) (r0 string) {
 }
 
 func (u Unavailable) AddSNMPDelta(_ context.Context, _ netip.Addr, _ string, _ SNMPHour) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Bandwidth(_ context.Context, _ BandwidthQuery) (r0 BandwidthResult, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) BuildDomainRollups(_ context.Context, _ time.Time) (r0 int, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) BuildTopRemote(_ context.Context, _ time.Time, _ time.Duration) (r0 int, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) BusyMACs(_ context.Context, _ time.Time, _ time.Time) (r0 []string, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Compact(_ context.Context) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) CountDay(_ context.Context, _ Table, _ time.Time) (r0 int64, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) CountSet(_ context.Context, _ Set) (r0 int64, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) DNSQueries(_ context.Context, _ time.Time, _ time.Time, _ int) (r0 []DNSQuery, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) DNSServers(_ context.Context, _ []string, _ time.Time, _ time.Time) (r0 []DNSServer, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) DNSSummary(_ context.Context, _ DNSFilter) (r0 DNSSummary, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) DNSUses(_ context.Context, _ time.Time, _ time.Time, _ Devices) (r0 []DNSUse, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Days(_ context.Context, _ Table) (r0 []time.Time, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) DomainRollupsBuilt(_ context.Context) (r0 time.Time, err error) {
+	err = u.err
 	return
 }
 
@@ -76,122 +90,152 @@ func (u Unavailable) DropDay(_ context.Context, _ Table, _ time.Time) (dropped b
 }
 
 func (u Unavailable) DropSets(_ context.Context) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) ExportDay(_ context.Context, _ Table, _ time.Time, _ func([]Row) error) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) ExportSet(_ context.Context, _ Set, _ func([]Row) error) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) FillDomains(_ context.Context, _ time.Time, _ func(local, _ netip.Addr, _ time.Time) string) (r0 int, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Flow(_ context.Context, _ string) (r0 FlowDetail, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) FlowBytesByInterface(_ context.Context, _ netip.Addr, _ uint32, _ time.Time, _ time.Time) (r0 map[time.Time]InterfaceHour, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) FlowGroups(_ context.Context, _ FlowQuery, _ FlowGroupBy) (r0 FlowGroupPage, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Flows(_ context.Context, _ FlowQuery) (r0 FlowPage, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) HealthSeries(_ context.Context, _ string, _ time.Time, _ time.Time) (r0 []HealthPoint, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) HostAddresses(_ context.Context, _ HostQuery) (r0 []string, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) HostDetail(_ context.Context, _ HostQuery) (r0 HostSummary, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) HostPeers(_ context.Context, _ PeersQuery) (r0 PeersResult, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) HostTraffic(_ context.Context, _ HostQuery) (r0 HostTrafficResult, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) ImportDay(_ context.Context, _ Table, _ time.Time, _ Rows) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) ImportSet(_ context.Context, _ Set, _ Rows) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) InterfacePeaks(_ context.Context, _ []InterfaceRef, _ time.Time, _ time.Time, _ time.Duration) (r0 []InterfacePeak, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) InterfaceSeries(_ context.Context, _ string, _ uint32, _ time.Time, _ time.Time) (r0 []InterfacePoint, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) InterfacesNow(_ context.Context, _ string, _ time.Time) (r0 map[uint32]InterfaceNow, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) LatestDNS(_ context.Context, _ string, _ time.Duration) (r0 time.Time, r1 []DNSQuery, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) LatestHealth(_ context.Context, _ string) (r0 map[string]HealthNow, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) MinuteTraffic(_ context.Context, _ TrafficKind, _ time.Time, _ time.Time, _ bool, _ string, _ Devices) (r0 []TrafficRow, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) NewestReceived(_ context.Context) (r0 time.Time, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) ObserveSeen(_ context.Context, _ SeenSource, _ Granularity, _ time.Time, _ time.Time, _ Devices) (r0 []Seen, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) OldestRollup(_ context.Context) (r0 time.Time, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) ReconciliationHours(_ context.Context, _ string, _ netip.Addr, _ string, _ []uint32, _ time.Time, _ time.Time) (r0 []SNMPHour, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) RecordSeen(_ context.Context, _ []Seen) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) RemoteIP(_ context.Context, _ netip.Addr, _ RemoteQuery) (r0 RemoteDetail, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) RemoteNames(_ context.Context, _ netip.Addr, _ time.Time, _ time.Time, _ int) (r0 []RemoteName, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) ReplaceDay(_ context.Context, _ Table, _ time.Time, _ Rows) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) SNMPHours(_ context.Context, _ netip.Addr, _ string, _ time.Time, _ time.Time) (r0 []SNMPHour, err error) {
+	err = u.err
 	return
 }
 
@@ -200,50 +244,62 @@ func (u Unavailable) SearchASNs(_ string, _ int) (r0 []ASNHit) {
 }
 
 func (u Unavailable) SearchDNSNames(_ context.Context, _ string, _ time.Time, _ int) (r0 []DNSNameHit, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) SearchDomains(_ context.Context, _ string, _ int) (r0 []DomainHit, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) SeenOf(_ context.Context, _ string, _ []string, _ int) (r0 []Seen, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) SeenRemote(_ context.Context, _ netip.Addr) (r0 RemoteSighting, r1 bool, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) SetTopRemoteState(_ context.Context, _ time.Time, _ time.Time, _ []TopState) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Size(_ context.Context) (r0 int64, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) SumDay(_ context.Context, _ Table, _ time.Time) (r0 []float64, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) SumSet(_ context.Context, _ Set) (r0 []float64, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Top(_ context.Context, _ TopQuery) (r0 TopResult, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) TopDomains(_ context.Context, _ DomainQuery) (r0 DomainResult, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) TopRemoteIPs(_ context.Context, _ RemoteQuery) (r0 RemoteResult, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) TopRemoteState(_ context.Context, _ time.Time, _ time.Time) (r0 []TopState, err error) {
+	err = u.err
 	return
 }
 
@@ -253,21 +309,26 @@ func (u Unavailable) UnseenOf(_ context.Context, _ []Seen, _ time.Time) (unseen 
 }
 
 func (u Unavailable) UsageNow(_ context.Context, _ time.Time, _ time.Time, _ []netip.Prefix, _ int, _ Devices) (r0 NowResult, err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) Write(_ context.Context, _ []flow.Flow) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) WriteDNS(_ context.Context, _ []DNSQuery) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) WriteHealth(_ context.Context, _ series.Health) (err error) {
+	err = u.err
 	return
 }
 
 func (u Unavailable) WriteInterfaceSamples(_ context.Context, _ []series.InterfaceSample) (err error) {
+	err = u.err
 	return
 }

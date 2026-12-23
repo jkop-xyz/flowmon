@@ -1,7 +1,11 @@
 package flowdatatest
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"math"
+	"net/netip"
 	"slices"
 	"sort"
 	"sync"
@@ -31,6 +35,8 @@ var writeCases = []testCase{
 	{"RetentionKeepsDaysAheadWhenNoDayIsCurrent", testWriteRetentionNoDayCurrent},
 	{"DiskCapDropsTheOldestSettledRawDaysFirst", testWriteCap},
 	{"AFlowWrittenDuringReprocessIsKept", testWriteDuringReprocess},
+	{"AnInterruptedReprocessIsRepairedByAnother", testReprocessInterrupted},
+	{"ADayDroppedDuringReprocessStaysDropped", testDropDuringReprocess},
 	{"InterfaceSamplesAreFiledInTheMiddleOfTheirInterval", testWriteInterfaceSamples},
 	{"SNMPDeltasAddAndAnIncompleteHourStaysIncomplete", testWriteSNMPDeltas},
 	{"DeviceHealthKeepsOnePollPerMinute", testWriteHealth},
@@ -77,6 +83,13 @@ func cell(t *testing.T, tb flowdata.Table, r flowdata.Row, name string) any {
 		t.Fatalf("%s has no column %s", tb, name)
 	}
 	return r[i]
+}
+
+func num(v any) float64 {
+	if u, ok := v.(uint64); ok {
+		return float64(u)
+	}
+	return v.(float64)
 }
 
 func testRollupSums(t *testing.T, newEngine NewEngine) {
@@ -419,39 +432,238 @@ func testWriteCap(t *testing.T, newEngine NewEngine) {
 	eq(t, "under the cap", len(dropped), 0)
 }
 
-// Flows that ingest writes while Reprocess rebuilds a day are in the day afterwards.
+// Flows that ingest writes while Reprocess runs are once in raw Flows and once in everything
+// derived from them, whether they are the Exporter's own or another's, and whether they
+// belong to a day being rewritten, one rewritten already or one that begins meanwhile.
 func testWriteDuringReprocess(t *testing.T, newEngine NewEngine) {
-	mk := func(exp string, when time.Time, bytes uint64) flow.Flow {
+	other := addr("192.0.2.2")
+	mk := func(exp netip.Addr, when time.Time, bytes uint64) flow.Flow {
 		f := instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, when, bytes)
-		f.Exporter = addr(exp)
+		f.Exporter = exp
 		return f
 	}
-	s := load(t, newEngine, mk("192.0.2.1", t0, 10), mk("192.0.2.2", t0, 20))
+	yesterday, tomorrow := t0.Add(-24*time.Hour), t0.Add(24*time.Hour)
+	seed := []flow.Flow{mk(exporter, yesterday, 10), mk(exporter, t0, 10), mk(other, yesterday, 20), mk(other, t0, 20)}
+	s := load(t, newEngine, seed...)
 	rs, ok := s.(flowdata.ReprocessStore)
 	if !ok {
 		t.Fatal("the engine is not a flowdata.ReprocessStore")
 	}
+	// Domain Rollups count what was received from here on.
+	_, err := s.BuildDomainRollups(ctx, yesterday.Add(-time.Hour))
+	must(t, err)
+
+	want := map[string][2]float64{} // Flows and bytes, by Exporter
+	var mu sync.Mutex
+	count := func(fs []flow.Flow) {
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range fs {
+			k := fs[i].Exporter.String()
+			want[k] = [2]float64{want[k][0] + 1, want[k][1] + float64(fs[i].Bytes)}
+		}
+	}
+	count(seed)
+	write := func(bytes uint64) error {
+		var fs []flow.Flow
+		for _, when := range []time.Time{yesterday, t0, tomorrow} {
+			fs = append(fs, mk(exporter, when.Add(time.Minute), bytes), mk(other, when.Add(time.Minute), bytes))
+			if when.Equal(yesterday) {
+				continue
+			}
+			// A Flow that began the day before puts part of its bytes in that day's Rollups.
+			long := mk(exporter, when, 60_000)
+			long.Start = long.End.Truncate(24 * time.Hour).Add(-time.Minute)
+			long.End = long.Start.Add(2 * time.Minute)
+			fs = append(fs, long)
+		}
+		if err := s.Write(ctx, fs); err != nil {
+			return err
+		}
+		count(fs)
+		return nil
+	}
+	// One writer never stops, one write starts in the middle of each day's rewrite, and one
+	// lands right after a day is rewritten.
+	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	var werr error
-	var once sync.Once
-	_, _, err := flowdata.Reprocess(ctx, rs, exporter, day0, func(f *flow.Flow) {
-		once.Do(func() {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := write(3); err != nil {
+				t.Error(err)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	_, _, err = flowdata.Reprocess(ctx, rs, exporter, yesterday, func(f *flow.Flow) {
+		if f.Bytes == 10 {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				werr = s.Write(ctx, []flow.Flow{mk("192.0.2.2", t0.Add(time.Minute), 30)})
+				if err := write(5); err != nil {
+					t.Error(err)
+				}
 			}()
-			time.Sleep(300 * time.Millisecond) // the write is under way while the day is rebuilt
-		})
+			time.Sleep(50 * time.Millisecond) // the write is under way while the day is rebuilt
+		}
 		f.PeerCountry = "NL"
+	}, func(time.Time, int) { must(t, write(1000)) }, nil)
+	close(stop)
+	wg.Wait()
+	must(t, err)
+
+	must(t, s.Compact(ctx))
+	_, err = s.BuildDomainRollups(ctx, tomorrow.Add(48*time.Hour))
+	must(t, err)
+	_, err = s.BuildTopRemote(ctx, tomorrow.Add(48*time.Hour), time.Minute)
+	must(t, err)
+	sums := func(tb flowdata.Table) map[string][2]float64 {
+		out := map[string][2]float64{}
+		for _, day := range []time.Time{yesterday, t0, tomorrow} {
+			for _, r := range rows(t, s, tb, day.Truncate(24*time.Hour)) {
+				n, bytes := 1.0, "bytes"
+				if tb != flowdata.TableFlows {
+					n, bytes = num(cell(t, tb, r, "flows")), "bytes_tx"
+				}
+				exp := cell(t, tb, r, "exporter").(string)
+				out[exp] = [2]float64{out[exp][0] + n, out[exp][1] + num(cell(t, tb, r, bytes))}
+			}
+		}
+		return out
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableFlows, flowdata.TableRollupMinute, flowdata.TableRollupHour,
+		flowdata.TableDomainMinute, flowdata.TableDomainHour, flowdata.TableTopRemoteHour} {
+		got := sums(tb)
+		for exp, w := range want {
+			// Shares of a Flow are rounded, so they add up to it only nearly.
+			if g := got[exp]; math.Abs(g[0]-w[0]) > 0.01 || math.Abs(g[1]-w[1]) > 0.5 {
+				t.Errorf("%s of %s: %v Flows and bytes, want %v", tb, exp, g, w)
+			}
+		}
+	}
+}
+
+// A Reprocess that stopped at any point, with Flows written before and after, leaves
+// nothing that the next one doesn't put right.
+func testReprocessInterrupted(t *testing.T, newEngine NewEngine) {
+	yesterday := t0.Add(-24 * time.Hour)
+	mk := func(when time.Time) flow.Flow {
+		f := outbound(when, when, 100)
+		f.Exporter = exporter
+		return f
+	}
+	s := load(t, newEngine, mk(yesterday), mk(t0))
+	rs, ok := s.(flowdata.ReprocessStore)
+	if !ok {
+		t.Skip("the engine can't reprocess")
+	}
+	_, err := s.BuildDomainRollups(ctx, yesterday.Add(-time.Hour))
+	must(t, err)
+	flows := 2.0
+	classify := func(f *flow.Flow) { f.PeerCountry = "NL" }
+	stopped := errors.New("stopped")
+	steps := []struct {
+		name string
+		run  func(cctx context.Context, cancel func()) error
+	}{
+		{"in the first day", func(cctx context.Context, cancel func()) error {
+			_, _, err := flowdata.Reprocess(cctx, rs, exporter, yesterday, classify, nil,
+				func(context.Context, []flow.Flow) error { return stopped })
+			return err
+		}},
+		{"between two days", func(cctx context.Context, cancel func()) error {
+			_, _, err := flowdata.Reprocess(cctx, rs, exporter, yesterday, classify, func(day time.Time, _ int) {
+				if day.Before(t0.Truncate(24 * time.Hour)) {
+					cancel()
+				}
+			}, nil)
+			return err
+		}},
+		{"before the Rollups of the last day", func(cctx context.Context, cancel func()) error {
+			_, _, err := flowdata.Reprocess(cctx, rs, exporter, yesterday, classify, func(day time.Time, _ int) {
+				if day.Equal(t0.Truncate(24 * time.Hour)) {
+					cancel()
+				}
+			}, nil)
+			return err
+		}},
+	}
+	for _, st := range steps {
+		cctx, cancel := context.WithCancel(ctx)
+		err := st.run(cctx, cancel)
+		cancel()
+		if err == nil {
+			t.Fatalf("%s: the Reprocess was meant to stop", st.name)
+		}
+		must(t, s.Write(ctx, []flow.Flow{mk(yesterday.Add(time.Minute)), mk(t0.Add(time.Minute))}))
+		flows += 2
+		_, _, err = flowdata.Reprocess(ctx, rs, exporter, yesterday, classify, nil, nil)
+		must(t, err)
+		for _, tb := range []flowdata.Table{flowdata.TableFlows, flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+			n := 0.0
+			for _, day := range []time.Time{yesterday, t0} {
+				for _, r := range rows(t, s, tb, day.Truncate(24*time.Hour)) {
+					if c := cell(t, tb, r, "peer_country"); c != "NL" {
+						t.Errorf("%s: a row of %s has country %v", st.name, tb, c)
+					}
+					if tb == flowdata.TableFlows {
+						n++
+					} else {
+						n += num(cell(t, tb, r, "flows"))
+					}
+				}
+			}
+			if math.Abs(n-flows) > 0.01 {
+				t.Errorf("%s: %v Flows in %s after the next Reprocess, want %v", st.name, n, tb, flows)
+			}
+		}
+	}
+}
+
+// Retention may drop a day that is being rewritten. It stays dropped, and its Rollups,
+// which are kept longer, are counted from all of its Flows.
+func testDropDuringReprocess(t *testing.T, newEngine NewEngine) {
+	const n = 25_000 // more than an engine reads or stages at once
+	fs := make([]flow.Flow, n)
+	for i := range fs {
+		fs[i] = outbound(t0, t0, 100)
+		fs[i].Exporter = exporter
+	}
+	s := load(t, newEngine, fs...)
+	rs, ok := s.(flowdata.ReprocessStore)
+	if !ok {
+		t.Skip("the engine can't reprocess")
+	}
+	day := t0.Truncate(24 * time.Hour)
+	var once sync.Once
+	_, _, err := flowdata.Reprocess(ctx, rs, exporter, day, func(*flow.Flow) {
+		once.Do(func() {
+			_, err := s.DropDay(ctx, flowdata.TableFlows, day)
+			must(t, err)
+			must(t, s.Compact(ctx))
+		})
 	}, nil, nil)
 	must(t, err)
-	wg.Wait()
-	must(t, werr)
-	must(t, s.Compact(ctx))
-	eq(t, "raw Flows", len(rows(t, s, flowdata.TableFlows, day0)), 3)
-	eq(t, "Flows in the minute Rollups", sumColumn(t, flowdata.TableRollupMinute, rows(t, s, flowdata.TableRollupMinute, day0), "flows"), 3.0)
-	eq(t, "bytes in the minute Rollups", sumColumn(t, flowdata.TableRollupMinute, rows(t, s, flowdata.TableRollupMinute, day0), "bytes_tx"), 60.0)
+	if days, err := s.Days(ctx, flowdata.TableFlows); err != nil || len(days) != 0 {
+		t.Errorf("raw days %v, %v, want none", days, err)
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableRollupMinute, flowdata.TableRollupHour} {
+		got := 0.0
+		for _, r := range rows(t, s, tb, day) {
+			got += num(cell(t, tb, r, "flows"))
+		}
+		if math.Abs(got-n) > 0.01 {
+			t.Errorf("%s counts %v Flows, want %d", tb, got, n)
+		}
+	}
 }
 
 func testWriteInterfaceSamples(t *testing.T, newEngine NewEngine) {

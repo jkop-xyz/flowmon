@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"sort"
 	"strings"
@@ -21,18 +23,15 @@ import (
 // Write appends Flows and their Rollup contributions: one insert of raw Flows, then one of
 // minute and one of hour Rollup rows, however many days the batch spans. ClickHouse has no
 // transaction across them. Each insert carries a deduplication token naming this batch and
-// the table, and a failed insert is retried with backoff while ctx allows, so a lost
-// answer or a restart of the server between the inserts doesn't count anything twice or
-// leave the batch half written. What remains is a crash of this process between two
-// inserts, which leaves raw Flows without all their Rollups; Reprocess rebuilds them. The
-// days the batch touches are held shared meanwhile, so a ReplaceDay of one of them waits
-// for the batch. Like the ingest path, it never inserts per Flow.
+// the table, and a failed insert is tried again (flowdata.KeepTrying), so a lost answer or
+// a server that is away between the inserts doesn't count anything twice or leave the batch
+// half written. What remains is an insert that is given up, or this process ending, between
+// two inserts, which leaves raw Flows without all their Rollups; Reprocess rebuilds them.
+// The days the batch touches are held shared until it is done, however long that takes, so
+// a rewrite of one of them never sees half a batch. Like the ingest path, it never inserts per Flow.
 func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	if len(flows) == 0 {
 		return nil
-	}
-	if err := s.owned(); err != nil {
-		return err
 	}
 	raw := specByTable[flowdata.TableFlows]
 	// The Rollup rows are worked out while the raw rows are encoded: the client side of a
@@ -69,16 +68,65 @@ func (s *Store) Write(ctx context.Context, flows []flow.Flow) error {
 	}
 	defer unlock()
 	batch := newBatchID()
-	if err := s.insertToken(ctx, s.table(raw), raw, rows, batch+"/"+raw.name); err != nil {
+	err = s.keepTrying(ctx, func(ctx context.Context) error {
+		return s.insertToken(ctx, s.table(raw), raw, rows, batch+"/"+raw.name)
+	})
+	if err != nil {
 		return err
 	}
+	for i := range rows {
+		s.arrivals.Wrote(dayKey{raw.name, partitionID(flows[i].End)}, rows[i])
+	}
+	// The raw Flows are stored, whatever becomes of their Rollups. A Reprocess that has done
+	// their raw day adds them to the Rollup days it hasn't swapped in; those days are held
+	// until this returns, so it can't swap one that has half of the batch.
+	s.arrivals.Landed(flows)
+	s.markTopDirty(remoteSpans(flows))
 	for _, r := range rolled {
-		if err := s.insertRollups(ctx, r.sp, r.rows, r.days, batch+"/"+r.sp.name); err != nil {
+		err := s.keepTrying(ctx, func(ctx context.Context) error {
+			return s.insertRollups(ctx, r.sp, r.rows, r.days, batch+"/"+r.sp.name)
+		})
+		if err != nil {
 			return err
 		}
+		for _, row := range r.rows {
+			s.arrivals.Wrote(dayKey{r.sp.name, partitionID(row[0].(time.Time))}, row)
+		}
 	}
-	s.markTopDirty(remoteSpans(flows))
-	return s.saveASNNames(ctx, flows)
+	// The Flows are stored. A name that isn't is saved with the next Flow of its ASN.
+	nctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
+	defer cancel()
+	if err := s.saveASNNames(nctx, flows); err != nil {
+		slog.Warn("saving ASN names", "err", err)
+	}
+	return nil
+}
+
+// keepTrying is flowdata.KeepTrying with a time limit on each try. Rows that can't be encoded
+// are refused before anything is sent. An answer of the server is never taken as its final
+// word on the rows: most of its errors pass, and those that don't, such as a missing table,
+// fail the next batches as well. Another Flowmon that owns the database now is final.
+func (s *Store) keepTrying(ctx context.Context, try func(context.Context) error) error {
+	trouble := func(err error) flowdata.Trouble {
+		var bad errBadRow
+		if errors.As(err, &bad) || errors.Is(err, ErrLostOwnership) {
+			return flowdata.Refused
+		}
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if s.write.Ping(pctx) != nil {
+			return flowdata.Away
+		}
+		return flowdata.Busy
+	}
+	return flowdata.KeepTrying(ctx, trouble, func() error {
+		if err := s.owned(); err != nil {
+			return err
+		}
+		tctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
+		defer cancel()
+		return try(tctx)
+	})
 }
 
 // newBatchID names one Write call, for the deduplication tokens of its inserts.

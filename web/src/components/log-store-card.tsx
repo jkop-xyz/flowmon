@@ -55,9 +55,10 @@ export function LogStoreRow() {
   )
 }
 
-/** What needs a look: it can't be read, it is over its budget, or a Data Source had lines refused or failed. */
+/** What needs a look: it can't be read or written, it is over its budget, or a Data Source had lines refused or failed. */
 function logStoreState(info: LogStoreInfo): { tone: Tone; word?: string } {
   if (info.unavailable) return { tone: "failing", word: "Can't be read" }
+  if (info.queue.retrying) return { tone: "failing", word: "Can't be written" }
   if (info.budget?.over) return { tone: "failing", word: "Over its disk budget" }
   if (info.sources.some((s) => s.failed > 0)) return { tone: "warning", word: "Lines failed" }
   if (info.sources.some((s) => s.refused > 0)) return { tone: "warning", word: "Lines refused" }
@@ -110,13 +111,21 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
 
   return (
     <>
-      {info.unavailable && (
+      {(info.unavailable || info.queue.retrying) && (
         <Alert variant="destructive">
           <AlertTriangle />
-          <AlertTitle>The Log Store can't be read</AlertTitle>
+          <AlertTitle>The Log Store can't be {info.unavailable ? "read" : "written"}</AlertTitle>
           <AlertDescription>
-            Log senders are told to retry later and keep their lines. Admins can read Flowmon's own logs in Settings, Diagnostics, from memory.
-            <span className="mt-1 block font-mono text-xs break-all">{info.unavailable}</span>
+            {info.queue.retrying ? (
+              <>
+                {info.queue.queued.toLocaleString()} lines wait in memory and are stored once it works again. When the write queue is
+                full, log senders are told to retry later and keep their lines. Syslog over UDP can't be told and loses them.
+              </>
+            ) : (
+              "Log senders are told to retry later and keep their lines."
+            )}{" "}
+            Admins can read Flowmon's own logs in Settings, Diagnostics, from memory.
+            <span className="mt-1 block font-mono text-xs break-all">{info.queue.retrying ?? info.unavailable}</span>
           </AlertDescription>
         </Alert>
       )}
@@ -207,7 +216,7 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         )}
         <p className="text-xs text-muted-foreground">
           Write queue: {info.queue.queued.toLocaleString()} of {info.queue.capacity.toLocaleString()} lines waiting. When it's
-          full, senders are told to retry later.
+          full, in lines or in memory, senders are told to retry later.
         </p>
       </div>
     </>

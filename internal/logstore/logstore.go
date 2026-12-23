@@ -298,7 +298,28 @@ var (
 	ErrBadFilter = errors.New("logstore: bad filter")
 	// ErrBadCursor means a Cursor isn't one this engine made.
 	ErrBadCursor = errors.New("logstore: bad cursor")
+	// ErrNoAnswer means an Append failed without an answer of the engine's server, which is
+	// unreachable or restarting, so the failure says nothing about the lines.
+	ErrNoAnswer = errors.New("the Log Store has not answered")
+	// ErrMaybeStored means that an Append failed but may have stored the batch, or some of
+	// its days, all the same.
+	ErrMaybeStored = errors.New("the lines may have been stored")
 )
+
+type batchIDKey struct{}
+
+// WithBatchID names the batch of an Append. An engine that fails an Append with
+// ErrMaybeStored stores a batch once however often it is appended with the same ID. A
+// different batch must have a different ID.
+func WithBatchID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, batchIDKey{}, id)
+}
+
+// BatchID is the ID from WithBatchID, or "".
+func BatchID(ctx context.Context) string {
+	id, _ := ctx.Value(batchIDKey{}).(string)
+	return id
+}
 
 // Engine stores Log Lines. Its days are UTC calendar days, which is what makes retention
 // and moving between engines work on whole days.
@@ -307,8 +328,11 @@ var (
 type Engine interface {
 	// Name is the engine's short name, such as "duckdb". The footer shows it.
 	Name() string
-	// Append stores a batch. Lines with no Time or a Severity out of range fail the
-	// whole batch with ErrInvalidLine and nothing is stored.
+	// Append stores a batch. A line that can't be stored, such as one with no Time or a
+	// Severity out of range, fails the whole batch with ErrInvalidLine and nothing is
+	// stored. After any other failure the same batch can be appended again, with the same
+	// WithBatchID. Unless the error is an ErrMaybeStored, nothing was stored. A day of the
+	// batch is always stored whole or not at all.
 	Append(ctx context.Context, batch []LogLine) error
 	// Search returns the lines matching f, newest first (by Time, ties by arrival),
 	// starting after page. When ctx's deadline passes it returns what it has with

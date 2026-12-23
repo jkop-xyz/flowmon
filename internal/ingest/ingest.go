@@ -39,6 +39,9 @@ type Options struct {
 	FlushInterval time.Duration
 	// QueueSize bounds Flows waiting to be written; beyond it new Flows are dropped and counted.
 	QueueSize int
+	// ShutdownGrace is how long Run may go on writing after its context ends, all batches
+	// together. What isn't written by then is discarded and counted.
+	ShutdownGrace time.Duration
 	// WatermarkOverride, if set, replaces the Watermark learned from Flow durations.
 	WatermarkOverride time.Duration
 	// OnInterfaceName receives interface names an Exporter reports in Options records
@@ -82,6 +85,8 @@ type Pipeline struct {
 	dedups   map[netip.Addr]*dedup
 
 	written      atomic.Uint64
+	discarded    atomic.Uint64
+	oldest       atomic.Int64 // Unix nanoseconds when the oldest Flow not written yet was received, or 0
 	dropped      atomic.Uint64
 	lastWrite    atomic.Int64 // Unix nanoseconds of the last successful write
 	batched      atomic.Int64 // Flows in the batch being filled
@@ -106,6 +111,9 @@ func New(opts Options) *Pipeline {
 	}
 	if opts.QueueSize <= 0 {
 		opts.QueueSize = 100_000
+	}
+	if opts.ShutdownGrace <= 0 {
+		opts.ShutdownGrace = 30 * time.Second
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -180,12 +188,31 @@ func (p *Pipeline) accept(exporter netip.Addr, f flow.Flow, now time.Time) {
 	}
 }
 
-// Run writes queued Flows until ctx is done, then writes what is left.
+// Run writes queued Flows until ctx is done, then writes what is left. A batch the Flow
+// Store can't take yet is kept: Write waits, the queue fills behind it, and what doesn't
+// fit in the queue is dropped and counted.
 func (p *Pipeline) Run(ctx context.Context) {
 	ticker := time.NewTicker(p.opts.FlushInterval)
 	defer ticker.Stop()
 	batch := make([]flow.Flow, 0, p.opts.BatchSize)
+	// A shutdown must not lose the last Flows, so writes get their own context.
+	wctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer context.AfterFunc(ctx, func() {
+		select {
+		case <-wctx.Done():
+		case <-time.After(p.opts.ShutdownGrace):
+			cancel()
+		}
+	})()
 
+	add := func(f flow.Flow) {
+		batch = append(batch, f)
+		p.batched.Store(int64(len(batch)))
+		if len(batch) == 1 {
+			p.oldest.Store(f.Received.UnixNano())
+		}
+	}
 	flush := func() {
 		if len(batch) == 0 {
 			return
@@ -195,21 +222,27 @@ func (p *Pipeline) Run(ctx context.Context) {
 				p.opts.Enrich(&batch[i])
 			}
 		}
-		// A shutdown must not lose the last batch, so writes get their own context.
-		wctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err := p.opts.Writer.Write(wctx, batch)
 		if err == nil && p.opts.Observe != nil {
-			if oerr := p.opts.Observe(wctx, batch); oerr != nil {
+			octx, cancel := context.WithTimeout(wctx, 30*time.Second)
+			if oerr := p.opts.Observe(octx, batch); oerr != nil {
 				p.opts.Logger.Error("recording state from flows", "flows", len(batch), "err", oerr)
 			}
+			cancel()
 		}
-		cancel()
 		if err != nil {
 			p.writeErrors.Add(1)
-			p.opts.Logger.Error("writing flows", "flows", len(batch), "err", err)
+			p.discarded.Add(uint64(len(batch)))
+			p.opts.Logger.Error("writing flows; they are discarded", "flows", len(batch), "err", err)
 		} else {
 			p.written.Add(uint64(len(batch)))
 			p.lastWrite.Store(time.Now().UnixNano())
+		}
+		// What is in the queue was received about when the last of the batch was, or later.
+		if len(p.queue) > 0 {
+			p.oldest.Store(batch[len(batch)-1].Received.UnixNano())
+		} else {
+			p.oldest.Store(0)
 		}
 		batch = batch[:0]
 		p.batched.Store(0)
@@ -218,8 +251,7 @@ func (p *Pipeline) Run(ctx context.Context) {
 	for {
 		select {
 		case f := <-p.queue:
-			batch = append(batch, f)
-			p.batched.Store(int64(len(batch)))
+			add(f)
 			if len(batch) >= p.opts.BatchSize {
 				flush()
 			}
@@ -229,7 +261,7 @@ func (p *Pipeline) Run(ctx context.Context) {
 			for {
 				select {
 				case f := <-p.queue:
-					batch = append(batch, f)
+					add(f)
 					if len(batch) >= p.opts.BatchSize {
 						flush()
 					}
@@ -242,6 +274,15 @@ func (p *Pipeline) Run(ctx context.Context) {
 	}
 }
 
+// OldestWaiting is when the oldest Flow that is not written yet was received, or zero when
+// none waits.
+func (p *Pipeline) OldestWaiting() time.Time {
+	if ns := p.oldest.Load(); ns != 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
+}
+
 // Stats are pipeline counters.
 type Stats struct {
 	Written uint64 `json:"written"`
@@ -249,8 +290,12 @@ type Stats struct {
 	Dropped uint64 `json:"dropped"`
 	Late    uint64 `json:"late"`
 	// Future Flows were dated more than FutureLimit ahead of their arrival.
-	Future      uint64 `json:"future"`
+	Future uint64 `json:"future"`
+	// WriteErrors are batches the Flow Store refused or failed on for flowdata.BusyFor, or
+	// that a shutdown left no time for.
+	// Their Flows are Discarded.
 	WriteErrors uint64 `json:"writeErrors"`
+	Discarded   uint64 `json:"discarded"`
 	NoAddresses uint64 `json:"noAddresses"`
 	Options     uint64 `json:"optionsRecords"`
 	// NATEvents are NAT session events (RouterOS sends them): no traffic, not Flows.
@@ -270,6 +315,7 @@ func (p *Pipeline) Stats() Stats {
 		Late:          p.late.Load(),
 		Future:        p.future.Load(),
 		WriteErrors:   p.writeErrors.Load(),
+		Discarded:     p.discarded.Load(),
 		NoAddresses:   p.noAddresses.Load(),
 		Options:       p.optionsCount.Load(),
 		NATEvents:     p.natEvents.Load(),

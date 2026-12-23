@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -110,6 +111,8 @@ func (s *Store) DomainRollupsBuilt(ctx context.Context) (time.Time, error) {
 // aren't counted yet. The first build starts at that point: domains start when this
 // Flowmon starts counting them. It returns how many Flows it counted.
 func (s *Store) BuildDomainRollups(ctx context.Context, now time.Time) (int, error) {
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
 	through := now.Add(-flowdata.DomainRollupDelay).UTC().Truncate(time.Minute)
 	built, err := s.DomainRollupsBuilt(ctx)
 	if err != nil {
@@ -134,8 +137,7 @@ func (s *Store) BuildDomainRollups(ctx context.Context, now time.Time) (int, err
 	return total, nil
 }
 
-// buildDomainRollups counts the Flows received in [from, to) and records to as built,
-// under the write lock so reprocessing can't run in between.
+// buildDomainRollups counts the Flows received in [from, to) and records to as built.
 func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int, error) {
 	s.file.Lock()
 	defer s.file.Unlock()
@@ -143,7 +145,7 @@ func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int
 	if err != nil {
 		return 0, err
 	}
-	if err := s.appendDomainRollups(ctx, flows, time.Time{}); err != nil {
+	if err := s.appendDomainRollups(ctx, flows); err != nil {
 		return 0, err
 	}
 	return len(flows), s.setMarker(ctx, keyDomainsBuilt, to.Format(time.RFC3339Nano))
@@ -194,9 +196,33 @@ type domainMeasures struct {
 	flows                                  uint64
 }
 
-// appendDomainRollups adds flows' contributions, spread over buckets as Rollups spread
-// them, skipping buckets before minBucket. the file lock must be held.
-func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow, minBucket time.Time) error {
+// addDomains adds flows' contributions to buckets in [from, to) to agg, spread over buckets
+// as Rollups spread them.
+func addDomains(agg map[domainKey]*domainMeasures, flows []flow.Flow, g flowdata.Granularity, from, to time.Time) {
+	for i := range flows {
+		f := &flows[i]
+		reg := domains.Registrable(f.Domain)
+		for _, r := range rollup.Contributions(f, g.Bucket()) {
+			if r.Key.Bucket.Before(from) || !r.Key.Bucket.Before(to) {
+				continue
+			}
+			k := domainKey{r.Key.Bucket, r.Key.Exporter, r.Key.LocalHost, r.Key.LocalMAC, reg}
+			m := agg[k]
+			if m == nil {
+				m = &domainMeasures{}
+				agg[k] = m
+			}
+			m.bytesRx += r.BytesRx
+			m.bytesTx += r.BytesTx
+			m.packetsRx += r.PacketsRx
+			m.packetsTx += r.PacketsTx
+			m.flows += r.Flows
+		}
+	}
+}
+
+// appendDomainRollups adds flows' contributions. The file lock must be held.
+func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow) error {
 	if len(flows) == 0 {
 		return nil
 	}
@@ -208,26 +234,7 @@ func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow, minB
 	return conn.Raw(func(dc any) error {
 		for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
 			agg := map[domainKey]*domainMeasures{}
-			for i := range flows {
-				f := &flows[i]
-				reg := domains.Registrable(f.Domain)
-				for _, r := range rollup.Contributions(f, g.Bucket()) {
-					if r.Key.Bucket.Before(minBucket) {
-						continue
-					}
-					k := domainKey{r.Key.Bucket, r.Key.Exporter, r.Key.LocalHost, r.Key.LocalMAC, reg}
-					m := agg[k]
-					if m == nil {
-						m = &domainMeasures{}
-						agg[k] = m
-					}
-					m.bytesRx += r.BytesRx
-					m.bytesTx += r.BytesTx
-					m.packetsRx += r.PacketsRx
-					m.packetsTx += r.PacketsTx
-					m.flows += r.Flows
-				}
-			}
+			addDomains(agg, flows, g, time.Time{}, maxDay)
 			byTable := map[string][]domainKey{}
 			for k := range agg {
 				name, err := s.ensureDomainRollup(ctx, g, g.Period(k.bucket))
@@ -262,35 +269,73 @@ func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow, minB
 }
 
 // RebuildDomainRollups recounts exporter's Flows from window on, after reprocessing
-// rewrote them: their totals are removed and the Flows already counted are counted
-// again. It reads how far Domain Rollups are built under the write lock, so the builder
-// can't count Flows in between and lose them to the removal.
+// rewrote them: a day at a time, its totals are replaced by those of the Flows already
+// counted. The builder waits meanwhile, so it can't count Flows in between and lose them;
+// ingest doesn't.
 func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, window time.Time) error {
-	s.file.Lock()
-	defer s.file.Unlock()
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
 	built, err := s.DomainRollupsBuilt(ctx)
 	if err != nil || built.IsZero() {
 		return err
 	}
-	s.mu.Lock()
-	var tables []string
-	for name := range s.domainRollups {
-		if g, p, ok := parseDomainTable(name); ok && g.PeriodEnd(p).After(window) {
-			tables = append(tables, name)
+	window = dayStart(window)
+	end := window // the last day that has Flows or Domain Rollups
+	for _, t := range []flowdata.Table{flowdata.TableFlows, flowdata.TableDomainMinute} {
+		days, err := s.Days(ctx, t)
+		if err != nil {
+			return err
+		}
+		if len(days) > 0 && days[len(days)-1].After(end) {
+			end = days[len(days)-1]
 		}
 	}
-	s.mu.Unlock()
-	sort.Strings(tables)
-	for _, t := range tables {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+t+` WHERE exporter = ? AND bucket >= ?`, exporter.String(), window.UTC()); err != nil {
-			return fmt.Errorf("clearing %s: %w", t, err)
+	others := func(batch []flowdata.Row) []flowdata.Row {
+		return slices.DeleteFunc(batch, func(r flowdata.Row) bool { return r[1] == exporter.String() })
+	}
+	for day := window; !day.After(end); day = day.Add(24 * time.Hour) {
+		next := day.Add(24 * time.Hour)
+		minutes, hours := map[domainKey]*domainMeasures{}, map[domainKey]*domainMeasures{}
+		// Flows that ended the next day reach back into this one. An hour of Flows is read
+		// at a time, so a day of them is never in memory at once.
+		for from := day; from.Before(next.Add(rollup.MaxSpread)); from = from.Add(time.Hour) {
+			flows, err := s.flowsForDomains(ctx, `end_ts >= ? AND end_ts < ? AND received < ? AND exporter = ?`,
+				from, from.Add(time.Hour), built, exporter.String())
+			if err != nil {
+				return err
+			}
+			addDomains(minutes, flows, flowdata.Minute, day, next)
+			addDomains(hours, flows, flowdata.Hour, day, next)
+		}
+		for t, agg := range map[flowdata.Table]map[domainKey]*domainMeasures{flowdata.TableDomainMinute: minutes, flowdata.TableDomainHour: hours} {
+			p, err := s.partition(t, day)
+			if err != nil {
+				return err
+			}
+			if !p.exists && len(agg) == 0 {
+				continue
+			}
+			err = s.RewriteDay(ctx, t, day, flowdata.Rewrite{
+				Rows:    func(batch []flowdata.Row) ([]flowdata.Row, error) { return others(batch), nil },
+				Arrived: others,
+				Add: func(last bool) []flowdata.Row {
+					if last {
+						return nil
+					}
+					rows := make([]flowdata.Row, 0, len(agg))
+					for k, m := range agg {
+						rows = append(rows, flowdata.Row{k.bucket, k.exporter, k.localHost, k.mac, k.registrable,
+							m.bytesRx, m.bytesTx, m.packetsRx, m.packetsTx, m.flows})
+					}
+					return rows
+				},
+			})
+			if err != nil {
+				return err
+			}
 		}
 	}
-	flows, err := s.flowsForDomains(ctx, `end_ts >= ? AND received < ? AND exporter = ?`, window, built, exporter.String())
-	if err != nil {
-		return err
-	}
-	return s.appendDomainRollups(ctx, flows, window)
+	return nil
 }
 
 func (s *Store) compactDomainTable(ctx context.Context, name string) error {

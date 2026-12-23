@@ -301,3 +301,56 @@ func TestDiskCapCheckpointsWhileStateIsWritten(t *testing.T) {
 		})
 	}
 }
+
+// Reprocess stages the new rows of a day beside it, which makes the Flow Store larger for a
+// while. The cap must not drop days for that.
+func TestDiskCapWaitsForAReprocess(t *testing.T) {
+	s := open(t)
+	today := t0.Truncate(24 * time.Hour)
+	last := today.AddDate(0, 0, -1)
+	writeDays(t, s, []time.Time{today.AddDate(0, 0, -3), today.AddDate(0, 0, -2)}, 20000)
+	writeDays(t, s, []time.Time{last}, 60000)
+	must(t, s.Compact(ctx))
+	size, err := s.Size(ctx)
+	must(t, err)
+	limit := size + size/20
+	enforce := func() []string {
+		t.Helper()
+		dropped, err := s.EnforceCap(ctx, limit, t0, 37*time.Minute)
+		must(t, err)
+		return dropped
+	}
+	if dropped := enforce(); len(dropped) != 0 {
+		t.Fatalf("dropped %v while under the cap", dropped)
+	}
+	running := true
+	s.cap.Hold = func() bool { return running }
+	batches := 0
+	must(t, s.RewriteDay(ctx, flowdata.TableFlows, last, flowdata.Rewrite{
+		Rows: func(rows []flowdata.Row) ([]flowdata.Row, error) {
+			if batches++; batches == 2 {
+				enforce() // a checkpoint fails while the day is read
+			}
+			return rows, nil
+		},
+		Arrived: func(rows []flowdata.Row) []flowdata.Row { return rows },
+		Add: func(last bool) []flowdata.Row {
+			if !last {
+				during, err := s.Size(ctx)
+				must(t, err)
+				if during <= limit {
+					t.Fatalf("the staged rows take no space: %d bytes, %d before", during, size)
+				}
+				if dropped := enforce(); len(dropped) != 0 {
+					t.Errorf("dropped %v because of the staged rows", dropped)
+				}
+			}
+			return nil
+		},
+	}))
+	running = false
+	limit = 1
+	if dropped := enforce(); len(dropped) == 0 {
+		t.Error("the cap dropped nothing after the Reprocess")
+	}
+}

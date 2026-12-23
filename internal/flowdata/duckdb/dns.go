@@ -137,7 +137,7 @@ func (s *Store) WriteDNS(ctx context.Context, qs []flowdata.DNSQuery) error {
 		err = addDNSNames(ctx, conn, name, rows)
 	}
 	if err == nil {
-		_, err = conn.ExecContext(ctx, `COMMIT`)
+		_, err = conn.ExecContext(context.WithoutCancel(ctx), `COMMIT`)
 	}
 	if err != nil {
 		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)

@@ -287,7 +287,7 @@ func appendTo(dc driver.Conn, table string, lines []stored) error {
 	return nil
 }
 
-// Append stores a batch.
+// Append stores a batch, on all of its days or on none.
 func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	if len(batch) == 0 {
 		return nil
@@ -320,6 +320,11 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 		return err
 	}
 	defer conn.Close()
+	// One transaction, so that a batch that fails is stored on none of its days and can be
+	// appended again.
+	if _, err := conn.ExecContext(ctx, "BEGIN TRANSACTION"); err != nil {
+		return err
+	}
 	err = conn.Raw(func(dc any) error {
 		for name, lines := range tables {
 			if err := appendTo(duckfile.Native(dc), name, lines); err != nil {
@@ -328,7 +333,11 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 		}
 		return nil
 	})
+	if err == nil {
+		_, err = conn.ExecContext(ctx, "COMMIT")
+	}
 	if err != nil {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 		return err
 	}
 	e.mu.Lock()

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/series"
@@ -52,8 +53,9 @@ type Router struct {
 	// being copied from the atomic copy, not from opMu.
 	//
 	// opMu lets one write at a time run, and guards the contents of the copy. The mover
-	// takes it for the moment it cuts a day.
-	opMu sync.Mutex
+	// takes it for the moment it cuts a day. A Write holds it until its batch is stored or
+	// given up, tries included, so no day is cut and no engine switched with half a batch in.
+	opMu *semaphore.Weighted
 	// copy is the day being copied, if one is. Set and cleared by the mover; read by anyone.
 	copy atomic.Pointer[dayCopy]
 
@@ -64,8 +66,8 @@ type Router struct {
 	stale   map[time.Time]bool
 	quiet   atomic.Bool
 
-	// replacing is held shared by a call that rewrites days (ReplaceDay, ImportDay,
-	// RebuildDomainRollups) and exclusively for an instant by BeginDual, so none is under
+	// replacing is held shared by a call that rewrites days (ReplaceDay, RewriteDay,
+	// ImportDay, RebuildDomainRollups) and exclusively for an instant by BeginDual, so none is under
 	// way when a move starts.
 	replacing sync.RWMutex
 	// buildingTop and buildingDomain are held by the builders (Top Remote IPs, Domain
@@ -108,14 +110,17 @@ var ErrMoving = errors.New("flowdata: Flow Data is being moved to another engine
 // engine, so the copy is repeated.
 var ErrCopyBuffer = errors.New("flowdata: too much was written while the day was copied")
 
-var _ Store = (*Router)(nil)
+var (
+	_ Store          = (*Router)(nil)
+	_ ReprocessStore = (*Router)(nil)
+)
 
 // NewRouter serves from active. logger may be nil.
 func NewRouter(active *Side, logger *slog.Logger) *Router {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Router{active: active, logger: logger}
+	return &Router{active: active, logger: logger, opMu: semaphore.NewWeighted(1)}
 }
 
 func (r *Router) read() Store {
@@ -259,8 +264,10 @@ func flowDays(flows []flow.Flow) []time.Time {
 // mk makes apply; own says it may be kept for later, so what it holds must not belong to
 // the caller, whose buffers are reused when the call returns.
 func (r *Router) write(ctx context.Context, rows int, days []time.Time, mk func(own bool) func(context.Context, Store) error) error {
-	r.opMu.Lock()
-	defer r.opMu.Unlock()
+	if err := r.opMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer r.opMu.Release(1)
 	active, target, gate := r.targets()
 	if target == nil {
 		return mk(false)(ctx, active.Store)
@@ -280,7 +287,31 @@ func (r *Router) write(ctx context.Context, rows int, days []time.Time, mk func(
 	return nil
 }
 
+// writeSoon is write for all but Flows. A batch of Flows holds its turn for as long as the
+// engine is away; these give up after WriteTimeout, because their callers have other work
+// to do in the same loop.
+func (r *Router) writeSoon(ctx context.Context, rows int, days []time.Time, mk func(own bool) func(context.Context, Store) error) error {
+	ctx, cancel := context.WithTimeout(ctx, WriteTimeout)
+	defer cancel()
+	return r.write(ctx, rows, days, mk)
+}
+
+// lockOps takes opMu for the mover. It waits for a write under way to end, which takes as
+// long as the engine is away, or until ctx ends.
+func (r *Router) lockOps(ctx context.Context) error { return r.opMu.Acquire(ctx, 1) }
+
+// Write stores flows. While the engine that has the Flow Data could not be opened yet
+// (Unavailable), it waits for it.
 func (r *Router) Write(ctx context.Context, flows []flow.Flow) error {
+	return KeepTrying(ctx, func(err error) Trouble {
+		if errors.Is(err, ErrUnavailable) {
+			return Away
+		}
+		return Refused // the engine did its own trying
+	}, func() error { return r.writeFlows(ctx, flows) })
+}
+
+func (r *Router) writeFlows(ctx context.Context, flows []flow.Flow) error {
 	return r.write(ctx, len(flows), flowDays(flows), func(own bool) func(context.Context, Store) error {
 		if own {
 			flows = slices.Clone(flows)
@@ -290,7 +321,7 @@ func (r *Router) Write(ctx context.Context, flows []flow.Flow) error {
 }
 
 func (r *Router) WriteDNS(ctx context.Context, qs []DNSQuery) error {
-	return r.write(ctx, len(qs), dnsDays(qs), func(own bool) func(context.Context, Store) error {
+	return r.writeSoon(ctx, len(qs), dnsDays(qs), func(own bool) func(context.Context, Store) error {
 		if own {
 			qs = slices.Clone(qs)
 		}
@@ -299,7 +330,7 @@ func (r *Router) WriteDNS(ctx context.Context, qs []DNSQuery) error {
 }
 
 func (r *Router) WriteInterfaceSamples(ctx context.Context, samples []series.InterfaceSample) error {
-	return r.write(ctx, len(samples), sampleDays(samples), func(own bool) func(context.Context, Store) error {
+	return r.writeSoon(ctx, len(samples), sampleDays(samples), func(own bool) func(context.Context, Store) error {
 		if own {
 			samples = slices.Clone(samples)
 		}
@@ -308,19 +339,19 @@ func (r *Router) WriteInterfaceSamples(ctx context.Context, samples []series.Int
 }
 
 func (r *Router) WriteHealth(ctx context.Context, h series.Health) error {
-	return r.write(ctx, len(h.Metrics)+1, []time.Time{h.At}, func(own bool) func(context.Context, Store) error {
+	return r.writeSoon(ctx, len(h.Metrics)+1, []time.Time{h.At}, func(own bool) func(context.Context, Store) error {
 		return func(ctx context.Context, s Store) error { return s.WriteHealth(ctx, h) }
 	})
 }
 
 func (r *Router) AddSNMPDelta(ctx context.Context, exporter netip.Addr, ifName string, d SNMPHour) error {
-	return r.write(ctx, 1, []time.Time{d.Hour}, func(own bool) func(context.Context, Store) error {
+	return r.writeSoon(ctx, 1, []time.Time{d.Hour}, func(own bool) func(context.Context, Store) error {
 		return func(ctx context.Context, s Store) error { return s.AddSNMPDelta(ctx, exporter, ifName, d) }
 	})
 }
 
 func (r *Router) RecordSeen(ctx context.Context, obs []Seen) error {
-	return r.write(ctx, len(obs), []time.Time{SetsDay}, func(own bool) func(context.Context, Store) error {
+	return r.writeSoon(ctx, len(obs), []time.Time{SetsDay}, func(own bool) func(context.Context, Store) error {
 		if own {
 			obs = slices.Clone(obs)
 		}
@@ -486,13 +517,38 @@ func (r *Router) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, 
 	if r.Moving() {
 		return ErrMoving
 	}
-	rb, ok := r.read().(interface {
-		RebuildDomainRollups(context.Context, netip.Addr, time.Time) error
-	})
+	rb, ok := r.read().(ReprocessStore)
 	if !ok {
-		return errors.New("flowdata: the engine can't rebuild Domain Rollups")
+		return errNoReprocess
 	}
 	return rb.RebuildDomainRollups(ctx, exporter, window)
+}
+
+// errNoReprocess is said for an engine that isn't a ReprocessStore, as Unavailable.
+var errNoReprocess = errors.New("flowdata: the engine can't reprocess Flows")
+
+// RewriteDay rewrites a day of the active engine. It is refused during a move.
+func (r *Router) RewriteDay(ctx context.Context, t Table, day time.Time, rw Rewrite) error {
+	r.replacing.RLock()
+	defer r.replacing.RUnlock()
+	if r.Moving() {
+		return ErrMoving
+	}
+	rs, ok := r.read().(ReprocessStore)
+	if !ok {
+		return errNoReprocess
+	}
+	return rs.RewriteDay(ctx, t, day, rw)
+}
+
+// Follow passes on the Flows written to the active engine. A move that switches engines
+// ends it, as it refuses the RewriteDay it is for.
+func (r *Router) Follow(see func([]flow.Flow)) (stop func()) {
+	rs, ok := r.read().(ReprocessStore)
+	if !ok {
+		return func() {}
+	}
+	return rs.Follow(see)
 }
 
 // FillDomains names stored Flows on the active engine and, during a move, on the new one,
@@ -641,11 +697,11 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n 
 	c := &dayCopy{}
 	defer func() {
 		// Writes kept for the new engine and dropped with a failed copy, or half applied by
-		// it, are on the old engine only: every day they touch is copied again.
-		if err != nil {
-			r.opMu.Lock()
+		// it, are on the old engine only: every day they touch is copied again. When ctx has
+		// ended the move is cancelled, which forgets those days, or Flowmon is stopping.
+		if err != nil && r.lockOps(ctx) == nil {
 			r.taint(slices.Collect(maps.Keys(c.days))...)
-			r.opMu.Unlock()
+			r.opMu.Release(1)
 		}
 	}()
 	feeds, err := r.cut(cctx, from, day, c)
@@ -725,8 +781,10 @@ func (r *Router) cut(ctx context.Context, from *Side, day time.Time, c *dayCopy)
 			tables = append(tables, t)
 		}
 	}
-	r.opMu.Lock()
-	defer r.opMu.Unlock()
+	if err := r.lockOps(ctx); err != nil {
+		return nil, err
+	}
+	defer r.opMu.Release(1)
 	r.copy.Store(c)
 	var feeds []*feed
 	var begun []chan struct{}
@@ -809,9 +867,11 @@ func (r *Router) emptyTargetOnly(ctx context.Context, from, to *Side, day time.T
 // after it. Each round empties the buffer, so what waits is only what arrived during it.
 func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 	for {
-		r.opMu.Lock()
+		if err := r.lockOps(ctx); err != nil {
+			return err
+		}
 		if c.overflow {
-			r.opMu.Unlock()
+			r.opMu.Release(1)
 			return ErrCopyBuffer
 		}
 		ops, rows := c.ops, c.rows
@@ -819,10 +879,10 @@ func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 		if rows <= tailRows {
 			r.copy.Store(nil)
 			err := applyAll(ctx, to, ops)
-			r.opMu.Unlock()
+			r.opMu.Release(1)
 			return err
 		}
-		r.opMu.Unlock()
+		r.opMu.Release(1)
 		if err := applyAll(ctx, to, ops); err != nil {
 			return err
 		}

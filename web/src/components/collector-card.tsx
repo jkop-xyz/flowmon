@@ -21,7 +21,7 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
   const { listeners, pipeline } = status
   const kernelDrops = listeners.reduce((n, l) => n + l.kernelDrops, 0)
   const capped = listeners.filter((l) => l.grantedBuffer > 0 && l.grantedBuffer < l.requestedBuffer)
-  const flowmonDrops = pipeline ? pipeline.dropped + pipeline.writeErrors : 0
+  const flowmonDrops = pipeline ? pipeline.dropped + pipeline.discarded : 0
 
   const lost =
     kernelDrops > 0
@@ -166,7 +166,7 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
                 label="Failed writes"
                 value={formatNumber(pipeline.writeErrors)}
                 bad={pipeline.writeErrors > 0}
-                title="Batches the Flow Store refused; the log says why."
+                title="Batches of Flows given up because the Flow Store refused them or failed for 10 minutes. While it doesn't answer, Flows wait. The log says why."
               />
               <Stat
                 label="Waiting to be written"
