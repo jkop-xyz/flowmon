@@ -98,6 +98,9 @@ func (a *Attributor) Add(ls []Lookup) {
 			if len(list) == 0 && s.at <= a.forgotten {
 				continue // the pair may have had later ones
 			}
+			if len(list) == 0 {
+				s.forgotten = a.forgotten
+			}
 			a.set(k, insert(list, s))
 		}
 		for a.lookups > a.max {
@@ -153,7 +156,7 @@ func thin(list []seen) []seen {
 
 // forget drops the lookup at k, which is not the last, and notes when it was.
 func forget(list []seen, k int) []seen {
-	list[k+1].forgotten = list[k].at
+	list[k+1].forgotten = max(list[k+1].forgotten, list[k].at)
 	return slices.Delete(list, k, k+1)
 }
 
@@ -204,6 +207,7 @@ func (a *Attributor) Prune(now time.Time) {
 	hidden, gone := now.Add(-Window-Skew).UnixNano(), now.Add(-Reach).UnixNano()
 	for k, list := range a.byPair {
 		if list[len(list)-1].at < gone {
+			a.forgotten = max(a.forgotten, list[len(list)-1].at)
 			a.set(k, nil)
 			continue
 		}
@@ -212,7 +216,7 @@ func (a *Attributor) Prune(now time.Time) {
 			i++
 		}
 		if i > 0 {
-			list[i].forgotten = list[i-1].at
+			list[i].forgotten = max(list[i].forgotten, list[i-1].at)
 			a.set(k, slices.Clone(list[i:]))
 		}
 	}

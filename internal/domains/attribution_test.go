@@ -248,6 +248,37 @@ func TestAVeryLateLookupNamesNoFlowWrong(t *testing.T) {
 
 // A pair forgotten for the memory limit doesn't come back with an older lookup, which later
 // ones may have replaced.
+// One pass drops two lookups of a run, and a late one lands between them.
+func TestALateLookupBetweenTwoForgottenOnes(t *testing.T) {
+	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	a := NewAttributor()
+	for _, m := range []int{540, 544, 545} {
+		a.Add([]Lookup{lookup(at(m), phone, "a.example", cdn)})
+	}
+	for i := range recent - 1 {
+		a.Add([]Lookup{lookup(at(546+i), phone, "c.example", cdn)})
+	}
+	a.Add([]Lookup{lookup(at(538), phone, "a.example", cdn)})
+	a.Add([]Lookup{lookup(at(541), phone, "b.example", cdn)})
+	if got := a.Name(phone, cdn, at(544).Add(30*time.Second)); got == "b.example" {
+		t.Errorf("a Flow after a.example's lookup is named %q", got)
+	}
+}
+
+func TestALateLookupOfAPairThatCameBack(t *testing.T) {
+	a := NewAttributor()
+	a.max = 100
+	a.Add([]Lookup{lookup(t0.Add(time.Minute), phone, "video.example", cdn)})
+	for i := range 100 {
+		a.Add([]Lookup{lookup(t0.Add(time.Hour), phone, "other.example", netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}))})
+	}
+	a.Add([]Lookup{lookup(t0.Add(2*time.Hour), phone, "video.example", cdn)})
+	a.Add([]Lookup{lookup(t0, phone, "ads.example", cdn)})
+	if got := a.Name(phone, cdn, t0.Add(2*time.Minute)); got == "ads.example" {
+		t.Errorf("a Flow after the forgotten lookup is named %q", got)
+	}
+}
+
 func TestALateLookupOfAForgottenPair(t *testing.T) {
 	a := NewAttributor()
 	a.max = 100
