@@ -27,8 +27,14 @@ type busyRig struct {
 	perCopy, perCompact int64
 	// failWrites is how many of the writes made on the new engine from now on fail.
 	failWrites atomic.Int32
-	copies     atomic.Int32
-	dir        string
+	// slow is how many times as many Flows arrive as the new engine takes once the first day
+	// with Flows is copied, 0 for no limit.
+	slow atomic.Int64
+	// pause is how many Flows arrive during the first write of Flows on the new engine after
+	// the next copy of a day's Flows.
+	pause, pausing atomic.Int64
+	copies         atomic.Int32
+	dir            string
 }
 
 // countWrites is the engine being moved from; it counts the Flows written to it.
@@ -70,6 +76,9 @@ func (b busyTarget) ReplaceDay(ctx context.Context, t flowdata.Table, day time.T
 		if err := b.r.waitRows(ctx, b.r.perCopy); err != nil {
 			return err
 		}
+		if n := b.r.pause.Swap(0); n > 0 {
+			b.r.pausing.Store(n)
+		}
 	}
 	return b.Store.ReplaceDay(ctx, t, day, rows)
 }
@@ -89,6 +98,15 @@ func (b busyTarget) Write(ctx context.Context, fs []flow.Flow) error {
 	}
 	if b.r.failWrites.Add(-1) >= 0 {
 		return errors.New("injected: the new engine failed")
+	}
+	if err := b.r.waitRows(ctx, b.r.pausing.Swap(0)); err != nil {
+		return err
+	}
+	if n := b.r.slow.Load(); n > 0 && b.r.copies.Load() > 0 {
+		// Not for long: outside a copy nothing arrives until this returns.
+		wctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_ = b.r.waitRows(wctx, n*int64(len(fs)))
 	}
 	return b.Store.Write(ctx, fs)
 }
@@ -245,6 +263,36 @@ func TestAMoveSaysWhenMoreArrivesThanItCanKeep(t *testing.T) {
 			r.waitPhase(storemove.Switched)
 			same(t, "after the move", dump(t, r.router), dump(t, r.ref))
 		})
+	}
+}
+
+// An engine that takes Flows more slowly than they arrive never catches up, and each round of
+// what was kept takes longer than the last. The move doesn't wait for rounds to end before it
+// says so, and finishes when the engine is fast enough.
+func TestAMoveSaysWhenTheNewEngineIsTooSlow(t *testing.T) {
+	t.Cleanup(flowdata.KeepLimits(100, 1<<30, 60))
+	t.Cleanup(flowdata.OutpacedAfter(500 * time.Millisecond))
+	r := newBusyRig(t, 400)
+	r.slow.Store(20)
+	r.moveAndCompare(func(*sync.RWMutex) {
+		r.waitWaiting("slower than they arrive")
+		r.slow.Store(0)
+	})
+}
+
+// During one write of what was kept, three times more arrives than during the whole copy of
+// the day. An engine that catches up after that isn't too slow, and no day is copied twice.
+func TestAPauseOfTheNewEngineIsNotTooSlow(t *testing.T) {
+	t.Cleanup(flowdata.KeepLimits(100, 1<<30, 60))
+	r := newBusyRig(t, 400)
+	r.pause.Store(1200)
+	r.moveAndCompare(func(*sync.RWMutex) {})
+	days, err := r.router.Days(ctx, flowdata.TableFlows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := int(r.copies.Load()); n != len(days) {
+		t.Errorf("%d copies of %d days", n, len(days))
 	}
 }
 

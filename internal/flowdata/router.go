@@ -107,6 +107,10 @@ var (
 	// tailRows is how many kept rows are left for the last round of a copy, which is
 	// applied while writes wait.
 	tailRows = 10_000
+	// outpacedAfter is how long the new engine may go without getting closer to what arrives,
+	// while it is given what was kept. It is well above the longest pause of an engine that
+	// keeps up: a single write may take 4*targetTimeout.
+	outpacedAfter = 3 * time.Minute
 )
 
 // ErrMoving is returned for a call that can't be made while Flow Data moves between engines.
@@ -387,6 +391,10 @@ type dayCopy struct {
 	// days are the days of every write kept, applied or not, which are copied again when the
 	// copy fails.
 	days map[time.Time]bool
+	// behind is how many rows were kept and aren't on the new engine yet. least is the
+	// lowest it has been since the first of them was applied, and leastAt when that was.
+	behind, least int
+	leastAt       time.Time
 }
 
 // keep keeps o, which goes to days, and reports whether the copy answers for it. When it
@@ -403,6 +411,7 @@ func (c *dayCopy) keep(o op, days []time.Time) bool {
 	for _, d := range days {
 		c.days[storemove.Day(d)] = true
 	}
+	c.behind += o.rows()
 	if c.failed = c.kept.add(o.own()); c.failed != nil {
 		c.kept.close()
 		c.stop()
@@ -420,6 +429,21 @@ func (c *dayCopy) take() (kept, error) {
 	k := c.kept
 	c.kept = kept{dir: k.dir}
 	return k, nil
+}
+
+// applied notes that rows more of what was kept are on the new engine. It returns errOutpaced
+// when that engine no longer gets closer to what arrives.
+func (c *dayCopy) applied(rows int) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.behind -= rows
+	switch now := time.Now(); {
+	case c.leastAt.IsZero() || c.behind < c.least:
+		c.least, c.leastAt = c.behind, now
+	case now.Sub(c.leastAt) > outpacedAfter:
+		return errOutpaced
+	}
+	return nil
 }
 
 // fail ends a copy that failed with err. It frees what is kept, and returns the days of the
@@ -967,9 +991,9 @@ func (r *Router) emptyTargetOnly(ctx context.Context, from, to *Side, day time.T
 // replay writes what was kept during the copy to the new engine, in rounds that don't hold
 // writes, until a short tail is left; that is written under opMu so nothing can slip in
 // after it. Each round empties the buffer, so what waits is only what arrived during it,
-// which is less each time as long as the new engine is faster than what arrives.
+// which is less each time as long as the new engine is faster than what arrives. When it
+// isn't, applied says so.
 func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
-	last, grew := math.MaxInt, 0
 	for {
 		if err := r.lockOps(ctx); err != nil {
 			return err
@@ -981,25 +1005,19 @@ func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 		}
 		if k.rows <= tailRows {
 			r.copy.Store(nil)
-			err := applyAll(ctx, to, &k)
+			err := applyAll(ctx, to, c, &k)
 			r.opMu.Release(1)
 			return err
 		}
 		r.opMu.Release(1)
-		if k.rows < last {
-			grew = 0
-		} else if grew++; grew == 3 {
-			k.close()
-			return errOutpaced
-		}
-		last = k.rows
-		if err := applyAll(ctx, to, &k); err != nil {
+		if err := applyAll(ctx, to, c, &k); err != nil {
 			return err
 		}
 	}
 }
 
-func applyAll(ctx context.Context, to *Side, k *kept) error {
+// applyAll makes the writes in k, which c kept, on the new engine.
+func applyAll(ctx context.Context, to *Side, c *dayCopy, k *kept) error {
 	return k.each(func(o op) error {
 		// A write that fails leaves a gap, so the failure fails the copy.
 		wctx, cancel := context.WithTimeout(ctx, 4*targetTimeout)
@@ -1007,6 +1025,6 @@ func applyAll(ctx context.Context, to *Side, k *kept) error {
 		if err := o.apply(wctx, to.Store); err != nil {
 			return fmt.Errorf("writing what arrived while the day was copied: %w", err)
 		}
-		return nil
+		return c.applied(o.rows())
 	})
 }
