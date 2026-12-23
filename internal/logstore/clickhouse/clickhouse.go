@@ -531,9 +531,10 @@ func (e *Engine) Disk(ctx context.Context) (logstore.Disk, error) {
 }
 
 // PruneSource deletes the lines of source from before cutoff, one day's partition at a
-// time. A delete costs what its partition holds, not the table, and it holds no lock that
-// Append waits for. The server can keep a delete waiting, without an error, while its disk
-// has less free than the partition's largest part. PruneSource gives up on it after
+// time. A delete reads and rewrites the parts of its partition alone: the server passes over
+// the others by their _partition_id (24.8 doesn't know DELETE ... IN PARTITION). It holds no
+// lock that Append waits for. The server can keep a delete waiting, without an error, while
+// its disk has less free than the partition's largest part. PruneSource gives up on it after
 // chconn.Prune and leaves it to the server, and until it is done it asks for no other delete
 // of that day, which would only wait behind it.
 func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
@@ -569,7 +570,7 @@ func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Tim
 			waiting = append(waiting, d.Format("2006-01-02"))
 			continue
 		}
-		if err := e.long.Exec(ctx, chconn.Prune, `DELETE FROM `+e.table()+` IN PARTITION ID '`+partitionID(d)+`' WHERE `+cond, source, cutoff.UnixMicro()); err != nil {
+		if err := e.long.Exec(ctx, chconn.Prune, `DELETE FROM `+e.table()+` WHERE _partition_id = '`+partitionID(d)+`' AND `+cond, source, cutoff.UnixMicro()); err != nil {
 			return total, fmt.Errorf("pruning %s: %w", source, err)
 		}
 		total += int64(n)
@@ -580,7 +581,8 @@ func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Tim
 	return total, nil
 }
 
-// unfinished lists the deletes of lines the server hasn't finished, as it writes them.
+// unfinished lists the deletes of lines the server hasn't finished, as it writes them. Each
+// has the partition's id in quotes, also one of an earlier Flowmon (IN PARTITION ID '...').
 func (e *Engine) unfinished(ctx context.Context) ([]string, error) {
 	rows, err := e.read.Query(e.rctx(ctx), `SELECT command FROM system.mutations WHERE database = ? AND table = 'log_lines' AND NOT is_done`, e.db)
 	if err != nil {

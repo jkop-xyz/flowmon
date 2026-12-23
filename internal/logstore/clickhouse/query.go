@@ -75,6 +75,11 @@ func anySlice(s []string) []any {
 // likeEscaper escapes what LIKE reads as a pattern.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
+// goRegex goes in front of a pattern so that match reads it as Go and DuckDB do: . doesn't
+// match a newline, and case counts, unless the pattern itself says otherwise. (?-s) alone
+// would do, but ClickHouse 24.8 takes a pattern that starts with it for plain text.
+const goRegex = "(?i)(?-is)"
+
 // where builds the conditions a Filter makes, and their arguments. Every query that
 // takes a Filter builds its condition here.
 func where(f logstore.Filter) (string, []any) {
@@ -109,8 +114,7 @@ func where(f logstore.Filter) (string, []any) {
 		add(`lowerUTF8(message) LIKE lowerUTF8(?)`, "%"+likeEscaper.Replace(f.Text)+"%")
 	}
 	if f.Regex != "" {
-		// (?-s) keeps . from matching a newline, as it does in Go and DuckDB.
-		add(`match(message, ?)`, "(?-s)"+f.Regex)
+		add(`match(message, ?)`, goRegex+f.Regex)
 	}
 	// A map answers a missing key with "", so ask that the key is there too.
 	for k, v := range f.Fields {
@@ -139,7 +143,7 @@ func where(f logstore.Filter) (string, []any) {
 	if f.Mention != "" {
 		// The substring test is far cheaper than the regex, so it runs first.
 		ors := []string{`sender = ?`, `(positionCaseInsensitive(message, ?) > 0 AND match(message, ?))`}
-		oargs := []any{f.Mention, f.Mention, "(?-s)" + logstore.MentionRegex(f.Mention)}
+		oargs := []any{f.Mention, f.Mention, goRegex + logstore.MentionRegex(f.Mention)}
 		for _, name := range logstore.IPFields {
 			ors = append(ors, `(mapContains(fields, ?) AND fields[?] = ?)`)
 			oargs = append(oargs, name, name, f.Mention)

@@ -76,12 +76,15 @@ func flowWhere(q flowdata.FlowQuery, a *args) string {
 		}
 	}
 	if q.RemoteNet.IsValid() {
-		// isIPAddressInRange throws on an empty or zoned address, and is false for an address of the other family. A peer is NULL or written by addrValue, which is never empty or zoned, so only the other family is left; a local host may be empty, which the cast to plain text and the NULL guard turn into an address nobody has: a LowCardinality column's default value is evaluated too.
+		// isIPAddressInRange throws on an empty or zoned address, takes no Nullable on 24.8, and is
+		// false for an address of the other family. An address here is NULL or written by addrValue,
+		// which is never empty or zoned. The cast to plain text is for a LowCardinality column, whose
+		// default value is evaluated too.
 		in := func(col string) string {
-			return "isIPAddressInRange(" + col + ", " + a.add(q.RemoteNet.Masked().String()) + ")"
+			return "(" + col + " IS NOT NULL AND isIPAddressInRange(CAST(ifNull(" + col + ", '0.0.0.0') AS String), " + a.add(q.RemoteNet.Masked().String()) + "))"
 		}
 		if pair {
-			w = append(w, "((direction IN (1, 2) AND "+in("peer")+") OR (direction = 3 AND ("+in("peer")+" OR "+in("CAST(ifNull(local_host, '0.0.0.0') AS String)")+")))")
+			w = append(w, "((direction IN (1, 2) AND "+in("peer")+") OR (direction = 3 AND ("+in("peer")+" OR "+in("local_host")+")))")
 		} else {
 			w = append(w, "direction IN (1, 2) AND "+in("peer"))
 		}
