@@ -37,7 +37,7 @@ type Router struct {
 	gen uint64
 
 	// Lock order: appendMu, then the Gate (Append), and mu only briefly and last. DropDay and
-	// PruneSource take the Gate and never appendMu, so the Gate's HoldAll, which waits for
+	// DeleteLines take the Gate and never appendMu, so the Gate's HoldAll, which waits for
 	// writes to finish, can't wait on a lock a write waits on. They learn that a day is
 	// being copied from the atomic copy, not from appendMu.
 	//
@@ -89,9 +89,9 @@ var routerCursor = regexp.MustCompile(`^[a-z]+\.[0-9]+:`)
 var ErrStaleCursor = fmt.Errorf("%w: the Log Store switched engines; start again", ErrBadCursor)
 
 var (
-	_ Engine       = (*Router)(nil)
-	_ SourcePruner = (*Router)(nil)
-	_ Settler      = (*Router)(nil)
+	_ Engine      = (*Router)(nil)
+	_ LineDeleter = (*Router)(nil)
+	_ Settler     = (*Router)(nil)
 )
 
 // NewRouter serves from active. logger may be nil.
@@ -553,19 +553,19 @@ func (r *Router) DropDay(ctx context.Context, day time.Time) error {
 	return nil
 }
 
-// PruneSource prunes the active engine and, during a move, the new one, except while a day
-// is copied (see DropDay): the days it left differ then, and the mover copies them again.
-func (r *Router) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
+// DeleteLines deletes on the active engine and, during a move, on the new one, except while a
+// day is copied (see DropDay): the days it left differ then, and the mover copies them again.
+func (r *Router) DeleteLines(ctx context.Context, f Filter) (int64, error) {
 	active, target, _ := r.targets()
-	p, ok := active.(SourcePruner)
+	d, ok := active.(LineDeleter)
 	if !ok {
 		return 0, nil
 	}
-	n, err := p.PruneSource(ctx, source, cutoff)
-	if tp, ok := target.(SourcePruner); ok && err == nil && !r.copying() && time.Now().UnixNano() >= r.down.Load() {
+	n, err := d.DeleteLines(ctx, f)
+	if td, ok := target.(LineDeleter); ok && err == nil && !r.copying() && time.Now().UnixNano() >= r.down.Load() {
 		tctx, cancel := context.WithTimeout(context.Background(), targetTimeout)
 		defer cancel()
-		if _, terr := tp.PruneSource(tctx, source, cutoff); terr != nil {
+		if _, terr := td.DeleteLines(tctx, f); terr != nil {
 			r.warn(terr, 0)
 		}
 	}

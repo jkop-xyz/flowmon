@@ -112,6 +112,8 @@ type Filter struct {
 	Sources, Hosts, Apps, Units, Containers []string
 	// AtLeast, when set, keeps lines of this severity or more severe.
 	AtLeast *Severity
+	// AtMost, when set, keeps lines of this severity or less severe.
+	AtMost *Severity
 	// ExcludeSources drops lines of these Data Sources, whatever Sources says.
 	ExcludeSources []string
 	// Text keeps lines whose message contains it, ignoring case.
@@ -156,6 +158,9 @@ const (
 func (f Filter) Validate() error {
 	if f.AtLeast != nil && !f.AtLeast.Valid() {
 		return fmt.Errorf("%w: severity %d", ErrBadFilter, *f.AtLeast)
+	}
+	if f.AtMost != nil && !f.AtMost.Valid() {
+		return fmt.Errorf("%w: severity %d", ErrBadFilter, *f.AtMost)
 	}
 	if len(f.Text) > MaxTextLen {
 		return fmt.Errorf("%w: text over %d bytes", ErrBadFilter, MaxTextLen)
@@ -381,20 +386,29 @@ type Engine interface {
 	Close() error
 }
 
-// SourcePruner is an optional Engine ability: deleting one Data Source's lines older than
-// a time, so a source can be kept for less time than the day tables hold. The Keeper
-// uses it for the Flowmon source (#219) when the engine has it.
-type SourcePruner interface {
-	// PruneSource deletes the lines of source whose Time is before cutoff and returns
-	// how many it deleted.
+// LineDeleter is an optional Engine ability: deleting lines without dropping their day. The
+// Keeper uses it for a Data Source that is kept for less time than the day tables hold, such
+// as the Flowmon source (#219), and for the lines that a user wants gone.
+type LineDeleter interface {
+	// DeleteLines deletes the lines f matches and returns how many it deleted. f has to name
+	// the Data Sources (see ValidateDelete).
 	// It must not take long to give up on an engine that doesn't get on with a delete: the
 	// disk budget waits for it.
-	PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error)
+	DeleteLines(ctx context.Context, f Filter) (int64, error)
 }
 
-// ErrPruneQueued is returned by PruneSource when the engine is still busy with an earlier
-// delete of some days, which is left to end first. The other days were pruned.
-var ErrPruneQueued = errors.New("logstore: an earlier delete is still waiting on the server")
+// ValidateDelete is Validate for a Filter whose lines are to be deleted. It also refuses one
+// that names no Data Source, so that a Filter left empty by mistake deletes nothing.
+func (f Filter) ValidateDelete() error {
+	if len(f.Sources) == 0 {
+		return fmt.Errorf("%w: a delete has to name a Data Source", ErrBadFilter)
+	}
+	return f.Validate()
+}
+
+// ErrDeleteQueued is returned by DeleteLines when the engine is still busy with an earlier
+// delete of some days, which is left to end first. The other days are done.
+var ErrDeleteQueued = errors.New("logstore: an earlier delete is still waiting on the server")
 
 // Day is the UTC midnight that starts t's day.
 func Day(t time.Time) time.Time {

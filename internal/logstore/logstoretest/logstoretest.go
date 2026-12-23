@@ -49,6 +49,7 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"TopBy", testTopBy},
 		{"Days", testDays},
 		{"DropDay", testDropDay},
+		{"DeleteLines", testDeleteLines},
 		{"DiskShrinksWhenDayDropped", testDisk},
 		{"ExportImportDay", testExportImport},
 		{"ImportDayIsAllOrNothing", testImportAtomic},
@@ -153,6 +154,9 @@ func match(f logstore.Filter, l logstore.LogLine) bool {
 		return false
 	}
 	if f.AtLeast != nil && l.Severity > *f.AtLeast {
+		return false
+	}
+	if f.AtMost != nil && l.Severity < *f.AtMost {
 		return false
 	}
 	if f.Regex != "" && !regexp.MustCompile(f.Regex).MatchString(l.Message) {
@@ -291,10 +295,9 @@ func testEqualBatches(t *testing.T, newEngine NewEngine) {
 	}
 }
 
-func testSearchFilters(t *testing.T, newEngine NewEngine) {
-	ls := stamp(fixture())
-	e := load(t, newEngine, ls)
-	filters := map[string]logstore.Filter{
+// someFilters are Filters of every kind, for lines like the fixture's.
+func someFilters() map[string]logstore.Filter {
+	return map[string]logstore.Filter{
 		"none":                     {},
 		"source":                   {Sources: []string{"ds-otlp"}},
 		"two sources":              {Sources: []string{"ds-otlp", "ds-journal"}},
@@ -307,6 +310,8 @@ func testSearchFilters(t *testing.T, newEngine NewEngine) {
 		"severity emerg":           {AtLeast: sev(logstore.Emergency)},
 		"severity debug":           {AtLeast: sev(logstore.Debug)},
 		"severity info":            {AtLeast: sev(logstore.Info)},
+		"at most warning":          {AtMost: sev(logstore.Warning)},
+		"one severity":             {AtLeast: sev(logstore.Info), AtMost: sev(logstore.Info)},
 		"text":                     {Text: "timeout"},
 		"text mixed case":          {Text: "SMTP SESSION"},
 		"text percent":             {Text: "100%"},
@@ -350,6 +355,12 @@ func testSearchFilters(t *testing.T, newEngine NewEngine) {
 		"across midnight":          {From: base.Add(-13 * time.Hour), To: base.Add(-11 * time.Hour)},
 		"combined":                 {Hosts: []string{"mail"}, AtLeast: sev(logstore.Notice), Fields: map[string]string{"listener": "smtp"}, From: base.Add(-30 * time.Hour)},
 	}
+}
+
+func testSearchFilters(t *testing.T, newEngine NewEngine) {
+	ls := stamp(fixture())
+	e := load(t, newEngine, ls)
+	filters := someFilters()
 	for name, f := range filters {
 		f.Limit = logstore.MaxLimit
 		p, err := e.Search(ctx, f, "")
@@ -847,6 +858,51 @@ func testDropDay(t *testing.T, newEngine NewEngine) {
 	must(t, e.Append(ctx, []logstore.LogLine{{Time: gone.Add(time.Hour), Message: "again"}}))
 	if n, _ := e.CountDay(ctx, gone); n != 1 {
 		t.Errorf("CountDay after writing again = %d", n)
+	}
+}
+
+// A delete takes the lines a search with the same Filter finds, and no others.
+func testDeleteLines(t *testing.T, newEngine NewEngine) {
+	ls := stamp(fixture())
+	e := load(t, newEngine, ls)
+	d, ok := e.(logstore.LineDeleter)
+	if !ok {
+		t.Skip("the engine deletes no lines")
+	}
+	count := func(f logstore.Filter) (n int64) {
+		t.Helper()
+		b, err := e.Count(ctx, f, 0)
+		must(t, err)
+		for _, x := range b {
+			n += x.Count
+		}
+		return n
+	}
+	if _, err := d.DeleteLines(ctx, logstore.Filter{Hosts: []string{"mail"}}); !errors.Is(err, logstore.ErrBadFilter) || count(logstore.Filter{}) != int64(len(ls)) {
+		t.Fatalf("a delete without a Data Source: %v", err)
+	}
+	some := 0
+	for name, f := range someFilters() {
+		if f.Sources == nil {
+			f.Sources = []string{"ds-otlp"}
+		}
+		matched := newestFirst(f, ls)
+		if len(matched) > 0 {
+			some++
+		}
+		n, err := d.DeleteLines(ctx, f)
+		if err != nil || n != int64(len(matched)) {
+			t.Fatalf("%s: deleted %d lines (%v), want %d", name, n, err, len(matched))
+		}
+		if all, left := count(logstore.Filter{}), count(f); left != 0 || all != int64(len(ls)-len(matched)) {
+			t.Fatalf("%s: %d lines left, %d of them matching; want %d and 0", name, all, left, len(ls)-len(matched))
+		}
+		if len(matched) > 0 {
+			must(t, e.Append(ctx, matched))
+		}
+	}
+	if some < 20 {
+		t.Errorf("only %d filters matched any line", some)
 	}
 }
 

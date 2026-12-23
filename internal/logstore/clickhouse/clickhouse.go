@@ -67,9 +67,9 @@ type lastBatch struct {
 }
 
 var (
-	_ logstore.Engine       = (*Engine)(nil)
-	_ logstore.SourcePruner = (*Engine)(nil)
-	_ logstore.Settler      = (*Engine)(nil)
+	_ logstore.Engine      = (*Engine)(nil)
+	_ logstore.LineDeleter = (*Engine)(nil)
+	_ logstore.Settler     = (*Engine)(nil)
 )
 
 // ErrInUse means another Flowmon holds the database. One Flowmon writes to a Log Store
@@ -533,38 +533,37 @@ func (e *Engine) Disk(ctx context.Context) (logstore.Disk, error) {
 	return logstore.Disk{Used: int64(used)}, err
 }
 
-// PruneSource deletes the lines of source from before cutoff, one day's partition at a
-// time. A delete reads and rewrites the parts of its partition alone: the server passes over
-// the others by their _partition_id (24.8 doesn't know DELETE ... IN PARTITION). It holds no
-// lock that Append waits for. The server can keep a delete waiting, without an error, while
-// its disk has less free than the partition's largest part. PruneSource gives up on it after
-// chconn.Prune and leaves it to the server, and until it is done it asks for no other delete
-// of that day, which would only wait behind it.
-func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
+// DeleteLines deletes the lines f matches, one day's partition at a time. A delete reads and
+// rewrites the parts of its partition alone: the server passes over the others by their
+// _partition_id (24.8 doesn't know DELETE ... IN PARTITION). It holds no lock that Append
+// waits for. The server can keep a delete waiting, without an error, while its disk has less
+// free than the partition's largest part. DeleteLines gives up on it after chconn.Prune and
+// leaves it to the server, and until it is done it asks for no other delete of that day,
+// which would only wait behind it.
+func (e *Engine) DeleteLines(ctx context.Context, f logstore.Filter) (int64, error) {
+	if err := f.ValidateDelete(); err != nil {
+		return 0, err
+	}
 	if err := e.owned(); err != nil {
 		return 0, err
 	}
-	cutoff = cutoff.UTC().Truncate(time.Microsecond)
-	days, err := e.Days(ctx)
+	what := "deleting lines of " + strings.Join(f.Sources, ", ")
+	days, err := e.daysIn(ctx, f)
 	if err != nil {
-		return 0, fmt.Errorf("pruning %s: %w", source, err)
+		return 0, fmt.Errorf("%s: %w", what, err)
 	}
 	queued, err := e.unfinished(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("pruning %s: %w", source, err)
+		return 0, fmt.Errorf("%s: %w", what, err)
 	}
-	cond := `source = ? AND time < ` + micros
 	var total int64
 	var waiting []string
-	for _, d := range days {
-		if !d.Before(cutoff) {
-			break
-		}
+	for _, d := range slices.Backward(days) {
+		cond, args := where(inDay(f, d))
 		// Counted first, because a delete reports nothing.
 		var n uint64
-		if err := e.long.QueryRow(ctx, chconn.Prune, `SELECT count() FROM `+e.table()+` WHERE `+dayCond+` AND `+cond,
-			append(dayArgs(d), source, cutoff.UnixMicro())...).Scan(&n); err != nil {
-			return total, fmt.Errorf("pruning %s: %w", source, err)
+		if err := e.long.QueryRow(ctx, chconn.Prune, `SELECT count() FROM `+e.table()+` WHERE `+cond, args...).Scan(&n); err != nil {
+			return total, fmt.Errorf("%s: %w", what, err)
 		}
 		if n == 0 {
 			continue
@@ -573,13 +572,13 @@ func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Tim
 			waiting = append(waiting, d.Format("2006-01-02"))
 			continue
 		}
-		if err := e.long.Exec(ctx, chconn.Prune, `DELETE FROM `+e.table()+` WHERE _partition_id = '`+partitionID(d)+`' AND `+cond, source, cutoff.UnixMicro()); err != nil {
-			return total, fmt.Errorf("pruning %s: %w", source, err)
+		if err := e.long.Exec(ctx, chconn.Prune, `DELETE FROM `+e.table()+` WHERE _partition_id = '`+partitionID(d)+`' AND `+cond, args...); err != nil {
+			return total, fmt.Errorf("%s: %w", what, err)
 		}
 		total += int64(n)
 	}
 	if len(waiting) > 0 {
-		return total, fmt.Errorf("%w: the lines of %s on %s", logstore.ErrPruneQueued, source, strings.Join(waiting, ", "))
+		return total, fmt.Errorf("%w: %s on %s", logstore.ErrDeleteQueued, what, strings.Join(waiting, ", "))
 	}
 	return total, nil
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
@@ -53,32 +52,6 @@ func sourceError(w http.ResponseWriter, opts Options, what string, err error) bo
 		errorJSON(w, http.StatusInternalServerError, what+" failed")
 	}
 	return true
-}
-
-// purgeWait is how long a request waits for the lines to be gone, so that the page can
-// usually say so. The delete goes on without it.
-const purgeWait = 5 * time.Second
-
-func canPurge(w http.ResponseWriter, opts Options) bool {
-	if opts.LogStore == nil || opts.LogStore.Purges == nil {
-		errorJSON(w, http.StatusServiceUnavailable, "the log store is not available")
-		return false
-	}
-	return true
-}
-
-// purgeLines has the lines of a Source that no longer exists deleted, and answers whether
-// they are gone already.
-func purgeLines(w http.ResponseWriter, r *http.Request, opts Options, id string) {
-	if err := opts.LogStore.Purges.Add(r.Context(), id, opts.Now()); err != nil {
-		opts.Logger.Error("deleting a data source's log lines", "source", id, "err", err)
-		errorJSON(w, http.StatusInternalServerError, "the data source is deleted, but its log lines are not: delete them on the Logs page")
-		return
-	}
-	opts.Logger.Info("deleting a deleted data source's log lines", "source", id, "by", currentUser(r.Context()))
-	ctx, cancel := context.WithTimeout(r.Context(), purgeWait)
-	defer cancel()
-	writeJSON(w, http.StatusOK, map[string]bool{"linesDeleted": opts.LogStore.Purges.Wait(ctx, id)})
 }
 
 func registerSources(rt *router, opts Options) {
@@ -148,7 +121,7 @@ func registerSources(rt *router, opts Options) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		purgeLines(w, r, opts, id)
+		purgeSource(w, r, opts, id)
 	})
 	// The Log Lines of a Source that was deleted before.
 	rt.handle(auth.SourcesWrite, "DELETE /api/sources/{id}/lines", func(w http.ResponseWriter, r *http.Request) {
@@ -161,10 +134,10 @@ func registerSources(rt *router, opts Options) {
 			return
 		}
 		if slices.ContainsFunc(opts.Sources.List(), func(s datasource.Status) bool { return s.ID == id }) {
-			errorJSON(w, http.StatusConflict, "this data source still collects lines: delete it first")
+			errorJSON(w, http.StatusConflict, "this data source still exists: delete it first, or delete its lines on the Logs page")
 			return
 		}
-		purgeLines(w, r, opts, id)
+		purgeSource(w, r, opts, id)
 	})
 	// Test checks settings before they are saved; with an id, empty passwords mean the
 	// stored ones.

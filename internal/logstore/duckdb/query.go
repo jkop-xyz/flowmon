@@ -90,6 +90,9 @@ func where(f logstore.Filter) (string, []any) {
 	if f.AtLeast != nil {
 		add(`severity <= ?`, uint8(*f.AtLeast))
 	}
+	if f.AtMost != nil {
+		add(`severity >= ?`, uint8(*f.AtMost))
+	}
 	if f.Text != "" {
 		add(`contains(lower(message), lower(?))`, f.Text)
 	}

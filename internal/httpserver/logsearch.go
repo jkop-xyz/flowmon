@@ -193,6 +193,13 @@ func parseLogQuery(v url.Values, p auth.Principal) (logQuery, error) {
 		}
 		f.AtLeast = &sev
 	}
+	if s := v.Get("atMost"); s != "" {
+		sev, err := parseSeverity(s)
+		if err != nil {
+			return q, err
+		}
+		f.AtMost = &sev
+	}
 	f.Text, f.Regex = v.Get("q"), v.Get("regex")
 	if len(v["field"]) > 0 {
 		f.Fields = map[string]string{}
@@ -369,6 +376,7 @@ type logRoutes struct {
 
 func registerLogSearch(rt *router, opts Options) {
 	registerLogRoutes(rt, opts, logRoutes{prefix: "/api/logs", perm: auth.LogsRead, src: storeSource{opts.LogStore.Engine}, links: opts.links})
+	registerLogPurge(rt, opts)
 }
 
 // lineJSON is lines as the routes send them, with Devices and addresses when the routes have links.

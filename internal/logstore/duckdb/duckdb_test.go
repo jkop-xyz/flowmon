@@ -22,7 +22,7 @@ func TestConformance(t *testing.T) {
 	})
 }
 
-func TestPruneSource(t *testing.T) {
+func TestDeleteLines(t *testing.T) {
 	ctx := context.Background()
 	e, err := Open(ctx, filepath.Join(t.TempDir(), "logs.duckdb"), Options{})
 	if err != nil {
@@ -40,7 +40,7 @@ func TestPruneSource(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	n, err := e.PruneSource(ctx, "flowmon", now.Add(-7*24*time.Hour))
+	n, err := e.DeleteLines(ctx, logstore.Filter{Sources: []string{"flowmon"}, To: now.Add(-7 * 24 * time.Hour)})
 	if err != nil || n != 2 {
 		t.Fatalf("pruned %d, %v; want 2", n, err)
 	}

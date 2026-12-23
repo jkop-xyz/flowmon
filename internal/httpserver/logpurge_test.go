@@ -1,0 +1,87 @@
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/logstore"
+)
+
+type fakePurges struct {
+	asked   []string
+	filters []logstore.Filter
+}
+
+func (f *fakePurges) AddSource(_ context.Context, source string, _ time.Time) (string, error) {
+	f.asked = append(f.asked, source)
+	return source, nil
+}
+func (f *fakePurges) Add(_ context.Context, lines logstore.Filter, _ time.Time) (string, error) {
+	f.filters = append(f.filters, lines)
+	return "some", nil
+}
+func (f *fakePurges) Wait(context.Context, string) (int64, bool) { return 7, true }
+
+func TestDeletingSomeLines(t *testing.T) {
+	for query, want := range map[string]*logstore.Filter{
+		"source=abc": {Sources: []string{"abc"}},
+		"source=abc&atMost=info&q=packet&to=2026-12-01T00:00:00Z": {Sources: []string{"abc"}, Text: "packet",
+			AtMost: new(logstore.Info), To: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
+		"":                             nil,
+		"q=packet":                     nil,
+		"source=abc&source=def":        nil,
+		"source=flowmon":               nil,
+		"source=abc&excludeSource=abc": nil,
+		"source=abc&atMost=loud":       nil,
+		"source=abc&regex=(":           nil,
+	} {
+		p := &fakePurges{}
+		h := New(Options{UI: builtUI, LogStore: &LogStoreOptions{Engine: logstore.Unavailable(errors.New("closed")), Purges: p}})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/logs?"+query, nil))
+		if want == nil {
+			if rec.Code != http.StatusBadRequest || p.filters != nil {
+				t.Errorf("DELETE /api/logs?%s: %d %s, asked for %v; want 400", query, rec.Code, rec.Body, p.filters)
+			}
+			continue
+		}
+		if rec.Code != http.StatusOK || rec.Body.String() != "{\"done\":true,\"lines\":7}\n" || len(p.filters) != 1 {
+			t.Errorf("DELETE /api/logs?%s: %d %s, asked for %v", query, rec.Code, rec.Body, p.filters)
+			continue
+		}
+		got := p.filters[0]
+		got.ExcludeSources = nil
+		if !reflect.DeepEqual(got, *want) {
+			t.Errorf("DELETE /api/logs?%s: asked for %+v, want %+v", query, got, *want)
+		}
+	}
+}
+
+func TestDeletingADataSourcesLines(t *testing.T) {
+	for _, c := range []struct {
+		path   string
+		status int
+		asked  string
+	}{
+		{"/api/sources/abc", http.StatusNoContent, ""},
+		{"/api/sources/abc?lines=true", http.StatusOK, "abc"},
+		{"/api/sources/gone/lines", http.StatusOK, "gone"},
+		{"/api/sources/abc/lines", http.StatusConflict, ""}, // it still collects
+		{"/api/sources/" + logstore.FlowmonSource + "/lines", http.StatusBadRequest, ""},
+	} {
+		p := &fakePurges{}
+		h := New(Options{UI: builtUI, Sources: fakeSourceList{{Source: datasource.Source{ID: "abc", Kind: "syslog"}}}, LogStore: &LogStoreOptions{Purges: p}})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, c.path, nil))
+		if rec.Code != c.status || strings.Join(p.asked, ",") != c.asked {
+			t.Errorf("DELETE %s: %d %s, purged %q; want %d and %q", c.path, rec.Code, rec.Body, p.asked, c.status, c.asked)
+		}
+	}
+}

@@ -79,11 +79,11 @@ func TestBudgetStopsTheFileGrowing(t *testing.T) {
 // pruneFails is an engine whose per-source pruning always fails.
 type pruneFails struct{ *Engine }
 
-func (pruneFails) PruneSource(context.Context, string, time.Time) (int64, error) {
+func (pruneFails) DeleteLines(context.Context, logstore.Filter) (int64, error) {
 	return 0, fmt.Errorf("pruning broke")
 }
 
-// A failed PruneSource is logged and the disk budget still runs.
+// A failed DeleteLines is logged and the disk budget still runs.
 func TestFailedSourcePruneDoesNotSkipTheBudget(t *testing.T) {
 	ctx := context.Background()
 	e, err := Open(ctx, filepath.Join(t.TempDir(), "logs.duckdb"), Options{})

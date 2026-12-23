@@ -411,26 +411,21 @@ func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 	return e.dropDay(ctx, day)
 }
 
-var _ logstore.SourcePruner = (*Engine)(nil)
+var _ logstore.LineDeleter = (*Engine)(nil)
 
-// PruneSource deletes the lines of source from before cutoff.
-func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
+// DeleteLines deletes the lines f matches, one day's table at a time.
+func (e *Engine) DeleteLines(ctx context.Context, f logstore.Filter) (int64, error) {
+	if err := f.ValidateDelete(); err != nil {
+		return 0, err
+	}
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	cutoff = cutoff.UTC()
-	e.mu.Lock()
-	var names []string
-	for day, name := range e.days {
-		if !day.After(cutoff) {
-			names = append(names, name)
-		}
-	}
-	e.mu.Unlock()
+	cond, args := where(f)
 	var total int64
-	for _, name := range names {
-		res, err := e.db.ExecContext(ctx, `DELETE FROM `+name+` WHERE source = ? AND time < ?`, source, cutoff)
+	for _, name := range e.tables(f) {
+		res, err := e.db.ExecContext(ctx, `DELETE FROM `+name+` WHERE `+cond, args...)
 		if err != nil {
-			return total, fmt.Errorf("pruning %s: %w", name, err)
+			return total, fmt.Errorf("deleting lines of %s: %w", name, err)
 		}
 		n, _ := res.RowsAffected()
 		total += n

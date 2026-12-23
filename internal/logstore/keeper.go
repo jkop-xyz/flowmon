@@ -29,10 +29,10 @@ type Keeper struct {
 	// RetentionDays is how many days of logs to keep, read each run so a change applies.
 	RetentionDays func() int
 	// SourceRetention is how long each listed Data Source's lines are kept, when that is
-	// shorter than RetentionDays, read each run. It needs an Engine that is a SourcePruner.
+	// shorter than RetentionDays, read each run. It needs an Engine that is a LineDeleter.
 	SourceRetention func() map[string]time.Duration
-	// Purges are deleted Data Sources whose lines go too; nil for none. It needs an Engine
-	// that is a SourcePruner. Run deletes them as soon as they are asked for.
+	// Purges are the lines a user wants deleted; nil for none. It needs an Engine that is a
+	// LineDeleter. Run deletes them as soon as they are asked for.
 	Purges *Purges
 	// MaxBytes is the disk budget; 0 means none.
 	MaxBytes int64
@@ -86,18 +86,17 @@ func (k *Keeper) now() time.Time {
 	return time.Now().UTC()
 }
 
-// purge deletes the lines of the deleted Data Sources asked for. A failure is logged, and
-// tried again at the next run.
+// purge deletes the lines asked for. A failure is logged, and tried again at the next run.
 func (k *Keeper) purge(ctx context.Context, now time.Time) {
-	pr, ok := k.Engine.(SourcePruner)
+	d, ok := k.Engine.(LineDeleter)
 	if !ok || k.Purges == nil {
 		return
 	}
-	err := k.Purges.run(ctx, pr, now, func(source string, lines int64) {
-		k.logger().Info("deleted the lines of a deleted Data Source", "source", source, "lines", lines)
+	err := k.Purges.run(ctx, d, now, func(f Filter, lines int64) {
+		k.logger().Info("deleted the log lines a user asked to delete", "sources", f.Sources, "lines", lines)
 	})
 	if err != nil && ctx.Err() == nil {
-		k.logger().Error("deleting the lines of a deleted Data Source; it is tried again", "err", err)
+		k.logger().Error("deleting the log lines a user asked to delete; it is tried again", "err", err)
 	}
 }
 
@@ -179,7 +178,7 @@ func (k *Keeper) Once(ctx context.Context) error {
 // older than it. It ends at the first failure, so that an engine that keeps each delete
 // waiting holds the disk budget up only once a run.
 func (k *Keeper) pruneSources(ctx context.Context, now time.Time) error {
-	pr, ok := k.Engine.(SourcePruner)
+	d, ok := k.Engine.(LineDeleter)
 	if !ok || k.SourceRetention == nil {
 		return nil
 	}
@@ -188,8 +187,8 @@ func (k *Keeper) pruneSources(ctx context.Context, now time.Time) error {
 		if keep <= 0 {
 			continue
 		}
-		n, err := pr.PruneSource(ctx, source, now.Add(-keep))
-		if errors.Is(err, ErrPruneQueued) {
+		n, err := d.DeleteLines(ctx, Filter{Sources: []string{source}, To: now.Add(-keep)})
+		if errors.Is(err, ErrDeleteQueued) {
 			queued = append(queued, err) // took no time, so the others get their turn
 		} else if err != nil {
 			return errors.Join(append(queued, err)...)
