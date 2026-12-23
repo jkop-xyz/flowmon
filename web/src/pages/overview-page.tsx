@@ -37,7 +37,7 @@ import { RefreshError } from "@/components/refresh-error"
 import { TopList } from "@/components/top-list"
 import { explorerFor } from "@/lib/explorer-link"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
-import { formatBitsPerSecond, formatBytes, formatNumber } from "@/lib/format"
+import { countedNote, formatBitsPerSecond, formatBytes, formatNumber } from "@/lib/format"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
@@ -447,7 +447,8 @@ function TopCard({
         )}
         {query.data?.result.approximate && (
           <CardFooterNote>
-            Approximate: from hourly lists of the busiest Remote IPs per Local Host.{" "}
+            Approximate: from {query.data.result.source === "day" ? "daily" : "hourly"} lists of the busiest Remote IPs per
+            Local Host. {countedNote(query.data.result)}{" "}
             <Link to="/remote" className="underline underline-offset-4">
               Details
             </Link>

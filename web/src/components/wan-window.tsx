@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { type TopDimension, type WANLoad } from "@/lib/api"
 import { offloadId } from "@/lib/anchors"
 import { useExporterFilter } from "@/lib/exporter-filter"
-import { formatBitsPerSecond, formatWindow } from "@/lib/format"
+import { countedNote, formatBitsPerSecond, formatWindow } from "@/lib/format"
 import { windowSearch } from "@/lib/time-range"
 import { flowShare, windowCoverage } from "@/lib/wan-usage"
 import type { Selection } from "@/lib/chart-selection"
@@ -47,7 +47,12 @@ function WindowList({
       ) : query.isLoadingError ? (
         <QueryError title={`Couldn't load the busiest ${what}`} error={query.error} />
       ) : (
-        <TopList dimension={dimension} items={query.data.result.items} search={search} />
+        <>
+          <TopList dimension={dimension} items={query.data.result.items} search={search} />
+          {query.data.result.approximate && (
+            <p className="text-xs text-muted-foreground">{countedNote(query.data.result)}</p>
+          )}
+        </>
       )}
     </section>
   )

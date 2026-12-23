@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useCan } from "@/hooks/use-can"
 import type { HostPeers, WithIncomplete } from "@/lib/api"
 import { countryName } from "@/lib/countries"
-import { formatNumber } from "@/lib/format"
+import { countedNote, formatNumber } from "@/lib/format"
 import { serviceKey, useServiceNames } from "@/lib/services"
 import { sortRows, useSort } from "@/lib/sort"
 import {
@@ -107,6 +107,7 @@ function TalkedToNote({ result }: { result: HostPeers }) {
       result.reason === "retention"
         ? "Approximate: Flowmon no longer keeps the raw Flows from that far back, so these rows come from summaries without services."
         : "Approximate: this range is longer than a day, so these rows come from summaries without services. Choose 24 hours or less for services.",
+      countedNote(result),
     )
   } else if (result.truncated) {
     notes.push(`Showing the busiest ${formatNumber(result.items.length)} rows; quieter ones are left out.`)

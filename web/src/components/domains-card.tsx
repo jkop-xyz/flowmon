@@ -13,6 +13,7 @@ import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatDateTime } from "@/lib/format"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
+import { subjectParams } from "@/lib/talked-to"
 
 /** The busiest Registrable Domains, for the network or one Local Host (host). */
 export function DomainsCard({ host, className }: { host?: string; className?: string }) {
@@ -51,7 +52,7 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
 function DomainList({ result, host }: { result: DomainResult; host?: string }) {
   const items = result.items
   if (items.length === 0) return <p className="text-sm text-muted-foreground">No traffic counted in this time range yet.</p>
-  const explorer = (domain: string) => explorerFor({ domain, ...(host && { host }) })
+  const explorer = (domain: string) => explorerFor({ domain, ...(host && Object.fromEntries([subjectParams(host)])) })
   const label = (item: DomainItem) =>
     item.registrable ? (
       <Link

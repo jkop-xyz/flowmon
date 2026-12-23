@@ -80,7 +80,7 @@ func (r *Router) Flows(ctx context.Context, q FlowQuery) (FlowPage, error) {
 	return r.read().Flows(ctx, q)
 }
 
-func (r *Router) HealthSeries(ctx context.Context, source string, from time.Time, to time.Time) ([]HealthPoint, error) {
+func (r *Router) HealthSeries(ctx context.Context, source string, from time.Time, to time.Time) (points []HealthPoint, step time.Duration, err error) {
 	return r.read().HealthSeries(ctx, source, from, to)
 }
 
@@ -142,6 +142,10 @@ func (r *Router) OldestRollup(ctx context.Context) (time.Time, error) {
 
 func (r *Router) ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, ifIndexes []uint32, from time.Time, to time.Time) ([]SNMPHour, error) {
 	return r.read().ReconciliationHours(ctx, source, exporter, ifName, ifIndexes, from, to)
+}
+
+func (r *Router) RemoteCoverage(ctx context.Context, q RemoteQuery) (Coverage, error) {
+	return r.read().RemoteCoverage(ctx, q)
 }
 
 func (r *Router) RemoteIP(ctx context.Context, ip netip.Addr, q RemoteQuery) (RemoteDetail, error) {

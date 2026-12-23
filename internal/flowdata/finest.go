@@ -8,7 +8,8 @@ import (
 // Holder is what choosing a Table asks of an engine.
 type Holder interface {
 	Days(ctx context.Context, t Table) ([]time.Time, error)
-	// Counts says whether t has something in a bucket in [from, to): Interface Counters a poll,
+	// Counts says whether t has something in a bucket in [from, to): Interface Counters and
+	// Device Health a poll,
 	// Rollups and Domain Rollups a Flow. A Flow is counted in its last bucket only; the share
 	// of its bytes in earlier ones doesn't make it one of theirs.
 	Counts(ctx context.Context, t Table, from, to time.Time) (bool, error)
@@ -89,6 +90,12 @@ func finestRollups(ctx context.Context, h Holder, want Granularity, minute, hour
 // under a day, hours for a longer one and where the minutes of a day of it are gone.
 func CounterGranularity(ctx context.Context, h Holder, from, to time.Time) (Granularity, error) {
 	g, _, err := finestRollups(ctx, h, listGranularity(from, to), TableIfaceMinute, TableIfaceHour, from, to)
+	return g, err
+}
+
+// HealthGranularity is the same choice for Device Health.
+func HealthGranularity(ctx context.Context, h Holder, from, to time.Time) (Granularity, error) {
+	g, _, err := finestRollups(ctx, h, listGranularity(from, to), TableHealthMinute, TableHealthHour, from, to)
 	return g, err
 }
 

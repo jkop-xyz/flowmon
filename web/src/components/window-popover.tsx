@@ -59,6 +59,7 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
             <span aria-hidden>→</span>
             <span className="sr-only">to</span>
             <NamedRemote address={r.remoteIp} tight search={search} className="inline-flex text-foreground" />
+            {remotes.data?.result.approximate && <CountedOver result={remotes.data.result} />}
           </>
         )}
       </p>
@@ -74,8 +75,14 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
       ) : (
         <NamedRemote address={top.peer} tight search={search} className="inline-flex text-foreground" />
       )}
+      {peers.data && !peers.data.result.exact && <CountedOver result={peers.data.result} />}
     </p>
   )
+}
+
+/** The Remote IP lists count whole hours or days, so what they name is not about the window alone. */
+function CountedOver({ result }: { result: { from: string; to: string } }) {
+  return <span>(from {formatWindow(new Date(result.from), new Date(result.to))})</span>
 }
 
 /**

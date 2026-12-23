@@ -383,6 +383,7 @@ func (s *Store) remoteSource(a *sqlArgs, from, to, now time.Time, f remoteFilter
 			f.where(a, "remote_ip")
 		parts = append(parts, `SELECT exporter, local_host, local_is_exporter_host, remote_ip AS peer, peer_country, peer_asn, bytes_rx AS rx, bytes_tx AS tx, flows,
 			estimated_rx + estimated_tx AS est FROM top_remote WHERE `+where)
+		cov.CountLists(size, newestEnd)
 		if newestEnd.After(tail) {
 			tail = newestEnd
 		}
@@ -410,6 +411,15 @@ func remoteNow(q flowdata.RemoteQuery) time.Time {
 		return time.Now()
 	}
 	return q.Now
+}
+
+// RemoteCoverage says which time an answer to q counts, and from what.
+func (s *Store) RemoteCoverage(_ context.Context, q flowdata.RemoteQuery) (flowdata.Coverage, error) {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
+		return flowdata.Coverage{}, flowdata.ErrInvalidRange
+	}
+	_, cov := s.remoteSource(&sqlArgs{}, q.From, q.To, remoteNow(q), remoteFilter{})
+	return cov, nil
 }
 
 // TopRemoteIPs ranks Remote IPs by bytes or Flow count. Short recent ranges are exact,

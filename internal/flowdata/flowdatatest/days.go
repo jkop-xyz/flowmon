@@ -158,7 +158,10 @@ func testDaysMove(t *testing.T, newEngine NewEngine) {
 			pts, _, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(time.Hour*24))
 			return pts, err
 		},
-		"health": func(s flowdata.Store) (any, error) { return s.HealthSeries(ctx, "ap", day, day.Add(24*time.Hour)) },
+		"health": func(s flowdata.Store) (any, error) {
+			pts, _, err := s.HealthSeries(ctx, "ap", day, day.Add(24*time.Hour))
+			return pts, err
+		},
 		"remotes": func(s flowdata.Store) (any, error) {
 			return s.TopRemoteIPs(ctx, flowdata.RemoteQuery{From: day, To: day.Add(24 * time.Hour), Now: t0.Add(36 * time.Hour)})
 		},

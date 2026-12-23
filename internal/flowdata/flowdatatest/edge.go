@@ -90,7 +90,7 @@ func testEmptyEngine(t *testing.T, newEngine NewEngine) {
 	if r, err := s.LatestHealth(ctx, ""); err != nil || len(r) != 0 {
 		t.Errorf("LatestHealth %v %v", r, err)
 	}
-	if r, err := s.HealthSeries(ctx, "ap", from, to); err != nil || len(r) != 0 {
+	if r, _, err := s.HealthSeries(ctx, "ap", from, to); err != nil || len(r) != 0 {
 		t.Errorf("HealthSeries %v %v", r, err)
 	}
 	for _, src := range []flowdata.SeenSource{flowdata.SeenFromRollups, flowdata.SeenFromDomains, flowdata.SeenFromFlows} {

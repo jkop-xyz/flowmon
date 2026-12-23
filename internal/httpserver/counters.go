@@ -17,7 +17,7 @@ type InterfaceData interface {
 	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, time.Duration, error)
 	InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceRef, from, to time.Time, step time.Duration) ([]flowdata.InterfacePeak, error)
 	LatestHealth(ctx context.Context, source string) (map[string]flowdata.HealthNow, error)
-	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, error)
+	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, time.Duration, error)
 	ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, ifIndexes []uint32, from, to time.Time) ([]flowdata.SNMPHour, error)
 	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowdata.InterfaceHour, error)
 }

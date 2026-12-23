@@ -55,8 +55,11 @@ type PeerRow struct {
 
 // PeersResult lists the subject's Peers by service, busiest first.
 type PeersResult struct {
+	// From and To are the time counted. An answer from lists counts their whole hours or days.
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
+	// Source is hour or day, for the lists that answered; empty when raw Flows did.
+	Source Source `json:"source,omitempty"`
 	// Exact is set when raw Flows answered. It is false, with no Items, when they can't, and
 	// Reason says why. The caller then answers from Top Remote IPs and Rollups, which have
 	// no service per Peer.

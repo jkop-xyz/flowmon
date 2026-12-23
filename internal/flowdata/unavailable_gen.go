@@ -129,7 +129,7 @@ func (u Unavailable) Flows(_ context.Context, _ FlowQuery) (r0 FlowPage, err err
 	return
 }
 
-func (u Unavailable) HealthSeries(_ context.Context, _ string, _ time.Time, _ time.Time) (r0 []HealthPoint, err error) {
+func (u Unavailable) HealthSeries(_ context.Context, _ string, _ time.Time, _ time.Time) (points []HealthPoint, step time.Duration, err error) {
 	err = u.err
 	return
 }
@@ -215,6 +215,11 @@ func (u Unavailable) ReconciliationHours(_ context.Context, _ string, _ netip.Ad
 }
 
 func (u Unavailable) RecordSeen(_ context.Context, _ []Seen) (err error) {
+	err = u.err
+	return
+}
+
+func (u Unavailable) RemoteCoverage(_ context.Context, _ RemoteQuery) (r0 Coverage, err error) {
 	err = u.err
 	return
 }

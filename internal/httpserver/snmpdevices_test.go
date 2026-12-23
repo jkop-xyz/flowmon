@@ -53,8 +53,8 @@ func (f fakeInterfaces) LatestHealth(context.Context, string) (map[string]flowda
 		"cpu": 12.5, "uptime": 86400, "temperature:cpu-temperature": 51, "temperature:board-temperature1": 40, "voltage:voltage": 24.1}}}, nil
 }
 
-func (f fakeInterfaces) HealthSeries(context.Context, string, time.Time, time.Time) ([]flowdata.HealthPoint, error) {
-	return []flowdata.HealthPoint{{T: f.now, Metrics: map[string]float64{"cpu": 7}}}, nil
+func (f fakeInterfaces) HealthSeries(context.Context, string, time.Time, time.Time) ([]flowdata.HealthPoint, time.Duration, error) {
+	return []flowdata.HealthPoint{{T: f.now, Metrics: map[string]float64{"cpu": 7}}}, time.Hour, nil
 }
 
 func (f fakeInterfaces) Restarts(context.Context, string, time.Time, time.Time) ([]time.Time, error) {

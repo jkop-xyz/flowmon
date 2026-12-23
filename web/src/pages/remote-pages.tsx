@@ -52,7 +52,7 @@ export function RemoteIPPage() {
         label: "Activity",
         content: (
           <>
-            <RemoteStatsCard d={d} />
+            <RemoteStatsCard d={d} rangeFrom={rangeFrom} />
             <LookedUpAsCard ip={ip} />
             <RegistrationCard ip={ip} />
           </>
@@ -117,7 +117,7 @@ function RemoteFacts({ d }: { d: RemoteDetail }) {
   )
 }
 
-function RemoteStatsCard({ d }: { d: RemoteDetail }) {
+function RemoteStatsCard({ d, rangeFrom }: { d: RemoteDetail; rangeFrom: Date }) {
   return (
     <Card>
       <CardContent className="flex flex-col gap-4">
@@ -128,6 +128,7 @@ function RemoteStatsCard({ d }: { d: RemoteDetail }) {
           <Stat label="Local Hosts" value={d.localHosts.length} />
         </StatGrid>
         <EstimateNote estimated={d.estimatedBytes} total={d.receivedBytes + d.sentBytes} />
+        <CoverageNote coverage={d} rangeFrom={rangeFrom} />
         <DBIPNote />
       </CardContent>
     </Card>

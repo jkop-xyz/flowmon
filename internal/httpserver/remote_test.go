@@ -21,6 +21,13 @@ type fakeRemote struct {
 	from time.Time
 }
 
+// RemoteCoverage counts whole hours, as the lists do.
+func (f *fakeRemote) RemoteCoverage(_ context.Context, q flowdata.RemoteQuery) (flowdata.Coverage, error) {
+	c := flowdata.Coverage{From: q.From, To: q.To, Source: flowdata.SourceHour, Approximate: true}
+	c.CountLists(time.Hour, q.To.Add(time.Hour))
+	return c, nil
+}
+
 func (f *fakeRemote) TopRemoteIPs(_ context.Context, q flowdata.RemoteQuery) (flowdata.RemoteResult, error) {
 	f.q = q
 	return flowdata.RemoteResult{Items: []flowdata.RemoteItem{{RemoteIP: "8.8.8.8", TotalBytes: 9}}}, nil

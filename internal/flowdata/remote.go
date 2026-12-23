@@ -66,18 +66,32 @@ type RemoteItem struct {
 
 // Coverage says where an answer about Remote IPs came from and what it can't include.
 type Coverage struct {
+	// From and To are the time really counted. It is wider than the range asked for where
+	// lists are used: a list can't be cut, so its whole hour (or day) counts.
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
 	// Source is raw (exact), hour or day (Top Remote IPs lists, plus raw Flows for the most
 	// recent part that has no list yet).
 	Source Source `json:"source"`
 	// Approximate is set when lists were used: a Remote IP outside a period's top lists
-	// counts towards "other" there, so its totals are a lower bound.
+	// counts towards "other" there, so its totals between From and To are a lower bound.
 	Approximate bool `json:"approximate"`
 	// RawFrom is the start of the oldest raw Flows still kept; nil when there are none.
 	RawFrom *time.Time `json:"rawFrom,omitempty"`
 	// ListsFrom is the start of the oldest list of the chosen granularity; nil when none.
 	ListsFrom *time.Time `json:"listsFrom,omitempty"`
+}
+
+// CountLists widens the time counted to the whole periods of size that lists, of which the
+// newest ends at end, answer it with. Raw Flows count what comes after end, exactly.
+func (c *Coverage) CountLists(size time.Duration, end time.Time) {
+	if !end.After(c.From) {
+		return
+	}
+	if end.After(c.To) {
+		c.To = c.To.Add(size - 1).Truncate(size)
+	}
+	c.From = c.From.Truncate(size)
 }
 
 // RemoteResult ranks Remote IPs.
