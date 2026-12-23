@@ -66,6 +66,11 @@ func (r *reporter) Received(n int)     { r.Succeeded(fmt.Sprintf("%d lines in th
 // start runs one Source with the key and returns the receiver's server and a stop func.
 func start(t *testing.T, s otlplogs.Sink, opts otlplogs.Options) (*httptest.Server, *reporter, context.CancelFunc) {
 	t.Helper()
+	return startWith(t, s, opts, datasource.Settings{"key": key})
+}
+
+func startWith(t *testing.T, s otlplogs.Sink, opts otlplogs.Options, settings datasource.Settings) (*httptest.Server, *reporter, context.CancelFunc) {
+	t.Helper()
 	opts.Sink = s
 	opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	k := otlplogs.New(opts)
@@ -73,7 +78,7 @@ func start(t *testing.T, s otlplogs.Sink, opts otlplogs.Options) (*httptest.Serv
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		k.Run(ctx, datasource.Source{ID: "src1", Settings: datasource.Settings{"key": key}}, rep)
+		k.Run(ctx, datasource.Source{ID: "src1", Settings: settings}, rep)
 		close(done)
 	}()
 	srv := httptest.NewServer(k.Handler())
@@ -156,6 +161,27 @@ func checkAuthFailed(t *testing.T, l logstore.LogLine) {
 	}
 	if l.Sender != "127.0.0.1" {
 		t.Errorf("sender = %q", l.Sender)
+	}
+}
+
+// The sender may be a proxy or a gateway, so it isn't taken for the host.
+func TestALineWithoutAHostGetsTheOneSetOnTheSource(t *testing.T) {
+	for _, tc := range []struct{ set, sent, want string }{
+		{"", "", ""},
+		{" mail1 ", "", "mail1"},
+		{"mail1", "mail2", "mail2"},
+	} {
+		s := &sink{}
+		srv, _, _ := startWith(t, s, otlplogs.Options{}, datasource.Settings{"key": key, "host": tc.set})
+		d := request(authFailed())
+		d.ResourceLogs[0].Resource.Attributes = []*commonpb.KeyValue{str("service.name", "stalwart"), str("host.name", tc.sent)}
+		body, _ := proto.Marshal(d)
+		if resp := post(t, srv, "application/x-protobuf", nil, body, key); resp.StatusCode != 200 {
+			t.Fatal(resp.StatusCode)
+		}
+		if got := s.got["src1"][0].Host; got != tc.want {
+			t.Errorf("set %q, sent %q: host %q, want %q", tc.set, tc.sent, got, tc.want)
+		}
 	}
 }
 

@@ -96,7 +96,7 @@ func (k *Kind) serveLogs(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	res := mapLogs(d, senderAddr(r))
+	res := mapLogs(d, senderAddr(r), src.Host)
 	if err := k.append(src.ID, res.Lines); err != nil {
 		refusal := logreceive.RefusalFor(err)
 		if refusal.Internal {

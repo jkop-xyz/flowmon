@@ -66,6 +66,8 @@ func (k *Kind) Info() datasource.KindInfo {
 		Fields: []datasource.Field{
 			{Key: KeyField, Label: "Key", Type: datasource.FieldSecret, Required: true, Generated: true,
 				Help: "Flowmon makes it and shows it once. Rotate it to replace it; senders then need the new one."},
+			{Key: logreceive.HostField, Label: "Host", Type: datasource.FieldText,
+				Help: "Optional. The host of lines that don't name one. Stalwart, for one, sends no host.name."},
 		},
 	}
 }
