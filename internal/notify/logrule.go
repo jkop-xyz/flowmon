@@ -76,8 +76,8 @@ var logMatchKind = EventKind{
 	Kind: KindLogMatch, Label: "Log lines matched", Priority: Normal, Tags: []string{"scroll"},
 	Message: MessageTemplate{
 		Title: `{{.Headline}}`,
-		Body: "{{.Headline}}. The limit is {{.Limit}}.{{if .First}}\n\nThe first line, at {{.FirstAt}} from {{.FirstFrom}}: `{{.First}}`{{end}}" +
-			"\n\nThe Rule: {{.Rule}}",
+		Body: "{{md .Headline}}. The limit is {{.Limit}}.{{if .First}}\n\nThe first line, at {{.FirstAt}} from {{md .FirstFrom}}: `{{.First}}`{{end}}" +
+			"\n\nThe Rule: {{md .Rule}}",
 	},
 	Sample: LogMatchData{Subject: "198.51.100.7", Per: "remoteIp", Count: 11, Limit: 10, Window: "5 minutes",
 		Headline: "198.51.100.7: 11 log lines matched in 5 minutes",
@@ -193,12 +193,14 @@ func (s logSpec) valueOf(subject string) string {
 	return strings.TrimPrefix(subject, SubjectPrefix)
 }
 
-// label is a counted value as a message writes it: a Data Source by its name.
+// label is a counted value as a message writes it: a Data Source by its name, and cut when
+// it is long. The Event's subject and its link keep the whole value, so two long values that
+// start the same stay two.
 func (s logSpec) label(value string, names SourceNamer) string {
 	if s.per == "source" {
-		return names.name(value)
+		value = names.name(value)
 	}
-	return value
+	return shown(value)
 }
 
 // filterFor narrows the filter to the lines of one counted value, and returns it with the

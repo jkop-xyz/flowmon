@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
@@ -83,6 +84,7 @@ func (d *DevicesDetector) Check(ctx context.Context, now time.Time) error {
 	if first {
 		set[deviceBaselineKey] = unixString(now)
 	}
+	var failed error
 	for _, s := range spans {
 		key := deviceStatePrefix + s.MAC.String()
 		if known[key] != "" {
@@ -100,13 +102,14 @@ func (d *DevicesDetector) Check(ctx context.Context, now time.Time) error {
 				data.Address = s.Latest.String()
 			}
 			if err := d.Emit.Emit(ctx, Event{ID: "device:" + ref.MAC, Rule: string(TemplateNewDevice), Kind: KindNewDevice, Subject: ref.MAC, Time: now, Data: data}); err != nil {
-				return err
+				failed = errors.Join(failed, err)
+				continue // the next check tries it again
 			}
 			set[key] = "1"
 		}
 	}
 	if len(set) == 0 {
-		return nil
+		return failed
 	}
-	return d.State.SetNotificationState(ctx, set)
+	return errors.Join(failed, d.State.SetNotificationState(ctx, set))
 }

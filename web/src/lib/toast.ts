@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react"
 
+import { UserGone } from "@/lib/api"
+
 /** Marks the Toaster, so a click on a toast isn't a click outside the sheet or dialog that is open. */
 export const toasterAttribute = "data-toaster"
 
@@ -63,6 +65,7 @@ export const toast = {
       await t.undo?.()
       add({ kind: "success", message: t.undone ?? "Undone." })
     } catch (e) {
+      if (e instanceof UserGone) return
       add({ kind: "error", message: `Couldn't undo: ${e instanceof Error ? e.message : String(e)}` })
     }
   },

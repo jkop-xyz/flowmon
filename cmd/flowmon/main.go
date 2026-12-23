@@ -602,6 +602,7 @@ func serve(stderr io.Writer) int {
 		Available:     func() bool { return holder.Health().Available },
 		Box:           box,
 	})
+	go authManager.Watch(ctx, auth.WatchInterval)
 	var ssoEnv *sso.Config
 	if cfg.OIDC.Issuer != "" {
 		c := sso.FromEnv(cfg.OIDC)

@@ -115,6 +115,9 @@ func RedactBytes(b []byte) []byte {
 	return keyPattern.ReplaceAll(b, redactedTemplate)
 }
 
+// HostField is the optional setting that names the host of lines that don't name one.
+const HostField = "host"
+
 // Receivers are the enabled Sources of one kind. A Source has no work of its own to run:
 // it is a key the receiver accepts while the Source is enabled, and a health that the
 // receiver reports as lines arrive. A kind embeds *Receivers for Validate, Test and Run.
@@ -154,7 +157,7 @@ func (r *Receivers) Run(ctx context.Context, src datasource.Source, rep datasour
 		<-ctx.Done()
 		return
 	}
-	run := &Receiver{ID: src.ID, keySum: sha256.Sum256([]byte(src.Settings[KeyField])), rep: rep}
+	run := &Receiver{ID: src.ID, Host: strings.TrimSpace(src.Settings[HostField]), keySum: sha256.Sum256([]byte(src.Settings[KeyField])), rep: rep}
 	r.mu.Lock()
 	r.running[src.ID] = run
 	r.mu.Unlock()
@@ -197,7 +200,9 @@ func (r *Receivers) Now() time.Time { return r.now() }
 // Receiver is one enabled Source.
 type Receiver struct {
 	// ID is the Data Source's ID.
-	ID     string
+	ID string
+	// Host is the host of a line that names none, "" to leave it out.
+	Host   string
 	keySum [sha256.Size]byte
 	rep    datasource.Reporter
 }

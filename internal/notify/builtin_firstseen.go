@@ -112,9 +112,9 @@ func capped(items []string) []string {
 	return append(items[:maxListed:maxListed], fmt.Sprintf("and %d more", rest))
 }
 
-const firstTimeBody = `{{.Device.Label}} did this for the first time:
+const firstTimeBody = `{{md .Device.Label}} did this for the first time:
 {{range .Lines}}
-- {{.}}{{end}}`
+- {{md .}}{{end}}`
 
 var newDestinationTemplate = RuleTemplate{
 	ID:       TemplateNewDestination,

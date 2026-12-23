@@ -1,6 +1,7 @@
 package otlplogs
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -102,12 +103,13 @@ type mapResult struct {
 
 // mapLogs turns a request into Log Lines. Resource, scope and record attributes become
 // fields, a record's own winning over its scope's and resource's. A record with neither
-// a body nor an attribute is rejected.
-func mapLogs(d *logspb.LogsData, sender string) mapResult {
+// a body nor an attribute is rejected. A resource without a host.name gets host: the sender
+// can't stand in for it, as it may be a proxy or a gateway.
+func mapLogs(d *logspb.LogsData, sender, host string) mapResult {
 	var out mapResult
 	for _, rl := range d.GetResourceLogs() {
 		res := attrs(rl.GetResource().GetAttributes())
-		app, host, container, unit := take(res, attrService), take(res, attrHost), take(res, attrContainer), take(res, attrUnit)
+		app, own, container, unit := take(res, attrService), take(res, attrHost), take(res, attrContainer), take(res, attrUnit)
 		for _, sl := range rl.GetScopeLogs() {
 			scope := attrs(sl.GetScope().GetAttributes())
 			for _, rec := range sl.GetLogRecords() {
@@ -124,7 +126,7 @@ func mapLogs(d *logspb.LogsData, sender string) mapResult {
 				l := logstore.LogLine{
 					Time:      recordTime(rec),
 					Sender:    sender,
-					Host:      host,
+					Host:      cmp.Or(own, host),
 					App:       app,
 					Unit:      unit,
 					Container: container,

@@ -65,7 +65,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (gate && !gated) setGated(true)
   if (!done) return <SetupPage status={setup.data} />
   if (!session.data) return <LoginPage />
-  if (session.data.mustChangePassword) return <ChangePasswordPage username={session.data.username} />
-  if (session.data.mustSetUpTwoFactor) return <SetUpTwoFactorPage username={session.data.username} />
-  return <JustSignedInContext value={gated}>{children}</JustSignedInContext>
+  // Another user may sign in on another tab. The keys start each screen afresh, so no form keeps what it was filled in with.
+  if (session.data.mustChangePassword) return <ChangePasswordPage key={session.data.username} username={session.data.username} />
+  if (session.data.mustSetUpTwoFactor) return <SetUpTwoFactorPage key={session.data.username} username={session.data.username} />
+  return (
+    <JustSignedInContext key={session.data.username} value={gated}>
+      {children}
+    </JustSignedInContext>
+  )
 }

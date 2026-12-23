@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { addressPath, aroundSearch, flowsAround, hostAround, lineAddresses } from "@/lib/log-links"
 import type { DeviceRef } from "@/lib/api"
 import { deviceTitle, type LogIP, type LogLine } from "@/lib/logs"
+import { useLocalName } from "@/lib/names"
 
 const contextLink = "underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground"
 
@@ -35,7 +36,7 @@ export function LineContext({ line }: { line: LogLine }) {
       ))}
       {line.device && (
         <Link to={{ pathname: `/devices/${line.device.mac}`, search: around }} className={contextLink}>
-          Device page of {deviceTitle(line.device)}
+          Device page of <DeviceName device={line.device} sender={line.sender} />
         </Link>
       )}
     </nav>
@@ -72,11 +73,16 @@ export function IPMenu({ ip, time, onMention }: { ip: LogIP; time: string; onMen
 }
 
 
-/** A line's Device as a link to its page: its name, or its vendor, or its MAC. */
-export function DeviceLink({ device }: { device: DeviceRef }) {
+/** What the pages call the Device a line came from: its name, else its sender address's, else its vendor or MAC. */
+function DeviceName({ device, sender }: { device: DeviceRef; sender: string }) {
+  return <>{useLocalName(sender, { device }).name ?? deviceTitle(device)}</>
+}
+
+/** A line's Device as a link to its page. */
+export function DeviceLink({ device, sender }: { device: DeviceRef; sender: string }) {
   return (
-    <Link to={`/devices/${device.mac}`} className="underline-offset-4 hover:underline" title={`${deviceTitle(device)} · ${device.mac}`}>
-      {deviceTitle(device)}
+    <Link to={`/devices/${device.mac}`} className="underline-offset-4 hover:underline" title={device.mac}>
+      <DeviceName device={device} sender={sender} />
     </Link>
   )
 }

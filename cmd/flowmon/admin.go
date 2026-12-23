@@ -73,7 +73,7 @@ func admin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			TargetKind: "users", Target: user.Username, Summary: "two-factor sign-in reset from the command line; recovery codes removed; sessions ended"}); err != nil {
 			fmt.Fprintln(stderr, "writing the audit log:", err)
 		}
-		fmt.Fprintf(stdout, "Two-factor sign-in for %s is off; their sessions were ended.\n", user.Username)
+		fmt.Fprintf(stdout, "Two-factor sign-in for %s is off; their sessions were ended. A running Flowmon signs them out within a few seconds.\n", user.Username)
 		return 0
 	}
 
@@ -95,7 +95,7 @@ func admin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		TargetKind: "users", Target: user.Username, Summary: "password changed from the command line; sessions ended"}); err != nil {
 		fmt.Fprintln(stderr, "writing the audit log:", err)
 	}
-	fmt.Fprintf(stdout, "Password for %s changed; their sessions were ended.\n", user.Username)
+	fmt.Fprintf(stdout, "Password for %s changed; their sessions were ended. A running Flowmon signs them out within a few seconds.\n", user.Username)
 	return 0
 }
 

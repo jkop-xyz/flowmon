@@ -76,8 +76,8 @@ func (SecondFactorRequired) Error() string { return "auth: a second factor is re
 
 type pendingLogin struct {
 	userID string
-	// stamp is the passwordStamp of the password the login passed with, for the device
-	// cookie CompleteLogin sets.
+	// stamp is the passwordStamp of the password the login passed with. CompleteLogin
+	// checks it is still the account's, and puts it in the device cookie it sets.
 	stamp    string
 	expires  time.Time
 	attempts int
@@ -129,10 +129,14 @@ func (m *Manager) refundPending(challenge string) {
 	}
 }
 
-func (m *Manager) endPending(challenge string) {
+// endPending ends a pending login, and reports whether it was still there to end.
+func (m *Manager) endPending(challenge string) bool {
 	m.mu.Lock()
-	delete(m.pending, hashToken(challenge))
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	key := hashToken(challenge)
+	_, ok := m.pending[key]
+	delete(m.pending, key)
+	return ok
 }
 
 // FactorMethod is which second factor a sign-in used.
@@ -237,7 +241,9 @@ func (m *Manager) CheckSecondFactor(ctx context.Context, user appstore.User, cod
 }
 
 // CompleteLogin finishes a sign-in that Login answered with SecondFactorRequired: a
-// right code starts the session and sets the device cookie. The user is returned
+// right code starts the session and sets the device cookie. The sign-in is over when the
+// account's password isn't the one it passed with any more, when the account was disabled
+// or deleted, and when its two-factor sign-in was turned off or reset. The user is returned
 // whenever the challenge named one, so a failure can be recorded against them.
 func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *http.Request, challenge, code string) (user appstore.User, method FactorMethod, err error) {
 	now := m.opts.Now()
@@ -265,7 +271,7 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 		return appstore.User{}, "", ErrBadChallenge
 	}
 	user, err = store.UserByID(ctx, userID)
-	if errors.Is(err, appstore.ErrNotFound) || (err == nil && (user.Disabled || !user.TwoFactor)) {
+	if errors.Is(err, appstore.ErrNotFound) || (err == nil && (user.Disabled || !user.TwoFactor || stamp != passwordStamp(user.PasswordHash))) {
 		m.endPending(challenge)
 		return appstore.User{}, "", ErrBadChallenge
 	}
@@ -284,12 +290,16 @@ func (m *Manager) CompleteLogin(ctx context.Context, w http.ResponseWriter, r *h
 		m.refundPending(challenge)
 		return user, method, err
 	}
-	m.endPending(challenge)
+	if !m.endPending(challenge) {
+		return user, method, ErrBadChallenge // it was revoked, or finished, while the code was checked
+	}
 	if err := store.RecordLogin(ctx, user.ID, now); err != nil {
 		return user, method, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	user.LastLoginAt = now
-	if err := m.StartSession(ctx, w, r, user); err != nil {
+	if err := m.StartSession(ctx, w, r, user); errors.Is(err, ErrAccountChanged) {
+		return appstore.User{}, "", ErrBadChallenge
+	} else if err != nil {
 		return user, method, err
 	}
 	m.rememberDevice(w, r, user.ID, stamp, now)

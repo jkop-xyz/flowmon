@@ -28,11 +28,26 @@ export class NetworkError extends Error {
   }
 }
 
+/** The request was made for a user who is no longer signed in here, so its answer is dropped. */
+export class UserGone extends Error {}
+
+// Counts the users who left. A request made before the last of them left answers with `UserGone`.
+let left = 0
+
+/** The user is gone: what they asked for and is still under way reaches nobody. The server still does it. */
+export function dropRequestsUnderWay() {
+  left++
+}
+
 /** `fetch`, where a request that never gets an answer is a `NetworkError`, so nothing else reads as an outage. */
 export async function request(input: string, init?: RequestInit): Promise<Response> {
+  const before = left
   try {
-    return await fetch(input, init)
+    const response = await fetch(input, init)
+    if (left !== before) throw new UserGone()
+    return response
   } catch (e) {
+    if (left !== before) throw new UserGone()
     // A cancelled request rejects with an AbortError, which is not an outage. A TypeError is fetch's "no connection".
     if (e instanceof TypeError) throw new NetworkError(e)
     throw e
@@ -56,8 +71,11 @@ export async function apiError(path: string, response: Response): Promise<ApiErr
 }
 
 async function parse<T>(path: string, response: Response): Promise<T> {
-  if (!response.ok) throw await apiError(path, response)
-  return (await response.json()) as T
+  const before = left
+  const body: unknown = response.ok ? await response.json() : await apiError(path, response)
+  if (left !== before) throw new UserGone()
+  if (body instanceof ApiError) throw body
+  return body as T
 }
 
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {

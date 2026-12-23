@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -94,7 +95,7 @@ func TestSessionsAndPasswordReset(t *testing.T) {
 	forEachDriver(t, func(t *testing.T, s *Store) {
 		u, _ := s.CreateUser(ctx, "admin", "old", "admin", t0)
 		sess := Session{TokenHash: "abc", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0, ClientIP: "192.168.88.44", UserAgent: "test"}
-		if err := s.CreateSession(ctx, sess); err != nil {
+		if err := s.CreateSession(ctx, sess, "old"); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.SessionByTokenHash(ctx, "abc", t0.Add(time.Minute))
@@ -124,9 +125,58 @@ func TestSessionsAndPasswordReset(t *testing.T) {
 			t.Errorf("unknown user: %v", err)
 		}
 
-		_ = s.CreateSession(ctx, Session{TokenHash: "old", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0, LastSeenAt: t0})
+		_ = s.CreateSession(ctx, Session{TokenHash: "old", UserID: u.ID, CreatedAt: t0, ExpiresAt: t0, LastSeenAt: t0}, "new")
 		if n, err := s.DeleteExpiredSessions(ctx, t0.Add(time.Second)); err != nil || n != 1 {
 			t.Errorf("expired cleanup: %d %v", n, err)
+		}
+	})
+}
+
+// A sign-in read the account before a change to it. Its session isn't stored after the change,
+// nor while the change waits to be committed.
+func TestCreateSessionNeedsTheAccountAsItWasRead(t *testing.T) {
+	forEachDriver(t, func(t *testing.T, s *Store) {
+		if _, err := s.CreateUser(ctx, "admin", "h", "admin", t0); err != nil {
+			t.Fatal(err)
+		}
+		create := func(u User) error {
+			return s.CreateSession(ctx, Session{TokenHash: u.ID, UserID: u.ID, CreatedAt: t0, ExpiresAt: t0.Add(time.Hour), LastSeenAt: t0}, u.PasswordHash)
+		}
+		for name, change := range map[string]func(id string) error{
+			"password": func(id string) error { return s.SetPassword(ctx, id, "new") },
+			"disabled": func(id string) error { return s.UpdateUser(ctx, id, UserChange{Disabled: ptr(true)}) },
+			"deleted":  func(id string) error { return s.DeleteUser(ctx, id) },
+		} {
+			u, err := s.CreateUser(ctx, name, "old", "viewer", t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := change(u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := create(u); !errors.Is(err, ErrNotFound) || hasSession(s, u.ID) {
+				t.Errorf("%s: a session was stored: %v", name, err)
+			}
+		}
+		u, err := s.CreateUser(ctx, "late", "old", "viewer", t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, s.q(`UPDATE users SET password_hash = 'new' WHERE id = ?`), u.ID); err != nil {
+			t.Fatal(err)
+		}
+		created := make(chan error, 1)
+		go func() { created <- create(u) }()
+		time.Sleep(200 * time.Millisecond)
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-created; !errors.Is(err, ErrNotFound) || hasSession(s, u.ID) {
+			t.Errorf("a session was stored beside the change: %v", err)
 		}
 	})
 }
@@ -178,6 +228,97 @@ func TestParseURL(t *testing.T) {
 	for _, bad := range []string{"mysql://x", "sqlite:"} {
 		if _, err := ParseURL(bad); err == nil {
 			t.Errorf("%s: expected an error", bad)
+		}
+	}
+}
+
+// A password is written into the URL as it is, with each character that means something in
+// a URL. Whatever comes of it, no text made from the URL has a part of the password.
+func TestPostgresURLInTexts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	texts := func(raw string) []string {
+		cfg, err := ParseURL(raw)
+		if err != nil {
+			return []string{err.Error()}
+		}
+		out := []string{cfg.Redacted()}
+		if s, err := Open(ctx, cfg); err != nil {
+			out = append(out, err.Error())
+		} else {
+			t.Errorf("%s opened", raw)
+			s.Close()
+		}
+		return append(out, fmt.Sprint(TestConnection(ctx, cfg)))
+	}
+	// Nothing answers on port 1.
+	const host = "127.0.0.1:1"
+	for _, c := range "%#/?@:[]\\ &=;+!'\"`{}^|<>\x01\x7f\n" {
+		// The first part is digits in one, so that it can be read as a port.
+		for _, parts := range [][2]string{{"7341", "8852"}, {"qzjx", "vkwp"}, {"7341", "8852" + string(c) + "vkwp"}, {"73" + string(c) + "41", "88@52"}} {
+			pw := parts[0] + string(c) + parts[1]
+			for _, raw := range []string{
+				"postgres://flowmon:" + pw + "@" + host + "/lab?sslmode=disable",
+				"postgres://flow@srv:" + pw + "@" + host + "/lab",
+				"postgres://flowmon:" + pw + "@" + host + "/lab?sslmode=nonsense",
+				"postgres://flowmon:" + pw + "@" + host + "/lab?connect_timeout=x",
+			} {
+				for _, text := range texts(raw) {
+					for _, part := range []string{"7341", "8852", "qzjx", "vkwp"} {
+						if strings.Contains(text, part) {
+							t.Errorf("%q: %q has %q", raw, text, part)
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, raw := range []string{
+		"postgres://" + host + "/lab?user=flowmon&password=qzjx&sslmode=disable",
+		"postgres://" + host + "/lab?user=flowmon&password=qz@jx&sslmode=nonsense",
+		"postgres://" + host + "/lab?user=flowmon&password=ab#qzjx",
+		"postgres://" + host + "/lab?user=flowmon&password=ab&qzjx",
+		"postgres://flowmon@" + host + "/lab?sslpassword=qzjx&sslmode=disable",
+	} {
+		for _, text := range texts(raw) {
+			if strings.Contains(text, "jx") {
+				t.Errorf("%q: %q has the password", raw, text)
+			}
+		}
+	}
+}
+
+func TestPostgresURLErrorsSayWhatToDo(t *testing.T) {
+	_, err := ParseURL("postgres://flowmon:made%up-example@192.0.2.10:5432/lab")
+	if err == nil || !strings.Contains(err.Error(), "percent-encoded") || !strings.Contains(err.Error(), "FLOWMON_DATABASE_PASSWORD_FILE") {
+		t.Errorf("%v", err)
+	}
+	cfg, err := ParseURL("postgres://flowmon:a%23b@192.0.2.10:5432/lab?sslmode=nonsense")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := TestConnection(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "sslmode") {
+		t.Errorf("the reason the driver gives is lost: %v", err)
+	}
+	// Read as host 127.0.0.1 and port 1, where nothing answers.
+	if cfg, err = ParseURL("postgres://127.0.0.1:1/lab#main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := TestConnection(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("%v", err)
+	}
+	for _, good := range []string{
+		"postgres://flowmon:a%23b%2Fc%3Fd%40e@192.0.2.10/lab",
+		"postgres://flowmon:a@b@192.0.2.10/lab",
+		"postgres://192.0.2.10/lab?user=flow@srv&password=p@ss&application_name=flowmon@lab",
+		"postgres://flowmon@192.0.2.10/a%40b?sslmode=require&",
+		"postgresql://flowmon@[2001:db8::1]:5432/lab",
+		// Odd, but they connect.
+		"postgres://flowmon@192.0.2.10/lab#main",
+		"postgres://flowmon@192.0.2.10/a@b",
+	} {
+		if _, err := ParseURL(good); err != nil {
+			t.Errorf("%s: %v", good, err)
 		}
 	}
 }

@@ -96,7 +96,7 @@ Any `2xx` answer counts as delivered. Anything else is an error, and the message
 |---|---|---|
 | `version` | number | The body's version, `1`. It changes only for a breaking change |
 | `title` | string | The message's title |
-| `body` | string | The message, in Markdown |
+| `body` | string | The message, in Markdown. Characters in a name or a log value that Markdown would read are escaped with a backslash; `event.data` has them as they are, cut to 200 characters like the message; `event.subject` is never cut |
 | `priority` | string | `low`, `normal`, `high` or `urgent` |
 | `link` | string | Absolute URL of the Flowmon page the message is about; `""` without a Public URL |
 | `tags` | array of strings | Short labels, `[]` for none |
@@ -208,12 +208,15 @@ An empty part keeps the built-in text. **Reset to default** removes the Rule's o
 | `duration` | Seconds, or a duration, as `12 minutes` |
 | `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout of at most 64 characters follows, `{{time .X "15:04"}}` |
 | `link` | The address of a Flowmon path, `{{link "/sources"}}`; empty without a Public URL |
+| `md` | Text for the body, with the characters Markdown would read escaped, `{{md .Device.Label}}` |
+
+**Text from elsewhere.** A device names itself, and a log sender chooses its host name and field values. Placeholders hold such text as it is, so in the body a name with `*` or `[text](address)` in it would show as bold text or a link. The built-in messages write it with `md`, and so should yours: `{{md .Headline}}`. A template saved without `md` keeps working as before, and still shows such text as Markdown. The title is plain text and needs no `md`. An address in a name is still shown in full, and most apps make any address they show clickable.
 
 Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, `range` works only over a list placeholder such as `.Lines`, never over a number, and a `range` can't be inside another `range`. What the functions make, written or not, is limited to four times the message's length limit.
 
 - **A bad template is refused on save**, with the problem and its line, such as `the body: body:2: unclosed action`. Flowmon checks it by filling it in with the kind's example data, so a field that doesn't exist is caught.
 - **A message is never lost to a template.** If the Rule's template fails when the Event happens, for instance because it writes nothing, Flowmon sends the built-in message and Activity shows a note under it.
-- **Templates are limited.** A title is at most 500 characters and a body 4000, a template may write at most 1000 and 8000 bytes, its `range` actions may go through 500 list items in all, and it is cut off after 250 ms. At most two users' templates run at once; one that can't start within 250 ms fails. Built-in messages never wait for users' templates. The strings that `print`, `printf`, `println`, `html`, `js` and `urlquery` make in one title or body may add up to four times its write limit, written or not; past that the template fails with "the message is too long".
+- **Templates are limited.** A title is at most 500 characters and a body 4000, a template may write at most 1000 and 8000 bytes, its `range` actions may go through 500 list items in all, and it is cut off after 250 ms. At most two users' templates run at once; one that can't start within 250 ms fails. Built-in messages never wait for users' templates, and one that would be over the write limit is cut instead of failing. The strings that `print`, `printf`, `println`, `html`, `js` and `urlquery` make in one title or body may add up to four times its write limit, written or not; past that the template fails with "the message is too long".
 - The webhook's `event.data` is unchanged: it never depends on the template.
 
 ## Your own Rules
@@ -253,6 +256,7 @@ Not covered by these templates: a silent Exporter or Data Source. The built-in "
 
 - It is checked every minute, over the window that ends at that minute. Each value of *per* is counted alone, so cooldowns and quiet-until-it-drops-back work per value, as for the other Rules. A minute that was skipped, such as when the Log Store was slow, isn't counted again for a 1-minute window.
 - At most 20 values are reported in one minute. If more are over the limit, one more Event says "and *N* more `remoteIp` values over the limit" and links to the Logs page on that window and filter.
+- A message shows the first 200 characters of a value. The Event's subject, a mute and the link keep the whole value, so two long values that start the same are counted and reported apart.
 - A message has the count, the value (a Data Source by its name), the first (oldest) matching line of the window, and a link to the Logs page on that window and filter. In a minute with more than 1,500 matching lines the first line is the oldest of the newest 1,500. The link adds only the Rule's own filter and the value, so it opens the lines that were counted.
 - Mutes work per subject. An Event's subject is `logs:<value>`, so muting a value mutes it for every log Rule, and a Rule without *per* has `logs:<rule id>`, so muting it mutes that Rule only. These mutes are shown only to users who can read logs.
 - **Flowmon's own logs are never matched** by a Log Rule, whatever its filter. An Admin who opens the link sees what the page shows an Admin, which can include Flowmon's own lines if the filter would match them.

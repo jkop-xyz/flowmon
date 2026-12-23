@@ -151,7 +151,7 @@ var newDeviceTemplate = RuleTemplate{
 		Kind: KindNewDevice, Label: "New Device", Priority: Normal, Tags: []string{"new"},
 		Message: MessageTemplate{
 			Title: `New Device: {{.Device.Label}}`,
-			Body:  `{{.Device.Label}} appeared on your network{{if .Address}} with the address {{.Address}}{{end}}. First seen {{.Seen}}.`,
+			Body:  `{{md .Device.Label}} appeared on your network{{if .Address}} with the address {{.Address}}{{end}}. First seen {{.Seen}}.`,
 		},
 		Sample: NewDeviceData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Vendor: "Example"}, Address: "192.0.2.10", Seen: "2026-12-07 09:30 UTC"},
 	}},
@@ -191,14 +191,14 @@ var sourceUnhealthyTemplate = RuleTemplate{
 		Kind: KindSourceUnhealthy, Label: "Data Source failing", Priority: High, Tags: []string{"warning"},
 		Message: MessageTemplate{
 			Title: `{{.Kind}} source "{{.Name}}" is failing`,
-			Body:  `{{.Kind}} source "{{.Name}}" can't be read: {{.Error}}`,
+			Body:  `{{md .Kind}} source "{{md .Name}}" can't be read: {{md .Error}}`,
 		},
 		Sample: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Error: "connection refused"},
 	}, {
 		Kind: KindSourceRecovered, Label: "Data Source recovered", Recovery: true, Priority: Normal, Tags: []string{"white_check_mark"},
 		Message: MessageTemplate{
 			Title: `{{.Kind}} source "{{.Name}}" is healthy again`,
-			Body:  `{{.Kind}} source "{{.Name}}" was failing for {{.Down}} and is healthy again.`,
+			Body:  `{{md .Kind}} source "{{md .Name}}" was failing for {{.Down}} and is healthy again.`,
 		},
 		Sample: SourceData{Name: "Home", Kind: "AdGuard Home", KindID: "adguard", Down: "12 minutes"},
 	}},
@@ -215,7 +215,7 @@ var dnsBypassTemplate = RuleTemplate{
 		Kind: KindDNSBypass, Label: "DNS bypasses AdGuard Home", Priority: Normal, Tags: []string{"mag"},
 		Message: MessageTemplate{
 			Title: `{{.Device.Label}} {{if .Ongoing}}still {{end}}bypasses AdGuard Home`,
-			Body: `{{.Device.Label}} {{if .Ongoing}}still sends{{else}}sent{{end}} {{.Protocol}} to {{.Target}} instead of AdGuard Home` +
+			Body: `{{md .Device.Label}} {{if .Ongoing}}still sends{{else}}sent{{end}} {{.Protocol}} to {{.Target}} instead of AdGuard Home` +
 				`{{if not .Ongoing}} ({{.Flows}} {{if eq .Flows 1}}Flow{{else}}Flows{{end}}){{else if .Since}}, since {{time .Since}}{{end}}{{with .List}}: {{.}}{{end}}.`,
 		},
 		Sample: DNSBypassData{Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Phone"}, Server: "198.51.100.53",

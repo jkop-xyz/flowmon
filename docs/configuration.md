@@ -24,7 +24,7 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_RETENTION_DNS` | `7d` | How long DNS Queries from DNS Data Sources (such as AdGuard Home) are kept (whole days are dropped) |
 | `FLOWMON_RETENTION_LOGS` | `30d` | How long Log Lines are kept (whole days are dropped) |
 | `FLOWMON_WATERMARK` | learned | Override the per-Exporter Watermark (how long after a minute its data may still change), e.g. `5m` |
-| `FLOWMON_DATABASE_URL` | setup screen | App Store location, e.g. `sqlite:///data/flowmon.db` or `postgres://flowmon@db.lan:5432/lab?sslmode=require&search_path=flowmon`. When set, it overrides and locks the setup screen's choice |
+| `FLOWMON_DATABASE_URL` | setup screen | App Store location, e.g. `sqlite:///data/flowmon.db` or `postgres://flowmon@db.lan:5432/lab?sslmode=require&search_path=flowmon`. When set, it overrides and locks the setup screen's choice. Percent-encode special characters in the login: `%23` for `#`, `%2F` for `/`, `%3F` for `?`, `%40` for `@`, `%25` for `%`. Or keep the password out of the address with `FLOWMON_DATABASE_PASSWORD_FILE` |
 | `FLOWMON_DATABASE_PASSWORD_FILE` | none | File holding the Postgres password (e.g. a Docker secret) |
 | `FLOWMON_ADMIN_USERNAME`, `FLOWMON_ADMIN_PASSWORD` (or `_FILE`) | none | Create the admin account on first start instead of in the setup screen |
 | `FLOWMON_TRUSTED_PROXIES` | none | CIDRs of reverse proxies whose `X-Forwarded-For`/`-Proto` headers are trusted |

@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -119,7 +120,9 @@ func (d *LogsDetector) Check(ctx context.Context, now time.Time) error {
 
 // evaluate counts one Rule's window ending at end, and steps its state for every value that
 // matters: the ones over the limit, and the ones it remembers. At most maxLogFires values
-// are reported; the rest are remembered as over and summed into one Event.
+// are reported; the rest are remembered as over and summed into one Event. A value whose
+// Event can't be recorded keeps its state, so the next check tries it again, and doesn't
+// hold up the others.
 func (d *LogsDetector) evaluate(ctx context.Context, r logRule, end time.Time, state, updates map[string]string) error {
 	from := end.Add(-r.spec.window())
 	f := r.spec.filter
@@ -144,6 +147,7 @@ func (d *LogsDetector) evaluate(ctx context.Context, r logRule, end time.Time, s
 			}
 		}
 	}
+	var failed error
 	fired, more := 0, max(top.Total-len(top.Values), 0)
 	for _, subject := range slices.Sorted(maps.Keys(subjects)) {
 		value := subjects[subject]
@@ -161,7 +165,11 @@ func (d *LogsDetector) evaluate(ctx context.Context, r logRule, end time.Time, s
 				ev.Hold = stillOverReason
 			}
 			if err := d.Emit.Emit(ctx, ev); err != nil {
-				return err
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				failed = errors.Join(failed, err)
+				continue
 			}
 		}
 		if next != prev {
@@ -170,9 +178,9 @@ func (d *LogsDetector) evaluate(ctx context.Context, r logRule, end time.Time, s
 		}
 	}
 	if more > 0 {
-		return d.Emit.Emit(ctx, d.summary(r, more, from, end))
+		failed = errors.Join(failed, d.Emit.Emit(ctx, d.summary(r, more, from, end)))
 	}
-	return nil
+	return failed
 }
 
 // summary is the one Event for the values past the cap.
@@ -273,8 +281,16 @@ func earlierOf(a, b time.Time) time.Time {
 	return a
 }
 
-// maxFirstRunes cuts a line's message in a notification.
-const maxFirstRunes = 300
+const (
+	// maxFirstRunes cuts a line's message in a notification.
+	maxFirstRunes = 300
+	// maxShownRunes cuts a counted value, and where a line came from. A Log Line may hold
+	// thousands of characters in each.
+	maxShownRunes = 200
+)
+
+// shown is a value from a Log Line as a message writes it: on one line, and cut.
+func shown(s string) string { return cut(strings.Join(strings.Fields(s), " "), maxShownRunes) }
 
 // describeLine writes a line for a message: its text on one line without backticks (the
 // message puts it in code), when it happened and where it came from.
@@ -288,5 +304,5 @@ func describeLine(l logstore.LogLine) (message, at, from string) {
 		origin = l.App
 	}
 	parts := slices.DeleteFunc([]string{l.Host, origin}, func(s string) bool { return s == "" })
-	return m, l.Time.UTC().Format("2006-01-02 15:04:05 UTC"), strings.Join(parts, " ")
+	return m, l.Time.UTC().Format("2006-01-02 15:04:05 UTC"), shown(strings.Join(parts, " "))
 }

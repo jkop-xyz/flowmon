@@ -65,7 +65,7 @@ The row's health is **Last line received** and how many lines arrived in the las
 
 ### What Flowmon does with a record
 
-- `service.name` becomes the app and `host.name` the host. Resource, scope and record attributes become fields, a record's own winning over its scope's and resource's.
+- `service.name` becomes the app and `host.name` the host. A line without `host.name` gets the **Host** set on the Data Source, if any. Flowmon doesn't take the sender's address for it, as that can be a proxy's or a VPN gateway's. Resource, scope and record attributes become fields, a record's own winning over its scope's and resource's.
 - OpenTelemetry severity maps onto the syslog scale (ERROR is error, WARN is warning, INFO is info, DEBUG and TRACE are debug).
 - Trace and span IDs are kept, so the lines of one Stalwart session can be found by span.
 - A line whose time is older than the log retention, or more than a day ahead, is filed at the time Flowmon received it, and the sender's time is kept in the field `sender_time`. A sender with a wrong clock therefore can't create a day of logs for each date it claims.
@@ -104,7 +104,7 @@ Stalwart sends only the events at or above `level`, and some security events sit
 
 Add the same for any other event you want, such as `delivery.delivered`. Restart Stalwart after changing tracers.
 
-Each event arrives as one log line. Its message is the event's description ("Authentication failed"), its fields are the event's attributes (`remoteIp`, `remotePort`, `accountName`, `listenerId`, `reason` and so on), and the span and trace IDs are kept. Stalwart's times have a resolution of one second.
+Each event arrives as one log line. Its message is the event's description ("Authentication failed"), its fields are the event's attributes (`remoteIp`, `remotePort`, `accountName`, `listenerId`, `reason` and so on), and the span and trace IDs are kept. Stalwart's times have a resolution of one second. It sends no `host.name`: set **Host** on the Data Source to the mail server's name to have one on each line.
 
 ### Reaching Flowmon from a Docker container
 

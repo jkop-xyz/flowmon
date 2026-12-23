@@ -261,7 +261,7 @@ func (e email) alternative(m Message) ([]byte, string, error) {
 	return buf.Bytes(), mw.Boundary(), nil
 }
 
-// emailText is the plain part: the Markdown as written reads fine as text.
+// emailText is the plain part: the Markdown as written, without escapes, reads fine as text.
 func emailText(m Message) string {
 	var kept []string
 	for _, line := range strings.Split(m.Body, "\n") {
@@ -269,7 +269,7 @@ func emailText(m Message) string {
 			kept = append(kept, line)
 		}
 	}
-	s := strings.TrimSpace(strings.Join(kept, "\n"))
+	s := unescaped(strings.TrimSpace(strings.Join(kept, "\n")))
 	if m.Link != "" {
 		s += "\n\n" + m.Link
 	}

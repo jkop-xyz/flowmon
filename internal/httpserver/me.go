@@ -148,13 +148,12 @@ func registerMe(rt *router, opts Options) {
 		}
 		auditSet(r, "users", u.Username, done)
 		// Every session ended, this one too; give the browser a fresh one.
-		u.MustChangePassword = false
+		u.MustChangePassword, u.PasswordHash = false, hash
 		if err := opts.Auth.StartSession(r.Context(), w, r, u); err != nil {
 			serverError(w, err)
 			return
 		}
 		// The new password ended every device cookie, this browser's too; give it a new one.
-		u.PasswordHash = hash
 		opts.Auth.RememberDevice(w, r, u)
 		writeJSON(w, http.StatusOK, sessionUser(r.Context(), opts, u))
 	})

@@ -796,6 +796,10 @@ func normalize(k Kind, in Settings) (Settings, error) {
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return nil, &InvalidError{Field: f.Key, Msg: f.Label + " must be an http:// or https:// address."}
 			}
+			if strings.Contains(u.EscapedPath()+u.RawQuery+u.EscapedFragment(), "@") {
+				// A #, / or ? in the login ended the host there, and errors name the host.
+				return nil, &InvalidError{Field: f.Key, Msg: f.Label + " can't have an @ after the host. Percent-encode special characters in a login, such as %23 for #."}
+			}
 			v = strings.TrimRight(v, "/")
 		}
 		if f.Key == QuietAfterKey && v != "" && infoOf(k).Push {

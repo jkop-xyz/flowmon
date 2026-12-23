@@ -188,10 +188,6 @@ func (r *Reports) periodLink(p Period) string {
 	return r.link("/?from=" + p.From.UTC().Format(layout) + "&to=" + p.To.UTC().Format(layout))
 }
 
-func md(s string) string {
-	return strings.NewReplacer("\\", "\\\\", "*", "\\*", "`", "\\`", "[", "\\[", "]", "\\]", "_", "\\_").Replace(s)
-}
-
 func numbered(lines []string) string {
 	var b strings.Builder
 	for i, l := range lines {

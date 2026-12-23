@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"strings"
 	"text/template"
 	"text/template/parse"
 	"time"
+	"unicode/utf8"
 )
 
 // Message Templates are written by users, so they are untrusted input. A template runs
@@ -92,6 +94,8 @@ func messageFuncs(link func(path string) string) template.FuncMap {
 			return t.In(time.Local).Format(l), nil
 		},
 		"link": link,
+		// md is for text from elsewhere in a body: a device's name, a value from a Log Line.
+		"md":   md,
 		"call": func(...any) (string, error) { return "", errors.New("call is not available") },
 	}
 }
@@ -223,17 +227,34 @@ func timeOf(v any) (time.Time, error) {
 	return time.Unix(int64(f), 0), err
 }
 
-// limitedWriter fails once more than max bytes are written.
+// limitedWriter fails once more than max bytes are written, or with cut set keeps the
+// start of what is written, ending in "…", and drops the rest.
 type limitedWriter struct {
-	b   bytes.Buffer
-	max int
+	b    bytes.Buffer
+	max  int
+	cut  bool
+	full bool
 }
 
 var errTooLong = errors.New("the message is too long")
 
 func (w *limitedWriter) Write(p []byte) (int, error) {
+	if w.full {
+		return len(p), nil
+	}
 	if w.b.Len()+len(p) > w.max {
-		return 0, errTooLong
+		if !w.cut {
+			return 0, errTooLong
+		}
+		w.full = true
+		w.b.Write(p)
+		n := w.max - len("…")
+		for n > 0 && !utf8.RuneStart(w.b.Bytes()[n]) {
+			n--
+		}
+		w.b.Truncate(n)
+		w.b.WriteString("…")
+		return len(p), nil
 	}
 	return w.b.Write(p)
 }
@@ -358,10 +379,10 @@ func fieldType(dot reflect.Type, p *parse.PipeNode) reflect.Type {
 // time limit, which can't be stopped, can't pile up. Built-in templates don't take one.
 var executing = make(chan struct{}, 2)
 
-// prepare parses one part of a message, name "title" or "body", with funcs charged to
-// the run's budgets, and checks it against data.
-func prepare(name, text string, data any, funcs template.FuncMap, maxOut int) (*template.Template, error) {
-	b := &budget{left: madePerOutput * maxOut}
+// prepare parses one part of a message, name "title" or "body", with funcs charged to a
+// budget of made bytes and to maxRangeItems, and checks it against data.
+func prepare(name, text string, data any, funcs template.FuncMap, made int) (*template.Template, error) {
+	b := &budget{left: made}
 	all := template.FuncMap{}
 	for _, set := range []template.FuncMap{languageStringFuncs, funcs} {
 		for k, f := range set {
@@ -389,14 +410,13 @@ func prepare(name, text string, data any, funcs template.FuncMap, maxOut int) (*
 	return t, nil
 }
 
-// run executes t on data, with a panic returned as an error.
-func run(t *template.Template, data any, maxOut int) (out string, err error) {
+// run executes t on data into w, with a panic returned as an error.
+func run(t *template.Template, data any, w *limitedWriter) (out string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("the %s: %v", t.Name(), r)
 		}
 	}()
-	w := &limitedWriter{max: maxOut}
 	if err := t.Execute(w, data); err != nil {
 		return "", fmt.Errorf("the %s: %s", t.Name(), strings.TrimPrefix(err.Error(), "template: "))
 	}
@@ -406,7 +426,7 @@ func run(t *template.Template, data any, maxOut int) (out string, err error) {
 // execute fills in one part of a message from a user's template. It waits up to
 // slotWait for a slot, then gives the template renderTimeout of its own to run.
 func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error) {
-	t, err := prepare(name, text, data, funcs, maxOut)
+	t, err := prepare(name, text, data, funcs, madePerOutput*maxOut)
 	if err != nil {
 		return "", err
 	}
@@ -422,7 +442,7 @@ func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (s
 	done := make(chan result, 1)
 	go func() {
 		defer func() { <-executing }()
-		out, err := run(t, data, maxOut)
+		out, err := run(t, data, &limitedWriter{max: maxOut})
 		done <- result{out, err}
 	}()
 	select {
@@ -434,13 +454,14 @@ func execute(name, text string, data any, funcs template.FuncMap, maxOut int) (s
 }
 
 // executeBuiltin fills in one part of a message from a built-in template, which is
-// trusted to be short, so it runs at once and never waits on users' templates.
+// trusted to be short, so it runs at once and never waits on users' templates. The Event's
+// data may still be long; what is over the limit is cut, so the Event is always reported.
 func executeBuiltin(name, text string, data any, funcs template.FuncMap, maxOut int) (string, error) {
-	t, err := prepare(name, text, data, funcs, maxOut)
+	t, err := prepare(name, text, data, funcs, math.MaxInt)
 	if err != nil {
 		return "", err
 	}
-	return run(t, data, maxOut)
+	return run(t, data, &limitedWriter{max: maxOut, cut: true})
 }
 
 // fill fills in both parts of m with exec.

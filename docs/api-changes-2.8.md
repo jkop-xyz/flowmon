@@ -285,6 +285,39 @@ curl -fsS -X PUT -H "Authorization: Bearer $FLOWMON_API_TOKEN" \
 
 A number's role goes on the interface's current name. While the number has no name, the role stays on the number, and it moves to the name once the Exporter reports one. The body replaces every role, so an interface in neither map loses its role. `GET /api/exporters/{address}/interfaces` now shows the role of an interface that has no name.
 
+## Changes in 2.8.1
+
+Every new route and parameter below works beside the 2.8.0 ones. Nothing was removed.
+
+**New routes**
+
+| Route | Permission | What it does |
+|---|---|---|
+| `DELETE /api/logs?source=<id>` | `sources:write` and `logs:read` | Deletes the Log Lines of the Data Sources named in `source`, which can be repeated. It takes the filters of `GET /api/logs`, and without a filter or a time range deletes every line. Flowmon's own lines (`flowmon`) can't be deleted here. The answer `{"done": true, "lines": 1200}` has `done: false` when the delete goes on after five seconds. |
+| `GET /api/log-store/sizes` | `read` | About how much each Data Source takes: `sources` with `source`, `lines` and `bytes`. The bytes are an estimate. `complete` is `false` while days are still being measured. |
+| `GET /api/flow-store/old?olderThanDays=90&kind=raw` | `settings:write` | The days of Flow Data older than that, for each `kind`: `raw`, `minute`, `hour` or `dns`, which can be repeated. `hour` goes only with `minute`, and `minute` only with `raw`. |
+| `DELETE /api/flow-store/old` | `settings:write` | Deletes those days. It answers 409 while a Reprocess runs. |
+
+**New parameters**
+
+- `atMost` on the log routes: this severity and less severe lines.
+- `lines=true` on `DELETE /api/sources/{id}`: deletes the source's Log Lines too, and answers like `DELETE /api/logs`.
+- `logSourceRetentionDays` on `GET` and `PUT /api/settings`: how many days the lines of one Data Source are kept, by its ID. `null` in a PUT makes it follow the common retention again.
+
+**New fields**
+
+- `servers` and `ongoing` on the DNS bypass Events of `GET /api/notifications/events`. A bypass that lasts has one Event a day with `ongoing: true`, which no Channel gets.
+- `bypass` on `GET /api/dns-servers`: whether DNS to that server goes past AdGuard Home.
+- `sharedAddresses` on `GET /api/dns` and the Remote IP lists: a Device's addresses that other Devices had in the same range.
+- `now` on `GET /api/exporters`: the server's clock, which the other times go by.
+- The diagnosis code `port_denied`: Flowmon may not listen on that port.
+
+**Answers that change**
+
+- In `runs` of `GET /api/notifications/attention`, all DNS bypass Events about one Device or Local Host are one run, however far apart they are.
+- `GET /api/overview/now` has up to 10 Devices and 10 domains. In 2.8.0 it had 5 of each. Traffic without a MAC address now counts for the Device that had the address.
+- An admin can no longer reset their own password on the Users route, which answers 409. `POST /api/me/password` changes it.
+
 ## Pages and names in the UI
 
 These matter to a script that reads `path` or `label` from the API, and to bookmarks.

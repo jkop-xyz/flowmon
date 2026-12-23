@@ -33,7 +33,7 @@ If it is the last Admin who is locked out, run this where Flowmon runs:
 docker exec -it flowmon flowmon admin reset-2fa admin
 ```
 
-It does the same, doesn't touch the password, and leaves an entry in the audit log. `FLOWMON_ADMIN_USERNAME` and `FLOWMON_ADMIN_PASSWORD` only create the first account when none exists, so they are not a way back in.
+It does the same (a browser that is signed in notices within a few seconds), doesn't touch the password, and leaves an entry in the audit log. `FLOWMON_ADMIN_USERNAME` and `FLOWMON_ADMIN_PASSWORD` only create the first account when none exists, so they are not a way back in.
 
 ## Audit log
 

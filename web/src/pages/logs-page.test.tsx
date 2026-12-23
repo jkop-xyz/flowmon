@@ -46,7 +46,7 @@ const logRequests = () => requests("/api/logs?")
 
 function renderLogs({ permissions, lines, sources, sourceFacets = [], at = "/logs" }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[]; at?: string }) {
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-    const body = url === "/api/log-store/sizes" ? { complete: true, sources: [] } : init?.method === "DELETE" ? { done: true, lines: 9059 } : url.startsWith("/api/logs/count") ? { count: 9059, cutShort: [] } : url.startsWith("/api/logs/facets")
+    const body = url.startsWith("/api/host-names") ? { names: {} } : url === "/api/log-store/sizes" ? { complete: true, sources: [] } : init?.method === "DELETE" ? { done: true, lines: 9059 } : url.startsWith("/api/logs/count") ? { count: 9059, cutShort: [] } : url.startsWith("/api/logs/facets")
       ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [] }
       : url.startsWith("/api/logs/histogram")
         ? histogram
@@ -228,6 +228,19 @@ describe("the lines per step by severity", () => {
     expect(popover.textContent).toContain("Peak info 4 lines")
     expect(screen.getByRole("link", { name: "Flows" }).getAttribute("href")).toContain("/flows?")
     expect(screen.queryByRole("link", { name: "Logs" })).toBeNull()
+  })
+})
+
+describe("the filter menus", () => {
+  it("list a Data Source that sent nothing in the time range, and what the lines on screen have", async () => {
+    const quiet = { ...syslog, id: "14c60fe3c89b4b76", name: "Old switch" }
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog, quiet] })
+    await screen.findByText("session opened")
+    await userEvent.click(screen.getByRole("combobox", { name: "Data Source" }))
+    expect(screen.getByRole("option", { name: /^Old switch/ })).toBeTruthy()
+    await userEvent.keyboard("{Escape}")
+    await userEvent.click(screen.getByRole("combobox", { name: "Host" }))
+    expect(screen.getByRole("option", { name: line.host })).toBeTruthy()
   })
 })
 

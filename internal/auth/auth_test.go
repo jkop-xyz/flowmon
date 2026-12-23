@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -98,6 +99,44 @@ func TestProxies(t *testing.T) {
 	}
 	if p.IsHTTPS(req("192.168.88.44:1", map[string]string{"X-Forwarded-Proto": "https"})) {
 		t.Error("an untrusted client can't claim https")
+	}
+}
+
+func TestClientIPReadsEveryForwardedForLine(t *testing.T) {
+	p := Proxies{Trusted: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/30")}}
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"the proxy adds its own line", []string{"198.51.100.77", "203.0.113.9"}, "203.0.113.9"},
+		{"the client sends several lines", []string{"198.51.100.77", "198.51.100.78", "203.0.113.9"}, "203.0.113.9"},
+		{"a list and a line", []string{"198.51.100.77, 203.0.113.9", "192.0.2.2"}, "203.0.113.9"},
+		{"an empty line from the client", []string{"", "203.0.113.9"}, "203.0.113.9"},
+		{"no address from the proxy", []string{"198.51.100.77", ""}, "192.0.2.1"},
+	} {
+		r := req("192.0.2.1:5000", nil)
+		r.Header["X-Forwarded-For"] = c.lines
+		if got := p.ClientIP(r); got.String() != c.want {
+			t.Errorf("%s: ClientIP = %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestLoginLimitsUseTheClientIP(t *testing.T) {
+	m, _, _ := setup(t)
+	m.opts.Proxies = Proxies{Trusted: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}}
+	limited := 0
+	for i := range 12 {
+		r := req("192.0.2.1:5000", nil)
+		r.Header["X-Forwarded-For"] = []string{fmt.Sprintf("198.51.100.%d", i+1), "203.0.113.9"}
+		_, err := m.Login(context.Background(), httptest.NewRecorder(), r, "admin", "wrong password")
+		if errors.Is(err, ErrRateLimited) {
+			limited++
+		}
+	}
+	if limited != 7 {
+		t.Errorf("%d of 12 wrong passwords from one client refused, want 7 (5 are allowed)", limited)
 	}
 }
 

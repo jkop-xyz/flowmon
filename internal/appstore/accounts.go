@@ -359,10 +359,26 @@ type Session struct {
 	UserAgent  string
 }
 
-// CreateSession stores a session.
-func (s *Store) CreateSession(ctx context.Context, sess Session) error {
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, client_ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)`),
-		sess.TokenHash, sess.UserID, sess.CreatedAt.UnixMilli(), sess.ExpiresAt.UnixMilli(), sess.LastSeenAt.UnixMilli(), sess.ClientIP, sess.UserAgent)
+// CreateSession stores a session for a user who signed in while passwordHash was their
+// password's. If it isn't any more, or the user is disabled or gone, it stores nothing and
+// fails with ErrNotFound: what changed the account has ended its sessions, and this one
+// would come after that.
+func (s *Store) CreateSession(ctx context.Context, sess Session, passwordHash string) error {
+	lock := ""
+	if s.driver == Postgres {
+		lock = " FOR SHARE" // wait for a change that isn't committed yet, as SQLite does for any write
+	}
+	res, err := s.db.ExecContext(ctx, s.q(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, client_ip, user_agent)
+		SELECT CAST(? AS TEXT), id, CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS TEXT), CAST(? AS TEXT)
+		FROM users WHERE id = ? AND password_hash = ? AND disabled = 0`+lock),
+		sess.TokenHash, sess.CreatedAt.UnixMilli(), sess.ExpiresAt.UnixMilli(), sess.LastSeenAt.UnixMilli(), sess.ClientIP, sess.UserAgent, sess.UserID, passwordHash)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrNotFound
+	}
 	return err
 }
 
@@ -381,6 +397,24 @@ func (s *Store) SessionByTokenHash(ctx context.Context, tokenHash string, now ti
 	}
 	sess.CreatedAt, sess.ExpiresAt, sess.LastSeenAt = time.UnixMilli(created).UTC(), time.UnixMilli(expires).UTC(), time.UnixMilli(seen).UTC()
 	return sess, nil
+}
+
+// SessionHashes returns the token hashes of all sessions.
+func (s *Store) SessionHashes(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT token_hash FROM sessions`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out[h] = true
+	}
+	return out, rows.Err()
 }
 
 // TouchSession extends a session's expiry (sliding sessions).

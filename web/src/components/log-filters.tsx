@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { facetsOf, flowmonSource, severityNames, type Dimension, type Grouping, type LogFacets, type LogView, groupings } from "@/lib/logs"
+import { facetsOf, flowmonSource, severityNames, type Dimension, type Grouping, type LogFacets, type LogLine, type LogView, groupings } from "@/lib/logs"
 import { formatNumber } from "@/lib/format"
 import { NamePending } from "@/components/named"
 import { sourceName } from "@/lib/names"
@@ -68,6 +68,7 @@ function SearchBox({ view, onChange, onSearch }: { view: LogView; onChange: (v: 
 export function LogFilters({
   view,
   facets,
+  onScreen,
   tailOn,
   onTail,
   onChange,
@@ -84,6 +85,8 @@ export function LogFilters({
   labels?: Partial<Record<Dimension, string>>
   view: LogView
   facets: LogFacets | undefined
+  /** The lines shown, whose values the menus offer too: Live tail shows lines from before the time range. */
+  onScreen: LogLine[]
   tailOn: boolean
   onTail: (on: boolean) => void
   onChange: (v: LogView) => void
@@ -95,8 +98,17 @@ export function LogFilters({
   const [sheetOpen, setSheetOpen] = useState(false)
   const menuDims = defaultMenus.filter(({ dim }) => !hide.includes(dim))
   const set = [view.severity, ...menuDims.map(({ dim }) => view[dim]), view.group].filter(Boolean).length
+  const logKinds = sources.data?.kinds.filter((k) => k.category === "logs").map((k) => k.name) ?? []
+  const logSources = sources.data?.sources.filter((s) => logKinds.includes(s.kind)).map((s) => s.id) ?? []
+  // What a menu lists though no line in the time range has it: what is picked, every log Data Source however long it has
+  // been quiet, Flowmon itself, whose lines may be switched off, and what the lines on screen have.
+  const alwaysOf = (dim: Dimension) => [
+    view[dim],
+    ...(dim === "source" ? [...logSources, ownLines ? flowmonSource : ""] : []),
+    ...onScreen.map((l) => l[dim] ?? ""),
+  ]
   // Every source the menu lists, so Data Sources that are gone can be told apart without their IDs.
-  const sourceIds = [...facetsOf(facets, "source").map((f) => f.value), view.source].filter(Boolean)
+  const sourceIds = [...facetsOf(facets, "source").map((f) => f.value), ...alwaysOf("source")].filter(Boolean)
   const menus = (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-[repeat(7,minmax(0,1fr))]">
       <Field id="f-severity" label="Minimum severity">
@@ -118,8 +130,7 @@ export function LogFilters({
         const label = labels[dim] ?? defaultLabel
         const list = facetsOf(facets, dim)
         const current = view[dim]
-        // What is picked is listed also when no line has it, and so is Flowmon itself, whose lines may be switched off.
-        const always = [current, dim === "source" && ownLines ? flowmonSource : ""].filter((v) => v && !list.some((f) => f.value === v))
+        const always = alwaysOf(dim).filter((v) => v && !list.some((f) => f.value === v))
         const shown = [...list, ...[...new Set(always)].map((value) => ({ value, count: 0 }))]
         return (
           <Field key={dim} id={`f-${dim}`} label={label}>
