@@ -9,14 +9,15 @@ import { RefreshError } from "@/components/refresh-error"
 import { TrafficChart } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Segmented } from "@/components/ui/segmented"
 import { type DeviceHealthSummary, type DNSName, type InterfaceProblem } from "@/lib/api"
 import { dnsColors } from "@/lib/chart-colors"
 import { formatBitsPerSecond, formatNumber } from "@/lib/format"
 import { useLocalName } from "@/lib/names"
 import { dnsQuery } from "@/lib/queries"
 import { useUsageNow } from "@/lib/overview"
+import { useSteadyRank } from "@/lib/steady-rank"
 import { useTimeRange } from "@/lib/time-range"
 import { cn } from "@/lib/utils"
 
@@ -26,11 +27,20 @@ function Who({ mac, host }: { mac?: string; host: string }) {
   return <span className="truncate text-xs text-muted-foreground">{found.name ?? host}</span>
 }
 
-/** The Devices and domains behind the last few minutes' traffic with the internet. */
+const usageRows = 5
+
+const usageTotal = (row: { inBps: number; outBps: number }) => row.inBps + row.outBps
+
+/**
+ * The Devices and domains behind the last few minutes' traffic with the internet. The answer has more of them than
+ * are shown, so one in close competition for the last place keeps it instead of coming and going.
+ */
 export function UsageNowCard() {
   const query = useUsageNow()
-  const devices = query.data?.devices ?? []
-  const domains = query.data?.domains ?? []
+  const devices = useSteadyRank(query.data?.devices ?? [], (d) => d.mac ?? d.host, usageTotal, usageRows)
+  const domains = useSteadyRank(query.data?.domains ?? [], (d) => d.domain, usageTotal, usageRows)
+  const mostOfDevices = Math.max(...devices.map(usageTotal))
+  const mostOfDomains = Math.max(...domains.map(usageTotal))
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -55,12 +65,14 @@ export function UsageNowCard() {
                     <NamedHost
                       address={d.host}
                       device={d.mac ? { mac: d.mac, vendor: d.vendor, privateMac: d.privateMac } : undefined}
+                      // Two lines high with or without a name, so the rows under it stay put.
+                      className="h-10 justify-center"
                     />
                   }
-                  total={d.inBps + d.outBps}
+                  total={usageTotal(d)}
                   received={d.inBps}
                   sent={d.outBps}
-                  max={devices[0].inBps + devices[0].outBps}
+                  max={mostOfDevices}
                   format={formatBitsPerSecond}
                 />
               ))}
@@ -82,10 +94,10 @@ export function UsageNowCard() {
                           <Who mac={d.topMac} host={d.topHost} />
                         </span>
                       }
-                      total={d.inBps + d.outBps}
+                      total={usageTotal(d)}
                       received={d.inBps}
                       sent={d.outBps}
-                      max={domains[0].inBps + domains[0].outBps}
+                      max={mostOfDomains}
                       format={formatBitsPerSecond}
                     />
                   ))}
@@ -218,6 +230,11 @@ export function InterfaceProblemsCard({ problems }: { problems: InterfaceProblem
 /** Lookups and blocks in the range, and the most blocked names. */
 type DNSTop = "queried" | "blocked"
 
+const dnsTops: { value: DNSTop; label: string }[] = [
+  { value: "queried", label: "Most queried" },
+  { value: "blocked", label: "Most blocked" },
+]
+
 const dnsTopKey = "flowmon-dns-top"
 
 function readDNSTop(): DNSTop {
@@ -320,20 +337,7 @@ export function DNSOverviewCard() {
               selectable={{ subject: { kind: "all" } }}
             />
             <div className="flex min-w-0 flex-col gap-3">
-              <div className="flex self-start rounded-md border p-0.5" role="group" aria-label="Top domains">
-                {(["queried", "blocked"] as const).map((v) => (
-                  <Button
-                    key={v}
-                    size="sm"
-                    variant={v === top ? "secondary" : "ghost"}
-                    className="h-7"
-                    aria-pressed={v === top}
-                    onClick={() => setTop(v)}
-                  >
-                    {v === "queried" ? "Most queried" : "Most blocked"}
-                  </Button>
-                ))}
-              </div>
+              <Segmented label="Top domains" options={dnsTops} value={top} onChange={setTop} />
               <DNSTopList top={top} names={s!.topNames} blocked={s!.topBlocked} />
             </div>
           </div>

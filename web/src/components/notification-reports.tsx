@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { GuardedSheet } from "@/components/guarded-sheet"
 import { RefreshError } from "@/components/refresh-error"
 import { useDraft } from "@/hooks/use-draft"
+import { Segmented } from "@/components/ui/segmented"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
 import { useConfirm } from "@/hooks/use-confirm"
@@ -87,13 +88,15 @@ function PreviewPane({ preview }: { preview: ReportPreview }) {
             {formatDateTime(preview.from)} to {formatDateTime(preview.to)}
           </span>
         </p>
-        <div role="group" aria-label="Preview as" className="flex gap-1">
-          {(["email", "chat"] as const).map((v) => (
-            <Button key={v} type="button" size="sm" variant={view === v ? "secondary" : "ghost"} aria-pressed={view === v} onClick={() => setView(v)}>
-              {v === "email" ? "Email" : "Chat"}
-            </Button>
-          ))}
-        </div>
+        <Segmented
+          label="Preview as"
+          options={[
+            { value: "email", label: "Email" },
+            { value: "chat", label: "Chat" },
+          ]}
+          value={view}
+          onChange={setView}
+        />
       </div>
       {view === "email" ? (
         <iframe title="Email preview" sandbox="" srcDoc={preview.html} className="h-[28rem] w-full rounded-lg border bg-white" />

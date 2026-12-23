@@ -4,8 +4,8 @@ import { InfoHint } from "@/components/info-hint"
 import { Link } from "@/components/link"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart } from "@/components/traffic-chart"
-import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Segmented } from "@/components/ui/segmented"
 import { UsageChart } from "@/components/usage-chart"
 import { WANWindow } from "@/components/wan-window"
 import { type WANLoad } from "@/lib/api"
@@ -74,7 +74,10 @@ function UsageStat({
             <b className="font-medium text-foreground">{formatBitsPerSecond(peak)}</b>
           </span>
           {line.fromSetting && lineBps > 0 && (
-            <span className="whitespace-nowrap"> · {Math.round((100 * peak) / lineBps)} % of line</span>
+            <>
+              {" · "}
+              <span className="whitespace-nowrap">{Math.round((100 * peak) / lineBps)} % of line</span>
+            </>
           )}
         </>
       ) : (
@@ -156,20 +159,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           )}
         </CardDescription>
         <CardAction>
-          <div className="flex rounded-md border p-0.5" role="group" aria-label="Show">
-            {views.map((v) => (
-              <Button
-                key={v.value}
-                size="sm"
-                variant={v.value === view ? "secondary" : "ghost"}
-                className="h-7"
-                aria-pressed={v.value === view}
-                onClick={() => setView(v.value)}
-              >
-                {v.label}
-              </Button>
-            ))}
-          </div>
+          <Segmented label="Show" options={views} value={view} onChange={setView} />
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

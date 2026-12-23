@@ -109,6 +109,10 @@ type interfaceProblemJSON struct {
 	Discards uint64 `json:"discards"`
 }
 
+// usageNowRows is how many Devices and domains "Who is using it now" gets. The card shows
+// five; the rest let it keep one that is close to the fifth.
+const usageNowRows = 10
+
 func registerOverview(rt *router, opts Options) {
 	rt.handle(auth.Read, "GET /api/overview/now", func(w http.ResponseWriter, r *http.Request) {
 		if opts.Usage == nil {
@@ -120,7 +124,7 @@ func registerOverview(rt *router, opts Options) {
 		if queryError(w, r, opts.Logger, "usage now", err) {
 			return
 		}
-		res, err := opts.Usage.UsageNow(r.Context(), now.Add(-NowWindow), now, hostGroups(r.Context(), opts), 5, devices)
+		res, err := opts.Usage.UsageNow(r.Context(), now.Add(-NowWindow), now, hostGroups(r.Context(), opts), usageNowRows, devices)
 		if queryError(w, r, opts.Logger, "usage now", err) {
 			return
 		}
