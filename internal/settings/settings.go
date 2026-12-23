@@ -6,8 +6,10 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -36,6 +38,7 @@ const (
 	keyRetentionDNS    = "retention_dns"
 	keyRetentionLogs   = "retention_logs"
 	keySystemLogs      = "retention_system_logs"
+	keyLogSources      = "retention_log_sources"
 	keyLineDown        = "line_down_bps"
 	keyLineUp          = "line_up_bps"
 	keyPublicURL       = "public_url"
@@ -58,6 +61,9 @@ type Values struct {
 	Retention     flowdata.Retention
 	// LogRetention is how long Log Lines are kept: whole days.
 	LogRetention time.Duration
+	// SourceLogRetention is how long the lines of a Data Source are kept, by its ID, when
+	// that isn't LogRetention. It is never changed, only replaced.
+	SourceLogRetention map[string]time.Duration
 	// SystemLogRetention is how long Flowmon's own logs are kept in the Log Store (#219),
 	// set on System logs, not with the other retention.
 	SystemLogRetention time.Duration
@@ -69,6 +75,14 @@ type Values struct {
 	// LearningDays is how long after a new install's first Flows first-time Events are
 	// recorded but not sent; 0 sends them at once.
 	LearningDays int
+}
+
+// LogRetentionOf is how long the lines of a Data Source are kept.
+func (v Values) LogRetentionOf(source string) time.Duration {
+	if keep, ok := v.SourceLogRetention[source]; ok {
+		return keep
+	}
+	return v.LogRetention
 }
 
 // Line is an internet line's speed in bits per second; 0 is unknown.
@@ -171,6 +185,13 @@ func Load(ctx context.Context, store Store, env Env) (*Manager, error) {
 			return nil, fmt.Errorf("stored %s: %w", keySystemLogs, err)
 		}
 	}
+	if v, ok, err := store.Setting(ctx, keyLogSources); err != nil {
+		return nil, err
+	} else if ok && v != "" {
+		if err := json.Unmarshal([]byte(v), &m.current.SourceLogRetention); err != nil {
+			return nil, fmt.Errorf("stored %s: %w", keyLogSources, err)
+		}
+	}
 	if !env.Locks.RetentionLogs {
 		if v, ok, err := store.Setting(ctx, keyRetentionLogs); err != nil {
 			return nil, err
@@ -248,6 +269,8 @@ type Update struct {
 	Raw, Minute, Hour, DNS *time.Duration
 	// Logs is how long Log Lines are kept.
 	Logs *time.Duration
+	// SourceLogs is how long the lines of each named Data Source are kept; nil makes it Logs.
+	SourceLogs map[string]*time.Duration
 	// SystemLogs is how long Flowmon's own logs are kept.
 	SystemLogs *time.Duration
 	Line       *Line
@@ -320,6 +343,29 @@ func (m *Manager) Update(ctx context.Context, u Update) (Values, error) {
 		}
 		next.LogRetention = *u.Logs
 		save[keyRetentionLogs] = u.Logs.String()
+	}
+	if len(u.SourceLogs) > 0 {
+		own := map[string]time.Duration{}
+		maps.Copy(own, m.current.SourceLogRetention)
+		for source, keep := range u.SourceLogs {
+			if keep == nil {
+				delete(own, source)
+				continue
+			}
+			if source == "" || len(source) > 64 || len(own) >= 1000 {
+				return Values{}, fmt.Errorf("%w: no such Data Source", ErrInvalid)
+			}
+			if *keep < MinRetention || *keep > MaxRetention {
+				return Values{}, fmt.Errorf("%w: retention must be between 1 and %d days", ErrInvalid, int(MaxRetention.Hours()/24))
+			}
+			own[source] = *keep
+		}
+		b, err := json.Marshal(own)
+		if err != nil {
+			return Values{}, err
+		}
+		next.SourceLogRetention = own
+		save[keyLogSources] = string(b)
 	}
 	if u.SystemLogs != nil {
 		if *u.SystemLogs < MinRetention || *u.SystemLogs > MaxRetention {

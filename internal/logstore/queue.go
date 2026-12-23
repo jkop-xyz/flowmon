@@ -75,9 +75,9 @@ type QueueOptions struct {
 	BatchBytes int64
 	// RetryAfter is what a *FullError tells senders. 0 means 2 seconds.
 	RetryAfter time.Duration
-	// RetentionDays is how many days of logs are kept, as the Keeper reads it. A line
+	// RetentionDays is how many days of a Data Source's logs are kept, as the Keeper reads it. A line
 	// whose Time is older is filed at its Received time. nil or 0 means no check.
-	RetentionDays func() int
+	RetentionDays func(source string) int
 	Logger        *slog.Logger
 	// Now is the clock, for tests.
 	Now func() time.Time
@@ -188,7 +188,7 @@ func (q *Queue) append(source string, lines []LogLine, final bool) error {
 		switch {
 		case l.Time.IsZero():
 			l.Time = now
-		case l.Time.After(now.Add(24*time.Hour)) || q.tooOld(l.Time, now):
+		case l.Time.After(now.Add(24*time.Hour)) || q.tooOld(source, l.Time, now):
 			l.Fields = maps.Clone(l.Fields)
 			if l.Fields == nil {
 				l.Fields = map[string]string{}
@@ -249,11 +249,11 @@ func (q *Queue) unavailable() error {
 const SenderTimeField = "sender_time"
 
 // tooOld reports whether t is on a day the Keeper's retention would already drop.
-func (q *Queue) tooOld(t, now time.Time) bool {
+func (q *Queue) tooOld(source string, t, now time.Time) bool {
 	if q.opts.RetentionDays == nil {
 		return false
 	}
-	keep := q.opts.RetentionDays()
+	keep := q.opts.RetentionDays(source)
 	if keep <= 0 {
 		return false
 	}
@@ -291,6 +291,14 @@ func (q *Queue) Counts() map[string]SourceCounts {
 		out[k] = *v
 	}
 	return out
+}
+
+// Forget drops the counts of a Data Source that no longer exists. Lines of it that still wait
+// are written all the same.
+func (q *Queue) Forget(source string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.counts, source)
 }
 
 // ErrLost means a Close ended with lines still in the queue, which are lost.

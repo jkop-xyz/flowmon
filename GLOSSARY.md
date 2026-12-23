@@ -226,7 +226,7 @@ _Avoid_: Migration (that is for schema changes), copy, sync
 A store's data on the engine it moved away from. It stays, no longer written to, until someone presses **Delete the old copy**; nothing else deletes it. Moving back to that engine reuses it: every day is copied again over it. A Connection that holds an old copy can't be removed.
 
 **Log Store** _(logs)_:
-Where Log Lines are kept: a store of its own, separate from the Flow Store, in `/data/logs.duckdb` by default. It has its own retention (days) and disk budget, both of which drop whole days. Senders' lines reach it through one bounded write queue, which refuses lines when full instead of waiting. The footer names its engine, such as "Log Store: DuckDB".
+Where Log Lines are kept: a store of its own, separate from the Flow Store, in `/data/logs.duckdb` by default. It has its own retention (days), which one Data Source can differ from, and a disk budget, both of which drop whole days. Senders' lines reach it through one bounded write queue, which refuses lines when full instead of waiting. The footer names its engine, such as "Log Store: DuckDB".
 _Avoid_: Log database, log table
 
 **Arrival id** _(code term)_:

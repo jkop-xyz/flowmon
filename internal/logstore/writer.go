@@ -279,7 +279,9 @@ func (q *Queue) finish(lines []LogLine, dropped bool) {
 		q.queued--
 		q.bytes -= memoryOf(l)
 		if dropped {
-			q.counts[l.Source].Failed++
+			if c := q.counts[l.Source]; c != nil { // nil after a Forget
+				c.Failed++
+			}
 		}
 	}
 }

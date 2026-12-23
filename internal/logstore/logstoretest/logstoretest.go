@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -50,6 +51,7 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"Days", testDays},
 		{"DropDay", testDropDay},
 		{"DeleteLines", testDeleteLines},
+		{"Sizes", testSizes},
 		{"DiskShrinksWhenDayDropped", testDisk},
 		{"ExportImportDay", testExportImport},
 		{"ImportDayIsAllOrNothing", testImportAtomic},
@@ -862,6 +864,44 @@ func testDropDay(t *testing.T, newEngine NewEngine) {
 }
 
 // A delete takes the lines a search with the same Filter finds, and no others.
+// Each Data Source's share of the store follows its lines, also after a delete.
+func testSizes(t *testing.T, newEngine NewEngine) {
+	line := func(source string, day, length int) logstore.LogLine {
+		return logstore.LogLine{Time: base.AddDate(0, 0, day), Source: source, Message: strings.Repeat("m", length/2),
+			Fields: map[string]string{"key": strings.Repeat("v", length-length/2-3)}}
+	}
+	e := load(t, newEngine, stamp([]logstore.LogLine{line("a", 0, 1000), line("a", 1, 500), line("b", 1, 1500), {Time: base, Source: "c"}}))
+	day, err := e.DaySources(ctx, base.AddDate(0, 0, 1).Add(5*time.Hour))
+	if want := (map[string]logstore.SourceUse{"a": {Lines: 1, Bytes: 500}, "b": {Lines: 1, Bytes: 1500}}); err != nil || !maps.Equal(day, want) {
+		t.Errorf("DaySources = %v (%v), want %v", day, err, want)
+	}
+	if none, err := e.DaySources(ctx, base.AddDate(0, 0, 30)); err != nil || len(none) != 0 {
+		t.Errorf("DaySources of an empty day = %v (%v)", none, err)
+	}
+	sizes := logstore.NewSizes(e)
+	all, err := sizes.BySource(ctx)
+	must(t, err)
+	disk, err := e.Disk(ctx)
+	must(t, err)
+	if sum := all["a"].Bytes + all["b"].Bytes + all["c"].Bytes; len(all) != 3 || sum < disk.Used-3 || sum > disk.Used+3 {
+		t.Errorf("%v don't add up to the %d bytes used", all, disk.Used)
+	}
+	if a, b := all["a"], all["b"]; a.Lines != 2 || b.Lines != 1 || a.Bytes < b.Bytes || a.Bytes > b.Bytes*11/10 {
+		t.Errorf("a has %+v and b %+v, want about the same bytes in 2 lines and 1", a, b)
+	}
+	d, ok := e.(logstore.LineDeleter)
+	if !ok {
+		return
+	}
+	_, err = d.DeleteLines(ctx, logstore.Filter{Sources: []string{"b"}})
+	must(t, err)
+	left, err := sizes.BySource(ctx)
+	must(t, err)
+	if _, ok := left["b"]; ok || left["a"].Lines != 2 {
+		t.Errorf("after deleting b's lines: %v", left)
+	}
+}
+
 func testDeleteLines(t *testing.T, newEngine NewEngine) {
 	ls := stamp(fixture())
 	e := load(t, newEngine, ls)

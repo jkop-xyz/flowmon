@@ -384,7 +384,7 @@ func TestEndToEndIntoTheLogStore(t *testing.T) {
 	}
 	defer eng.Close()
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	q := logstore.NewQueue(eng, logstore.QueueOptions{Now: func() time.Time { return now }, RetentionDays: func() int { return 30 },
+	q := logstore.NewQueue(eng, logstore.QueueOptions{Now: func() time.Time { return now }, RetentionDays: func(string) int { return 30 },
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	defer q.Close(ctx)
 	srv, _, _ := start(t, q, otlplogs.Options{})

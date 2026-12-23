@@ -93,8 +93,9 @@ func TestADeleteThatWaitsDoesNotStopTheKeeper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// "ds" keeps nothing before today.
 	k := &logstore.Keeper{Engine: e, RetentionDays: func() int { return 30 }, MaxBytes: disk.Used - 1, Logger: quiet(),
-		SourceRetention: func() map[string]time.Duration { return map[string]time.Duration{"ds": 24 * time.Hour} }}
+		SourceRetention: func() map[string]time.Duration { return map[string]time.Duration{"ds": time.Nanosecond} }}
 	for run := range 5 {
 		began := time.Now()
 		if err := k.Once(ctx); err != nil {

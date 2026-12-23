@@ -2,6 +2,7 @@ package duckdb
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"log/slog"
@@ -204,4 +205,49 @@ func TestRunPurgesAtOnce(t *testing.T) {
 	}
 	stop()
 	<-ended
+}
+
+// Deleted lines give their space back at once, not when DuckDB next happens to checkpoint.
+func TestDeleteLinesFreesTheirSpace(t *testing.T) {
+	ctx := context.Background()
+	e, err := Open(ctx, filepath.Join(t.TempDir(), "logs.duckdb"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	for b := range 20 {
+		batch := make([]logstore.LogLine, 5000)
+		for i := range batch {
+			batch[i] = logstore.LogLine{Time: now, Source: "gone", Message: rand.Text() + rand.Text()}
+		}
+		batch[b].Source = "kept"
+		if err := e.Append(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := e.Disk(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.DeleteLines(ctx, logstore.Filter{Sources: []string{"gone"}}); err != nil || n != 20*4999 {
+		t.Fatalf("deleted %d lines (%v)", n, err)
+	}
+	if after, err := e.Disk(ctx); err != nil || after.Used > before.Used/2 {
+		t.Errorf("%d bytes used after the delete (%v), %d before", after.Used, err, before.Used)
+	}
+	if n, err := e.CountDay(ctx, now); err != nil || n != 20 {
+		t.Errorf("%d lines left (%v), want the 20 of the other source", n, err)
+	}
+	// A day before today that is emptied is no day any more.
+	old := now.AddDate(-1, 0, 0)
+	if err := e.Append(ctx, []logstore.LogLine{{Time: old, Source: "gone", Message: "m"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DeleteLines(ctx, logstore.Filter{Sources: []string{"gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	if days, _ := e.Days(ctx); len(days) != 1 || !days[0].Equal(logstore.Day(now)) {
+		t.Errorf("days with lines: %v", days)
+	}
 }

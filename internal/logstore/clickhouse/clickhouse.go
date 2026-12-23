@@ -464,6 +464,25 @@ func (e *Engine) CountDay(ctx context.Context, day time.Time) (int64, error) {
 	return int64(n), err
 }
 
+// DaySources is what the day holds of each Data Source.
+func (e *Engine) DaySources(ctx context.Context, day time.Time) (map[string]logstore.SourceUse, error) {
+	rows, err := e.read.Query(e.rctx(ctx), `SELECT source, toInt64(count()), toInt64(sum(length(message) + arraySum(k -> length(k), mapKeys(fields)) + arraySum(v -> length(v), mapValues(fields)))) FROM `+e.table()+` WHERE `+dayCond+` GROUP BY source`, dayArgs(day)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]logstore.SourceUse{}
+	for rows.Next() {
+		var source string
+		var u logstore.SourceUse
+		if err := rows.Scan(&source, &u.Lines, &u.Bytes); err != nil {
+			return nil, err
+		}
+		out[source] = u
+	}
+	return out, rows.Err()
+}
+
 // DropDay drops the day's partition, which frees its space.
 func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 	e.writeMu.Lock()

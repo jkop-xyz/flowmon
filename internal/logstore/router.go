@@ -515,6 +515,10 @@ func (r *Router) Days(ctx context.Context) ([]time.Time, error) { return r.read(
 func (r *Router) CountDay(ctx context.Context, day time.Time) (int64, error) {
 	return r.read().CountDay(ctx, day)
 }
+
+func (r *Router) DaySources(ctx context.Context, day time.Time) (map[string]SourceUse, error) {
+	return r.read().DaySources(ctx, day)
+}
 func (r *Router) ExportDay(ctx context.Context, day time.Time) iter.Seq2[LogLine, error] {
 	return r.read().ExportDay(ctx, day)
 }

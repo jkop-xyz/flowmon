@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 )
@@ -28,8 +29,8 @@ type Keeper struct {
 	Engine Engine
 	// RetentionDays is how many days of logs to keep, read each run so a change applies.
 	RetentionDays func() int
-	// SourceRetention is how long each listed Data Source's lines are kept, when that is
-	// shorter than RetentionDays, read each run. It needs an Engine that is a LineDeleter.
+	// SourceRetention is how long each listed Data Source's lines are kept instead, shorter
+	// or longer than RetentionDays, read each run. It needs an Engine that is a LineDeleter.
 	SourceRetention func() map[string]time.Duration
 	// Purges are the lines a user wants deleted; nil for none. It needs an Engine that is a
 	// LineDeleter. Run deletes them as soon as they are asked for.
@@ -116,8 +117,9 @@ func (k *Keeper) Once(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if keep := k.RetentionDays(); keep > 0 {
-		cut := now.Add(-time.Duration(keep) * 24 * time.Hour)
+	keep, own := k.retention()
+	if longest := longestOf(keep, own); longest > 0 {
+		cut := now.Add(-longest)
 		var kept []time.Time
 		for _, d := range days {
 			if d.Add(24 * time.Hour).After(cut) {
@@ -132,7 +134,7 @@ func (k *Keeper) Once(ctx context.Context) error {
 		days = kept
 	}
 	// A source that can't be pruned must not stop the disk budget from being kept.
-	if err := k.pruneSources(ctx, now); err != nil {
+	if err := k.pruneSources(ctx, now, keep, own); err != nil {
 		k.logger().Error("pruning a Data Source's old lines", "err", err)
 	}
 	k.purge(ctx, now)
@@ -174,20 +176,59 @@ func (k *Keeper) Once(ctx context.Context) error {
 	return nil
 }
 
-// pruneSources deletes the lines of each Data Source with its own retention that are
-// older than it. It ends at the first failure, so that an engine that keeps each delete
-// waiting holds the disk budget up only once a run.
-func (k *Keeper) pruneSources(ctx context.Context, now time.Time) error {
+// retention is how long lines are kept, 0 for always, and how long those of each Data Source
+// that has a retention of its own are.
+func (k *Keeper) retention() (time.Duration, map[string]time.Duration) {
+	keep := time.Duration(max(k.RetentionDays(), 0)) * 24 * time.Hour
+	if _, ok := k.Engine.(LineDeleter); !ok || k.SourceRetention == nil {
+		return keep, nil
+	}
+	own := maps.Clone(k.SourceRetention())
+	maps.DeleteFunc(own, func(_ string, d time.Duration) bool { return d <= 0 })
+	return keep, own
+}
+
+// longestOf is how long a day is kept: until no Data Source keeps its lines that long.
+func longestOf(keep time.Duration, own map[string]time.Duration) time.Duration {
+	if keep == 0 {
+		return 0
+	}
+	for _, d := range own {
+		keep = max(keep, d)
+	}
+	return keep
+}
+
+// pruneSources deletes the lines that are past their Data Source's retention on days that
+// others keep longer. Like the days, they go once their whole day is past it, so each source
+// is deleted from once a day. It ends at the first failure, so that an engine that keeps each
+// delete waiting holds the disk budget up only once a run.
+func (k *Keeper) pruneSources(ctx context.Context, now time.Time, keep time.Duration, own map[string]time.Duration) error {
 	d, ok := k.Engine.(LineDeleter)
-	if !ok || k.SourceRetention == nil {
+	if !ok || len(own) == 0 {
 		return nil
 	}
-	var queued []error
-	for source, keep := range k.SourceRetention() {
-		if keep <= 0 {
-			continue
+	longest := longestOf(keep, own)
+	prune := map[string]time.Duration{}
+	for source, d := range own {
+		if longest == 0 || d < longest {
+			prune[source] = d
 		}
-		n, err := d.DeleteLines(ctx, Filter{Sources: []string{source}, To: now.Add(-keep)})
+	}
+	if keep > 0 && keep < longest {
+		stored, err := k.Engine.CountBy(ctx, Filter{To: Day(now.Add(-keep))}, Group{Column: "source"}, 0)
+		if err != nil {
+			return err
+		}
+		for _, s := range stored {
+			if _, ok := own[s.Value]; !ok {
+				prune[s.Value] = keep
+			}
+		}
+	}
+	var queued []error
+	for source, keep := range prune {
+		n, err := d.DeleteLines(ctx, Filter{Sources: []string{source}, To: Day(now.Add(-keep))})
 		if errors.Is(err, ErrDeleteQueued) {
 			queued = append(queued, err) // took no time, so the others get their turn
 		} else if err != nil {

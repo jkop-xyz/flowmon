@@ -404,6 +404,29 @@ func (e *Engine) CountDay(ctx context.Context, day time.Time) (int64, error) {
 	return n, err
 }
 
+// DaySources is what the day holds of each Data Source.
+func (e *Engine) DaySources(ctx context.Context, day time.Time) (map[string]logstore.SourceUse, error) {
+	name, ok := e.table(day)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := e.db.QueryContext(ctx, `SELECT source, count(*), CAST(sum(strlen(message) + coalesce(list_sum(list_transform(map_entries(fields), lambda x: strlen(x.key) + strlen(x.value))), 0)) AS BIGINT) FROM `+name+` GROUP BY source`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]logstore.SourceUse{}
+	for rows.Next() {
+		var source string
+		var u logstore.SourceUse
+		if err := rows.Scan(&source, &u.Lines, &u.Bytes); err != nil {
+			return nil, err
+		}
+		out[source] = u
+	}
+	return out, rows.Err()
+}
+
 // DropDay removes the day and frees its blocks.
 func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 	e.writeMu.Lock()
@@ -429,8 +452,58 @@ func (e *Engine) DeleteLines(ctx context.Context, f logstore.Filter) (int64, err
 		}
 		n, _ := res.RowsAffected()
 		total += n
+		if n > 0 {
+			if err := e.shrink(ctx, name, n); err != nil {
+				e.warnSpace(err)
+			}
+		}
+	}
+	if total > 0 {
+		// Only a checkpoint frees the space.
+		if _, err := e.db.ExecContext(ctx, `CHECKPOINT`); err != nil {
+			e.warnSpace(err)
+		}
 	}
 	return total, nil
+}
+
+// warnSpace logs that deleted lines, which are gone, still take space.
+func (e *Engine) warnSpace(err error) {
+	if e.logger != nil {
+		e.logger.Warn("the space of deleted log lines is not free yet", "err", err)
+	}
+}
+
+// rowGroup is how many rows DuckDB stores together.
+const rowGroup = 122_880
+
+// shrink writes a day's table anew without the deleted lines that it still holds, when they
+// are many of it. DuckDB frees them itself only when a checkpoint can put row groups together,
+// which it never can for a day that has one. writeMu is held.
+func (e *Engine) shrink(ctx context.Context, name string, deleted int64) error {
+	var left int64
+	if err := e.db.QueryRowContext(ctx, `SELECT count(*) FROM `+name).Scan(&left); err != nil {
+		return err
+	}
+	if day, err := time.Parse("logs_20060102", name); err == nil && left == 0 && day.Before(logstore.Day(time.Now())) {
+		return e.dropDay(ctx, day)
+	}
+	if left > rowGroup || deleted < left/4 {
+		return nil
+	}
+	tx, err := e.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	tmp := name + "_import"
+	for _, q := range []string{`DROP TABLE IF EXISTS ` + tmp, `CREATE TABLE ` + tmp + ` ` + dayColumns, `INSERT INTO ` + tmp + ` SELECT * FROM ` + name,
+		`DROP TABLE ` + name, `ALTER TABLE ` + tmp + ` RENAME TO ` + name} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("writing %s anew: %w", name, err)
+		}
+	}
+	return tx.Commit()
 }
 
 // dropDay is DropDay with writeMu held.

@@ -45,6 +45,9 @@ func (u unavailable) TopBy(context.Context, Filter, Group, int64, int) (Top, err
 func (u unavailable) Facets(context.Context, Filter, int) (Facets, error) { return Facets{}, u.err }
 func (u unavailable) Days(context.Context) ([]time.Time, error)           { return nil, u.err }
 func (u unavailable) CountDay(context.Context, time.Time) (int64, error)  { return 0, u.err }
+func (u unavailable) DaySources(context.Context, time.Time) (map[string]SourceUse, error) {
+	return nil, u.err
+}
 func (u unavailable) ExportDay(context.Context, time.Time) iter.Seq2[LogLine, error] {
 	return func(yield func(LogLine, error) bool) { yield(LogLine{}, u.err) }
 }

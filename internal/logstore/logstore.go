@@ -373,6 +373,8 @@ type Engine interface {
 	Days(ctx context.Context) ([]time.Time, error)
 	// CountDay is how many lines the day holds; 0 if none.
 	CountDay(ctx context.Context, day time.Time) (int64, error)
+	// DaySources is what the day holds of each Data Source.
+	DaySources(ctx context.Context, day time.Time) (map[string]SourceUse, error)
 	// ExportDay streams the day's lines, oldest first.
 	ExportDay(ctx context.Context, day time.Time) iter.Seq2[LogLine, error]
 	// ImportDay replaces the day with lines, all at once or not at all, and returns how

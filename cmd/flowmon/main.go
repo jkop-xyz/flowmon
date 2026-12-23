@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -287,8 +288,11 @@ func serve(stderr io.Writer) int {
 	logEngine = logRouter
 	defer logEngine.Close()
 	// Receivers write through the queue. It drains before the engine closes.
-	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
-	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: logRetentionDays})
+	wholeDays := func(d time.Duration) int { return int(math.Ceil(d.Hours() / 24)) }
+	logRetentionDays := func() int { return wholeDays(collectionSettings.Current().LogRetention) }
+	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: func(source string) int {
+		return wholeDays(collectionSettings.Current().LogRetentionOf(source))
+	}})
 	closeLogs := sync.OnceFunc(func() {
 		logHandler.Detach()
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -314,7 +318,11 @@ func serve(stderr io.Writer) int {
 	}
 	logKeeper := &logstore.Keeper{Engine: logEngine, Purges: logPurges, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
-			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
+			v := collectionSettings.Current()
+			own := map[string]time.Duration{}
+			maps.Copy(own, v.SourceLogRetention)
+			own[logstore.FlowmonSource] = min(v.SystemLogRetention, v.LogRetention)
+			return own
 		}, RetentionDays: logRetentionDays}
 	go logKeeper.Run(ctx, 10*time.Minute)
 
@@ -816,11 +824,11 @@ func serve(stderr io.Writer) int {
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
 		NoFlowsWarning:    cfg.NoFlowsWarning,
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
-		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Engine: "duckdb", Mover: flowMover, Path: flowStorePath,
+		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Pruner: flowdata.NewPruner(pipelineCtx, data, pipeline.LateFor), Engine: "duckdb", Mover: flowMover, Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
 		OTLP:    otlpKind.Handler(),
 		Journal: journalKind.Handler(),
-		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Purges: logPurges, Queue: logQueue, Path: logStorePath,
+		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Purges: logPurges, Queue: logQueue, Sizes: logstore.NewSizes(logEngine), Path: logStorePath,
 			RetentionDays: logRetentionDays, Mover: logMover},
 		SystemLogs: &httpserver.SystemLogsOptions{Ring: ring, Levels: levels, Settings: collectionSettings, Dropped: logHandler.Dropped},
 		AppStore:   holder,

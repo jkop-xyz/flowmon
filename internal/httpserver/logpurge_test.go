@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,14 +30,23 @@ func (f *fakePurges) Add(_ context.Context, lines logstore.Filter, _ time.Time) 
 }
 func (f *fakePurges) Wait(context.Context, string) (int64, bool) { return 7, true }
 
+// forgetQueue notes whose counts are forgotten.
+type forgetQueue struct {
+	fakeQueue
+	forgot []string
+}
+
+func (q *forgetQueue) Forget(source string) { q.forgot = append(q.forgot, source) }
+
 func TestDeletingSomeLines(t *testing.T) {
 	for query, want := range map[string]*logstore.Filter{
 		"source=abc": {Sources: []string{"abc"}},
 		"source=abc&atMost=info&q=packet&to=2026-12-01T00:00:00Z": {Sources: []string{"abc"}, Text: "packet",
 			AtMost: new(logstore.Info), To: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
+		"source=abc&source=def&to=2026-12-01T00:00:00Z": {Sources: []string{"abc", "def"}, To: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
 		"":                             nil,
 		"q=packet":                     nil,
-		"source=abc&source=def":        nil,
+		"source=abc&source=flowmon":    nil,
 		"source=flowmon":               nil,
 		"source=abc&excludeSource=abc": nil,
 		"source=abc&atMost=loud":       nil,
@@ -76,12 +86,15 @@ func TestDeletingADataSourcesLines(t *testing.T) {
 		{"/api/logs?source=gone&q=x", http.StatusOK, ""}, // some of them
 		{"/api/logs?source=abc", http.StatusOK, ""},      // it still collects
 	} {
-		p := &fakePurges{}
-		h := New(Options{UI: builtUI, Sources: fakeSourceList{{Source: datasource.Source{ID: "abc", Kind: "syslog"}}}, LogStore: &LogStoreOptions{Engine: logstore.Unavailable(errors.New("closed")), Purges: p}})
+		p, q := &fakePurges{}, &forgetQueue{}
+		h := New(Options{UI: builtUI, Sources: fakeSourceList{{Source: datasource.Source{ID: "abc", Kind: "syslog"}}}, LogStore: &LogStoreOptions{Engine: logstore.Unavailable(errors.New("closed")), Queue: q, Purges: p}})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, c.path, nil))
 		if rec.Code != c.status || strings.Join(p.asked, ",") != c.asked {
 			t.Errorf("DELETE %s: %d %s, purged %q; want %d and %q", c.path, rec.Code, rec.Body, p.asked, c.status, c.asked)
+		}
+		if !slices.Equal(q.forgot, p.asked) {
+			t.Errorf("DELETE %s: forgot the counts of %q, want %q", c.path, q.forgot, p.asked)
 		}
 	}
 }

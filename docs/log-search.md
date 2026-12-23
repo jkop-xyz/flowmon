@@ -10,6 +10,7 @@ Filters, the same on `GET /api/logs`, `/api/logs/facets` and `/api/logs/tail`. A
 | `source`, `host`, `app`, `unit`, `container` | Exact value; repeat the parameter to match any of several. |
 | `excludeSource` | A Data Source ID whose lines are left out, whatever `source` says; repeat for several. The Logs page sends `excludeSource=flowmon` when **Flowmon's own lines** is off. |
 | `severity` | Minimum severity, by name (`warning`) or number (`4`); more severe lines match too. |
+| `atMost` | The other end: this severity and less severe lines, by name or number. With `severity` set to the same, only that one. |
 | `q` | Message contains this text, ignoring case. |
 | `regex` | Message matches this RE2 expression, case sensitive unless it starts with `(?i)`. Searches at most the newest 24 hours of the range. |
 | `field` | `name=value`; repeat for several. The line must have every one. |
@@ -44,6 +45,14 @@ Also `facetLimit` (1 to 1000, default 50). Each list is most frequent first.
 ## `GET /api/logs/count`
 
 Takes the filters above (`limit` and `cursor` don't apply) and answers how many lines match: `{"count": 12, "cutShort": []}`. The Remote IP page and the Flow detail use it. Only on `/api/logs`. It counts day by day, newest first, with one `count(*)` per day, and does not cap the range; when the time limit hits, `count` is what was counted ("at least") and `cutShort` has `"timeout"`. It counts what the caller may see, so Flowmon's own lines are never in it without `system:logs`.
+
+## `DELETE /api/logs`
+
+Deletes the lines that the filters above match. Needs `sources:write` as well as `logs:read`. Name each Data Source with a `source`; `flowmon` is refused. Without `to`, it deletes up to now. Unlike a search it doesn't cap the range of a `regex`. A `device` with more than 500 addresses is refused with 400.
+
+`{"done": true, "lines": 9059}` says how many lines were deleted. A delete that takes more than 5 seconds answers `{"done": false, "lines": 0}` and goes on in the background. When 100 deletes wait, the next gets 409.
+
+`DELETE /api/sources/{id}?lines=true` deletes a Data Source and then its lines, and answers the same. Without `lines=true` it answers 204 and the lines stay.
 
 ### Behind a reverse proxy
 

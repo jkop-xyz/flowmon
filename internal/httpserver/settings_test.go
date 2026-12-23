@@ -65,6 +65,40 @@ func TestSettingsEndpoints(t *testing.T) {
 	}
 }
 
+func TestHowLongADataSourcesLogsAreKept(t *testing.T) {
+	stored := memSettings{}
+	env := settings.Env{LocalNetworks: classify.DefaultLocalNetworks(), Retention: flowdata.DefaultRetention(), LogRetention: 30 * 24 * time.Hour}
+	m, err := settings.Load(context.Background(), stored, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &client{t: t, h: New(Options{UI: builtUI, Settings: m})}
+	for body, want := range map[string]string{
+		`{"logSourceRetentionDays":{"a":0}}`:       "between 1 and",
+		`{"logSourceRetentionDays":{"":5}}`:        "no such Data Source",
+		`{"logSourceRetentionDays":{"flowmon":5}}`: "Diagnostics",
+	} {
+		if rec := c.do("PUT", "/api/settings", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	for _, step := range []struct{ body, want string }{
+		{`{"logSourceRetentionDays":{"a":7,"b":90}}`, `"logSourceRetentionDays":{"a":7,"b":90}`},
+		{`{"logSourceRetentionDays":{"a":null}}`, `"logSourceRetentionDays":{"b":90}`},
+	} {
+		if rec := c.do("PUT", "/api/settings", step.body); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), step.want) {
+			t.Errorf("%s: %d %s", step.body, rec.Code, rec.Body.String())
+		}
+	}
+	again, err := settings.Load(context.Background(), stored, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := again.Current(); v.LogRetentionOf("a") != 30*24*time.Hour || v.LogRetentionOf("b") != 90*24*time.Hour {
+		t.Errorf("after a restart: %+v", v.SourceLogRetention)
+	}
+}
+
 func TestStatusReportsAppStoreHealth(t *testing.T) {
 	var holder appstore.Holder
 	h := New(Options{UI: builtUI, AppStore: &holder})

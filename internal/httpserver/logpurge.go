@@ -12,6 +12,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/logstore"
+	"github.com/jkop-xyz/flowmon/internal/settings"
 )
 
 // purgeWait is how long a request waits for lines to be gone, so that the page can usually
@@ -54,10 +55,19 @@ func purged(w http.ResponseWriter, r *http.Request, opts Options, id string, err
 	writeJSON(w, http.StatusOK, purgedJSON{Done: done, Lines: n})
 }
 
-// purgeSource has the lines of a Data Source that no longer exists deleted.
+// purgeSource has the lines of a Data Source that no longer exists deleted, and its counts
+// forgotten: nothing is left to tell about it.
 func purgeSource(w http.ResponseWriter, r *http.Request, opts Options, source string) {
 	id, err := opts.LogStore.Purges.AddSource(r.Context(), source, opts.Now())
 	if err == nil {
+		if opts.LogStore.Queue != nil {
+			opts.LogStore.Queue.Forget(source)
+		}
+		if opts.Settings != nil {
+			if _, err := opts.Settings.Update(r.Context(), settings.Update{SourceLogs: map[string]*time.Duration{source: nil}}); err != nil {
+				opts.Logger.Error("forgetting how long a deleted data source's log lines are kept", "err", err)
+			}
+		}
 		opts.Logger.Info("deleting a deleted data source's log lines", "source", source, "by", currentUser(r.Context()))
 	}
 	purged(w, r, opts, id, err, "the log lines are not deleted: try it on the Logs page")
@@ -69,8 +79,8 @@ func everyLineOf(source string, f logstore.Filter) bool {
 	return reflect.DeepEqual(f, logstore.Filter{Sources: []string{source}})
 }
 
-// registerLogPurge adds the delete of the lines a search finds, of one Data Source. It takes
-// the filters of the search, but no limit on the range of a regex: it doesn't answer with
+// registerLogPurge adds the delete of the lines a search finds, of the Data Sources it names.
+// It takes the filters of the search, but no limit on the range of a regex: it doesn't answer with
 // lines, and goes on after the request.
 func registerLogPurge(rt *router, opts Options) {
 	rt.handle(auth.SourcesWrite, "DELETE /api/logs", func(w http.ResponseWriter, r *http.Request) {
@@ -86,14 +96,14 @@ func registerLogPurge(rt *router, opts Options) {
 			return
 		}
 		switch {
-		case len(q.f.Sources) != 1:
-			errorJSON(w, http.StatusBadRequest, "name one data source whose lines to delete")
+		case len(q.f.Sources) == 0:
+			errorJSON(w, http.StatusBadRequest, "name the data source whose lines to delete")
 			return
-		case q.f.Sources[0] == logstore.FlowmonSource:
+		case slices.Contains(q.f.Sources, logstore.FlowmonSource):
 			errorJSON(w, http.StatusBadRequest, "Flowmon's own lines can't be deleted")
 			return
-		case slices.Contains(q.f.ExcludeSources, q.f.Sources[0]):
-			errorJSON(w, http.StatusBadRequest, "excludeSource excludes the data source")
+		case slices.ContainsFunc(q.f.Sources, func(s string) bool { return slices.Contains(q.f.ExcludeSources, s) }):
+			errorJSON(w, http.StatusBadRequest, "excludeSource excludes a data source whose lines to delete")
 			return
 		case len(q.cut) > 0:
 			// The filter would match other lines than the user means.
@@ -107,7 +117,7 @@ func registerLogPurge(rt *router, opts Options) {
 		}
 		id, err := opts.LogStore.Purges.Add(r.Context(), q.f, opts.Now())
 		if err == nil {
-			opts.Logger.Info("deleting log lines", "source", source, "filter", r.URL.RawQuery, "by", currentUser(r.Context()))
+			opts.Logger.Info("deleting log lines", "sources", q.f.Sources, "filter", r.URL.RawQuery, "by", currentUser(r.Context()))
 		}
 		purged(w, r, opts, id, err, "deleting log lines failed")
 	})
