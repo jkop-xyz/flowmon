@@ -58,8 +58,9 @@ func retryFlowEngine(ctx context.Context, logger *slog.Logger, r *flowdata.Route
 	}
 }
 
-// newFlowMover moves Flow Data between engines (ADR 0010, #235).
+// newFlowMover moves Flow Data between engines (ADR 0010, #235). dir is where it may keep a
+// file while it copies a busy day.
 func newFlowMover(ledger storemove.Ledger, r *flowdata.Router, open func(context.Context, string) (*flowdata.Side, error),
-	conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger, busy func() error) *storemove.Mover {
-	return newMover("flows", "Flow Store", flowdata.MoveSubject{Router: r, Opener: open, Busy: busy}, ledger, conns, holder, logger)
+	conns *storeengine.Connections, holder *appstore.Holder, logger *slog.Logger, dir string, busy func() error) *storemove.Mover {
+	return newMover("flows", "Flow Store", flowdata.MoveSubject{Router: r, Opener: open, Busy: busy, Dir: dir}, ledger, conns, holder, logger)
 }

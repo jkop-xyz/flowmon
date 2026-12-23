@@ -82,8 +82,8 @@ type Days interface {
 	// partitions longer than a day (hour Rollups are one table per month) that is every day
 	// of the partition, with data or not.
 	Days(ctx context.Context, t Table) ([]time.Time, error)
-	// CountDay counts the rows ExportDay would give for day. Rollups are exact only after
-	// Compact.
+	// CountDay counts the rows of day. The partial rows of a Rollup that Compact merges into
+	// one are counted once, whether it has run or not.
 	CountDay(ctx context.Context, t Table, day time.Time) (int64, error)
 	// ExportDay streams the rows of t that belong to day (by end time for Flows, by bucket
 	// or period for the rest). A store move runs one for every Table at once, and yield may

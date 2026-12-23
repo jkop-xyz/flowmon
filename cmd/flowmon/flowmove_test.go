@@ -81,7 +81,7 @@ func TestFlowDataSwitchWithAnEnvironmentSetEngineAndASavedConnectionDoesNotDeadl
 	if err := router.Write(ctx, []flow.Flow{one}); err != nil {
 		t.Fatal(err)
 	}
-	m := newFlowMover(ledger, router, open, conns, &appstore.Holder{}, slog.Default(), nil)
+	m := newFlowMover(ledger, router, open, conns, &appstore.Holder{}, slog.Default(), t.TempDir(), nil)
 	defer m.Close()
 	conns.Guard(m.Uses)
 	if err := m.Resume(ctx); err != nil {
@@ -146,7 +146,7 @@ func TestAFlowStoreWhoseEngineIsDownAtStartStillGuardsItsConnection(t *testing.T
 	}
 	down := func(context.Context, string) (*flowdata.Side, error) { return nil, errors.New("connection refused") }
 	router := flowdata.NewRouter(&flowdata.Side{Store: flowdata.NewUnavailable(errors.New("connection refused"))}, nil)
-	m := newFlowMover(ledger, router, down, conns, &appstore.Holder{}, slog.Default(), nil)
+	m := newFlowMover(ledger, router, down, conns, &appstore.Holder{}, slog.Default(), t.TempDir(), nil)
 	defer m.Close()
 	conns.Guard(m.Uses)
 	if err := m.Resume(ctx); err != nil {

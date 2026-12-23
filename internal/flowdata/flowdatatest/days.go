@@ -25,6 +25,7 @@ var dayCases = []testCase{
 	{"DaysAreUTCDays", testDayBoundaries},
 	{"ImportDayAdds", testImportDay},
 	{"ReplaceDayIsAllOrNothing", testReplaceDay},
+	{"CountDayCountsPartialRowsOnce", testCountPartial},
 	{"DropDay", testDropDay},
 	{"DropDayOfRawFlowsKeepsTheTopRemoteIPs", testDropRawKeepsTopRemote},
 	{"SizeIsOfTheData", testSize},
@@ -433,6 +434,31 @@ func testImportDay(t *testing.T, newEngine NewEngine) {
 	must(t, s.ImportDay(ctx, flowdata.TableDNS, day, stream(nil)))
 	n, _ = s.CountDay(ctx, flowdata.TableDNS, day)
 	eq(t, "an empty import", n, int64(4))
+}
+
+// The count of a day is the same before and after Compact merges its partial rows, so a store
+// that is written to can be compared without compacting it first.
+func testCountPartial(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	filled(t, s)
+	must(t, s.Compact(ctx))
+	day := t0.Truncate(24 * time.Hour)
+	for _, tb := range []flowdata.Table{flowdata.TableRollupMinute, flowdata.TableRollupHour, flowdata.TableDomainMinute,
+		flowdata.TableDomainHour, flowdata.TableIfaceMinute, flowdata.TableIfaceHour} {
+		merged := rows(t, s, tb, day)
+		if len(merged) == 0 {
+			t.Errorf("%s: no rows", tb)
+			continue
+		}
+		must(t, s.ImportDay(ctx, tb, day, stream(merged)))
+		n, err := s.CountDay(ctx, tb, day)
+		must(t, err)
+		eq(t, string(tb)+": every row twice", n, int64(len(merged)))
+		must(t, s.Compact(ctx))
+		n, err = s.CountDay(ctx, tb, day)
+		must(t, err)
+		eq(t, string(tb)+": compacted", n, int64(len(merged)))
+	}
 }
 
 func testReplaceDay(t *testing.T, newEngine NewEngine) {

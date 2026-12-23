@@ -236,16 +236,38 @@ func (p partition) selectFrom(cols string) (string, []any) {
 	return q, p.args
 }
 
-// CountDay counts the rows of day.
+// CountDay counts the rows of day. The partial rows of a table that isn't compacted are
+// counted once per key, as Compact would leave them.
 func (s *Store) CountDay(ctx context.Context, t flowdata.Table, day time.Time) (int64, error) {
 	p, err := s.partition(t, day)
 	if err != nil || !p.exists {
 		return 0, err
 	}
 	q, args := p.selectFrom(`count(*)`)
+	s.mu.Lock()
+	partial := s.dirty[p.name]
+	s.mu.Unlock()
+	if keys := mergeKeys(t); partial && keys != "" {
+		q, args = p.selectFrom(`DISTINCT ` + keys)
+		q = `SELECT count(*) FROM (` + q + `)`
+	}
 	var n int64
 	err = s.db.QueryRowContext(ctx, q, args...).Scan(&n)
 	return n, err
+}
+
+// mergeKeys are the columns that rows Compact merges into one have in common; "" for a Table
+// it leaves alone.
+func mergeKeys(t flowdata.Table) string {
+	switch t {
+	case flowdata.TableRollupMinute, flowdata.TableRollupHour:
+		return rollupGroupColumns
+	case flowdata.TableDomainMinute, flowdata.TableDomainHour:
+		return domainKeyColumns
+	case flowdata.TableIfaceMinute, flowdata.TableIfaceHour:
+		return ifaceKeyColumns
+	}
+	return ""
 }
 
 // ExportDay streams the rows of day.
