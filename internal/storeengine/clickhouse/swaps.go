@@ -16,11 +16,11 @@ import (
 // partition meanwhile goes with the old rows. So after a swap that got no answer, nothing may
 // write to its partition until SwapRunning says the server is done with it.
 
-// SwapWait is how long EndSwaps waits for the swaps of an earlier run. A variable so tests
+// SwapWait is how long EndStatements waits for the statements of an earlier run. A variable so tests
 // can shorten it.
 var SwapWait = 3 * time.Minute
 
-// swapPoll is how long EndSwaps waits before it asks again.
+// swapPoll is how long EndStatements waits before it asks again.
 const swapPoll = 250 * time.Millisecond
 
 // Answered says whether err is the server's own answer, which ends the statement. After any
@@ -39,13 +39,30 @@ func SwapRunning(ctx context.Context, conn driver.Conn, mention string) (bool, e
 	return n > 0, err
 }
 
-// EndSwaps waits until the server runs no swap of a table of db, for an Open: a run that
-// ended a moment ago may have left one. It fails after SwapWait, because what is written
-// before that swap is done would be lost. label prefixes the error, such as "log store".
-// Drop the staging tables first: a swap that reaches the server later then finds no table.
-func EndSwaps(ctx context.Context, conn driver.Conn, db, label string) error {
+// statementRunning says whether the server is running a statement that begins with one of
+// starts.
+func statementRunning(ctx context.Context, conn driver.Conn, starts []string) (bool, error) {
+	for _, start := range starts {
+		var n uint64
+		// This query has start in its own text, and is a Select.
+		if err := conn.QueryRow(ctx, `SELECT count() FROM system.processes WHERE query_kind != 'Select' AND startsWith(query, ?)`, start).Scan(&n); err != nil || n > 0 {
+			return n > 0, err
+		}
+	}
+	return false, nil
+}
+
+// EndStatements waits until the server runs no swap of a table of db, and no statement that
+// begins with one of others, for an Open: a run that ended a moment ago may have left one. It
+// fails after SwapWait, because what is written before that statement is done would be lost,
+// or counted twice. label prefixes the error, such as "log store". Drop the staging tables
+// first: a swap that reaches the server later then finds no table.
+func EndStatements(ctx context.Context, conn driver.Conn, db, label string, others ...string) error {
 	for deadline := time.Now().Add(SwapWait); ; {
 		running, err := SwapRunning(ctx, conn, "`"+db+"`.")
+		if err == nil && !running {
+			running, err = statementRunning(ctx, conn, others)
+		}
 		if err != nil {
 			return fmt.Errorf("%s: looking for statements of an earlier run: %w", label, err)
 		}
@@ -53,7 +70,7 @@ func EndSwaps(ctx context.Context, conn driver.Conn, db, label string) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s: the ClickHouse server is still replacing a day of database %s for an earlier run of Flowmon, after %s; what is stored before it is done would be lost, so Flowmon will try again later", label, db, SwapWait)
+			return fmt.Errorf("%s: the ClickHouse server is still changing database %s for an earlier run of Flowmon, after %s; what is stored before it is done would be lost or counted twice, so Flowmon will try again later", label, db, SwapWait)
 		}
 		select {
 		case <-ctx.Done():

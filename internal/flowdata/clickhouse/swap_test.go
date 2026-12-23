@@ -104,7 +104,7 @@ func TestOpenFailsWhileAnEarlierSwapGoesOn(t *testing.T) {
 		if s, err := Open(ctx, v); err == nil {
 			s.Close()
 			t.Fatal("opened while the server still replaces a day")
-		} else if !strings.Contains(err.Error(), "still replacing a day") {
+		} else if !strings.Contains(err.Error(), "still changing database") {
 			t.Fatal(err)
 		}
 		if mutated() {
@@ -248,4 +248,43 @@ func TestOpenNamesTheGrantThatIsMissing(t *testing.T) {
 	}
 	exec(grant)
 	open(t, u)
+}
+
+// The migration that fills DNS Names gave up on a server that went on with it. The next Open
+// fills them again, once the server is done, so no lookup is counted twice.
+func TestAFillOfDNSNamesLeftRunningIsWaitedFor(t *testing.T) {
+	v := clickhousetest.NewDatabase(t)
+	s := open(t, v)
+	if err := s.WriteDNS(ctx, []flowdata.DNSQuery{{Time: day.Add(time.Hour), Client: netip.MustParseAddr("192.168.88.10"), Name: "www.example.com", Type: "A"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.write.Exec(ctx, `ALTER TABLE `+s.qual("flowdata_migrations")+` DELETE WHERE version >= 3 SETTINGS mutations_sync = 2`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	conn := clickhousetest.Open(t, v)
+	names, dns := s.qual(tblDNSNames), s.table(specByTable[flowdata.TableDNS])
+	filled := make(chan error, 1)
+	go func() {
+		filled <- conn.Exec(ctx, `INSERT INTO `+names+` `+dnsNamesSelect(dns, "sleepEachRow(3) = 0"))
+	}()
+	for n := uint64(0); n == 0; time.Sleep(5 * time.Millisecond) {
+		if err := conn.QueryRow(ctx, `SELECT count() FROM system.processes WHERE query_kind = 'Insert' AND startsWith(query, ?)`, `INSERT INTO `+names).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-filled:
+			t.Fatalf("the fill has ended: %v", err)
+		default:
+		}
+	}
+	s = open(t, v)
+	if err := <-filled; err != nil {
+		t.Fatal(err)
+	}
+	var n uint64
+	if err := s.read.QueryRow(ctx, `SELECT sum(lookups) FROM `+names).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d lookups of a name that was looked up once: %v", n, err)
+	}
 }

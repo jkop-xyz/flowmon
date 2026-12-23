@@ -29,8 +29,16 @@ func dnsNamesSelect(dns, where string) string {
 	return q + ` GROUP BY day, name, registrable`
 }
 
+// dnsNamesFill is how the statements that empty and fill DNS Names in the migration begin.
+// Nothing else empties the table or inserts into it: rebuildDNSNames swaps a day in.
+func (s *Store) dnsNamesFill() []string {
+	names := s.qual(tblDNSNames)
+	return []string{`TRUNCATE TABLE ` + names, `INSERT INTO ` + names + ` `}
+}
+
 // dnsNamesMigration makes DNS Names and fills them from the DNS rows stored so far. Every
-// statement is safe to run again: the fill starts from an empty table.
+// statement is safe to run again: the fill starts from an empty table, and an Open waits until
+// the server is done with the fill of an earlier run (dnsNamesFill), which would add to it.
 func (s *Store) dnsNamesMigration() []string {
 	dns, names := s.table(specByTable[flowdata.TableDNS]), s.qual(tblDNSNames)
 	return []string{

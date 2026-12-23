@@ -134,7 +134,7 @@ func (e *Engine) init(ctx context.Context, user string) error {
 		return err
 	}
 	// Such a swap may bring lines with newer ids.
-	if err := chconn.EndSwaps(ctx, e.read, e.db, "log store"); err != nil {
+	if err := chconn.EndStatements(ctx, e.read, e.db, "log store"); err != nil {
 		return err
 	}
 	var top uint64
@@ -147,7 +147,7 @@ func (e *Engine) init(ctx context.Context, user string) error {
 }
 
 // dropStaging removes the staging tables of imports that an earlier run left behind. Only the
-// owner of the database runs it. It doesn't wait for a swap that still reads one: EndSwaps does.
+// owner of the database runs it. It doesn't wait for a swap that still reads one: EndStatements does.
 func (e *Engine) dropStaging(ctx context.Context) error {
 	rows, err := e.write.Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND startsWith(name, 'log_lines_import_')`, e.db)
 	if err != nil {

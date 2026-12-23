@@ -139,9 +139,6 @@ func (s *Store) init(ctx context.Context, user string) error {
 	if err := s.own.Claim(ctx); err != nil {
 		return err
 	}
-	if err := s.migrate(ctx); err != nil {
-		return err
-	}
 	// A previous run may have died with a fill mutation queued; its scratch table goes next.
 	if err := s.killFillMutations(ctx); err != nil {
 		return err
@@ -149,7 +146,12 @@ func (s *Store) init(ctx context.Context, user string) error {
 	if err := s.dropStaging(ctx); err != nil {
 		return err
 	}
-	if err := chconn.EndSwaps(ctx, s.read, s.db, "Flow Data"); err != nil {
+	// What an earlier run left running ends before the migrations, which would fill DNS Names
+	// beside it.
+	if err := chconn.EndStatements(ctx, s.read, s.db, "Flow Data", s.dnsNamesFill()...); err != nil {
+		return err
+	}
+	if err := s.migrate(ctx); err != nil {
 		return err
 	}
 	if err := s.loadASNNames(ctx); err != nil {
@@ -261,7 +263,7 @@ func insertCtx(ctx context.Context) context.Context {
 func (s *Store) owned() error { return s.own.Err() }
 
 // dropStaging removes the staging tables an earlier run left behind. Only the owner of the
-// database runs it. It doesn't wait for a swap that still reads one: EndSwaps does.
+// database runs it. It doesn't wait for a swap that still reads one: EndStatements does.
 func (s *Store) dropStaging(ctx context.Context) error {
 	rows, err := s.write.Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND startsWith(name, 'stg_')`, s.db)
 	if err != nil {
