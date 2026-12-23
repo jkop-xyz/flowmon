@@ -102,6 +102,8 @@ func (f *failingFor) Emit(_ context.Context, ev Event) error {
 	return nil
 }
 
+func (f *failingFor) RuleOn(context.Context, TemplateID) (bool, error) { return true, nil }
+
 func TestAnEventThatCannotBeRecordedDoesNotHoldUpTheOthers(t *testing.T) {
 	ctx := context.Background()
 	a, b := mustMAC("02:00:00:00:00:01"), mustMAC("3c:5a:b4:00:00:02")
@@ -111,30 +113,31 @@ func TestAnEventThatCannotBeRecordedDoesNotHoldUpTheOthers(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		bad, ok  string
-		detector func(t *testing.T, e Emitter) Detector
+		detector func(t *testing.T, e RuleEmitter) Detector
 	}{
-		{"New Device", a.String(), b.String(), func(_ *testing.T, e Emitter) Detector {
+		{"New Device", a.String(), b.String(), func(_ *testing.T, e RuleEmitter) Detector {
 			return &DevicesDetector{State: &memState{m: map[string]string{deviceBaselineKey: "1"}}, Emit: e, Name: name, Devices: &fakeDevices{
 				spans: []flowstore.MACSpan{{MAC: a, FirstSeen: now.Add(-time.Hour)}, {MAC: b, FirstSeen: now.Add(-time.Hour)}}}}
 		}},
-		{"DNS bypass", a.String(), b.String(), func(_ *testing.T, e Emitter) Detector {
+		{"DNS bypass", a.String(), b.String(), func(_ *testing.T, e RuleEmitter) Detector {
 			server := netip.MustParseAddr("198.51.100.53")
 			return &DNSBypassDetector{State: &memState{m: map[string]string{}}, Emit: e, Name: name,
-				Sources: func(context.Context) map[netip.Addr]bool {
-					return map[netip.Addr]bool{netip.MustParseAddr("192.168.88.2"): true}
+				Enabled: func(context.Context) (bool, error) { return true, nil },
+				Sources: func() (map[netip.Addr]bool, bool) {
+					return map[netip.Addr]bool{netip.MustParseAddr("192.168.88.2"): true}, true
 				},
 				Uses: func(context.Context, time.Time, time.Time) ([]flowdata.DNSUse, error) {
 					return []flowdata.DNSUse{{MAC: a, Server: server, Port: 53, Flows: 1, Last: now}, {MAC: b, Server: server, Port: 53, Flows: 1, Last: now}}, nil
 				}}
 		}},
-		{"Data Source failing", "s1", "s2", func(_ *testing.T, e Emitter) Detector {
+		{"Data Source failing", "s1", "s2", func(_ *testing.T, e RuleEmitter) Detector {
 			failing := datasource.Health{State: datasource.StateFailing, Since: now.Add(-time.Hour), Error: "connection refused"}
 			return &SourcesDetector{State: &memState{m: map[string]string{}}, Emit: e, KindTitle: func(string) string { return "AdGuard Home" },
 				Sources: func() []datasource.Status {
 					return []datasource.Status{{Source: datasource.Source{ID: "s1", Enabled: true}, Health: failing}, {Source: datasource.Source{ID: "s2", Enabled: true}, Health: failing}}
 				}}
 		}},
-		{"threshold", a.String(), b.String(), func(t *testing.T, e Emitter) Detector {
+		{"threshold", a.String(), b.String(), func(t *testing.T, e RuleEmitter) Detector {
 			r := newRig(t, "", newSink(t, 200))
 			r.newRule(t, TemplateTrafficOver, map[string]string{"subject": "any_device", "amount": "100", "unit": "MB", "window": "1", "window_unit": "hours"})
 			r.write(t, usage(a, "192.0.2.10", now.Add(-5*time.Minute), 150e6), usage(b, "192.0.2.11", now.Add(-5*time.Minute), 150e6))
@@ -142,7 +145,7 @@ func TestAnEventThatCannotBeRecordedDoesNotHoldUpTheOthers(t *testing.T) {
 			d.State, d.Emit = &memState{m: map[string]string{}}, e
 			return d
 		}},
-		{"log Rule", "logs:198.51.100.1", "logs:198.51.100.2", func(t *testing.T, e Emitter) Detector {
+		{"log Rule", "logs:198.51.100.1", "logs:198.51.100.2", func(t *testing.T, e RuleEmitter) Detector {
 			r := newLogRig(t)
 			enable(t, r.rig, string(TemplateAuthFailed))
 			r.add(t, failures(now.Add(-2*time.Minute), "198.51.100.1", 11, "otlp")...)

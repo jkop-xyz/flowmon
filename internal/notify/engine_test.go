@@ -155,6 +155,8 @@ func (s *memState) NotificationState(_ context.Context, prefix string) (map[stri
 	return out, nil
 }
 
+func (s *memState) NotificationEventExists(context.Context, string) (bool, error) { return true, nil }
+
 func (s *memState) SetNotificationState(_ context.Context, values map[string]string) error {
 	for k, v := range values {
 		if v == "" {
