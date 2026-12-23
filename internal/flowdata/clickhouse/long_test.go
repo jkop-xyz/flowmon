@@ -466,3 +466,62 @@ func TestADayIsNotSwappedAfterTheDatabaseIsLost(t *testing.T) {
 		t.Errorf("a drop ended with %v", err)
 	}
 }
+
+// The second delete of a Reprocess is given up on. The table the first one cleared has been
+// counted again.
+func TestADeleteGivenUpOnLeavesNoOtherTableEmpty(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	if _, err := s.BuildDomainRollups(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	f := outbound(t0)
+	f.Domain, f.LocalMAC = "example.com", flow.MAC{2, 0, 0, 0, 0, 1}
+	if err := s.Write(ctx, []flow.Flow{f}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.BuildDomainRollups(ctx, t0.Add(30*time.Minute)); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	limit(t, chconn.Delete, 2*time.Second)
+	if err := s.write.Exec(ctx, `SYSTEM STOP MERGES `+s.qual("domain_hour")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RebuildDomainRollups(ctx, exp, day); !errors.Is(err, chconn.ErrTooLong) {
+		t.Fatalf("the rebuild ended with %v", err)
+	}
+	if err := s.write.Exec(ctx, `SYSTEM START MERGES `+s.qual("domain_hour")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	for _, tb := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableDomainHour} {
+		if sums, err := s.SumDay(ctx, tb, day); err != nil || sums[0]+sums[1] != 100 {
+			t.Errorf("%s holds %v bytes of 100: %v", tb, sums, err)
+		}
+	}
+}
+
+// A Flow that began before the window is counted again from the window on.
+func TestARebuildCountsAFlowThatBeganBeforeItsWindow(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	if _, err := s.BuildDomainRollups(ctx, day.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f := outbound(day.Add(time.Minute))
+	f.Start, f.Domain, f.LocalMAC = day.Add(-time.Minute), "example.com", flow.MAC{2, 0, 0, 0, 0, 1}
+	if err := s.Write(ctx, []flow.Flow{f}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BuildDomainRollups(ctx, day.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RebuildDomainRollups(ctx, exp, day); err != nil {
+		t.Fatal(err)
+	}
+	for _, tb := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableDomainHour} {
+		for _, d := range []time.Time{day.AddDate(0, 0, -1), day} {
+			if sums, err := s.SumDay(ctx, tb, d); err != nil || sums[0]+sums[1] != 50 {
+				t.Errorf("%s of %s holds %v bytes of 50: %v", tb, d.Format("2006-01-02"), sums, err)
+			}
+		}
+	}
+}
