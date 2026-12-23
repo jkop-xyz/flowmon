@@ -83,22 +83,54 @@ func TestASamplerThatIsOffLeavesTheOthers(t *testing.T) {
 	if got := announced(t, n, nil, sampler(8, 0)); got != 0 {
 		t.Errorf("the domain's default once sampler 8 is off: %d", got)
 	}
-	// A record for the whole Observation Domain that says off ends the default, whoever set it.
-	if got := announced(t, n, nil, sampler(8, 100), optionsRecord(f(ieSamplingInterval, ipfixtest.U32(0)))); got != 0 {
-		t.Errorf("the domain is off: %d", got)
+}
+
+// An Exporter can have Options for the whole Observation Domain beside those of its samplers.
+func TestAWholeDomainThatIsOffLeavesItsSamplers(t *testing.T) {
+	sampler := func(rate uint32) ipfix.Record {
+		return optionsRecord(f(ieSamplerID, ipfixtest.U8(7)), f(ieSamplerRandomInterval, ipfixtest.U32(rate)))
+	}
+	whole := func(rate uint32) ipfix.Record { return optionsRecord(f(ieSamplingInterval, ipfixtest.U32(rate))) }
+	for _, c := range []struct {
+		name    string
+		options []ipfix.Record
+		want    uint32
+	}{
+		{"off, then the sampler", []ipfix.Record{whole(0), sampler(1000)}, 1000},
+		{"the sampler, then off", []ipfix.Record{sampler(1000), whole(0)}, 1000},
+		{"on, the sampler, then off", []ipfix.Record{whole(50), sampler(1000), whole(0)}, 1000},
+		{"on, then the sampler off", []ipfix.Record{whole(50), sampler(1000), sampler(0)}, 50},
+		{"the sampler off, then on", []ipfix.Record{sampler(1000), sampler(0), whole(50)}, 50},
+		{"both off", []ipfix.Record{whole(50), sampler(1000), sampler(0), whole(0)}, 0},
+		{"both on: the last one counts", []ipfix.Record{sampler(1000), whole(50)}, 50},
+	} {
+		if got := announced(t, NewNormalizer(), nil, c.options...); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
+		}
 	}
 }
 
-func TestADataRecordThatSaysItIsNotSampledIsBelieved(t *testing.T) {
-	n := NewNormalizer()
+func TestA0InADataRecordSaysNothing(t *testing.T) {
+	zero := f(ieSamplingInterval, ipfixtest.U16(0))
 	on := optionsRecord(f(ieSamplingInterval, ipfixtest.U32(1000)))
-	if got := announced(t, n, []ipfix.Field{f(ieSamplingInterval, ipfixtest.U16(0))}, on); got != 0 {
-		t.Errorf("interval 0 in the record: %d", got)
+	n := NewNormalizer()
+	if got := announced(t, n, []ipfix.Field{zero}); got != 0 {
+		t.Errorf("before any Options record: %d", got)
 	}
-	// A record that names a sampler with a rate is sampled, whatever it fills in for the interval.
-	named := []ipfix.Field{f(ieSamplerID, ipfixtest.U8(7)), f(ieSamplingInterval, ipfixtest.U16(0))}
+	for range 2 {
+		if got := announced(t, n, []ipfix.Field{zero}, on); got != 1000 {
+			t.Errorf("while the Options records say 1000: %d", got)
+		}
+	}
+	if got := announced(t, n, nil); got != 1000 {
+		t.Errorf("the next record, without the element: %d", got)
+	}
+	if got := announced(t, n, []ipfix.Field{zero}, optionsRecord(f(ieSamplingInterval, ipfixtest.U32(0)))); got != 0 {
+		t.Errorf("once the Options records say 0: %d", got)
+	}
+	named := []ipfix.Field{f(ieSamplerID, ipfixtest.U8(7)), zero}
 	if got := announced(t, n, named, optionsRecord(f(ieSamplerID, ipfixtest.U8(7)), f(ieSamplerRandomInterval, ipfixtest.U32(500)))); got != 500 {
-		t.Errorf("sampler 7: %d", got)
+		t.Errorf("a record of sampler 7: %d", got)
 	}
 }
 
@@ -160,7 +192,6 @@ func TestSamplingSwitchedOffInEachProtocol(t *testing.T) {
 		{"NetFlow v5", [][]byte{v5(0x4000|1000, 0), v5(0x4000, 1)}},
 		{"NetFlow v9", [][]byte{v9(1000, 0), v9(0, 1)}},
 		{"IPFIX", [][]byte{v10(1000, 0), v10(0, 2)}},
-		{"NetFlow v9 with sampling, then NetFlow v5 without", [][]byte{v9(1000, 0), v5(0, 0)}},
 	} {
 		for _, manual := range []uint32{0, 10} {
 			got := &collect{t: t, n: NewNormalizer(), manual: manual}

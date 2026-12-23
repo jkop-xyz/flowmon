@@ -82,12 +82,21 @@ type samplerKey struct {
 	id     uint64
 }
 
-// domainRate is the rate for data records that name no sampler: the last one announced
-// in the Observation Domain, and the sampler it was announced for, if any.
+// domainRate is what data records that name no sampler go by: the rate announced for the
+// whole Observation Domain or the one of the last sampler announced with a rate, whichever
+// came last, and the other while that one is 0.
 type domainRate struct {
-	rate    uint32
-	sampler uint64
-	named   bool
+	whole       uint32
+	sampler     uint64
+	samplerRate uint32
+	samplerLast bool // the sampler's rate came after the whole domain's
+}
+
+func (d domainRate) rate() uint32 {
+	if d.samplerLast && d.samplerRate > 0 || d.whole == 0 {
+		return d.samplerRate
+	}
+	return d.whole
 }
 
 // samplingState remembers the rates Options records announced, per Observation Domain
@@ -103,28 +112,30 @@ func newSamplingState() samplingState {
 }
 
 // learn takes the sampling rate an Options record announces, if it does. A rate of 0
-// forgets the one announced before: for the sampler the record names, or for the whole
-// Observation Domain if it names none.
+// forgets the one announced before, of the sampler the record names, or of the whole
+// Observation Domain if it names none. Each leaves the other's alone.
 func (s samplingState) learn(key domainKey, rec ipfix.Record) {
 	rate, stated := recordSamplingRate(rec)
 	if !stated {
 		return
 	}
-	id, named := samplerID(rec)
-	if named {
+	d, known := s.domains[key]
+	if id, named := samplerID(rec); !named {
+		d.whole, d.samplerLast = rate, false
+	} else {
 		k := samplerKey{key, id}
 		if _, known := s.samplers[k]; known || len(s.samplers) < maxDomains {
 			s.samplers[k] = rate
 		}
-	}
-	was, known := s.domains[key]
-	switch {
-	case rate > 0:
-		if known || len(s.domains) < maxDomains {
-			s.domains[key] = domainRate{rate, id, named}
+		if rate > 0 || d.sampler == id {
+			d.sampler, d.samplerRate, d.samplerLast = id, rate, true
 		}
-	case !named || was.named && was.sampler == id:
+	}
+	switch {
+	case d.rate() == 0:
 		delete(s.domains, key)
+	case known || len(s.domains) < maxDomains:
+		s.domains[key] = d
 	}
 }
 
@@ -132,11 +143,10 @@ func (s samplingState) learn(key domainKey, rec ipfix.Record) {
 // for the sampler it names, else for its Observation Domain. 0: nothing announced, or
 // sampling is off; 1: announced as not sampled.
 //
-// A record that states 0 itself can still name a sampler that has a rate, but it doesn't
-// take the Observation Domain's.
+// A 0 in the record itself says nothing: Exporters fill it in beside a rate their Options
+// records announce, and only those say that sampling is off.
 func (s samplingState) rate(key domainKey, rec ipfix.Record) uint32 {
-	rate, stated := recordSamplingRate(rec)
-	if rate > 0 {
+	if rate, _ := recordSamplingRate(rec); rate > 0 {
 		return rate
 	}
 	if id, named := samplerID(rec); named {
@@ -144,16 +154,13 @@ func (s samplingState) rate(key domainKey, rec ipfix.Record) uint32 {
 			return r
 		}
 	}
-	if stated {
-		return 0
-	}
-	return s.domains[key].rate
+	return s.domains[key].rate()
 }
 
 // ApplySampling scales a sampled Flow's counts up to estimates of the real traffic.
 // manual is the rate set for the Exporter by hand, used when the Exporter announces
-// none, or announces 0 (SamplingRate 0); an announced rate, including 1 for "not sampled", wins. It
-// returns the rate applied, 0 if the Flow isn't sampled.
+// none, or announces 0 (SamplingRate 0); an announced rate, including 1 for "not sampled",
+// wins. It returns the rate applied, 0 if the Flow isn't sampled.
 func (f *Flow) ApplySampling(manual uint32) uint32 {
 	if f.SamplingRate == 0 && manual > 1 {
 		f.SamplingRate = min(manual, MaxSamplingRate)
