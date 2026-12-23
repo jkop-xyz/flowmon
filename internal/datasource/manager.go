@@ -850,7 +850,7 @@ func keepGenerated(k Kind, s, prev Settings) {
 
 // keepSecrets fills empty secret settings in next from prev, as long as next connects
 // to the same Endpoint as prev. With another Endpoint, a secret prev had has to be
-// entered again.
+// entered again; one that next doesn't use is dropped.
 func keepSecrets(k Kind, next, prev Settings) (Settings, error) {
 	out := maps.Clone(next)
 	if out == nil {
@@ -867,6 +867,9 @@ func keepSecrets(k Kind, next, prev Settings) (Settings, error) {
 		if f.Type != FieldSecret || out[f.Key] != "" || prev[f.Key] == "" {
 			continue
 		}
+		if moved != nil && !f.usedBy(out) {
+			continue
+		}
 		if moved != nil {
 			return nil, &InvalidError{Field: f.Key, Msg: fmt.Sprintf("%s changed, so enter %s again.", moved.Label, f.Label)}
 		}
@@ -875,12 +878,14 @@ func keepSecrets(k Kind, next, prev Settings) (Settings, error) {
 	return out, nil
 }
 
-// checkLost makes sure s has a new value for each secret that was lost, so that a Source
-// that needs a password isn't saved without one.
+func (f Field) usedBy(s Settings) bool { return f.Used == nil || f.Used(s) }
+
+// checkLost makes sure s has a new value for each secret that was lost and that s uses, so
+// that a Source that needs a password isn't saved without one.
 func checkLost(s Settings, lost []Field) error {
 	for _, f := range lost {
 		switch {
-		case s[f.Key] != "":
+		case s[f.Key] != "" || !f.usedBy(s):
 		case f.Generated:
 			return &InvalidError{Field: f.Key, Msg: "The key can't be decrypted (secret.key changed). " + rotateHint}
 		default:

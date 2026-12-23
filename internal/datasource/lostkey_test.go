@@ -3,6 +3,8 @@ package datasource_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/journalupload"
 	"github.com/jkop-xyz/flowmon/internal/otlplogs"
 	"github.com/jkop-xyz/flowmon/internal/secret"
+	"github.com/jkop-xyz/flowmon/internal/snmp"
 )
 
 // loadManager is a Manager that read what is stored; nothing runs.
@@ -145,5 +148,66 @@ func TestALostPasswordIsAskedForAgain(t *testing.T) {
 	edit.Settings["password"] = "" // the stored one from now on
 	if _, err := m.Update(ctx, made.ID, edit); err != nil {
 		t.Errorf("a later edit: %v", err)
+	}
+}
+
+// An SNMP device that went from v2c to v3 still holds its community, which v3 doesn't use.
+// Only what is used is asked for again, after secret.key was lost and for another address.
+func TestASecretThatIsNotUsedIsNotAskedForAgain(t *testing.T) {
+	ctx := context.Background()
+	k := snmp.NewSourceKind(snmp.SourceOptions{})
+	v2 := datasource.Settings{"address": "192.168.88.2", "version": "v2c", "community": "public"}
+	v3 := datasource.Settings{"address": "192.168.88.2", "version": "v3", "user": "mon",
+		"auth_protocol": "SHA", "auth_password": "auth-pass-1", "priv_protocol": "AES", "priv_password": "priv-pass-1"}
+	with := func(s datasource.Settings, key, value string) datasource.Settings {
+		s = maps.Clone(s)
+		s[key] = value
+		return s
+	}
+	for _, c := range []struct {
+		name     string
+		settings datasource.Settings
+		asks     string
+	}{
+		{"v3 without its authentication password", with(v3, "auth_password", ""), "auth_password"},
+		{"v3 without its privacy password", with(v3, "priv_password", ""), "priv_password"},
+		{"v2c without its community", with(v2, "community", ""), "community"},
+		{"v3 with both passwords", v3, ""},
+		{"v3 without privacy", with(with(v3, "priv_protocol", ""), "priv_password", ""), ""},
+		{"v2c with its community", v2, ""},
+	} {
+		for _, lost := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, key lost %v", c.name, lost), func(t *testing.T) {
+				e := newEnv(t)
+				m := e.loadManager(t, k)
+				made, err := m.Create(ctx, datasource.Source{Kind: "snmp", Name: "Switch", Settings: v2})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := m.Update(ctx, made.ID, datasource.Source{Name: "Switch", Settings: v3}); err != nil {
+					t.Fatal(err)
+				}
+				settings, why := c.settings, "secret.key changed"
+				if lost {
+					e.loseKey(t)
+					m = e.loadManager(t, k)
+				} else {
+					settings, why = with(settings, "address", "192.168.88.3"), "Address changed"
+				}
+				saved, err := m.Update(ctx, made.ID, datasource.Source{Name: "Switch", Settings: settings})
+				if c.asks == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, f := range k.Info().Fields {
+						if f.Type == datasource.FieldSecret && slices.Contains(saved.SecretsSet, f.Key) != (settings[f.Key] != "") {
+							t.Errorf("secrets set %v, want those that were entered", saved.SecretsSet)
+						}
+					}
+				} else if invalidField(err) != c.asks || !strings.Contains(err.Error(), why) {
+					t.Errorf("%v, want it to ask for %s", err, c.asks)
+				}
+			})
+		}
 	}
 }
