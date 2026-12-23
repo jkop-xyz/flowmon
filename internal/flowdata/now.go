@@ -60,9 +60,26 @@ func NewNow(from, to time.Time) (NowResult, error) {
 }
 
 // Rank turns sums into res: Devices and domains as average bits per second, limit of each,
-// largest first and by name on a tie. It sorts sums. Traffic without a MAC counts by address, merged into
-// groups (Host Labels' prefixes) as in Top.
+// largest first and by name on a tie. It sorts sums and fills in their MACs: as in TopDevices, traffic without
+// a MAC counts for the Device its address had in the window, when it had exactly one. Otherwise it counts by
+// address, merged into groups (Host Labels' prefixes) as in Top.
 func (res *NowResult) Rank(sums []NowSum, groups []netip.Prefix, limit int) {
+	only := map[string]string{} // each address's one MAC, "" when it had several
+	for _, sum := range sums {
+		if sum.MAC == "" {
+			continue
+		}
+		if mac, ok := only[sum.Host]; ok && mac != sum.MAC {
+			only[sum.Host] = ""
+		} else {
+			only[sum.Host] = sum.MAC
+		}
+	}
+	for i := range sums {
+		if sums[i].MAC == "" {
+			sums[i].MAC = only[sums[i].Host]
+		}
+	}
 	// A Device's address is the first it is seen with, so the order must not depend on
 	// the engine's.
 	sort.Slice(sums, func(i, j int) bool {

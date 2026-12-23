@@ -248,6 +248,9 @@ func registerInterfaces(rt *router, opts Options) {
 		if err := io.Reprocess.Start(a, opts.Now().Add(-io.RawRetention())); errors.Is(err, reprocess.ErrBusy) {
 			errorJSON(w, http.StatusConflict, "a reprocessing job is already running")
 			return
+		} else if err != nil {
+			errorJSON(w, http.StatusConflict, "old flow data is being deleted: try again when that is done")
+			return
 		}
 		writeJSON(w, http.StatusAccepted, io.Reprocess.Status())
 	})

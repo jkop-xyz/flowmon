@@ -51,12 +51,12 @@ function histogramPollMs(range: TimeRange): number {
 
 export function LogHistogram({
   view,
-  hideOwn,
+  mayHideOwn,
   subject,
   onSeverity,
 }: {
   view: LogView
-  hideOwn?: boolean
+  mayHideOwn?: boolean
   subject: WindowSubject
   onSeverity: (severity: SeverityName | "") => void
 }) {
@@ -64,8 +64,8 @@ export function LogHistogram({
   // A phone, where Logs lists its lines as rows, gets the narrow chart too.
   const mobile = !useMinWidth(SM)
   const box = useRef<HTMLDivElement>(null)
-  const filters = logQuery(view, undefined, hideOwn).toString()
-  const histogram = useQuery(logHistogramQuery(range, histogramPollMs(range), filters, (w) => logQuery(view, w, hideOwn)))
+  const filters = logQuery(view, undefined, mayHideOwn).toString()
+  const histogram = useQuery(logHistogramQuery(range, histogramPollMs(range), filters, (w) => logQuery(view, w, mayHideOwn)))
   const picked = useWindowSelection()
   const kept = picked.selection
 

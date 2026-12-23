@@ -30,24 +30,32 @@ function useInside(list: React.RefObject<HTMLOListElement | null>): boolean {
 }
 
 /**
- * Slides each row from where it was to where it is now (FLIP), so a re-sort reads as movement
- * rather than a swap. Rows are tracked by their DOM node, which React keeps per key.
+ * Slides each row from where it was to where it is now (FLIP) when the order changed, so a re-sort
+ * reads as movement rather than a swap, and fades in a row that wasn't there. Rows are tracked by
+ * their DOM node, which React keeps per key. A row that only moved because one above it grew
+ * doesn't slide, and offsetTop leaves out a slide that is still under way.
  */
 function useSlide(list: React.RefObject<HTMLOListElement | null>) {
   const tops = useRef(new WeakMap<Element, number>())
+  const order = useRef<Element[]>([])
   useLayoutEffect(() => {
     const ol = list.current
     if (!ol) return
     const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
-    const base = ol.getBoundingClientRect().top
-    for (const row of ol.children) {
-      const top = row.getBoundingClientRect().top - base
+    const rows = [...ol.children] as HTMLElement[]
+    const was = order.current
+    const moved = was.length > 0 && (was.length !== rows.length || was.some((row, i) => row !== rows[i]))
+    for (const row of rows) {
+      const top = row.offsetTop - ol.offsetTop
       const before = tops.current.get(row)
-      if (!reduced && before !== undefined && Math.abs(before - top) > 1 && typeof row.animate === "function") {
-        row.animate([{ transform: `translateY(${before - top}px)` }, { transform: "none" }], { duration: 250, easing: "ease-out" })
+      if (moved && !reduced && typeof row.animate === "function") {
+        if (!was.includes(row)) row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: "ease-out" })
+        else if (before !== undefined && Math.abs(before - top) > 1)
+          row.animate([{ transform: `translateY(${before - top}px)` }, { transform: "none" }], { duration: 300, easing: "ease-out" })
       }
       tops.current.set(row, top)
     }
+    order.current = rows
   })
 }
 
@@ -126,7 +134,7 @@ export function BarRow({
           {format(total)}
         </span>
       </div>
-      <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" style={{ width: `${width}%` }}>
+      <div className="flex h-1.5 overflow-hidden rounded-full bg-muted transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${width}%` }}>
         <div className="h-full" style={{ flexGrow: received, background: colors[0] }} title={`${parts[0]} ${format(received)}`} />
         <div className="h-full" style={{ flexGrow: sent, background: colors[1] }} title={`${parts[1]} ${format(sent)}`} />
       </div>

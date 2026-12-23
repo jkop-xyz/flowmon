@@ -137,7 +137,7 @@ export function useExporterName(address: string): { name?: string; address: stri
 }
 
 export type SourceName = {
-  /** "Network devices (Syslog)", "Flowmon", "deleted source", or "unknown source" when the list didn't load: never the ID. */
+  /** "Network devices (Syslog)", "Flowmon (internal)", "deleted source", or "unknown source" when the list didn't load: never the ID. */
   text: string
   /** The source's row on the Sources page, when it still exists. */
   source?: DataSource
@@ -150,7 +150,7 @@ export type SourceName = {
  * "deleted source 2", so they can be told apart without their IDs.
  */
 export function sourceName(id: string, data?: { kinds: SourceKind[]; sources: DataSource[] }, among: string[] = [id]): SourceName {
-  if (id === flowmonSource) return { text: "Flowmon" }
+  if (id === flowmonSource) return { text: "Flowmon (internal)" }
   if (!data) return { text: "unknown source" } // the list failed to load: it can't say it is gone
   const source = data.sources.find((s) => s.id === id)
   if (!source) {

@@ -230,7 +230,7 @@ describe("selecting a window on a chart", () => {
     expect(after).not.toBe(before)
   })
 
-  it("tabs from Zoom to the pivots, then the busiest talker, then Clear", async () => {
+  it("tabs from Zoom and Clear to the pivots, then the busiest talker", async () => {
     routes = routes.filter(([re]) => !re.test("/api/overview/top"))
     routes.push([
       /^\/api\/overview\/top$/,
@@ -248,9 +248,8 @@ describe("selecting a window on a chart", () => {
       await user.tab()
       order.push(document.activeElement?.getAttribute("aria-label") || document.activeElement?.textContent || "")
     }
-    expect(order.slice(0, 4)).toEqual(["Zoom everything to this window", "Flows", "Logs", "DNS"])
-    expect(order[4]).toContain("192.168.88.52")
-    expect(order[5]).toBe("Clear the selection")
+    expect(order.slice(0, 5)).toEqual(["Zoom everything to this window", "Clear", "Flows", "Logs", "DNS"])
+    expect(order[5]).toContain("192.168.88.52")
   })
 
   it("does not move the selection when an arrow key is pressed inside the popover", async () => {

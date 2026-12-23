@@ -17,8 +17,7 @@ import (
 
 // UsageNow ranks the Devices and domains by their traffic with Remote IPs in [from, to),
 // as average bits per second, limit of each. A router hop's MAC counts as none, and a
-// merged MAC as its Device. Traffic without a MAC counts by address, merged into
-// groups (Host Labels' prefixes) as in Top.
+// merged MAC as its Device. Traffic without a MAC counts as in TopDevices.
 func (s *Store) UsageNow(ctx context.Context, from, to time.Time, groups []netip.Prefix, limit int, state flowdata.Devices) (flowdata.NowResult, error) {
 	res, err := flowdata.NewNow(from, to)
 	if err != nil {

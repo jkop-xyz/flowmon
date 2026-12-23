@@ -40,7 +40,7 @@ func TestLongStatementsOutliveTheReadTimeout(t *testing.T) {
 		}},
 		{"count of a day", "SELECT count()", func() error { _, err := e.CountDay(ctx, day); return err }},
 		{"replaced day", "REPLACE PARTITION", func() error { _, err := e.ImportDay(ctx, day, lines); return err }},
-		{"deletion of a Source's lines", "DELETE FROM", func() error { _, err := e.PruneSource(ctx, "ds", day.Add(24*time.Hour)); return err }},
+		{"deletion of a Source's lines", "DELETE FROM", func() error { _, err := e.DeleteLines(ctx, linesBefore("ds", day.Add(24*time.Hour))); return err }},
 		{"drop", "DROP PARTITION", func() error { return e.DropDay(ctx, day) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -93,8 +93,9 @@ func TestADeleteThatWaitsDoesNotStopTheKeeper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// "ds" keeps nothing before today.
 	k := &logstore.Keeper{Engine: e, RetentionDays: func() int { return 30 }, MaxBytes: disk.Used - 1, Logger: quiet(),
-		SourceRetention: func() map[string]time.Duration { return map[string]time.Duration{"ds": 24 * time.Hour} }}
+		SourceRetention: func() map[string]time.Duration { return map[string]time.Duration{"ds": time.Nanosecond} }}
 	for run := range 5 {
 		began := time.Now()
 		if err := k.Once(ctx); err != nil {
@@ -111,15 +112,15 @@ func TestADeleteThatWaitsDoesNotStopTheKeeper(t *testing.T) {
 	if err != nil || len(queued) == 0 || len(queued) > 4 {
 		t.Errorf("%d deletes wait on the server, want one a day: %v", len(queued), err)
 	}
-	if _, err := e.PruneSource(ctx, "ds", today); !errors.Is(err, logstore.ErrPruneQueued) {
-		t.Errorf("PruneSource while deletes wait: %v", err)
+	if _, err := e.DeleteLines(ctx, linesBefore("ds", today)); !errors.Is(err, logstore.ErrDeleteQueued) {
+		t.Errorf("DeleteLines while deletes wait: %v", err)
 	}
 	if err := e.write.Exec(ctx, `SYSTEM START MERGES `+e.table()); err != nil {
 		t.Fatal(err)
 	}
 	limit(t, chconn.Prune, time.Minute)
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		if _, err := e.PruneSource(ctx, "ds", today); err == nil {
+		if _, err := e.DeleteLines(ctx, linesBefore("ds", today)); err == nil {
 			break
 		} else if time.Now().After(end) {
 			t.Fatal(err)
@@ -182,7 +183,7 @@ func TestAProfileMayCapTheExecutionTime(t *testing.T) {
 	if n, err := e.ImportDay(ctx, day, e.ExportDay(ctx, day)); err != nil || n != 3 {
 		t.Errorf("import of an export: %d lines, %v", n, err)
 	}
-	if n, err := e.PruneSource(ctx, "ds", day.Add(24*time.Hour)); err != nil || n != 3 {
+	if n, err := e.DeleteLines(ctx, linesBefore("ds", day.Add(24*time.Hour))); err != nil || n != 3 {
 		t.Errorf("deleting a Source's lines: %d, %v", n, err)
 	}
 	if err := e.DropDay(ctx, day); err != nil {

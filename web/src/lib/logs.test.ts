@@ -79,12 +79,14 @@ describe("log search query", () => {
     expect(p.has("session")).toBe(false)
   })
 
-  it("hides Flowmon's own lines when asked to, unless the view shows them or picks that Data Source", () => {
-    expect(logQuery(emptyView, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
-    expect(logQuery(emptyView).has("excludeSource")).toBe(false)
+  it("hides Flowmon's own lines when the view does, unless it picks that Data Source", () => {
+    const hidden = { ...emptyView, own: false }
+    expect(logQuery(hidden, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
+    expect(logQuery(hidden).has("excludeSource")).toBe(false)
+    expect(logQuery(emptyView, undefined, true).has("excludeSource")).toBe(false)
     expect(logQuery({ ...emptyView, own: true }, undefined, true).has("excludeSource")).toBe(false)
-    expect(logQuery({ ...emptyView, source: "flowmon" }, undefined, true).has("excludeSource")).toBe(false)
-    expect(logQuery({ ...emptyView, source: "ds-otlp" }, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
+    expect(logQuery({ ...hidden, source: "flowmon" }, undefined, true).has("excludeSource")).toBe(false)
+    expect(logQuery({ ...hidden, source: "ds-otlp" }, undefined, true).getAll("excludeSource")).toEqual(["flowmon"])
   })
 
   it("keeps the own-lines switch in the URL and out of what counts as a filter", () => {

@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"slices"
@@ -22,6 +23,17 @@ type LogStoreOptions struct {
 	Queue  interface {
 		Stats() logstore.QueueStats
 		Counts() map[string]logstore.SourceCounts
+		Forget(source string)
+	}
+	// Purges deletes lines that a user wants gone.
+	Purges interface {
+		AddSource(ctx context.Context, source string, now time.Time) (string, error)
+		Add(ctx context.Context, f logstore.Filter, now time.Time) (string, error)
+		Wait(ctx context.Context, id string) (int64, bool)
+	}
+	// Sizes tells what each Data Source takes; nil leaves the route out.
+	Sizes interface {
+		BySource(ctx context.Context) (map[string]logstore.SourceUse, error)
 	}
 	// Path is the Log Store's file, for the backup note.
 	Path string
@@ -41,6 +53,24 @@ type logSourceJSON struct {
 	Accepted int64  `json:"accepted"`
 	Refused  int64  `json:"refused"`
 	Failed   int64  `json:"failed"`
+}
+
+// logSizesWait is how long measuring what each Data Source takes may hold a request up.
+const logSizesWait = 20 * time.Second
+
+// logSizesJSON is what each Data Source with stored lines takes.
+type logSizesJSON struct {
+	// Complete is false when measuring takes longer than a request. Ask again: it goes on
+	// where it was.
+	Complete bool          `json:"complete"`
+	Sources  []logSizeJSON `json:"sources"`
+}
+
+type logSizeJSON struct {
+	Source string `json:"source"`
+	Lines  int64  `json:"lines"`
+	// Bytes is an estimate, a share of the Log Store's usedBytes.
+	Bytes int64 `json:"bytes"`
 }
 
 type logStoreJSON struct {
@@ -179,7 +209,40 @@ func registerLogStore(rt *router, opts Options) {
 		sort.Slice(out.Sources, func(i, j int) bool { return out.Sources[i].Source < out.Sources[j].Source })
 		writeJSON(w, http.StatusOK, out)
 	})
+	registerLogSizes(rt, opts)
 	registerLogSearch(rt, opts)
+}
+
+// registerLogSizes adds what each Data Source takes, apart from the card: it reads lines.
+func registerLogSizes(rt *router, opts Options) {
+	sizes := opts.LogStore.Sizes
+	if sizes == nil {
+		return
+	}
+	rt.handle(auth.Read, "GET /api/log-store/sizes", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), logSizesWait)
+		defer cancel()
+		out := logSizesJSON{Complete: true, Sources: []logSizeJSON{}}
+		use, err := sizes.BySource(ctx)
+		switch {
+		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			out.Complete = false
+		case err != nil:
+			if r.Context().Err() == nil {
+				opts.Logger.Error("measuring what each data source takes of the log store", "err", err)
+			}
+			errorJSON(w, http.StatusServiceUnavailable, "the log store can't be read")
+			return
+		}
+		p, _ := auth.PrincipalFrom(r.Context())
+		for _, source := range slices.Sorted(maps.Keys(use)) {
+			if source == logstore.FlowmonSource && !p.Can(auth.SystemLogs) {
+				continue // Flowmon's own logs are for system:logs only
+			}
+			out.Sources = append(out.Sources, logSizeJSON{source, use[source].Lines, use[source].Bytes})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
 }
 
 func writeLogStoreMetrics(ctx context.Context, m *metrics.Writer, opts Options) {

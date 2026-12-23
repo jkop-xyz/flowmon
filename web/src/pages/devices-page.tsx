@@ -13,6 +13,7 @@ import { useOpenRows } from "@/hooks/use-open-rows"
 import { FormError, Page, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { RefreshError } from "@/components/refresh-error"
 import { Button } from "@/components/ui/button"
+import { Segmented } from "@/components/ui/segmented"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { Input } from "@/components/ui/input"
@@ -104,20 +105,15 @@ export function LocalHostsPage() {
         }
         action={
           <>
-            <div className="flex rounded-md border p-0.5" role="group" aria-label="List by">
-              {(["device", "address"] as const).map((by) => (
-                <Button
-                  key={by}
-                  size="sm"
-                  variant={(by === "device") === (dimension === "devices") ? "secondary" : "ghost"}
-                  className="h-7"
-                  aria-pressed={(by === "device") === (dimension === "devices")}
-                  onClick={() => setBy(by)}
-                >
-                  {by === "device" ? "By Device" : "By address"}
-                </Button>
-              ))}
-            </div>
+            <Segmented
+              label="List by"
+              options={[
+                { value: "device", label: "By Device" },
+                { value: "address", label: "By address" },
+              ]}
+              value={dimension === "devices" ? "device" : "address"}
+              onChange={setBy}
+            />
             <Input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}

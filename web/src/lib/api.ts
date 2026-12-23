@@ -1108,6 +1108,33 @@ export function fetchLogStore(signal?: AbortSignal) {
   return getJSON<LogStoreInfo>("/api/log-store", signal)
 }
 
+/** What each Data Source with stored lines takes. `complete` is false while that is still measured. */
+export type LogStoreSizes = {
+  complete: boolean
+  /** bytes is an estimate: a share of the Log Store's usedBytes. */
+  sources: { source: string; lines: number; bytes: number }[]
+}
+
+export function fetchLogStoreSizes(signal?: AbortSignal) {
+  return getJSON<LogStoreSizes>("/api/log-store/sizes", signal)
+}
+
+/** The kinds of Flow Data that can be deleted by age; hour goes only with minute, minute only with raw. */
+export type FlowKind = "raw" | "minute" | "hour" | "dns"
+
+const oldFlowDataURL = (kinds: FlowKind[], olderThanDays: number) =>
+  `/api/flow-store/old?${new URLSearchParams([["olderThanDays", String(olderThanDays)], ...kinds.map((k) => ["kind", k])])}`
+
+/** The whole days that deleteOldFlowData would delete of each kind. */
+export type OldFlowData = Partial<Record<FlowKind, { days: number; oldest?: string; newest?: string }>>
+
+export const fetchOldFlowData = (kinds: FlowKind[], olderThanDays: number, signal?: AbortSignal) =>
+  getJSON<OldFlowData>(oldFlowDataURL(kinds, olderThanDays), signal)
+
+/** done is false when the server goes on with it. */
+export const deleteOldFlowData = (kinds: FlowKind[], olderThanDays: number) =>
+  deleteJSON<{ done: boolean; dropped: string[] }>(oldFlowDataURL(kinds, olderThanDays))
+
 export type RetentionSetting = { seconds: number; locked: boolean; env: string }
 
 export type Settings = {
@@ -1119,6 +1146,8 @@ export type Settings = {
   line: { downBps: number; upBps: number }
   localNetworks: { value: string[]; defaults: string[]; locked: boolean; env: string }
   retention: Record<"raw" | "minute" | "hour" | "dns" | "logs", RetentionSetting>
+  /** Days the logs of a Data Source are kept, by its ID, when that is not `retention.logs`. */
+  logSourceRetentionDays?: Record<string, number>
   minRetentionDays: number
   maxRetentionDays: number
 }
@@ -1129,7 +1158,9 @@ export function fetchSettings(signal?: AbortSignal) {
 
 export const saveSettings = (change: {
   localNetworks?: string[]
-  retentionDays?: Partial<Record<"raw" | "minute" | "hour" | "dns", number>>
+  retentionDays?: Partial<Record<"raw" | "minute" | "hour" | "dns" | "logs", number>>
+  /** How long the logs of single Data Sources are kept, by ID; null: like the rest. */
+  logSourceRetentionDays?: Record<string, number | null>
   line?: { downBps: number; upBps: number }
   publicUrl?: string
   learningDays?: number
@@ -1179,6 +1210,7 @@ export type SourceState = "disabled" | "starting" | "ok" | "failing"
 /** What went wrong, as `internal/diagnosis` classifies an error. The UI words it (see components/diagnosis.tsx). */
 export type DiagnosisCode =
   | "port_in_use"
+  | "port_denied"
   | "connection_refused"
   | "timeout"
   | "credentials_rejected"
@@ -1267,8 +1299,13 @@ export const updateSource = async (id: string, s: SourceInput) =>
 export const rotateSource = async (id: string) =>
   withHealth<DataSource>(await postJSON<DataSourceWire>(`/api/sources/${encodeURIComponent(id)}/rotate`, {}))
 
-export async function deleteSource(id: string) {
+/** Log lines that were deleted: how many, or `done: false` while the server goes on deleting them. */
+export type DeletedLines = { done: boolean; lines: number }
+
+/** Deletes a Data Source, with `lines` its log lines too. */
+export async function deleteSource(id: string, lines = false): Promise<DeletedLines | undefined> {
   const path = `/api/sources/${encodeURIComponent(id)}`
+  if (lines) return deleteJSON<DeletedLines>(`${path}?lines=true`)
   const response = await request(path, { method: "DELETE" })
   if (!response.ok) await parse(path, response)
 }

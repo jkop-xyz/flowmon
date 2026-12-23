@@ -90,6 +90,9 @@ func where(f logstore.Filter) (string, []any) {
 	if f.AtLeast != nil {
 		add(`severity <= ?`, uint8(*f.AtLeast))
 	}
+	if f.AtMost != nil {
+		add(`severity >= ?`, uint8(*f.AtMost))
+	}
 	if f.Text != "" {
 		add(`contains(lower(message), lower(?))`, f.Text)
 	}
@@ -286,6 +289,11 @@ func (e *Engine) Tail(ctx context.Context, f logstore.Filter, after logstore.Cur
 		n, err := strconv.ParseUint(string(after), 10, 64)
 		if err != nil {
 			return logstore.TailPage{}, logstore.ErrBadCursor
+		}
+		if n > head {
+			// Ids go on from the highest stored one after a restart, which a delete may have
+			// lowered: lines the cursor hasn't seen would seem seen.
+			return logstore.TailPage{}, logstore.ErrStaleCursor
 		}
 		from = n
 	}

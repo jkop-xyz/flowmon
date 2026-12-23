@@ -39,6 +39,8 @@ import {
   fetchInterfaces,
   fetchInterfaceSeries,
   fetchLogStore,
+  fetchLogStoreSizes,
+  fetchOldFlowData,
   fetchNetworkOverview,
   fetchNotificationEvents,
   fetchNotificationMutes,
@@ -72,6 +74,7 @@ import {
   myNotifications,
   type FlowFilters,
   type FlowGroupBy,
+  type FlowKind,
   type HostName,
   type TopDimension,
   type NotificationRule,
@@ -85,7 +88,7 @@ import { fetchMySSO, fetchSignInMethods, fetchSSOSettings } from "@/lib/sso"
 import { fetchTokens, fetchUserTokens } from "@/lib/tokens"
 import { fetchTwoFactor, fetchTwoFactorPolicy } from "@/lib/two-factor"
 import { fetchProfile, fetchSessions, fetchUsers } from "@/lib/users"
-import { fetchLogCount, fetchLogFacets, fetchLogHistogram, fetchLogs, fetchLogSession, type LogApi } from "@/lib/logs"
+import { fetchLogCount, fetchLogDeleteCount, fetchLogFacets, fetchLogHistogram, fetchLogs, fetchLogSession, type LogApi } from "@/lib/logs"
 import { fetchSystemLogLevel } from "@/lib/system-logs"
 import { pollEvery, resolveRange, type TimeRange } from "@/lib/time-range"
 import type { Dimension } from "@/lib/logs"
@@ -115,7 +118,13 @@ export const roots = {
   hostSummary: ["host-summary"],
   hostTraffic: ["host-traffic"],
   hostPeers: ["host-peers"],
+  logCount: ["log-count"],
+  logStore: ["log-store"],
+  flowStore: ["flow-store"],
 } as const
+
+/** Reaches everything read from a log API: the lines, their facets, groups and chart. */
+export const logsRoot = (api: LogApi) => [api.base]
 
 // ---------------------------------------------------------------------------------------------
 // Time ranges
@@ -161,15 +170,18 @@ function rangeInfiniteQuery<TData, TPage, const TKey extends readonly unknown[]>
     getNextPageParam: (last: TData, pages: TData[]) => TPage | undefined
     enabled?: boolean
     keep?: boolean
+    /** Polls only while one page is loaded: a poll fetches every page again. */
+    pollOnePage?: boolean
   },
 ) {
+  const poll = pollOf(range, ms)
   return infiniteQueryOptions({
     queryKey: key(range.value),
     queryFn: o.queryFn,
     initialPageParam: o.initialPageParam,
     getNextPageParam: o.getNextPageParam,
     enabled: o.enabled,
-    refetchInterval: pollOf(range, ms),
+    refetchInterval: poll && o.pollOnePage ? (q) => ((q.state.data?.pages.length ?? 0) > 1 ? false : poll) : poll,
     placeholderData: o.keep ? keepPreviousData : undefined,
   })
 }
@@ -348,6 +360,16 @@ export const logCountQuery = (range: TimeRange, param: "mention" | "device", val
     keep: true,
   })
 
+/** How many lines a delete would take. */
+export const logDeleteCountQuery = (query: string, enabled: boolean) =>
+  queryOptions({
+    queryKey: ["log-count", "delete", query],
+    queryFn: ({ signal }) => fetchLogDeleteCount(new URLSearchParams(query), signal),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+
 export const logHistogramQuery = (
   range: TimeRange,
   ms: number,
@@ -359,22 +381,36 @@ export const logHistogramQuery = (
     keep: true,
   })
 
+/** `q` over the range as it is now: a preset's end moves on, and `q` may be from an earlier render. */
+function overRange(q: URLSearchParams, range: TimeRange): URLSearchParams {
+  const { from, to } = resolveRange(range)
+  const next = new URLSearchParams(q)
+  next.set("from", from.toISOString())
+  next.set("to", to.toISOString())
+  return next
+}
+
+/** The filters of `q` alone, for a key: with a range that moves on, every render would be a new query. */
+const withoutRange = (q: URLSearchParams) => [...q].filter(([k]) => k !== "from" && k !== "to").map((kv) => kv.join("=")).join("&")
+
+/** `ms` is how often the lines are fetched again while one page of them is loaded. */
 export const logLinesQuery = (
   range: TimeRange,
   api: LogApi,
-  p: { tailQuery: string; filterQuery: URLSearchParams; enabled: boolean },
+  p: { tailQuery: string; filterQuery: URLSearchParams; enabled: boolean; ms: number | false },
 ) =>
-  rangeInfiniteQuery(range, false, (r) => [api.base, "lines", r, p.tailQuery], {
-    queryFn: ({ pageParam, signal }) => fetchLogs(api, p.filterQuery, pageParam, signal),
+  rangeInfiniteQuery(range, p.ms, (r) => [api.base, "lines", r, p.tailQuery], {
+    queryFn: ({ pageParam, signal }) => fetchLogs(api, overRange(p.filterQuery, range), pageParam, signal),
     initialPageParam: "",
     getNextPageParam: (last) => last.next || undefined,
     enabled: p.enabled,
     keep: true,
+    pollOnePage: true,
   })
 
 export const logFacetsQuery = (range: TimeRange, api: LogApi, tailQuery: string, filterQuery: URLSearchParams) =>
   rangeQuery(range, false, (r) => [api.base, "facets", r, tailQuery], {
-    queryFn: ({ signal }) => fetchLogFacets(api, filterQuery, signal),
+    queryFn: ({ signal }) => fetchLogFacets(api, overRange(filterQuery, range), signal),
     keep: true,
   })
 
@@ -387,8 +423,8 @@ export const logGroupLinesQuery = (
   q: URLSearchParams,
   enabled: boolean,
 ) =>
-  rangeInfiniteQuery(range, false, (r) => [api.base, "group", dimension, value, r, q.toString()], {
-    queryFn: ({ pageParam, signal }) => fetchLogs(api, q, pageParam, signal),
+  rangeInfiniteQuery(range, false, (r) => [api.base, "group", dimension, value, r, withoutRange(q)], {
+    queryFn: ({ pageParam, signal }) => fetchLogs(api, overRange(q, range), pageParam, signal),
     initialPageParam: "",
     getNextPageParam: (last) => last.next || undefined,
     enabled,
@@ -595,16 +631,35 @@ export const snmpDeviceQuery = (id: string) =>
   })
 
 export const flowStoreQuery = () =>
-  queryOptions({ queryKey: ["flow-store"], queryFn: ({ signal }) => fetchFlowStore(signal), refetchInterval: minute })
+  queryOptions({ queryKey: roots.flowStore, queryFn: ({ signal }) => fetchFlowStore(signal), refetchInterval: minute })
+
+/** What deleting Flow Data older than so many days would delete. */
+export const oldFlowDataQuery = (kinds: FlowKind[], olderThanDays: number | undefined) =>
+  queryOptions({
+    queryKey: [...roots.flowStore, "old", kinds, olderThanDays],
+    queryFn: ({ signal }) => fetchOldFlowData(kinds, olderThanDays!, signal),
+    enabled: olderThanDays !== undefined,
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
 
 export const logStoreQuery = (enabled = true) =>
   queryOptions({
-    queryKey: ["log-store"],
+    queryKey: roots.logStore,
     queryFn: ({ signal }) => fetchLogStore(signal),
     enabled,
     retry: false,
     staleTime: minute,
     refetchInterval: 30_000,
+  })
+
+/** What each Data Source takes of the Log Store. Asks again soon while the server is still measuring. */
+export const logStoreSizesQuery = () =>
+  queryOptions({
+    queryKey: [...roots.logStore, "sizes"],
+    queryFn: ({ signal }) => fetchLogStoreSizes(signal),
+    retry: false,
+    refetchInterval: (q) => (q.state.data?.complete === false ? 2000 : minute),
   })
 
 export const storageQuery = () =>

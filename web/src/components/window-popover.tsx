@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query"
-import { X } from "lucide-react"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react"
 import { useLocation } from "react-router"
 
@@ -89,8 +88,7 @@ function CountedOver({ result }: { result: { from: string; to: string } }) {
  * What to do with a window picked on a time chart: zoom every card to it, or open Flows, Logs or DNS on it.
  * It sits inside the chart's box (its parent element), so Tab from the chart reaches it, and Escape returns
  * focus there. A press outside `boundary` closes it and keeps the window (`onDismiss`); Escape and the Clear
- * button clear the window (`onClear`). `clearButton` is false where the page shows its own. `format` reads the
- * `peaks`. The Logs pivot needs logs:read and a Log Store, the DNS pivot a DNS Data Source.
+ * button clear the window (`onClear`). `format` reads the `peaks`. The Logs pivot needs logs:read and a Log Store, the DNS pivot a DNS Data Source.
  */
 export function WindowPopover({
   window: w,
@@ -101,7 +99,6 @@ export function WindowPopover({
   boundary,
   onDismiss,
   onClear,
-  clearButton = true,
 }: {
   window: Selection
   subject: WindowSubject
@@ -111,7 +108,6 @@ export function WindowPopover({
   boundary: RefObject<HTMLElement | null>
   onDismiss: () => void
   onClear: () => void
-  clearButton?: boolean
 }) {
   const { setWindow } = useTimeRange()
   const { search, pathname } = useLocation()
@@ -158,19 +154,33 @@ export function WindowPopover({
       onPointerUp={(e) => e.stopPropagation()}
       className="relative mt-2 flex flex-col gap-2 rounded-lg bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10 sm:absolute sm:top-2 sm:left-(--popover-left) sm:z-20 sm:mt-0 sm:w-(--popover-width)"
     >
-      <div className={clearButton ? "min-w-0 pr-7" : "min-w-0"}>
+      <div className="min-w-0">
         <p className="text-sm font-medium tabular-nums">{words}</p>
         <p className="text-xs text-muted-foreground tabular-nums">{peakSentence(peaks, format)}</p>
       </div>
-      <Button
-        size="sm"
-        onClick={() => {
-          chart()?.focus()
-          setWindow(from, to)
-        }}
-      >
-        Zoom everything to this window
-      </Button>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          className="flex-1"
+          onClick={() => {
+            chart()?.focus()
+            setWindow(from, to)
+          }}
+        >
+          Zoom everything to this window
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          title="Clear the selection (Esc)"
+          onClick={() => {
+            onClear()
+            chart()?.focus()
+          }}
+        >
+          Clear
+        </Button>
+      </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <Link to={pivots.flows} className={pivotClass}>
           Flows
@@ -187,22 +197,6 @@ export function WindowPopover({
         )}
       </div>
       <TopTalker subject={subject} window={w} />
-      {/* Last in the tab order, after what can be done with the window, though it sits at the top. */}
-      {clearButton && (
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label="Clear the selection"
-          title="Clear (Esc)"
-          className="absolute top-2 right-2"
-          onClick={() => {
-            onClear()
-            chart()?.focus()
-          }}
-        >
-          <X />
-        </Button>
-      )}
     </div>
   )
 }

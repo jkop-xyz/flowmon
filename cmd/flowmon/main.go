@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -287,8 +288,11 @@ func serve(stderr io.Writer) int {
 	logEngine = logRouter
 	defer logEngine.Close()
 	// Receivers write through the queue. It drains before the engine closes.
-	logRetentionDays := func() int { return int(math.Ceil(collectionSettings.Current().LogRetention.Hours() / 24)) }
-	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: logRetentionDays})
+	wholeDays := func(d time.Duration) int { return int(math.Ceil(d.Hours() / 24)) }
+	logRetentionDays := func() int { return wholeDays(collectionSettings.Current().LogRetention) }
+	logQueue := logstore.NewQueue(logEngine, logstore.QueueOptions{Logger: logsLogger, RetentionDays: func(source string) int {
+		return wholeDays(collectionSettings.Current().LogRetentionOf(source))
+	}})
 	closeLogs := sync.OnceFunc(func() {
 		logHandler.Detach()
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -307,9 +311,18 @@ func serve(stderr io.Writer) int {
 		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) },
 			func() { logHandler.Attach(logQueue) })
 	}
-	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
+	logPurges, err := logstore.LoadPurges(ctx, store)
+	if err != nil {
+		logger.Error("deleted Data Sources whose log lines are to be deleted", "err", err)
+		return 1
+	}
+	logKeeper := &logstore.Keeper{Engine: logEngine, Purges: logPurges, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
-			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
+			v := collectionSettings.Current()
+			own := map[string]time.Duration{}
+			maps.Copy(own, v.SourceLogRetention)
+			own[logstore.FlowmonSource] = min(v.SystemLogRetention, v.LogRetention)
+			return own
 		}, RetentionDays: logRetentionDays}
 	go logKeeper.Run(ctx, 10*time.Minute)
 
@@ -441,6 +454,8 @@ func serve(stderr io.Writer) int {
 		attribute(f)
 	}, component("reprocess"))
 	diskCap.Hold = func() bool { return reprocessor.Status().Running }
+	pruner := flowdata.NewPruner(pipelineCtx, data, pipeline.LateFor)
+	pruner.Hold, reprocessor.Hold = diskCap.Hold, pruner.Running
 	go maintain(pipelineCtx, component("retention"), component("rollup"), store, data, diskCap, pipeline, func() flowdata.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 
 	sourceEnv, err := datasource.FromEnviron(os.Environ())
@@ -811,11 +826,11 @@ func serve(stderr io.Writer) int {
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
 		NoFlowsWarning:    cfg.NoFlowsWarning,
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
-		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Engine: "duckdb", Mover: flowMover, Path: flowStorePath,
+		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Pruner: pruner, Engine: "duckdb", Mover: flowMover, Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
 		OTLP:    otlpKind.Handler(),
 		Journal: journalKind.Handler(),
-		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
+		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Purges: logPurges, Queue: logQueue, Sizes: logstore.NewSizes(logEngine), Path: logStorePath,
 			RetentionDays: logRetentionDays, Mover: logMover},
 		SystemLogs: &httpserver.SystemLogsOptions{Ring: ring, Levels: levels, Settings: collectionSettings, Dropped: logHandler.Dropped},
 		AppStore:   holder,
@@ -938,6 +953,9 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 		}
 		start = time.Now()
 		r := retention()
+		if diskCap.Hold() {
+			r.Raw = 0 // a Reprocess writes the Rollups of a day whose raw Flows go anew from none
+		}
 		dropped, err := flowdata.ApplyRetention(ctx, data, r, time.Now(), pipeline.LateFor())
 		if err != nil && ctx.Err() == nil {
 			logger.Error("applying retention", "err", err)

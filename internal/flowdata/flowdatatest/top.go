@@ -25,6 +25,7 @@ var topCases = []testCase{
 	{"MinuteTraffic", testMinuteTraffic},
 	{"UsageNow", testUsageNow},
 	{"UsageNowGroupsMACLessTrafficByPrefix", testUsageNowGroups},
+	{"UsageNowCountsMACLessTrafficForItsDevice", testUsageNowNoMAC},
 }
 
 var from, to = t0.Add(-time.Hour), t0

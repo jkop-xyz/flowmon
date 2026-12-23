@@ -37,6 +37,9 @@ func newSystemLogsServer(t *testing.T) *systemLogsServer {
 	ls := newLogServer(t, LogSearchLimits{}, func(o *Options) {
 		o.SystemLogs = &SystemLogsOptions{Ring: ss.ring, Levels: ss.levels, Settings: m}
 		o.LogStore.Queue, o.LogStore.Keeper, o.LogStore.RetentionDays = fakeQueue{}, fakeKeeper{}, func() int { return 30 }
+		o.LogStore.Sizes = fakeSizes(func(context.Context) (map[string]logstore.SourceUse, error) {
+			return map[string]logstore.SourceUse{logstore.FlowmonSource: {Lines: 5}, "ds-otlp": {Lines: 2}}, nil
+		})
 	})
 	ss.logServer = ls
 	now := ls.now
@@ -193,12 +196,12 @@ func TestSystemLogsRetentionIsSetHereAndAudited(t *testing.T) {
 func TestFlowmonSourceDoesNotLeakIntoLists(t *testing.T) {
 	s := newSystemLogsServer(t)
 	for who, c := range map[string]*client{"operator": s.operator, "viewer": s.viewer, "admin": s.admin} {
-		for _, path := range []string{"/api/log-store", "/api/sources"} {
+		for _, path := range []string{"/api/log-store", "/api/log-store/sizes", "/api/sources"} {
 			w := c.do("GET", path, "")
 			if w.Code != http.StatusOK && w.Code != http.StatusServiceUnavailable {
 				t.Fatalf("%s %s: %d", who, path, w.Code)
 			}
-			if has := strings.Contains(w.Body.String(), logstore.FlowmonSource); has != (who == "admin" && path == "/api/log-store") {
+			if has := strings.Contains(w.Body.String(), logstore.FlowmonSource); has != (who == "admin" && path != "/api/sources") {
 				t.Errorf("%s %s lists the Flowmon source: %v\n%s", who, path, has, w.Body.String())
 			}
 		}
@@ -211,6 +214,8 @@ func (fakeQueue) Stats() logstore.QueueStats { return logstore.QueueStats{Capaci
 func (fakeQueue) Counts() map[string]logstore.SourceCounts {
 	return map[string]logstore.SourceCounts{logstore.FlowmonSource: {Accepted: 5}, "ds-otlp": {Accepted: 2}}
 }
+
+func (fakeQueue) Forget(string) {}
 
 type fakeKeeper struct{}
 

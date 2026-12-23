@@ -149,7 +149,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) waitPhase(p storemove.Phase) storemove.Status {
 	r.t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
+	deadline := time.Now().Add(4 * time.Minute) // a move takes over a minute on a busy CI runner
 	for time.Now().Before(deadline) {
 		if s := r.mover.Status(); s.Phase == p {
 			return s

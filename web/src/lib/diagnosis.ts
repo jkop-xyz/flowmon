@@ -47,6 +47,12 @@ const words: Record<DiagnosisData["code"], (p: Record<string, string>, raw: stri
       fixes: ["port", "off"],
     }
   },
+  port_denied: (p) => ({
+    headline: `Flowmon isn't allowed to listen on ${[p.proto?.toUpperCase(), "port", p.port].filter(Boolean).join(" ")}`,
+    cause:
+      "Ports below 1024 need rights that Flowmon doesn't have, so this source receives nothing. Give it a port from 1024 up, such as 5514, and point the senders at that. If a sender can only use this port, have Docker publish it to the higher one.",
+    fixes: ["port", "off"],
+  }),
   connection_refused: (p) => ({
     headline: p.host ? `Nothing answers at ${p.host}${p.port ? `:${p.port}` : ""}` : "The connection was refused",
     cause: "The machine is there, but nothing listens on that port: the service is down, or the port is wrong.",

@@ -15,6 +15,8 @@ import { FormActions, FormError, Section, TimeAgo } from "@/components/page"
 import { NamedStatus, Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import { deletedWords, logsApi } from "@/lib/logs"
 import { IssuedKey, ReceiveAddress } from "@/components/source-receive"
 import { cn } from "@/lib/utils"
 import {
@@ -42,7 +44,7 @@ import {
   sourceEndpoint,
   sourceNote,
   } from "@/lib/sources"
-import { roots, sourcesQuery } from "@/lib/queries"
+import { logsRoot, roots, sourcesQuery } from "@/lib/queries"
 import { withSaved } from "@/lib/saved"
 
 /** After a save: what the server answered goes into the list at once, and the list is fetched again. */
@@ -289,6 +291,24 @@ function SourceDetails({
   )
 }
 
+/** Asks, in the question whether to delete a Data Source, whether its log lines go too. */
+function AlsoLines({ onChange }: { onChange: (on: boolean) => void }) {
+  const [on, setOn] = useState(false)
+  return (
+    <label className="flex items-center gap-2 py-1 text-foreground">
+      <Switch
+        checked={on}
+        onCheckedChange={(next) => {
+          setOn(next)
+          onChange(next)
+        }}
+        aria-label="Also delete its log lines"
+      />
+      Also delete its log lines
+    </label>
+  )
+}
+
 /** Adds a source of kind, or edits source. Secret fields left empty keep what is stored. */
 function SourceForm({
   kind,
@@ -350,12 +370,16 @@ function SourceForm({
     failed: "Couldn't make a new key",
   })
   const remove = useSaveMutation({
-    mutationFn: () => deleteSource(source!.id),
-    onSuccess: () => {
+    mutationFn: (lines: boolean) => deleteSource(source!.id, lines),
+    onSuccess: (deleted) => {
       refreshSources(queryClient)
+      if (deleted) void queryClient.invalidateQueries({ queryKey: logsRoot(logsApi) })
       if (root.current) onDeleted?.()
     },
-  }, { success: `${source?.name} deleted.`, failed: "Couldn't delete the Data Source" })
+  }, {
+    success: (_lines, deleted) => [`${source?.name} deleted.`, deleted && deletedWords(deleted)].filter(Boolean).join(" "),
+    failed: "Couldn't delete the Data Source",
+  })
   const confirm = useConfirm()
   const test = useMutation({ mutationFn: () => testSource({ ...input(), id: source?.id }) })
   const submit = (e: FormEvent) => {
@@ -414,13 +438,22 @@ function SourceForm({
             className="mr-auto text-destructive"
             disabled={remove.isPending}
             onClick={async () => {
+              let lines = false
               const ok = await confirm({
                 title: `Delete ${source.name}?`,
-                body: <p>It stops collecting. What it collected stays until its retention ends. Add it again to collect from it again.</p>,
+                body:
+                  kind.category === "logs" ? (
+                    <>
+                      <p>It stops collecting. Its log lines stay until their retention ends, unless you delete them too.</p>
+                      <AlsoLines onChange={(on) => (lines = on)} />
+                    </>
+                  ) : (
+                    <p>It stops collecting. What it collected stays until its retention ends. Add it again to collect from it again.</p>
+                  ),
                 confirmLabel: `Delete ${source.name}`,
                 destructive: true,
               })
-              if (ok) remove.mutate()
+              if (ok) remove.mutate(lines)
             }}
           >
             <Trash2 />

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Permission } from "@/lib/auth"
+import { lineCount } from "@/lib/logs"
 import { LogsPage } from "@/pages/logs-page"
 import { expectLinksCarryOnlyShared, sharedQuery } from "@/test/in-app-links"
 import { expectNoInternalIds } from "@/test/no-internal-ids"
@@ -39,12 +40,13 @@ const histogram = {
 const kinds = ["otlp", "journal", "syslog"].map((name) => ({ name, title: name, category: "logs", description: "", fields: [] }))
 
 const fetchMock = vi.fn()
+const sent = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => new URL(String(url), "http://x"))
 const requests = (prefix: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith(prefix))
 const logRequests = () => requests("/api/logs?")
 
 function renderLogs({ permissions, lines, sources, sourceFacets = [], at = "/logs" }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[]; at?: string }) {
-  fetchMock.mockImplementation((url: string) => {
-    const body = url.startsWith("/api/logs/facets")
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+    const body = url === "/api/log-store/sizes" ? { complete: true, sources: [] } : init?.method === "DELETE" ? { done: true, lines: 9059 } : url.startsWith("/api/logs/count") ? { count: 9059, cutShort: [] } : url.startsWith("/api/logs/facets")
       ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [] }
       : url.startsWith("/api/logs/histogram")
         ? histogram
@@ -70,6 +72,7 @@ const syslog = { id: "68ad50c30b7d1e7e", kind: "syslog", name: "Network devices"
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock.mockReset())
+  localStorage.clear()
   // Radix's Select, which the filter menus are, needs these in jsdom.
   Element.prototype.scrollIntoView = () => {}
   Element.prototype.hasPointerCapture = () => false
@@ -92,6 +95,7 @@ describe("the links on Logs", () => {
   })
 
   it("open a line's Device on the time range of the lines", async () => {
+    stubViewport(1600) // the Device comes after the host and the Data Source
     const device = { mac: "02:00:5e:00:00:20", label: "Mail server" }
     renderLogs({ permissions: admin, lines: [{ ...line, device }], sources: [syslog], at: "/logs?range=7d" })
     const link = await screen.findByRole("link", { name: "Mail server" })
@@ -100,17 +104,43 @@ describe("the links on Logs", () => {
 })
 
 describe("Logs and Flowmon's own lines", () => {
-  it("asks for the lines without Flowmon's own by default, and with them once the switch is on", async () => {
-    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+  const excluded = () => logRequests().map((u) => new URL(u, "http://x").searchParams.getAll("excludeSource").join())
+  const own = () => screen.getByRole("switch", { name: "Flowmon's own lines" })
+  const open = async (at?: string) => {
+    cleanup()
+    fetchMock.mockClear()
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog], at })
     await screen.findByText("session opened")
     expect(logRequests().length).toBeGreaterThan(0)
-    expect(logRequests().every((u) => new URL(u, "http://x").searchParams.getAll("excludeSource").join() === "flowmon")).toBe(true)
+  }
+
+  it("shows them until they are switched off, and remembers that", async () => {
+    await open()
+    expect(excluded().some(Boolean)).toBe(false)
 
     fetchMock.mockClear()
-    await userEvent.click(screen.getByRole("switch", { name: "Flowmon's own lines" }))
+    await userEvent.click(own())
     await screen.findByText("session opened")
-    expect(logRequests().length).toBeGreaterThan(0)
-    expect(logRequests().some((u) => new URL(u, "http://x").searchParams.has("excludeSource"))).toBe(false)
+    expect(excluded()).toContain("flowmon")
+    expect(own().getAttribute("aria-checked")).toBe("false")
+
+    await open()
+    expect(excluded().every((s) => s === "flowmon")).toBe(true)
+    // A link that asks for them, such as from Diagnostics, still shows them.
+    await open("/logs?own=1")
+    expect(excluded().some(Boolean)).toBe(false)
+
+    await open()
+    await userEvent.click(own())
+    await open()
+    expect(excluded().some(Boolean)).toBe(false)
+  })
+
+  it("says that no sender is set up while only Flowmon's own lines show", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [] })
+    await screen.findByText("session opened")
+    expect(screen.getByText(/new lines come only from Flowmon itself/)).toBeTruthy()
+    expect(screen.getByRole("link", { name: "Add a log sender" }).getAttribute("href")).toBe("/sources#kind-otlp")
   })
 
   it("offers the switch only to someone who may read Flowmon's own logs", async () => {
@@ -130,6 +160,8 @@ describe("Logs and Flowmon's own lines", () => {
     const { container } = renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
     await screen.findByText("session opened")
     await userEvent.click(screen.getByRole("button", { name: "Expand line" }))
+    // In its column, and in the line's details.
+    expect(screen.getByRole("link", { name: "Network devices" }).title).toBe("Network devices (syslog)")
     const source = screen.getByRole("link", { name: "Network devices (syslog)" })
     expect(source.getAttribute("href")).toBe(`/sources?syslog=${syslog.id}#kind-syslog`)
     expect(screen.getByRole("button", { name: "Filter on source Network devices (syslog)" })).toBeTruthy()
@@ -279,5 +311,119 @@ describe("Logs on a phone", () => {
     const sheet = await screen.findByRole("dialog", { name: "Filters" })
     expect(within(sheet).getByRole("combobox", { name: "Minimum severity" })).toBeTruthy()
     expect(within(sheet).getByRole("combobox", { name: "Host" })).toBeTruthy()
+  })
+})
+
+describe("the list of lines", () => {
+  it("is fetched again by Search with nothing changed, up to now", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T10:00:00Z") })
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    fetchMock.mockClear()
+    vi.setSystemTime(new Date("2026-12-08T10:05:00Z"))
+    await userEvent.click(screen.getByRole("button", { name: "Search" }))
+    await vi.waitFor(() => expect(logRequests()).toHaveLength(1))
+    expect(new URL(logRequests()[0], "http://x").searchParams.get("to")).toBe("2026-12-08T10:05:00.000Z")
+    expect(requests("/api/logs/histogram")).toHaveLength(1)
+    vi.useRealTimers()
+  })
+
+  it("shows the Data Source, and no App column when no line has an app", async () => {
+    renderLogs({ permissions: admin, lines: [{ ...line, app: "" }, { ...line, app: "", source: "flowmon", message: "own" }], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Details", "Time", "Severity", "Host", "Data Source", "Message"])
+    expect(screen.getByRole("link", { name: "Flowmon (internal)" })).toBeTruthy()
+  })
+
+  it("offers Flowmon itself as a Data Source while its lines are switched off", async () => {
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog], at: "/logs?own=0" })
+    await screen.findByText("session opened")
+    await userEvent.click(await screen.findByRole("combobox", { name: "Data Source" }))
+    await userEvent.click(await screen.findByRole("option", { name: "Flowmon (internal)" }))
+    await vi.waitFor(() => expect(logRequests().at(-1)).toContain("source=flowmon"))
+    expect(logRequests().at(-1)).not.toContain("excludeSource")
+  })
+
+  it("keeps the chart above it in Live tail", async () => {
+    vi.stubGlobal("EventSource", class { addEventListener() {} close() {} })
+    renderLogs({ permissions: admin, lines: [line], sources: [syslog] })
+    const legend = await screen.findByRole("group", { name: "Minimum severity" })
+    await userEvent.click(screen.getByRole("switch", { name: "Live tail" }))
+    expect(await screen.findByText("Waiting for lines that match.")).toBeTruthy()
+    expect(legend.isConnected).toBe(true)
+  })
+})
+
+describe("Delete lines", () => {
+  const open = async (at: string, permissions = admin, sources: unknown[] = [syslog]) => {
+    renderLogs({ permissions, lines: [line], sources, at })
+    await screen.findByText("session opened")
+  }
+  const button = () => screen.queryByRole("button", { name: "Delete lines" })
+  const confirm = async () => {
+    expect(await screen.findByText(lineCount(9059), { normalizer: (s) => s })).toBeTruthy()
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete lines" }))
+    await vi.waitFor(() => expect(sent()).toHaveLength(1))
+    return Object.fromEntries(sent()[0].searchParams)
+  }
+
+  it("is offered to those who may change Data Sources", async () => {
+    await open("/logs", ["read", "logs:read"])
+    expect(button()).toBeNull()
+  })
+
+  it("asks which Data Source, and never offers Flowmon's own lines", async () => {
+    const other = { ...syslog, id: "1111222233334444", name: "Servers" }
+    await open("/logs?source=flowmon", admin, [syslog, other])
+    await userEvent.click(button()!)
+    expect(screen.getByText(/Pick a Data Source to see/)).toBeTruthy()
+    expect(within(screen.getByRole("dialog")).getByRole<HTMLButtonElement>("button", { name: "Delete lines" }).disabled).toBe(true)
+    await userEvent.click(screen.getByRole("combobox", { name: "Data Source" }))
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(["Every Data Source", "Network devices (syslog)", "Servers (syslog)"])
+    await userEvent.click(screen.getByRole("option", { name: "Servers (syslog)" }))
+    expect(await confirm()).toMatchObject({ source: other.id })
+  })
+
+  it("takes the lines the page's filters match, narrowed to the less severe", async () => {
+    await open(`/logs?source=${syslog.id}&app=dns&own=0`)
+    await userEvent.click(button()!)
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "Lines that match this page's filters" }).getAttribute("aria-checked")).toBe("true")
+    await userEvent.click(screen.getByRole("combobox", { name: "Severity" }))
+    await userEvent.click(await screen.findByRole("option", { name: "Only debug" }))
+    const q = await confirm()
+    expect(q).toMatchObject({ source: syslog.id, app: "dns", atMost: "debug" })
+    expect(q.from && q.to).toBeTruthy()
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("takes old lines of every Data Source, but never Flowmon's own", async () => {
+    const other = { ...syslog, id: "1111222233334444", name: "Servers" }
+    await open("/logs", admin, [syslog, other])
+    await userEvent.click(button()!)
+    await userEvent.click(screen.getByRole("combobox", { name: "Data Source" }))
+    await userEvent.click(await screen.findByRole("option", { name: "Every Data Source" }))
+    await userEvent.click(screen.getByRole("radio", { name: "Old lines" }))
+    const days = screen.getByRole("spinbutton", { name: "Older than (days)" })
+    await userEvent.clear(days)
+    expect(within(screen.getByRole("dialog")).getByRole<HTMLButtonElement>("button", { name: "Delete lines" }).disabled).toBe(true)
+    await userEvent.type(days, "30")
+    const q = await confirm()
+    expect(sent()[0].searchParams.getAll("source")).toEqual([syslog.id, other.id])
+    expect(Math.round((Date.now() - new Date(q.to).getTime()) / 86_400_000)).toBe(30)
+    expect(q.from).toBeUndefined()
+  })
+
+  it("takes all lines of a Data Source up to now", async () => {
+    await open(`/logs?source=${syslog.id}`)
+    await userEvent.click(button()!)
+    expect(await confirm()).toEqual({ source: syslog.id, to: expect.any(String) })
+  })
+
+  it("takes every line of one that is gone, and lets go of it", async () => {
+    await open("/logs?source=5e1a3d1cc7027547")
+    await userEvent.click(button()!)
+    expect(screen.getByText(/This Data Source was deleted/)).toBeTruthy()
+    expect(await confirm()).toEqual({ source: "5e1a3d1cc7027547" })
+    await vi.waitFor(() => expect(logRequests().at(-1)).not.toContain("source="))
   })
 })

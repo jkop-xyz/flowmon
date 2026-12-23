@@ -31,7 +31,11 @@ func TestConformance(t *testing.T) {
 	})
 }
 
-func TestPruneSource(t *testing.T) {
+func linesBefore(source string, cutoff time.Time) logstore.Filter {
+	return logstore.Filter{Sources: []string{source}, To: cutoff}
+}
+
+func TestDeleteLines(t *testing.T) {
 	ctx := context.Background()
 	e := open(t, clickhousetest.NewDatabase(t))
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
@@ -45,7 +49,7 @@ func TestPruneSource(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	n, err := e.PruneSource(ctx, "flowmon", now.Add(-7*24*time.Hour))
+	n, err := e.DeleteLines(ctx, linesBefore("flowmon", now.Add(-7*24*time.Hour)))
 	if err != nil || n != 2 {
 		t.Fatalf("pruned %d, %v; want 2", n, err)
 	}
@@ -63,7 +67,7 @@ func TestPruneSource(t *testing.T) {
 }
 
 // A delete costs what its day holds: the server reads nothing of the other days.
-func TestPruneSourceReadsItsOwnDaysOnly(t *testing.T) {
+func TestDeleteLinesReadsItsOwnDaysOnly(t *testing.T) {
 	ctx := context.Background()
 	e := open(t, clickhousetest.NewDatabase(t))
 	today := logstore.Day(time.Now())
@@ -74,7 +78,7 @@ func TestPruneSourceReadsItsOwnDaysOnly(t *testing.T) {
 		}
 	}
 	oldest := today.AddDate(0, 0, -2)
-	if n, err := e.PruneSource(ctx, "ds", oldest.AddDate(0, 0, 1)); err != nil || n != 5 {
+	if n, err := e.DeleteLines(ctx, linesBefore("ds", oldest.AddDate(0, 0, 1))); err != nil || n != 5 {
 		t.Fatalf("pruned %d, %v; want the 5 lines of the oldest day", n, err)
 	}
 	if err := e.write.Exec(ctx, `SYSTEM FLUSH LOGS`); err != nil {
@@ -107,8 +111,8 @@ func TestADeleteOfAnEarlierFlowmonIsWaitedFor(t *testing.T) {
 	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` UPDATE _row_exists = 0 IN PARTITION ID '`+partitionID(day)+`' WHERE source = 'ds' SETTINGS mutations_sync = 0`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.PruneSource(ctx, "ds", day.AddDate(0, 0, 1)); !errors.Is(err, logstore.ErrPruneQueued) {
-		t.Errorf("PruneSource while the delete waits: %v", err)
+	if _, err := e.DeleteLines(ctx, linesBefore("ds", day.AddDate(0, 0, 1))); !errors.Is(err, logstore.ErrDeleteQueued) {
+		t.Errorf("DeleteLines while the delete waits: %v", err)
 	}
 	if queued, err := e.unfinished(ctx); err != nil || len(queued) != 1 {
 		t.Errorf("deletes that wait: %v, %v; want the earlier one alone", queued, err)

@@ -2,7 +2,7 @@
 
 Flowmon keeps the logs of your servers and apps in its Log Store, apart from Flows (ADR 0008). Each sender is a Data Source on the Sources page, under **Logs**. Sending uses the Data Source's own key, not a user's API token, so disabling a user never stops log shipping. Syslog has no key to send, so a Syslog Data Source takes an allowlist of sender addresses instead (see below). Only Admins and Operators can read logs, because logs often hold secrets and personal data.
 
-Log lines are kept for the log retention (30 days unless changed under **Settings → Retention**, or `FLOWMON_RETENTION_LOGS`).
+Log lines are kept for the log retention: 30 days unless changed under **Settings → Storage → Retention**, on the **Log Store** row there, or with `FLOWMON_RETENTION_LOGS`. A Data Source can have a [retention of its own](#how-long-each-data-source-is-kept).
 
 ## The Logs page
 
@@ -12,12 +12,35 @@ Log lines are kept for the log retention (30 days unless changed under **Setting
 - **Context** on an expanded line: **± 2 min from this host** shows every line of the line's host in the four minutes around it, with the other filters cleared. For each address the line names, **Flows of this address around this time** opens the Flow Explorer, and its Remote IP or Local Host page is a link too, as is the line's Device.
 - **Show session** on a line with a span ID lists every line of that span, in order.
 - **Group by** unit, container or app shows each group with its count; open one to read its lines.
+- **Refreshing.** While the top of the list is in view, new lines show up every 30 seconds. **Search** gets them at once.
 - **Live tail** follows new lines that match the filters, ignoring the time range. Scrolling down pauses it, and the "N new lines" pill resumes it.
 - A regex searches at most the newest 24 hours of the range, and the page says so when it cuts the range.
 
+### How long each Data Source is kept
+
+The table under Settings → Storage → Log Store has a row for each Data Source that sent lines since Flowmon started or has lines stored.
+
+- **Stored** is about how much of the Log Store its lines take. No engine keeps count of that, so Flowmon divides the store's size by the length of the lines' text.
+- **Kept for** is how long its lines stay. Press it to give one Data Source a time of its own, shorter or longer than the log retention: a noisy router 7 days, say, and your servers 90. The other Data Sources keep the log retention.
+
+Lines go a whole day (UTC) at a time, within ten minutes of being too old. The disk budget (`FLOWMON_LOG_STORE_MAX_GB`) still drops the oldest day of every Data Source when it is full.
+
+The built-in store compresses the lines by itself. ClickHouse does too.
+
+### Deleting lines
+
+Retention deletes old lines by itself. To delete some now, press **Delete lines** on the Logs page. This needs the right to change Data Sources. Pick the Data Source, or every one, then choose between all lines, those older than a number of days, and those that the page's filters match. You can narrow it to the less severe ones, such as only `debug`. The dialog says how many lines that is before anything is deleted. A source that goes on collecting keeps every line that arrives afterwards.
+
+- **With the Data Source.** When you delete a Data Source that collects logs, **Also delete its log lines** takes the lines with it. Without it they stay until their retention ends, under "deleted source". Pick that name in the filter to delete them later.
+- **In Settings.** The table under Settings → Storage → Log Store has a bin on each Data Source's row that opens the same dialog, and **Delete old lines** for all of them at once. A deleted source's row goes with its lines.
+- **In the background.** A large delete goes on after the dialog has closed, also over a restart, and is tried again while the Log Store can't be reached.
+- **Not undoable.** Only a backup has the lines afterwards. Flowmon's own lines can't be deleted here; [their retention](#diagnostics-system-logs) decides how long they stay.
+
+The built-in store frees the space at once. On ClickHouse it is free once the server has merged the day's parts.
+
 ## Diagnostics (System logs)
 
-**Diagnostics** (Settings → Diagnostics, Admins only) shows what Flowmon itself logs, so you can troubleshoot without `docker logs` or a restart. It has the Logs page's table, filters, Live tail and Download, with a **Component** filter (`collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `datasource.syslog`, `notify`, `auth`, `http`, `logs` and others). **Download** saves the lines shown as JSON Lines, to attach to a bug report. "System logs around this time" on a Data Source health or Flow collection Event in Activity opens the page at the minutes around it. An Event about a Device, a Local Host or an Exporter links instead to its own lines on the Logs page around that time ("Log lines from this Device around this time"), for those who may read Logs. The Logs page hides Flowmon's own lines until you turn on **Flowmon's own lines** (Admins only).
+**Diagnostics** (Settings → Diagnostics, Admins only) shows what Flowmon itself logs, so you can troubleshoot without `docker logs` or a restart. It has the Logs page's table, filters, Live tail and Download, with a **Component** filter (`collector`, `ingest`, `rollup`, `retention`, `datasource.adguard`, `datasource.snmp`, `datasource.syslog`, `notify`, `auth`, `http`, `logs` and others). **Download** saves the lines shown as JSON Lines, to attach to a bug report. "System logs around this time" on a Data Source health or Flow collection Event in Activity opens the page at the minutes around it. An Event about a Device, a Local Host or an Exporter links instead to its own lines on the Logs page around that time ("Log lines from this Device around this time"), for those who may read Logs. The Logs page shows Flowmon's own lines among the others. Turn off **Flowmon's own lines** to hide them; the browser remembers it. The lines and the switch are for Admins only.
 
 - **Log level.** Starts at `FLOWMON_LOG_LEVEL`. Switch it to Debug, Info, Warn or Error for 15 minutes, 1 hour or until restart. It goes back to the starting level by itself, so debug logging isn't left on by mistake. The page shows the level and when it goes back. The change applies to the container's own log too. The change goes in the audit log with its real end time, and so does the return: by itself after the time set, or at the next start when a restart ended it.
 - **Debug records** say what the collector received (one summary a minute, not one record per datagram), each Data Source poll, each Rule evaluation and delivery attempt, OIDC sign-in steps, migrations, and Rollup and retention runs.
@@ -265,7 +288,7 @@ Send over TCP or TLS where the device can. UDP has no acknowledgement, so a burs
 
 1. On **Sources → Logs**, choose **Add Syslog** and name it after the sender or the group of senders, for example "Routers".
 2. **Allowed senders** is required: the addresses and networks Flowmon accepts lines from, such as `192.168.88.1, 192.0.2.0/24`. Anything else is counted and dropped, never stored. The row shows the count as a warning, with the latest address that was turned away.
-3. Choose the listeners. UDP and TCP are on by default at port 514, and TLS is off, at 6514. Two Syslog Data Sources can't use the same port and protocol.
+3. Choose the listeners. UDP and TCP are on by default at port 5514, and TLS is off, at 6514. A source added before version 2.8.1 keeps the ports it had. Two Syslog Data Sources can't use the same port and protocol.
 4. Set the **time zone of senders** if your devices don't use Flowmon's own zone (see below).
 
 The row's health is **Last line received** and how many lines arrived in the last minute. A Data Source whose port can't be bound (taken, or needing privileges) shows the error as **Failing** and tries again every 15 seconds. The other listeners keep working, and the row stays Failing until every listener is up.
@@ -276,7 +299,7 @@ Flowmon takes no key for syslog, because the protocol has none. The allowlist is
 
 Port 514 is below 1024, so the program that binds it needs privileges. Flowmon's image runs as an unprivileged user (UID 10001), and nothing here uses `sudo` or changes capabilities on the host. Pick one:
 
-- **A high port.** Set the Data Source's ports to `5514` (UDP and TCP) and `6514` (TLS) and point the devices at those. Nothing else is needed, and it works with the host networking of the example `compose.yaml`. Devices that can't change the port need one of the next two.
+- **A high port.** Leave the Data Source's ports at `5514` (UDP and TCP) and `6514` (TLS) and point the devices at those. Nothing else is needed, and it works with the host networking of the example `compose.yaml`. Devices that can't change the port need one of the next two.
 - **A port mapping** (Docker's bridge network, not host networking). Flowmon listens on `5514` inside the container and Docker publishes it as `514`:
 
   ```yaml
@@ -307,14 +330,22 @@ To use your own certificate, set **TLS certificate file** and **TLS key file** t
 
 In every example the Flowmon host is `192.168.88.2`. Check the options against your device's version: vendors rename them.
 
-**MikroTik RouterOS.** Add a remote action and send some topics to it:
+**MikroTik RouterOS.** Add a remote action, and one rule that sends everything except the detail:
 
 ```
-/system logging action add name=flowmon target=remote remote=192.168.88.2 remote-port=514 bsd-syslog=yes
-/system logging add action=flowmon topics=info,warning,error,critical,firewall
+/system logging action add name=flowmon target=remote remote=192.168.88.2 remote-port=5514 bsd-syslog=yes
+/system logging add action=flowmon topics=!debug,!packet
 ```
 
-With `bsd-syslog=yes` a line carries a time and the router's identity. Without it, RouterOS sends no time and no host: Flowmon then stores the line at the time it arrived, with the sender's address as the host. RouterOS 7 can also send over TCP with `remote-protocol=tcp` on versions that have the option. The topics become the app (the first topic) and the field `topics`.
+Newer versions of RouterOS 7 have `remote-log-format=syslog` instead of `bsd-syslog=yes`. RouterOS sends this format over UDP.
+
+- **Leave topics out with `!`, in the same rule.** To send everything but DNS and DHCP lines as well: `topics=!debug,!packet,!dns,!dhcp`. Remove other rules that use this action, or their lines arrive twice.
+- **Don't list several severities in one rule.** A rule matches only lines that have all of its topics, so `topics=info,warning` sends nothing. The router's own log still shows the lines, because it has rules of its own. To send only some severities, add one rule for each: `topics=warning`, `topics=error`, `topics=critical`.
+- **`regex` and `prefix` don't choose topics.** `regex` (in newer versions of RouterOS 7) keeps the lines whose message matches it, for example `topics=firewall regex="dst-port=22"`. `prefix` only adds text in front of the message.
+- **Keep the BSD syslog format.** With it a line carries a time and the router's identity. Without it, RouterOS sends no time and no host: Flowmon then stores the line at the time it arrived, with the sender's address as the host.
+- **Keep `!debug` and `!packet`** unless you are looking for something. They write several lines for every DNS query or packet. Lines you no longer want can be deleted on the Logs page (see [Deleting lines](#deleting-lines)).
+
+The topics become the app (the first topic) and the field `topics`, and give the severity when the line has no other.
 
 **UniFi.** In the Network application, under **Settings → System → Control Plane → Remote Logging**, enable remote syslog and enter Flowmon's address and port. UniFi sends over UDP. Access points and switches write their host as `model,mac,firmware`; Flowmon keeps the model as the host and the other parts as the fields `unifi_mac` and `unifi_firmware`.
 
@@ -322,13 +353,13 @@ With `bsd-syslog=yes` a line carries a time and the router's identity. Without i
 
 ```sh
 uci set system.@system[0].log_ip='192.168.88.2'
-uci set system.@system[0].log_port='514'
+uci set system.@system[0].log_port='5514'
 uci set system.@system[0].log_proto='tcp'
 uci commit system
 /etc/init.d/log restart
 ```
 
-**pfSense.** Under **Status → System Logs → Settings**, tick **Enable Remote Logging**, enter `192.168.88.2:514` as a remote log server and choose the contents to send. The default BSD format has no host after the time on some versions: the host is then the sender's address. pfSense sends over UDP on versions without a protocol choice.
+**pfSense.** Under **Status → System Logs → Settings**, tick **Enable Remote Logging**, enter `192.168.88.2:5514` as a remote log server and choose the contents to send. The default BSD format has no host after the time on some versions: the host is then the sender's address. pfSense sends over UDP on versions without a protocol choice.
 
 **OPNsense.** Under **System → Settings → Logging → Targets**, add a target with transport `UDP`, `TCP` or `TLS`, the host and port. Tick **RFC 5424** to send the newer format with structured data, which Flowmon turns into fields (`meta.sequenceId`). For TLS, add a certificate if the target needs one.
 
@@ -338,7 +369,7 @@ uci commit system
 
 ```sh
 docker run --log-driver syslog \
-  --log-opt syslog-address=tcp://192.168.88.2:514 \
+  --log-opt syslog-address=tcp://192.168.88.2:5514 \
   --log-opt tag="{{.Name}}" \
   myimage
 ```
@@ -348,7 +379,7 @@ or for all containers in `/etc/docker/daemon.json`, then restart Docker:
 ```json
 {
   "log-driver": "syslog",
-  "log-opts": { "syslog-address": "tcp://192.168.88.2:514", "tag": "{{.Name}}" }
+  "log-opts": { "syslog-address": "tcp://192.168.88.2:5514", "tag": "{{.Name}}" }
 }
 ```
 
@@ -383,9 +414,9 @@ The Sources page shows each count as a warning on the row, since the Source last
 From a machine on the allowlist, with `logger` from util-linux or `ncat`:
 
 ```sh
-logger --server 192.168.88.2 --port 514 --udp --rfc5424 --tag test "hello from UDP"
-logger --server 192.168.88.2 --port 514 --tcp --rfc5424 --tag test "hello from TCP"
-printf '<14>Dec  9 10:15:01 myrouter test: hello from ncat\n' | ncat 192.168.88.2 514
+logger --server 192.168.88.2 --port 5514 --udp --rfc5424 --tag test "hello from UDP"
+logger --server 192.168.88.2 --port 5514 --tcp --rfc5424 --tag test "hello from TCP"
+printf '<14>Dec  9 10:15:01 myrouter test: hello from ncat\n' | ncat 192.168.88.2 5514
 ```
 
 The row on **Sources** then shows "Last line received". If it says "Nothing yet", check that the Data Source is on, that the sender's address is in **Allowed senders** (a warning on the row counts what was turned away), and that no firewall blocks the port.

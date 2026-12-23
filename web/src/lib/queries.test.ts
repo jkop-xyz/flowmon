@@ -39,7 +39,7 @@ const ofRange = (range: ReturnType<typeof parse>): Record<string, Built> => ({
     false,
   ],
   groups: [q.explorerGroupsQuery(range, { exporter: "", filters, group: "host", enabled: true }), false],
-  lines: [q.logLinesQuery(range, logsApi, { tailQuery: "", filterQuery: none, enabled: true }), false],
+  lines: [q.logLinesQuery(range, logsApi, { tailQuery: "", filterQuery: none, enabled: true, ms: false }), false],
   facets: [q.logFacetsQuery(range, logsApi, "", none), false],
   groupLines: [q.logGroupLinesQuery(range, logsApi, "host", "v", none, true), false],
 })

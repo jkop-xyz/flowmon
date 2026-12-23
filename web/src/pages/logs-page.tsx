@@ -36,7 +36,18 @@ export function LogsPage() {
       <LogBrowser
         api={logsApi}
         histogram
+        canDelete={canAdd}
         ownLines={canSeeSystem}
+        notice={
+          showEmpty && canSeeSystem ? (
+            <p className="text-sm text-muted-foreground">
+              No log sender is set up yet, so new lines come only from Flowmon itself.{" "}
+              <Link to={addLink} className="underline underline-offset-4">
+                {canAdd ? "Add a log sender" : "See the log senders"}
+              </Link>
+            </p>
+          ) : undefined
+        }
         emptyWhenNoLines={
           showEmpty ? (
             <EmptyState

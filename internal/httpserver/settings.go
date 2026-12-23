@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/appstore"
+	"github.com/jkop-xyz/flowmon/internal/logstore"
 	"github.com/jkop-xyz/flowmon/internal/settings"
 )
 
@@ -42,8 +43,11 @@ type settingsJSON struct {
 	Line          lineJSON                 `json:"line"`
 	LocalNetworks localNetworksJSON        `json:"localNetworks"`
 	Retention     map[string]retentionJSON `json:"retention"`
-	MinDays       int                      `json:"minRetentionDays"`
-	MaxDays       int                      `json:"maxRetentionDays"`
+	// LogSourceDays is how many days the lines of a Data Source are kept, by its ID, when
+	// that isn't retention.logs.
+	LogSourceDays map[string]float64 `json:"logSourceRetentionDays"`
+	MinDays       int                `json:"minRetentionDays"`
+	MaxDays       int                `json:"maxRetentionDays"`
 }
 
 func prefixStrings(ps []netip.Prefix) []string {
@@ -56,10 +60,15 @@ func prefixStrings(ps []netip.Prefix) []string {
 
 func toSettingsJSON(m *settings.Manager) settingsJSON {
 	v, l := m.Current(), m.Locks()
+	own := map[string]float64{}
+	for source, keep := range v.SourceLogRetention {
+		own[source] = keep.Hours() / 24
+	}
 	return settingsJSON{
-		PublicURL:    publicURLJSON{Value: v.PublicURL, Locked: l.PublicURL, Env: "FLOWMON_PUBLIC_URL"},
-		LearningDays: v.LearningDays,
-		Line:         lineJSON{v.Line.Down, v.Line.Up},
+		LogSourceDays: own,
+		PublicURL:     publicURLJSON{Value: v.PublicURL, Locked: l.PublicURL, Env: "FLOWMON_PUBLIC_URL"},
+		LearningDays:  v.LearningDays,
+		Line:          lineJSON{v.Line.Down, v.Line.Up},
 		LocalNetworks: localNetworksJSON{Value: prefixStrings(v.LocalNetworks), Defaults: prefixStrings(m.DefaultLocalNetworks()),
 			Locked: l.LocalNetworks, Env: "FLOWMON_LOCAL_NETWORKS"},
 		Retention: map[string]retentionJSON{
@@ -123,9 +132,12 @@ func registerSettings(rt *router, opts Options) {
 		var req struct {
 			LocalNetworks []string           `json:"localNetworks"`
 			Retention     map[string]float64 `json:"retentionDays"`
-			Line          *lineJSON          `json:"line"`
-			PublicURL     *string            `json:"publicUrl"`
-			LearningDays  *int               `json:"learningDays"`
+			// LogSources sets how long the lines of single Data Sources are kept; null makes
+			// it retention.logs again.
+			LogSources   map[string]*float64 `json:"logSourceRetentionDays"`
+			Line         *lineJSON           `json:"line"`
+			PublicURL    *string             `json:"publicUrl"`
+			LearningDays *int                `json:"learningDays"`
 		}
 		if !readJSON(w, r, &req) {
 			return
@@ -143,6 +155,20 @@ func registerSettings(rt *router, opts Options) {
 					return
 				}
 				u.LocalNetworks = append(u.LocalNetworks, p)
+			}
+		}
+		for source, days := range req.LogSources {
+			if source == logstore.FlowmonSource {
+				errorJSON(w, http.StatusBadRequest, "how long Flowmon's own logs are kept is set under Diagnostics")
+				return
+			}
+			if u.SourceLogs == nil {
+				u.SourceLogs = map[string]*time.Duration{}
+			}
+			u.SourceLogs[source] = nil
+			if days != nil {
+				d := time.Duration(*days * float64(24*time.Hour))
+				u.SourceLogs[source] = &d
 			}
 		}
 		for name, days := range req.Retention {

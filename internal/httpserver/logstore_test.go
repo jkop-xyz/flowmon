@@ -79,6 +79,30 @@ func TestStatusWithoutALogStore(t *testing.T) {
 	}
 }
 
+type fakeSizes func(ctx context.Context) (map[string]logstore.SourceUse, error)
+
+func (f fakeSizes) BySource(ctx context.Context) (map[string]logstore.SourceUse, error) {
+	return f(ctx)
+}
+
+func TestLogStoreSizes(t *testing.T) {
+	for _, c := range []struct {
+		sizes  fakeSizes
+		status int
+		want   string
+	}{
+		{func(context.Context) (map[string]logstore.SourceUse, error) {
+			return map[string]logstore.SourceUse{"b": {Lines: 1, Bytes: 10}, "a": {Lines: 2, Bytes: 20}}, nil
+		}, http.StatusOK, `{"complete":true,"sources":[{"source":"a","lines":2,"bytes":20},{"source":"b","lines":1,"bytes":10}]}`},
+		{func(context.Context) (map[string]logstore.SourceUse, error) { return nil, logstore.ErrUnavailable }, http.StatusServiceUnavailable, `{"error":"the log store can't be read"}`},
+	} {
+		rec := get(t, New(Options{UI: builtUI, LogStore: &LogStoreOptions{Engine: logstore.Unavailable(context.DeadlineExceeded), Sizes: c.sizes}}), "/api/log-store/sizes")
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != c.status || got != c.want {
+			t.Errorf("%d %s, want %d %s", rec.Code, got, c.status, c.want)
+		}
+	}
+}
+
 // A Log Store that couldn't be opened still has a card that says why, and the metrics
 // never show Flowmon's own source (/metrics has no user, so no system:logs).
 func TestLogStoreCardOnAnUnavailableStoreAndMetricsWithoutFlowmonSource(t *testing.T) {

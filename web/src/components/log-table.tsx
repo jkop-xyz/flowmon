@@ -7,14 +7,35 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { LG, MD, useMinWidth, XL } from "@/hooks/use-min-width"
+import { LG, MD, useMinWidth, XL, XXL } from "@/hooks/use-min-width"
 import { formatDateTime } from "@/lib/format"
 import { formatLogTime, lineOrigin, severityStyle, type Dimension, type LogLine } from "@/lib/logs"
 import { useSourceName } from "@/lib/names"
 import { cn } from "@/lib/utils"
 
-/** Which columns fit a table, which starts at 640px: the app or unit from 768px, the host from 1024px, the Device from 1280px (and only when a line has one). */
-type Columns = { app: boolean; host: boolean; device: boolean }
+type Origin = "host" | "source" | "device"
+
+/**
+ * Which columns that say where a line came from fit a table, which starts at 640px: the app or
+ * unit from 768px, then the host, the Data Source and the Device, one more from each of 1024px,
+ * 1280px and 1536px. A column no line has anything for makes room for the next.
+ */
+function useOrigins(lines: LogLine[], { compact, hideHost }: { compact?: boolean; hideHost?: boolean }) {
+  const md = useMinWidth(MD)
+  const fit = [useMinWidth(LG), useMinWidth(XL), useMinWidth(XXL)].filter(Boolean).length
+  const app = lines.some((l) => lineOrigin(l))
+  const origins: Origin[] = ["host", "source"]
+  if (lines.some((l) => l.device)) origins.push("device")
+  // A log with one host, Flowmon's own, has one Data Source too.
+  const shown = compact || hideHost ? [] : origins.slice(0, fit + (app || fit === 0 ? 0 : 1))
+  return { app: md && !compact && app, shows: (o: Origin) => shown.includes(o) }
+}
+
+/** Where a line came from, for a phone: its app or unit, else its Data Source. */
+function Whence({ line, host, among }: { line: LogLine; host: boolean; among: string[] }) {
+  const source = useSourceName(line.source, among)
+  return [host && line.host, lineOrigin(line) || (host && source.text)].filter(Boolean).join(" · ")
+}
 
 /** What a user can do from a line: narrow the view to one of its values, or open its Session. */
 export type LineActions = {
@@ -48,18 +69,16 @@ export function SeverityBadge({ line, fit }: { line: LogLine; fit?: boolean }) {
 }
 
 /**
- * Log Lines newest first, each a row: time, severity, host, app or unit, message. A row
- * expands to its whole message and every field. Compact leaves out the host and app columns,
- * for a narrow box such as the Session view; hideHost leaves the host out, for a log that has
- * one host. A phone shows each line as a list row with the whole message.
+ * Log Lines newest first, each a row: time, severity, where it came from, message. A row
+ * expands to its whole message and every field. Compact leaves out where lines came from,
+ * for a narrow box such as the Session view; hideHost leaves out the host and Data Source, for
+ * a log that has one of each. A phone shows each line as a list row with the whole message.
  */
 export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine[]; actions: LineActions; compact?: boolean; hideHost?: boolean }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const cols: Columns = {
-    app: useMinWidth(MD) && !compact,
-    host: useMinWidth(LG) && !compact && !hideHost,
-    device: useMinWidth(XL) && !compact && lines.some((l) => l.device),
-  }
+  const cols = useOrigins(lines, { compact, hideHost })
+  // So that deleted Data Sources can be told apart.
+  const sourceIds = [...new Set(lines.map((l) => l.source))]
   const keys = lineKeys(lines)
   // Lines of more than a day show their date.
   const withDate = lines.length > 1 && new Date(lines[0].time).getTime() - new Date(lines[lines.length - 1].time).getTime() > 12 * 3_600_000
@@ -91,7 +110,7 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
               </span>
               <SeverityBadge line={line} fit />
               <span className="ml-auto min-w-0 text-sm font-normal break-words text-muted-foreground">
-                {[!compact && !hideHost && line.host, lineOrigin(line)].filter(Boolean).join(" · ")}
+                <Whence line={line} host={!compact && !hideHost} among={sourceIds} />
               </span>
             </span>
           ),
@@ -121,14 +140,14 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
         {
           id: "time",
           header: "Time",
-          th: { className: withDate ? "w-[10.5rem]" : "w-[6.5rem]" },
-          className: "font-mono text-xs tabular-nums text-muted-foreground",
+          th: { className: withDate ? "w-[12rem]" : "w-[7.5rem]" },
+          className: "font-mono tabular-nums text-muted-foreground",
           td: (line) => ({ title: formatDateTime(line.time) }),
           cell: (line) => formatLogTime(line.time, withDate),
           phone: "hidden",
         },
         { id: "severity", header: "Severity", th: { className: "w-[5.75rem]" }, cell: (line) => <SeverityBadge line={line} />, phone: "hidden" },
-        cols.host && {
+        cols.shows("host") && {
           id: "host",
           header: "Host",
           th: { className: "w-[9rem]" },
@@ -137,7 +156,16 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
           cell: (line) => line.host,
           phone: "hidden",
         },
-        cols.device && {
+        cols.shows("source") && {
+          id: "source",
+          header: "Data Source",
+          th: { className: "w-[10rem]" },
+          className: "truncate",
+          td: () => ({ onClick: (e) => e.stopPropagation() }),
+          cell: (line) => <NamedSource id={line.source} among={sourceIds} short />,
+          phone: "hidden",
+        },
+        cols.shows("device") && {
           id: "device",
           header: "Device",
           th: { className: "w-[9rem]" },
@@ -150,7 +178,7 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
           id: "app",
           header: "App or unit",
           th: { className: "w-[11rem]" },
-          className: "truncate font-mono text-xs",
+          className: "truncate font-mono",
           td: (line) => ({ title: [line.unit, line.app, line.container].filter(Boolean).join(" · ") }),
           cell: (line) => lineOrigin(line),
           phone: "hidden",
@@ -158,7 +186,7 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
         {
           id: "message",
           header: "Message",
-          className: "font-mono text-xs",
+          className: "font-mono",
           td: (_, i) => ({ className: open.has(keys[i]) ? "whitespace-pre-wrap break-words" : "truncate" }),
           cell: (line) => line.message,
           phone: "body",
@@ -241,7 +269,7 @@ function LineDetail({ line, actions }: { line: LogLine; actions: LineActions }) 
           </Button>
         </div>
       )}
-      <dl className="grid grid-cols-[minmax(5rem,auto)_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs">
+      <dl className="grid grid-cols-[minmax(5rem,auto)_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         {entries.map((e) => (
           <div key={e.name} className="group/field col-span-2 grid grid-cols-subgrid items-start">
             <dt className="text-muted-foreground">{e.name}</dt>

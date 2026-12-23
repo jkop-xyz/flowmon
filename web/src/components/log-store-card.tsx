@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle } from "lucide-react"
 
+import { LogRetentionForm } from "@/components/collection-settings"
+import { DeleteOldLines, DeleteSourceLines } from "@/components/delete-lines"
 import { Link } from "@/components/link"
 import { NamedSource } from "@/components/named"
 import { Meter, Stat, StatGrid } from "@/components/stat"
@@ -11,14 +13,19 @@ import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { type LogStoreInfo } from "@/lib/api"
 import { formatBytes } from "@/lib/format"
+import { flowmonSource, lineCount } from "@/lib/logs"
 import type { Tone } from "@/lib/status"
+import { useCan } from "@/hooks/use-can"
 import { engineName } from "@/lib/stores"
-import { logStoreQuery } from "@/lib/queries"
+import { logStoreQuery, logStoreSizesQuery } from "@/lib/queries"
 import { ResponsiveTable } from "@/components/responsive-table"
+import { SourceRetention } from "@/components/source-retention"
 
 /** How big the Log Store is, what its disk budget did, and what each Data Source sent, as a row. It opens by itself when it needs a look. */
 export function LogStoreRow() {
   const query = useQuery(logStoreQuery())
+  const mayRead = useCan("logs:read")
+  const canDelete = useCan("sources:write") && mayRead
   const info = query.data
   const state = info && logStoreState(info)
   return (
@@ -44,14 +51,26 @@ export function LogStoreRow() {
         </>
       }
     >
-      <p className="text-sm text-muted-foreground">Log Lines from your servers and apps, in a file of their own.</p>
+      <p className="text-sm text-muted-foreground">
+        Log Lines from your servers and apps, in a file of their own.
+        {canDelete && (
+          <>
+            {" "}
+            To delete only those that a search finds, use the{" "}
+            <Link to="/logs" className="underline underline-offset-4">
+              Logs page
+            </Link>
+            .
+          </>
+        )}
+      </p>
       <RefreshError what="the Log Store's status" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={3} />
       ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the Log Store's status" error={query.error} />
       ) : (
-        <LogStoreDetails info={query.data} now={query.dataUpdatedAt} />
+        <LogStoreDetails info={query.data} now={query.dataUpdatedAt} canDelete={canDelete} />
       )}
     </CollapsibleRow>
   )
@@ -105,10 +124,22 @@ function LogStoreNote({ info }: { info: LogStoreInfo }) {
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
 const day = 86_400_000
 
-function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
+function LogStoreDetails({ info, now, canDelete }: { info: LogStoreInfo; now: number; canDelete: boolean }) {
   const budget = info.budget
   // The budget drops a day at a time, so while it limits history it drops about daily.
   const limiting = budget?.lastDrop !== undefined && now - new Date(budget.lastDrop).getTime() < 1.1 * day
+  const sizes = useQuery(logStoreSizesQuery())
+  const measured = sizes.data?.complete ? sizes.data.sources : undefined
+  // Those that sent something since Flowmon started, and those that only have lines from before.
+  const rows = [...info.sources, ...(measured ?? []).filter((m) => !info.sources.some((s) => s.source === m.source)).map((m) => ({ source: m.source, accepted: 0, refused: 0, failed: 0 }))]
+  const ids = rows.map((s) => s.source)
+  const stored = (source: string) => {
+    if (!measured) return <span className="text-muted-foreground">{sizes.isLoadingError ? "unknown" : "…"}</span>
+    const m = measured.find((x) => x.source === source)
+    return <span title={lineCount(m?.lines ?? 0)}>{formatBytes(m?.bytes ?? 0)}</span>
+  }
+  // Flowmon's own lines can't be deleted.
+  const bin = (source: string) => canDelete && source !== flowmonSource && <DeleteSourceLines source={source} seen={ids} />
   const share = info.maxBytes > 0 ? Math.min(1, info.usedBytes / info.maxBytes) : 0
 
   return (
@@ -179,45 +210,78 @@ function LogStoreDetails({ info, now }: { info: LogStoreInfo; now: number }) {
         />
         <Stat label="Engine" title="Where the Log Store keeps Log Lines." value={engineName(info.engine)} />
       </StatGrid>
+      <LogRetentionForm />
       <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Since Flowmon started</h3>
-        {info.sources.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">By Data Source</h3>
+          {canDelete && ids.some((id) => id !== flowmonSource) && <DeleteOldLines seen={ids} />}
+        </div>
+        <RefreshError what="what each Data Source takes" query={sizes} />
+        {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Data Source has sent logs yet.</p>
         ) : (
           <ResponsiveTable
             label="Log lines by Data Source"
-            rows={info.sources}
+            rows={rows}
             rowKey={(s) => s.source}
             columns={[
-              { id: "source", header: "Data Source", cell: (s) => <NamedSource id={s.source} among={info.sources.map((x) => x.source)} />, phone: "title" },
+              { id: "source", header: "Data Source", cell: (s) => <NamedSource id={s.source} among={ids} />, phone: "title" },
+              {
+                id: "stored",
+                header: "Stored",
+                numeric: true,
+                th: { title: "About what its lines take of the Log Store's data." },
+                cell: (s) => stored(s.source),
+                phone: "value",
+              },
+              {
+                id: "kept",
+                header: "Kept for",
+                numeric: true,
+                th: { title: "How long its lines are kept." },
+                cell: (s) => <SourceRetention source={s.source} among={ids} />,
+                phone: "hidden",
+              },
               {
                 id: "accepted",
                 header: "Accepted",
                 numeric: true,
+                th: { title: "Since Flowmon started." },
                 cell: (s) => s.accepted.toLocaleString(),
-                phone: { slot: "value", cell: (s) => `${s.accepted.toLocaleString()} accepted` },
+                phone: { slot: "detail", cell: (s) => `${s.accepted.toLocaleString()} accepted` },
               },
               {
                 id: "refused",
                 header: "Refused",
                 numeric: true,
-                th: { title: "Turned away because the write queue was full; the sender retries." },
+                th: { title: "Since Flowmon started: turned away because the write queue was full; the sender retries." },
                 cell: (s) => s.refused.toLocaleString(),
-                phone: { slot: "detail", cell: (s) => `${s.refused.toLocaleString()} refused` },
+                phone: { slot: "detail", cell: (s) => s.refused > 0 && `${s.refused.toLocaleString()} refused` },
               },
               {
                 id: "failed",
                 header: "Failed",
                 numeric: true,
-                th: { title: "Accepted but the Log Store couldn't write them." },
+                th: { title: "Since Flowmon started: accepted but the Log Store couldn't write them." },
                 cell: (s) => s.failed.toLocaleString(),
-                phone: { slot: "detail", cell: (s) => `${s.failed.toLocaleString()} failed` },
+                phone: { slot: "detail", cell: (s) => s.failed > 0 && `${s.failed.toLocaleString()} failed` },
               },
+              ...(canDelete ? [{ id: "actions", header: <span className="sr-only">Actions</span>, th: { className: "w-0" }, cell: (s: LogStoreInfo["sources"][number]) => bin(s.source), phone: "hidden" as const }] : []),
             ]}
+            open={(s) => ({
+              controls: (
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span>
+                    Kept for <SourceRetention source={s.source} among={ids} />
+                  </span>
+                  {bin(s.source)}
+                </div>
+              ),
+            })}
           />
         )}
         <p className="text-xs text-muted-foreground">
-          Write queue: {info.queue.queued.toLocaleString()} of {info.queue.capacity.toLocaleString()} lines waiting. When it's
+          Accepted, refused and failed count lines since Flowmon started. Write queue: {info.queue.queued.toLocaleString()} of {info.queue.capacity.toLocaleString()} lines waiting. When it's
           full, in lines or in memory, senders are told to retry later.
         </p>
       </div>

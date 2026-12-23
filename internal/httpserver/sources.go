@@ -3,11 +3,11 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"github.com/jkop-xyz/flowmon/internal/auth"
-	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 	"net/http"
 
+	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/datasource"
+	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
 // Sources configures and shows Data Sources. *datasource.Manager implements it.
@@ -102,16 +102,24 @@ func registerSources(rt *router, opts Options) {
 		opts.Logger.Info("data source key rotated", "source", st.ID, "kind", st.Kind, "name", st.Name, "by", currentUser(r.Context()))
 		writeJSON(w, http.StatusOK, st)
 	})
+	// Delete with lines=true deletes the Log Lines a Source collected too.
 	rt.handle(auth.SourcesWrite, "DELETE /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !available(w) {
 			return
 		}
-		id := r.PathValue("id")
+		id, lines := r.PathValue("id"), r.URL.Query().Get("lines") == "true"
+		if lines && !canPurge(w, opts) {
+			return
+		}
 		if sourceError(w, opts, "deleting a data source", opts.Sources.Delete(r.Context(), id)) {
 			return
 		}
 		opts.Logger.Info("data source deleted", "source", id, "by", currentUser(r.Context()))
-		w.WriteHeader(http.StatusNoContent)
+		if !lines {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		purgeSource(w, r, opts, id)
 	})
 	// Test checks settings before they are saved; with an id, empty passwords mean the
 	// stored ones.

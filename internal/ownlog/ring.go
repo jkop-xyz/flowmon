@@ -351,7 +351,7 @@ func (m matcher) match(l logstore.LogLine) bool {
 	if !in(f.Sources, l.Source) || !in(f.Hosts, l.Host) || !in(f.Apps, l.App) || !in(f.Units, l.Unit) || !in(f.Containers, l.Container) {
 		return false
 	}
-	if slices.Contains(f.ExcludeSources, l.Source) || (f.AtLeast != nil && l.Severity > *f.AtLeast) {
+	if slices.Contains(f.ExcludeSources, l.Source) || (f.AtLeast != nil && l.Severity > *f.AtLeast) || (f.AtMost != nil && l.Severity < *f.AtMost) {
 		return false
 	}
 	if m.re != nil && !m.re.MatchString(l.Message) {

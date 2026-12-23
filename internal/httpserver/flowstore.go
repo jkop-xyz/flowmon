@@ -44,6 +44,11 @@ type FlowStoreOptions struct {
 	Path string
 	// MaxBytes is FLOWMON_FLOW_STORE_MAX_GB; 0 means no cap.
 	MaxBytes int64
+	// Pruner drops old Flow Data on request; nil leaves the routes out.
+	Pruner interface {
+		Preview(ctx context.Context, r flowdata.Retention, now time.Time) (map[flowdata.Table][]time.Time, error)
+		Prune(r flowdata.Retention, now time.Time) (<-chan flowdata.PruneResult, error)
+	}
 	// BackupToken, when set, lets "Authorization: Bearer <token>" download backups
 	// without a session, for scheduled backups.
 	BackupToken string
@@ -174,6 +179,7 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, out)
 	})
 
+	registerFlowPrune(rt, opts)
 	session := requireSession(requirePermission(auth.Backup, routeGate{}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveBackup(w, r, opts, currentUser(r.Context()))
 	})), opts)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"testing"
 	"time"
@@ -79,11 +80,11 @@ func TestBudgetStopsTheFileGrowing(t *testing.T) {
 // pruneFails is an engine whose per-source pruning always fails.
 type pruneFails struct{ *Engine }
 
-func (pruneFails) PruneSource(context.Context, string, time.Time) (int64, error) {
+func (pruneFails) DeleteLines(context.Context, logstore.Filter) (int64, error) {
 	return 0, fmt.Errorf("pruning broke")
 }
 
-// A failed PruneSource is logged and the disk budget still runs.
+// A failed DeleteLines is logged and the disk budget still runs.
 func TestFailedSourcePruneDoesNotSkipTheBudget(t *testing.T) {
 	ctx := context.Background()
 	e, err := Open(ctx, filepath.Join(t.TempDir(), "logs.duckdb"), Options{})
@@ -104,5 +105,56 @@ func TestFailedSourcePruneDoesNotSkipTheBudget(t *testing.T) {
 	}
 	if days, _ := e.Days(ctx); len(days) != 1 {
 		t.Errorf("%d days left, want the budget to have dropped the old one", len(days))
+	}
+}
+
+// A Data Source's own retention may be shorter or longer than the general one. A day goes
+// once nobody keeps its lines.
+func TestEachDataSourceHasItsOwnRetention(t *testing.T) {
+	ctx := context.Background()
+	e, err := Open(ctx, filepath.Join(t.TempDir(), "logs.duckdb"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	var lines []logstore.LogLine
+	for ago := range 60 {
+		for _, source := range []string{"short", "long", "usual", "gone"} {
+			lines = append(lines, logstore.LogLine{Time: now.AddDate(0, 0, -ago), Source: source, Message: "m"})
+		}
+	}
+	if err := e.Append(ctx, lines); err != nil {
+		t.Fatal(err)
+	}
+	day := 24 * time.Hour
+	own := map[string]time.Duration{"short": 3 * day, "long": 40 * day}
+	k := &logstore.Keeper{Engine: e, RetentionDays: func() int { return 10 }, Now: func() time.Time { return now },
+		SourceRetention: func() map[string]time.Duration { return own }, Logger: slog.New(slog.DiscardHandler)}
+	left := func() map[string]int64 {
+		t.Helper()
+		if err := k.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+		counts, err := e.CountBy(ctx, logstore.Filter{}, logstore.Group{Column: "source"}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]int64{}
+		for _, c := range counts {
+			out[c.Value] = c.Count
+		}
+		return out
+	}
+	// Today, and the days any part of which is within the retention.
+	if got, want := left(), (map[string]int64{"short": 4, "long": 41, "usual": 11, "gone": 11}); !maps.Equal(got, want) {
+		t.Errorf("lines left %v, want %v", got, want)
+	}
+	own = map[string]time.Duration{"short": 3 * day}
+	if got, want := left(), (map[string]int64{"short": 4, "long": 11, "usual": 11, "gone": 11}); !maps.Equal(got, want) {
+		t.Errorf("without a longer one: lines left %v, want %v", got, want)
+	}
+	if days, _ := e.Days(ctx); len(days) != 11 {
+		t.Errorf("%d days left, want 11", len(days))
 	}
 }

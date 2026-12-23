@@ -210,6 +210,30 @@ func TestQueueCountsLinesThatCannotBeStored(t *testing.T) {
 	}
 }
 
+// The lines of a deleted Data Source can still wait when its counts go.
+func TestQueueForgetsADataSource(t *testing.T) {
+	eng := &slowEngine{release: make(chan struct{}), err: fmt.Errorf("%w: no", logstore.ErrInvalidLine)}
+	q := logstore.NewQueue(eng, logstore.QueueOptions{Capacity: 10, Logger: quiet()})
+	for _, source := range []string{"gone", "kept"} {
+		if err := q.Append(source, lines(2)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q.Forget("gone")
+	close(eng.release)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := q.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := q.Counts(); len(c) != 1 || c["kept"].Failed != 2 {
+		t.Errorf("counts = %+v, want only those of kept", c)
+	}
+	if q.Stats().Queued != 0 {
+		t.Error("lines of a forgotten source still hold room")
+	}
+}
+
 // daysEngine keeps day sizes in memory, for the Keeper.
 type daysEngine struct {
 	logstore.Engine
@@ -278,7 +302,7 @@ func TestQueueFilesOldLinesAtTheirReceivedTime(t *testing.T) {
 	eng := &slowEngine{release: make(chan struct{})}
 	close(eng.release)
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	q := logstore.NewQueue(eng, logstore.QueueOptions{Now: func() time.Time { return now }, RetentionDays: func() int { return 30 }, Logger: quiet()})
+	q := logstore.NewQueue(eng, logstore.QueueOptions{Now: func() time.Time { return now }, RetentionDays: func(string) int { return 30 }, Logger: quiet()})
 	epoch := time.Unix(0, 1).UTC()
 	lastKept := time.Date(2026, 11, 8, 23, 0, 0, 0, time.UTC) // its day ends after now minus 30 days
 	firstDropped := time.Date(2026, 11, 7, 23, 0, 0, 0, time.UTC)

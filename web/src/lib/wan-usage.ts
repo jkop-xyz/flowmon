@@ -165,8 +165,19 @@ export function windowCoverage(wan: Pick<WANLoad, "points">, from: number, to: n
   }
 }
 
+/** Below this share of the counters' traffic, Flows are said to miss a lot. */
+export const lowFlowShare = 0.6
+
 /** The share (0 to 1) of the counters' traffic that Flows account for in both directions together; undefined with no traffic. */
 export function flowShare(c: WindowCoverage): number | undefined {
   const total = c.downBps + c.upBps
   return total > 0 ? Math.min(1, (c.flowDownBps + c.flowUpBps) / total) : undefined
+}
+
+/** The share of the whole chart's traffic that Flows account for, leaving out the end that Flows may still arrive for. */
+export function chartFlowShare(wan: Pick<WANLoad, "points" | "flows" | "flowsIncompleteFrom" | "stepSeconds">): number | undefined {
+  if (!wan.flows) return undefined
+  const settled = wan.flowsIncompleteFrom === undefined ? Infinity : new Date(wan.flowsIncompleteFrom).getTime()
+  // A step counts when all of it is before the unsettled end.
+  return flowShare(windowCoverage(wan, -Infinity, settled - wan.stepSeconds * 1000 + 1))
 }

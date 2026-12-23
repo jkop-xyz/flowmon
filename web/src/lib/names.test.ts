@@ -25,7 +25,7 @@ describe("sourceName", () => {
   it("calls one the loaded list lacks a deleted source, never by its ID", () => {
     expect(sourceName("bbbbbbbbbbbbbbbb", data).text).toBe("deleted source")
     expect(sourceName("aaaaaaaaaaaaaaaa", data).text).toBe("Network devices (Syslog)")
-    expect(sourceName("flowmon", data).text).toBe("Flowmon")
+    expect(sourceName("flowmon", data).text).toBe("Flowmon (internal)")
   })
 
   it("numbers deleted sources that appear together", () => {

@@ -110,6 +110,7 @@ var writePermissions = map[string]auth.Permission{
 	"POST /api/me/sso/link":                                      auth.PreferencesWrite,
 	"DELETE /api/me/sso":                                         auth.PreferencesWrite,
 	"GET /api/logs":                                              auth.LogsRead,
+	"DELETE /api/logs":                                           auth.SourcesWrite,
 	"GET /api/logs/tail":                                         auth.LogsRead,
 	"GET /api/logs/facets":                                       auth.LogsRead,
 	"GET /api/logs/count":                                        auth.LogsRead,

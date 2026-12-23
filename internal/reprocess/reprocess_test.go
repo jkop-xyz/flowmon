@@ -80,3 +80,20 @@ func TestRunner(t *testing.T) {
 		t.Errorf("status %+v, classified %d", st, classified)
 	}
 }
+
+// While old Flow Data is deleted no job starts, and the last one's status stays.
+func TestNoJobWhileFlowDataIsDeleted(t *testing.T) {
+	r := New(fakeStore{}, nil, func(*flow.Flow) {}, nil)
+	r.Hold = func() bool {
+		if !r.Status().Running {
+			t.Error("a prune that starts now wouldn't see the job")
+		}
+		return true
+	}
+	if err := r.Start(netip.MustParseAddr("192.168.88.1"), time.Now()); err != ErrPruning {
+		t.Errorf("err = %v, want ErrPruning", err)
+	}
+	if st := r.Status(); st != (Status{}) {
+		t.Errorf("status %+v", st)
+	}
+}

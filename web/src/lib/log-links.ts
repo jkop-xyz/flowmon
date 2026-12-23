@@ -41,7 +41,7 @@ export function hostAround(line: LogLine, pathname: string): { pathname: string;
   const params = withLogView(new URLSearchParams(aroundSearch(line.time, AROUND_HOST_MS)), {
     ...emptyView,
     ...filter,
-    own: line.source === flowmonSource,
+    own: line.source === flowmonSource || undefined,
   })
   return { pathname, search: `?${params}` }
 }

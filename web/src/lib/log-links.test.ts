@@ -59,7 +59,7 @@ describe("a line's context and a window's subject on Logs", () => {
     expect(host.pathname).toBe("/logs")
     expect(Object.fromEntries(new URLSearchParams(host.search))).toEqual({ from: "2026-12-08T09:58:00Z", to: "2026-12-08T10:02:00Z", host: "edge" })
     expect(new URLSearchParams(hostAround({ ...line, host: "" }, "/logs").search).get("source")).toBe("ds")
-    // Flowmon's own lines are shown only when asked for, so a link from one asks.
+    // Flowmon's own lines can be switched off, so a link from one asks for them.
     const own = new URLSearchParams(hostAround({ ...line, source: "flowmon" }, "/settings/diagnostics").search)
     expect(own.get("own")).toBe("1")
   })
