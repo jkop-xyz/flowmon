@@ -5,7 +5,7 @@ import { deviceLabelsQuery } from "@/lib/queries"
 /** The names given to Devices, by MAC, and whether they have loaded. */
 export function useDeviceLabelState(): { labels: Record<string, string>; loaded: boolean } {
   const query = useQuery(deviceLabelsQuery())
-  return { labels: query.data?.labels ?? {}, loaded: query.isSuccess }
+  return { labels: query.data?.labels ?? {}, loaded: !!query.data }
 }
 
 /** The names given to Devices, by MAC; empty until loaded. */

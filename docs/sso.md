@@ -48,6 +48,8 @@ Flowmon knows a provider account by the pair issuer and `sub` (the subject), nev
 
 A user with a password opens Profile → Single sign-on and chooses "Link your SSO account". After they sign in at the provider, that provider account belongs to their Flowmon user, and the Users page shows "Password and SSO". "Unlink" removes it. A user without a password can't unlink, since that would lock them out.
 
+An Admin without a password can set one under Profile → Password, to sign in with when the provider is down. For anyone else without one, an Admin sets a one-time password on the Users page. If no Admin can sign in, run `flowmon admin reset-password <username>` where Flowmon runs.
+
 ## Roles from groups
 
 When any of the admin, operator or viewer group is set, Flowmon works out the role at every sign-in from the groups claim, highest first (Admin, then Operator, then Viewer), and stores it. A person in none of the groups is refused. When the role changes, the person's other sessions end, as with a change on the Users page. If the change would demote the last active Admin, the sign-in is refused with a message instead; fix the groups or add another Admin first.

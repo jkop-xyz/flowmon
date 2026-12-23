@@ -733,6 +733,31 @@ func TestSSOUnlinkRefusedWithoutPassword(t *testing.T) {
 	}
 }
 
+// An admin with no password can't reset their own on the Users page, so the Profile gives them one.
+func TestSSOAdminSetsAFirstPassword(t *testing.T) {
+	e := newSSOEnv(t, func(c *sso.Config) { c.CreateUsers, c.AdminGroup, c.ViewerGroup = true, "a", "v" })
+	const body = `{"currentPassword":"","newPassword":"my first password"}`
+	viewer := e.browser()
+	e.signIn(viewer, map[string]any{"sub": "v", "preferred_username": "vic", "groups": []string{"v"}})
+	if w := viewer.do("POST", "/api/me/password", body); w.Code != http.StatusConflict {
+		t.Errorf("a viewer's first password: %d %s", w.Code, w.Body.String())
+	}
+	b := e.browser()
+	e.signIn(b, map[string]any{"sub": "k", "preferred_username": "kim", "groups": []string{"a"}})
+	if w := b.do("POST", "/api/me/password", body); w.Code != http.StatusOK {
+		t.Fatalf("an admin's first password: %d %s", w.Code, w.Body.String())
+	}
+	if w := b.do("GET", "/api/users", ""); w.Code != http.StatusOK {
+		t.Errorf("the session after it: %d", w.Code)
+	}
+	if w := e.browser().do("POST", "/api/auth/login", `{"username":"kim","password":"my first password"}`); w.Code != http.StatusOK {
+		t.Errorf("sign-in with it: %d %s", w.Code, w.Body.String())
+	}
+	if w := b.do("POST", "/api/me/password", `{"newPassword":"another password"}`); w.Code != http.StatusForbidden {
+		t.Errorf("the next change without the current one: %d", w.Code)
+	}
+}
+
 func TestSSOLogoutUsesTheProvidersEndpoint(t *testing.T) {
 	e := newSSOEnv(t, func(c *sso.Config) { c.CreateUsers = true })
 	b := e.browser()

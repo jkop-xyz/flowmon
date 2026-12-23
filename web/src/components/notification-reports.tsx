@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { GuardedSheet } from "@/components/guarded-sheet"
+import { RefreshError } from "@/components/refresh-error"
 import { useDraft } from "@/hooks/use-draft"
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
@@ -35,6 +36,7 @@ import {
   type ReportInput,
   type ReportPreview,
   type ReportSection,
+  type ReportSendResult,
 } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import { notificationChannelsQuery, notificationReportsQuery, notificationUsersQuery, reportSectionsQuery } from "@/lib/queries"
@@ -317,7 +319,7 @@ function ReportRow({
   const send = useSaveMutation({
     mutationFn: () => sendReportNow(report.id),
     onSuccess: onChanged,
-  }, { success: `${report.name} sent.`, failed: "Couldn't send the Report", show: reportRowId(report.id) })
+  }, { success: `${report.name} sent.`, problem: (_v, results) => unsent(report.name, results), failed: "Couldn't send the Report", show: reportRowId(report.id) })
   const canWrite = useCan("rules:write")
   const names = report.recipients.map((id) =>
     id.startsWith("user:") ? (users.find((u) => userRecipient(u.id) === id)?.username ?? "a deleted user") : (channels.find((c) => c.id === id)?.name ?? "Deleted channel"),
@@ -412,6 +414,15 @@ function ReportRow({
   )
 }
 
+/** What Send now says when a message didn't go out; the row lists each one with its reason. */
+function unsent(name: string, results: ReportSendResult[]) {
+  const failed = results.filter((r) => !r.ok)
+  if (failed.length === 0) return undefined
+  if (results.length === 1) return `${name} wasn't sent to ${failed[0].channelName}: ${failed[0].message}`
+  if (failed.length === results.length) return `${name} wasn't sent: all ${results.length} messages failed.`
+  return `${name} was sent, but not to ${failed.map((r) => r.channelName).join(", ")}.`
+}
+
 /** The anchor of a Report's row; an error toast's Show goes to it. */
 const reportRowId = (id: string) => `report-${id}`
 
@@ -459,11 +470,10 @@ export function ReportsTab() {
   if (channels.isLoadingError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
   if (users.isLoadingError) return <QueryError title="Couldn't load the users" error={users.error} />
   if (sections.isLoadingError) return <QueryError title="Couldn't load the sections" error={sections.error} />
-  const stale = reports.error ?? channels.error ?? users.error ?? sections.error
   const edited = reports.data.find((r) => r.id === editing)
   return (
     <div className="flex flex-col gap-4">
-      {stale && <QueryError title="Couldn't refresh the Reports" error={stale} />}
+      <RefreshError what="the Reports" query={[reports, channels, users, sections]} />
       <Section
         description="A summary that arrives on a schedule, such as last week's WAN usage."
         hintLabel="Reports"

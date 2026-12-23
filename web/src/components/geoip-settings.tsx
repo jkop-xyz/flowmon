@@ -6,6 +6,7 @@ import { CollapsibleRow, RowHelp } from "@/components/collapsible-row"
 import { EnvLock, SettingValue } from "@/components/collection-settings"
 import { DBIPAttribution } from "@/components/geoip"
 import { Field, FormActions, FormError, QueryError, SectionSkeleton, TimeAgo, WriteGate } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -37,10 +38,13 @@ export function GeoIPRows() {
   const body = (content: (status: GeoIPStatus) => ReactNode) =>
     query.isPending ? (
       <SectionSkeleton rows={2} />
-    ) : query.isError ? (
+    ) : query.isLoadingError ? (
       <QueryError title="Couldn't load the GeoIP status" error={query.error} />
     ) : (
-      content(query.data)
+      <>
+        <RefreshError what="the GeoIP status" query={query} />
+        {content(query.data)}
+      </>
     )
   return (
     <>

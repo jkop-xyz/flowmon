@@ -194,6 +194,12 @@ func registerUsers(rt *router, opts Options) {
 		if !readJSON(w, r, &req) {
 			return
 		}
+		id := r.PathValue("id")
+		// It would end the session that shows the one-time password.
+		if p, _ := auth.PrincipalFrom(r.Context()); p.UserID == id {
+			errorJSON(w, http.StatusConflict, "you can't reset your own password; change it on your Profile")
+			return
+		}
 		hash, err := auth.HashPassword(req.Password)
 		if err != nil {
 			fail(w, err)
@@ -203,7 +209,6 @@ func registerUsers(rt *router, opts Options) {
 		if st == nil {
 			return
 		}
-		id := r.PathValue("id")
 		target, err := st.UserByID(r.Context(), id)
 		if err != nil {
 			fail(w, err)

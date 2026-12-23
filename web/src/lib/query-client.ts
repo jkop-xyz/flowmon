@@ -12,6 +12,8 @@ import { toast } from "@/lib/toast"
 export type SaveMeta = {
   /** null: the form says "Saved" itself, so no toast. */
   success: (variables: unknown, data: unknown) => string | null
+  /** What went wrong although the server answered; told as a failure, in place of `success`. */
+  problem?: (variables: unknown, data: unknown) => string | undefined
   /** Puts it back; shows an Undo button on the success toast. */
   undo?: (variables: unknown, data: unknown) => Promise<unknown>
   /** What Undo says once it worked. */
@@ -32,6 +34,8 @@ declare module "@tanstack/react-query" {
 export type Feedback<V, D> = {
   /** null when the form beside the control already says "Saved", so a toast would say it twice. */
   success: string | null | ((variables: V, data: D) => string)
+  /** For an answer that can say it didn't work: a whole sentence for the error toast, or undefined when it did. */
+  problem?: (variables: V, data: D) => string | undefined
   undo?: (variables: V, data: D) => Promise<unknown>
   /** What the toast says after Undo worked, when "Undone." is too little. */
   undone?: string | ((variables: V, data: D) => string)
@@ -43,6 +47,7 @@ function saveMeta<V, D>(m: Feedback<V, D>): SaveMeta {
   const text = m.success
   return {
     success: (v, d) => (typeof text === "function" ? text(v as V, d as D) : text),
+    problem: m.problem && ((v, d) => m.problem!(v as V, d as D)),
     undo: m.undo && ((v, d) => m.undo!(v as V, d as D)),
     undone: m.undone === undefined ? undefined : (v, d) => (typeof m.undone === "function" ? m.undone(v as V, d as D) : m.undone!),
     failed: (v) => (typeof m.failed === "function" ? m.failed(v as V) : (m.failed ?? "Couldn't save that")),
@@ -90,6 +95,11 @@ export function createQueryClient(): QueryClient {
         const meta = mutation.meta
         if (!meta) return
         try {
+          const problem = meta.problem?.(variables, data)
+          if (problem) {
+            toast.error(problem, { show: meta.show?.(variables) })
+            return
+          }
           const undo = meta.undo
           const said = meta.success(variables, data)
           if (said !== null) toast.success(said, { undo: undo && (() => undo(variables, data)), undone: meta.undone?.(variables, data) })

@@ -214,6 +214,8 @@ export type PipelineStats = {
 }
 
 export type CollectorStatus = {
+  /** When it was read, by the server's clock, as every other time in it is. */
+  now: string
   listeners: ListenerStatus[]
   started: string
   lastAccepted?: string

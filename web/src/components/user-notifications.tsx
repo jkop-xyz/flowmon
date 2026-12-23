@@ -8,6 +8,7 @@ import { ChannelSheet, LastTest } from "@/components/notification-channels"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { Diagnosis } from "@/components/diagnosis"
 import { FormError, QueryError, Section, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -93,7 +94,7 @@ export function UserNotificationsPanel({ api, self }: { api: UserNotificationsAp
   const edited = n.channels.find((c) => c.id === editing)
   return (
     <div className="flex flex-col gap-5">
-      {query.isError && <QueryError title="Couldn't refresh the notification settings" error={query.error} />}
+      <RefreshError what="the notification settings" query={query} />
       {n.problem && (
         <Alert variant="warning">
           <AlertDescription>

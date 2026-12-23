@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react"
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -70,9 +71,10 @@ export function ApiTokensRow({ permissions }: { permissions: Permission[] }) {
           />
         </Section>
       )}
+      <RefreshError what="your tokens" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={2} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load your tokens" error={query.error} />
       ) : (
         <TokenTable

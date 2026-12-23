@@ -7,10 +7,21 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/collector"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
 )
+
+// A browser whose clock is off compares the times with this one, not with its own.
+func TestExportersSayWhatTimeTheServerHas(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	c := &client{t: t, h: New(Options{UI: builtUI, Now: func() time.Time { return now }})}
+	var st struct{ Now time.Time }
+	if err := json.Unmarshal(c.do("GET", "/api/exporters", "").Body.Bytes(), &st); err != nil || !st.Now.Equal(now) {
+		t.Errorf("now %v (%v), want %v", st.Now, err, now)
+	}
+}
 
 func TestExporterApprovalEndpoints(t *testing.T) {
 	reg, err := exporters.Load(context.Background(), exporters.Options{})

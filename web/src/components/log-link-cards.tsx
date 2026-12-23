@@ -6,6 +6,7 @@ import { Link } from "@/components/link"
 import { NamedHost } from "@/components/named"
 import { SeverityBadge } from "@/components/log-table"
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useCan } from "@/hooks/use-can"
@@ -41,9 +42,10 @@ export function DeviceLogsCard({ mac }: { mac: string }) {
         </CardAction>
       </CardHeader>
       <CardContent>
+        <RefreshError what="log lines" query={query} className="mb-4" />
         {query.isPending ? (
           <SectionSkeleton rows={3} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load log lines" error={query.error} />
         ) : lines.length === 0 ? (
           <p className="text-sm text-muted-foreground">No log lines from this Device {range.phrase}.</p>

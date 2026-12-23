@@ -64,7 +64,7 @@ The Sources page shows the buffer each socket got and how many datagrams the ker
 
 ## Collection health and Prometheus
 
-If approved Exporters exist but no Flows arrive for `FLOWMON_NO_FLOWS_WARNING` (default `5m`, `off` to disable), every page shows a warning.
+If approved Exporters exist but no Flows arrive for `FLOWMON_NO_FLOWS_WARNING` (default `5m`, `off` to disable), every page shows a warning. When only some of them sent nothing for that long, Needs attention on the Overview names each, and the Sources badge counts it.
 
 `/metrics` serves Prometheus metrics without a login:
 

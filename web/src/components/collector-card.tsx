@@ -21,7 +21,7 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
   const { listeners, pipeline } = status
   const kernelDrops = listeners.reduce((n, l) => n + l.kernelDrops, 0)
   const capped = listeners.filter((l) => l.grantedBuffer > 0 && l.grantedBuffer < l.requestedBuffer)
-  const flowmonDrops = pipeline ? pipeline.dropped + pipeline.discarded : 0
+  const flowmonDrops = pipeline ? pipeline.dropped + pipeline.discarded + pipeline.late + pipeline.future : 0
 
   const lost =
     kernelDrops > 0
@@ -189,7 +189,7 @@ export function CollectorCard({ status, now }: { status: CollectorStatus; now: n
               />
             </StatGrid>
           )}
-          {flowmonDrops === 0 && kernelDrops === 0 && pipeline && pipeline.late === 0 && (
+          {!lost && pipeline && (
             <p className="text-xs text-muted-foreground">Nothing has been lost since Flowmon started.</p>
           )}
           <p className="text-xs text-muted-foreground">

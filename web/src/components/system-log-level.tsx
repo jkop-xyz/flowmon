@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react"
 
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { Field, FormActions, FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -29,38 +30,41 @@ import {
  */
 export function SystemLogSettings({ query }: { query: SystemLogLevelQuery }) {
   if (query.isPending) return <SectionSkeleton rows={2} />
-  if (query.isError) return <QueryError title="Couldn't load the log settings" error={query.error} />
+  if (query.isLoadingError) return <QueryError title="Couldn't load the log settings" error={query.error} />
   const state = query.data
   const level = levelSummary(state)
   const days = state.effectiveRetentionDays
   return (
-    <RowList>
-      <CollapsibleRow
-        id="log-level"
-        icon={<Gauge />}
-        title="Log level"
-        subtitle="Turn on Debug to troubleshoot without restarting Flowmon."
-        summary={<Status tone={level.temporary ? "warning" : "idle"} label={level.label} detail={level.detail} />}
-        attention={level.temporary}
-        hint={
-          <>
-            It goes back to the level Flowmon started with by itself, so debug logging isn't left on by mistake. The change
-            applies to the container's own log (<code className="font-mono">docker logs</code>) too, and goes in the audit log.
-          </>
-        }
-      >
-        <LevelForm state={state} />
-      </CollapsibleRow>
-      <CollapsibleRow
-        id="log-retention"
-        icon={<Archive />}
-        title="Keep Flowmon's logs"
-        subtitle="How long the Log Store keeps them."
-        summary={<Status tone="idle" label={`${formatNumber(days)} ${days === 1 ? "day" : "days"}`} />}
-      >
-        <RetentionForm state={state} />
-      </CollapsibleRow>
-    </RowList>
+    <>
+      <RefreshError what="the log settings" query={query} />
+      <RowList>
+        <CollapsibleRow
+          id="log-level"
+          icon={<Gauge />}
+          title="Log level"
+          subtitle="Turn on Debug to troubleshoot without restarting Flowmon."
+          summary={<Status tone={level.temporary ? "warning" : "idle"} label={level.label} detail={level.detail} />}
+          attention={level.temporary}
+          hint={
+            <>
+              It goes back to the level Flowmon started with by itself, so debug logging isn't left on by mistake. The change
+              applies to the container's own log (<code className="font-mono">docker logs</code>) too, and goes in the audit log.
+            </>
+          }
+        >
+          <LevelForm state={state} />
+        </CollapsibleRow>
+        <CollapsibleRow
+          id="log-retention"
+          icon={<Archive />}
+          title="Keep Flowmon's logs"
+          subtitle="How long the Log Store keeps them."
+          summary={<Status tone="idle" label={`${formatNumber(days)} ${days === 1 ? "day" : "days"}`} />}
+        >
+          <RetentionForm state={state} />
+        </CollapsibleRow>
+      </RowList>
+    </>
   )
 }
 

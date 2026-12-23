@@ -18,6 +18,7 @@ import { useDraft } from "@/hooks/use-draft"
 import { DeviceLogsCard } from "@/components/log-link-cards"
 import { MuteButton } from "@/components/notification-mute"
 import { Field, FormActions, FormError, Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
@@ -91,7 +92,7 @@ export function DevicePage() {
   )
 }
 
-type DeviceQuery = { data?: Device; isPending: boolean; isError: boolean; error: Error | null; dataUpdatedAt: number }
+type DeviceQuery = { data?: Device; isPending: boolean; isLoadingError: boolean; error: Error | null; dataUpdatedAt: number }
 
 /** Under a Device's name: its current address, MAC, maker, and when its addresses were first and last seen. */
 function DeviceFacts({ mac, query, openMerged }: { mac: string; query: DeviceQuery; openMerged: () => void }) {
@@ -190,9 +191,10 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
         <CardDescription>Newest first, with when each was first and last seen.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
+        <RefreshError what={mac} query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={2} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title={`Couldn't load ${mac}`} error={query.error!} />
         ) : query.data!.router ? (
           <p className="text-sm text-muted-foreground">
@@ -283,7 +285,7 @@ function firstSeenName(it: FirstSeen) {
 }
 
 /** What the Device did for the first time: new ASN Owners, countries, domains and inbound ports. */
-function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPending: boolean; isError: boolean; error: Error | null; dataUpdatedAt: number } }) {
+function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPending: boolean; isLoadingError: boolean; error: Error | null; dataUpdatedAt: number } }) {
   const [all, setAll] = useState(false)
   const items = query.data?.items ?? []
   const shown = all ? items : items.slice(0, firstSeenCollapsed)
@@ -300,9 +302,10 @@ function FirstSeenCard({ query }: { query: { data?: { items: FirstSeen[] }; isPe
         <CardDescription>What this Device did for the first time, newest first.</CardDescription>
       </CardHeader>
       <CardContent>
+        <RefreshError what="what it did first" query={query} className="mb-4" />
         {query.isPending ? (
           <SectionSkeleton rows={3} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load what it did first" error={query.error!} />
         ) : items.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>

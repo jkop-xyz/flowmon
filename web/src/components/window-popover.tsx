@@ -116,7 +116,7 @@ export function WindowPopover({
   const logStore = useQuery(logStoreQuery(canLogs && pivots.logs !== undefined))
   // The Sources page's own query, which most pages have loaded already.
   const sources = useQuery({ ...sourcesQuery(), enabled: pivots.dns !== undefined })
-  const showLogs = canLogs && logStore.isSuccess
+  const showLogs = canLogs && !!logStore.data
   const showDNS = !!sources.data?.sources.some((s) => s.kind === "adguard")
   const [now] = useState(() => new Date())
   const words = formatWindow(from, to, undefined, now)

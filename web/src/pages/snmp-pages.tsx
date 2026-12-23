@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { RowTitleLink } from "@/components/named"
+import { RefreshError } from "@/components/refresh-error"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { TableRow } from "@/components/ui/table"
 import {
@@ -54,7 +55,7 @@ export function SNMPDevicePage() {
       </Page>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <Page>
         <QueryError title="Couldn't load the SNMP device" error={query.error} />
@@ -228,6 +229,7 @@ export function SNMPDevicePage() {
         </>
       }
     >
+      <RefreshError what="the SNMP device" query={query} />
       <DetailTabs label={`${d.source.name}: sections`} tabs={tabs} />
     </Page>
   )
@@ -249,9 +251,10 @@ function InterfaceChart({ id, iface, subject }: { id: string; iface: SNMPInterfa
         <CardDescription>Traffic in and out, from its counters, {range.phrase}.</CardDescription>
       </CardHeader>
       <CardContent>
+        <RefreshError what="its counters" query={query} className="mb-4" />
         {query.isPending ? (
           <Skeleton className="h-72 w-full" />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load its counters" error={query.error} />
         ) : (
           <TrafficChart
@@ -400,7 +403,8 @@ function HealthCard({ device }: { device: SNMPDevice }) {
             are shown.
           </p>
         )}
-        {query.isError && <QueryError title="Couldn't load its health" error={query.error} />}
+        {query.isLoadingError && <QueryError title="Couldn't load its health" error={query.error} />}
+        <RefreshError what="its health" query={query} />
         {usage.length > 0 && (
           <div className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">CPU and memory</h3>

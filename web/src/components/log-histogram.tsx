@@ -3,6 +3,7 @@ import { useRef } from "react"
 import { Bar, BarChart, CartesianGrid, ReferenceArea, XAxis, YAxis } from "recharts"
 
 import { QueryError } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Refreshing } from "@/components/refreshing"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { WindowPopover } from "@/components/window-popover"
@@ -101,11 +102,12 @@ export function LogHistogram({
   if (view.severity && !legend.includes(view.severity)) legend.push(view.severity)
 
   if (histogram.isPending) return <div className="h-28 animate-pulse rounded-md bg-muted sm:h-40" aria-hidden />
-  if (histogram.isError) return <QueryError title="Couldn't count the lines" error={histogram.error} />
+  if (histogram.isLoadingError) return <QueryError title="Couldn't count the lines" error={histogram.error} />
   if (!h || h.series.length === 0) return null
 
   return (
     <Refreshing loading={histogram.isPlaceholderData}>
+      <RefreshError what="the count of lines" query={histogram} className="mb-4" />
       <div ref={box} className="relative w-full min-w-0 rounded-md select-none" {...select.box}>
         <ChartContainer
           config={config}

@@ -7,6 +7,7 @@ import { FieldError, Page, QueryError, Section, SectionSkeleton } from "@/compon
 import { useNavigate } from "@/hooks/use-navigate"
 import { invalid } from "@/lib/field-errors"
 import { NamedRemote } from "@/components/named"
+import { RefreshError } from "@/components/refresh-error"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { CoverageNote, DBIPNote } from "@/components/remote"
 import { Button } from "@/components/ui/button"
@@ -96,9 +97,10 @@ export function RemoteIPsPage() {
         action={<OpenIPForm />}
         className="gap-4"
       >
+        <RefreshError what="Remote IPs" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={8} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load Remote IPs" error={query.error} />
         ) : query.data.result.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">No Flows with Remote IPs in this time range yet.</p>

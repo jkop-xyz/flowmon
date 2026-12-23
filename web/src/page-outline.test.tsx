@@ -33,7 +33,7 @@ function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(["session"], { username: "ann", permissions: everything })
   client.setQueryData(["exporters"], {
-    listeners: [], started: "2026-01-01T00:00:00Z", droppedOverExporterLimit: 0, maxExporters: 64, droppedOverPendingLimit: 0, maxPending: 16,
+    now: new Date().toISOString(), listeners: [], started: "2026-01-01T00:00:00Z", droppedOverExporterLimit: 0, maxExporters: 64, droppedOverPendingLimit: 0, maxPending: 16,
     exporters: [{
       address: "198.51.100.1", approval: "approved", seen: true, name: "edge-router", role: "edge", classificationMode: "address",
       firstSeen: "2026-01-01T00:00:00Z", lastSeen: new Date().toISOString(), lastSource: "198.51.100.1", observationDomains: [],

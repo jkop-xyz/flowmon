@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { NamedStatus, Status } from "@/components/status"
 import { appStoreNames } from "@/lib/api"
 import { statusQuery } from "@/lib/queries"
@@ -34,9 +35,10 @@ export function AppStoreRow() {
       }
     >
       <p className="text-sm text-muted-foreground">Accounts, sessions, Host Labels and Service Names.</p>
+      <RefreshError what="the App Store's status" query={query} />
       {query.isPending ? (
         <SectionSkeleton rows={2} />
-      ) : query.isError ? (
+      ) : query.isLoadingError ? (
         <QueryError title="Couldn't load the App Store's status" error={query.error} />
       ) : !s?.configured || !s.driver ? (
         <p className="text-sm text-muted-foreground">Not set up yet.</p>

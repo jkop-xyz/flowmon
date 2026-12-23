@@ -15,6 +15,7 @@ import { NamedHost, RowTitleLink } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useLocalNames } from "@/lib/names"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Stat, StatGrid } from "@/components/stat"
 import { CoverageNote, DBIPNote } from "@/components/remote"
 import { ReverseDNS } from "@/components/reverse-dns"
@@ -74,10 +75,11 @@ export function RemoteIPPage() {
   }
 
   return (
-    <Page subject={ip} facts={detail.isSuccess && <RemoteFacts d={detail.data.result} />} refreshing={detail.isPlaceholderData}>
+    <Page subject={ip} facts={detail.data && <RemoteFacts d={detail.data.result} />} refreshing={detail.isPlaceholderData}>
+      <RefreshError what={ip} query={detail} />
       {detail.isPending ? (
         <SectionSkeleton rows={4} />
-      ) : detail.isError ? (
+      ) : detail.isLoadingError ? (
         <QueryError title={`Couldn't load ${ip}`} error={detail.error} />
       ) : (
         <DetailTabs label={`${ip}: sections`} tabs={tabs} />
@@ -213,9 +215,10 @@ function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemo
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what="its Flows" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={6} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load its Flows" error={query.error} />
         ) : query.data.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -300,9 +303,10 @@ function RegistrationCard({ ip }: { ip: string }) {
         <CardDescription>Who holds the network {ip} belongs to, according to its regional registry (RDAP).</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what="the registration" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={3} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <Alert variant="warning">
             <AlertTriangle />
             <AlertTitle>Couldn't get the registration</AlertTitle>

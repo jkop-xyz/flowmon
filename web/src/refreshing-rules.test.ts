@@ -54,3 +54,28 @@ describe("loading rule", () => {
     expect(wrong).toEqual([])
   })
 })
+
+/**
+ * A refresh that fails keeps the data, so it must not take the page or a half-filled form with it: only
+ * `isLoadingError` (nothing to show) puts an error in the place of the content, and a RefreshError above the
+ * content says that the last refresh failed and how old the data is.
+ */
+describe("failed refresh rule", () => {
+  const drawn = files.filter((f) => /^(?:components|pages)\//.test(f.name))
+
+  it("replaces content with an error only when there is none", () => {
+    const wrong = drawn.flatMap((f) => [...f.text.matchAll(/\b\w+\.isError(?= \?|\) (?:\{|return))/g)].map((m) => `${f.name}: ${m[0]}`))
+    expect(wrong).toEqual([])
+  })
+
+  it("says so above content that a failed refresh left on screen", () => {
+    // By component: two in one file often call their query the same.
+    const parts = drawn.flatMap((f) => f.text.split(/\n(?=(?:export )?(?:function|const) )/).map((text) => ({ name: f.name, text })))
+    const wrong = parts.flatMap((f) => {
+      const said = [...f.text.matchAll(/<RefreshError\b[^]*?\/>/g)].map((m) => m[0]).join("\n")
+      const replaced = new Set([...f.text.matchAll(/\b(\w+)\.isLoadingError(?: \?|\) (?:\{|return))/g)].map((m) => m[1]))
+      return [...replaced].filter((q) => !new RegExp(`\\b${q}\\b`).test(said)).map((q) => `${f.name}: ${q}`)
+    })
+    expect(wrong).toEqual([])
+  })
+})

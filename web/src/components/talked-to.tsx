@@ -8,6 +8,7 @@ import { LocalHostName, NamedHost, NamedRemote, RemoteName } from "@/components/
 import { ResponsiveTable, type Column as TableColumn } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { ServicePort } from "@/components/service-port"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
@@ -65,9 +66,10 @@ export function TalkedToCard({ host, peers }: { host: string; peers: UseQueryRes
         <CardDescription>Who it exchanged traffic with, {label}: Remote IPs and other Local Hosts.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <RefreshError what="who it talked to" query={peers} />
         {peers.isPending ? (
           <SectionSkeleton rows={5} />
-        ) : peers.isError ? (
+        ) : peers.isLoadingError ? (
           <QueryError title="Couldn't load who it talked to" error={peers.error} />
         ) : result!.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">No traffic with other hosts in this time range.</p>

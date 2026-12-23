@@ -5,6 +5,7 @@ import { BarList, BarRow } from "@/components/bar-list"
 import { Link } from "@/components/link"
 import { NamedHost } from "@/components/named"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { TrafficChart } from "@/components/traffic-chart"
 import { NamedStatus, Status } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
@@ -37,9 +38,10 @@ export function UsageNowCard() {
         <CardDescription>The Devices and domains behind the last 5 minutes' traffic with the internet.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
+        <RefreshError what="who is using it" query={query} />
         {query.isPending ? (
           <SectionSkeleton rows={5} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load who is using it" error={query.error} />
         ) : devices.length === 0 ? (
           <p className="text-sm text-muted-foreground">No traffic with the internet in the last 5 minutes.</p>
@@ -296,9 +298,10 @@ export function DNSOverviewCard() {
         </CardAction>
       </CardHeader>
       <CardContent>
+        <RefreshError what="DNS" query={query} className="mb-4" />
         {query.isPending ? (
           <SectionSkeleton rows={4} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title="Couldn't load DNS" error={query.error} />
         ) : (
           <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

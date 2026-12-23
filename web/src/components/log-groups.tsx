@@ -3,7 +3,8 @@ import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 
 import { LogTable, type LineActions } from "@/components/log-table"
-import { QueryError, SectionSkeleton } from "@/components/page"
+import { FormError, QueryError, SectionSkeleton } from "@/components/page"
+import { RefreshError } from "@/components/refresh-error"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { formatNumber } from "@/lib/format"
@@ -56,9 +57,10 @@ function Group({ api, dimension, group, query, range, actions, hideHost }: { hid
         <ChevronRight aria-hidden className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
       </CollapsibleTrigger>
       <CollapsibleContent className="border-t px-1 py-2">
+        <RefreshError what="the lines" query={lines} />
         {lines.isPending ? (
           <SectionSkeleton rows={3} />
-        ) : lines.isError ? (
+        ) : lines.isLoadingError ? (
           <QueryError title="Couldn't load the lines" error={lines.error} />
         ) : (
           <>
@@ -68,6 +70,7 @@ function Group({ api, dimension, group, query, range, actions, hideHost }: { hid
                 <Button size="sm" variant="outline" disabled={lines.isFetchingNextPage} onClick={() => void lines.fetchNextPage()}>
                   Load more
                 </Button>
+                <FormError error={lines.isFetchNextPageError ? lines.error : null} />
               </div>
             )}
           </>

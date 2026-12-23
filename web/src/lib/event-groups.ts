@@ -71,10 +71,29 @@ export const digestRun = (r: EventRun): Run => ({ ...r, key: `${r.rule}\u0000${r
 /** The kinds whose notice for several Devices reads as one line ("DNS bypasses AdGuard Home: 55× from 4 Devices"). The other kinds name different things, so each run keeps its own line. */
 const mergedKinds = new Set(["bypass"])
 
-/** The runs that belong together in one line: the same Rule and a merged kind, for different Devices. Any other run is a line of its own. */
-export function byRuleAndKind(runs: Run[]) {
-  const lines = new Map<string, Run[]>()
+/**
+ * The runs of one Rule, kind and subject added up, since a Device whose Events came in the morning and
+ * again in the evening is still one Device. Pass them newest first: the title is the newest one's. Runs
+ * may name the same addresses, so how many a sum names isn't known, and it says none.
+ */
+function addUp(runs: Run[]) {
+  const sums = new Map<string, Run>()
   for (const r of runs) {
+    const sum = sums.get(r.key)
+    sums.set(r.key, sum ? { ...sum, count: sum.count + r.count, addresses: 0 } : r)
+  }
+  return [...sums.values()]
+}
+
+/**
+ * The lines to draw for runs, newest first: those of one Rule and a merged kind share a line, with one
+ * entry for each Device, and any other Rule, kind and subject has its own. What happened fewer than
+ * `atLeast` times in all is left out.
+ */
+export function byRuleAndKind(runs: Run[], atLeast = 1) {
+  const lines = new Map<string, Run[]>()
+  for (const r of addUp(runs)) {
+    if (r.count < atLeast) continue
     const line = mergedKinds.has(r.kind) ? `${r.rule}\u0000${r.kind}` : r.key
     lines.set(line, [...(lines.get(line) ?? []), r])
   }
@@ -82,7 +101,7 @@ export function byRuleAndKind(runs: Run[]) {
 }
 
 /**
- * One line for runs of one Rule and kind. Several of them (the same notice for several Devices)
+ * The text of one line of `byRuleAndKind`. Several entries (the same notice for several Devices)
  * read as one: "DNS bypasses AdGuard Home: 55× from 4 Devices".
  */
 export function repeatedSummary(runs: Run[]) {

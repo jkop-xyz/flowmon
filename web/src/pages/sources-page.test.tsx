@@ -68,6 +68,7 @@ const collector = (exporters: ExporterStatus[]): CollectorStatus => ({
   listeners: [
     { address: "0.0.0.0:2055", datagrams: 10, kernelDrops: 0, dropsCounted: true, requestedBuffer: 1 << 20, grantedBuffer: 1 << 20 },
   ],
+  now: new Date().toISOString(),
   started: ago(99999),
   droppedOverExporterLimit: 0,
   maxExporters: 64,

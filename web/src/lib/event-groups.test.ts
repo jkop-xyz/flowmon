@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import type { NotificationEvent } from "@/lib/api"
-import { byRuleAndKind, groupEvents, groupSummary, isProblem, repeatedSummary, runOf } from "@/lib/event-groups"
+import type { EventRun, NotificationEvent } from "@/lib/api"
+import { byRuleAndKind, digestRun, groupEvents, groupSummary, isProblem, repeatedSummary, runOf, type Run } from "@/lib/event-groups"
 
 const base = Date.parse("2026-12-16T12:00:00Z")
 const event = (minutesAgo: number, over: Partial<NotificationEvent> = {}): NotificationEvent => ({
@@ -79,5 +79,25 @@ describe("repeatedSummary", () => {
     const over = { rule: "traffic", kind: "over", kindLabel: "Traffic over", title: "Traffic over the limit" }
     const lines = byRuleAndKind(groupEvents([event(1, over), event(2, over), other(3, over), other(4, over)]).map(runOf))
     expect(lines.map((l) => repeatedSummary(l))).toEqual(["Traffic over the limit 2×", "Traffic over the limit 2×"])
+  })
+
+  // A gap of over 6 hours starts a new run, so one Device can have several in a day.
+  const run = (over: Partial<EventRun>) =>
+    digestRun({ rule: "dns", ruleName: "", kind: "bypass", kindLabel: "DNS bypasses AdGuard Home", subject: "02:00:5e:00:00:01", title: "Phone bypasses AdGuard Home", count: 1, newest: "", addresses: 1, problem: false, ...over })
+  const texts = (runs: Run[], atLeast?: number) => byRuleAndKind(runs, atLeast).map((l) => repeatedSummary(l))
+
+  it("counts a Device once, however many runs it has", () => {
+    const phone = [run({ count: 7, addresses: 2 }), run({ count: 5, title: "Old name bypasses AdGuard Home" })]
+    expect(texts(phone)).toEqual(["Phone bypassed AdGuard Home 12×"])
+    expect(texts([...phone, run({ subject: "02:00:5e:00:00:02", count: 3 })])).toEqual(["DNS bypasses AdGuard Home: 15× from 2 Devices"])
+  })
+
+  it("adds up the runs of a kind that isn't merged", () => {
+    const country = { kind: "new_country", kindLabel: "New country", title: "New country", addresses: 0 }
+    expect(texts([run({ ...country, count: 5 }), run({ ...country, count: 3 })])).toEqual(["New country 8×"])
+  })
+
+  it("leaves out what happened too few times in all", () => {
+    expect(texts([run({ count: 2 }), run({ count: 1 }), run({ subject: "02:00:5e:00:00:02", count: 2 })], 3)).toEqual(["Phone bypassed AdGuard Home 3×"])
   })
 })

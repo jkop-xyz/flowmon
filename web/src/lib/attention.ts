@@ -23,7 +23,7 @@ import { byRuleAndKind, digestRun, repeatedSummary } from "@/lib/event-groups"
 import { useSaveMutation } from "@/lib/query-client"
 import { useRouterOS } from "@/lib/overview"
 import { flowDestination } from "@/lib/receive-address"
-import { isReceiving, sourcesLink, useSources } from "@/lib/sources"
+import { sourcesLink, useSources } from "@/lib/sources"
 import { eventDigestQuery, gettingStartedQuery, interfacesQuery, notificationChannelsQuery, settingsQuery, statusQuery } from "@/lib/queries"
 
 /** Something that needs a person: what it is, what to call it, and where to deal with it. */
@@ -44,7 +44,7 @@ export type AttentionItem =
       address: string
     }
   | {
-      /** An approved router that sent nothing lately, or hasn't since Flowmon started. */
+      /** An approved router that sent nothing for as long as FLOWMON_NO_FLOWS_WARNING, or hasn't since Flowmon started. */
       kind: "exporter-silent"
       subject: string
       href: string
@@ -136,8 +136,10 @@ export type AttentionInputs = {
   digest?: EventDigest
   /** Whether Flows arrive, once the status is read. */
   collection?: CollectionStatus
-  /** When the Exporters were read, in ms: what "silent" is measured from. */
+  /** When the Exporters were read, by the server's clock, in ms: what "silent" is measured to. */
   now: number
+  /** When Flowmon began to listen for Flows, once the Exporters are read. */
+  started?: string
   /** The lookups that failed. Each is a row, so a failed lookup never reads as "all is well". */
   unchecked?: Unchecked[]
   /** Set while Flowmon can't be reached: when data last arrived, in ms. */
@@ -176,6 +178,15 @@ export const channelsLink = "/notifications/channels"
 export const activityLink = "/activity"
 
 const exporterLink = exporterPath
+
+/**
+ * Whether an approved Exporter sent nothing for as long as FLOWMON_NO_FLOWS_WARNING says, counted from
+ * when Flowmon started for one not seen since. Never with the warning off, or before the setting is read.
+ */
+function isSilent(e: ExporterStatus, { now, started = "", collection }: Pick<AttentionInputs, "now" | "started" | "collection">) {
+  const after = (collection?.warnAfterSeconds ?? 0) * 1000
+  return e.approval === "approved" && after > 0 && now - Date.parse(e.seen ? e.lastSeen : started) > after
+}
 
 /** Whether Flows from this Exporter are sorted by Interface Role, so its Interfaces decide what counts as WAN. */
 export const sortsByInterface = (e: ExporterStatus) =>
@@ -250,6 +261,7 @@ export function attentionItems({
   digest,
   collection,
   now,
+  started,
   unchecked = [],
   unreachableSince,
   routeros,
@@ -297,7 +309,7 @@ export function attentionItems({
     ...(collection?.quiet
       ? []
       : exporters
-          .filter((e) => e.approval === "approved" && (!e.seen || !isReceiving(e, now)))
+          .filter((e) => isSilent(e, { now, started, collection }))
           .map(
             (e): AttentionItem => ({
               kind: "exporter-silent",
@@ -324,7 +336,7 @@ export function attentionItems({
     ),
     ...routerOSItems(routeros),
     // A problem is listed above as what it is; what repeats here is the notices.
-    ...byRuleAndKind((digest?.runs ?? []).filter((r) => !r.problem && r.count >= repeatedFrom).map(digestRun)).map(
+    ...byRuleAndKind((digest?.runs ?? []).filter((r) => !r.problem).map(digestRun), repeatedFrom).map(
       (line): AttentionItem => ({
         kind: "events-repeated",
         subject: repeatedSummary(line),
@@ -422,7 +434,8 @@ export function useAttentionInputs(): AttentionInputs & { listeners: ListenerSta
     channels: channels.data,
     digest: digest.data,
     collection: status.data?.collection,
-    now: exportersQuery.dataUpdatedAt,
+    now: exportersQuery.data ? Date.parse(exportersQuery.data.now) : status.dataUpdatedAt,
+    started: exportersQuery.data?.started,
     unchecked,
     unreachableSince: unreachable ? lastOkAt : undefined,
     routeros: routeros.data,

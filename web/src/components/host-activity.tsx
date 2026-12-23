@@ -11,6 +11,7 @@ import { QueryError, SectionSkeleton } from "@/components/page"
 import { Stat, StatGrid } from "@/components/stat"
 import { ServicePort } from "@/components/service-port"
 import { EstimateNote } from "@/components/estimate"
+import { RefreshError } from "@/components/refresh-error"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -54,9 +55,10 @@ export function HostActivity({ host, summary, identity }: { host: string; summar
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
+          <RefreshError what={host} query={summary} />
           {summary.isPending ? (
             <SectionSkeleton rows={1} />
-          ) : summary.isError ? (
+          ) : summary.isLoadingError ? (
             <QueryError title={`Couldn't load ${host}`} error={summary.error} />
           ) : (
             <StatGrid className="sm:grid-cols-5">
@@ -67,9 +69,10 @@ export function HostActivity({ host, summary, identity }: { host: string; summar
               <Stat label="Flows" value={formatNumber(Math.round(summary.data.result.flows))} />
             </StatGrid>
           )}
+          <RefreshError what="its traffic" query={traffic} />
           {traffic.isPending ? (
             <Skeleton className="h-72 w-full" />
-          ) : traffic.isError ? (
+          ) : traffic.isLoadingError ? (
             <QueryError title="Couldn't load its traffic" error={traffic.error} />
           ) : (
             <TrafficChart
@@ -192,7 +195,7 @@ function AddressesCard({ addresses }: { addresses: { address: string; receivedBy
   )
 }
 
-type SummaryQuery = { isPending: boolean; isError: boolean; error: Error | null }
+type SummaryQuery = { isPending: boolean; isLoadingError: boolean; error: Error | null; dataUpdatedAt: number }
 
 /** A ranked list from the Local Host's summary, as bars split into received and sent. */
 function BarCard({
@@ -219,9 +222,10 @@ function BarCard({
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent>
+        <RefreshError what={title} query={query} className="mb-4" />
         {query.isPending ? (
           <SectionSkeleton rows={4} />
-        ) : query.isError ? (
+        ) : query.isLoadingError ? (
           <QueryError title={`Couldn't load ${title}`} error={query.error!} />
         ) : !items || items.length === 0 ? (
           <p className="text-sm text-muted-foreground">{empty}</p>
