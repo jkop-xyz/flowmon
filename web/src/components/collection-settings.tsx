@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Lock, Plus, RotateCcw, X } from "lucide-react"
 import { useState, type FormEvent, type ReactNode } from "react"
-import { Link } from "react-router"
 
 import { CollapsibleRow } from "@/components/collapsible-row"
+import { Link } from "@/components/link"
 import { Field, FieldError, FormActions, FormError, QueryError, SavedNote, SectionSkeleton, WriteGate } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"

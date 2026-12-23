@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { LogOut, User as UserIcon } from "lucide-react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,

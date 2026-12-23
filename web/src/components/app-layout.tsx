@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useEffect, useRef, useState } from "react"
-import { Link, Outlet, useLocation, useNavigationType } from "react-router"
+import { Outlet, useLocation, useNavigationType } from "react-router"
 
 import { AppSidebar } from "@/components/app-sidebar"
 import { ConnectionPill } from "@/components/connection-pill"
 import { ExporterPicker } from "@/components/exporter-picker"
+import { Link } from "@/components/link"
 import { ModeToggle } from "@/components/mode-toggle"
 import { TimeRangePicker } from "@/components/time-range-picker"
 import { UserMenu } from "@/components/user-menu"

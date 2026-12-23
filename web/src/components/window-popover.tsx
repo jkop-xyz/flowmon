@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { X } from "lucide-react"
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { Link } from "@/components/link"
 import { NamedHost, NamedRemote } from "@/components/named"
 import { Button } from "@/components/ui/button"
 import { useCan } from "@/hooks/use-can"
@@ -11,7 +12,6 @@ import type { Selection } from "@/lib/chart-selection"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatWindow } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { pivotSearch } from "@/lib/tabs"
 import { groupPeers } from "@/lib/talked-to"
 import { useTimeRange, windowKey, windowSearch } from "@/lib/time-range"
 import { windowPivots, type WindowSubject } from "@/lib/window-pivots"
@@ -35,7 +35,7 @@ function TopTalker({ subject, window }: { subject: WindowSubject; window: Select
   const key = useDebounced(windowKey(new Date(window.from), new Date(window.to)), settleMs)
   const [from, to] = key.split("/").map((t) => new Date(t))
   const range = { from: from!, to: to!, exporter }
-  const search = windowSearch(pivotSearch(location.search), range.from, range.to)
+  const search = windowSearch(location.search, range.from, range.to)
   const network = subject.kind === "network"
   const hosts = useQuery(windowTopQuery("hosts", key, exporter, range, network))
   const remotes = useQuery(windowTopQuery("remotes", key, exporter, range, network))

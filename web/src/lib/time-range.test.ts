@@ -86,14 +86,14 @@ describe("formatWindow", () => {
 })
 
 describe("windowSearch", () => {
-  it("carries the window and keeps the other parameters", () => {
+  it("carries the window and the Exporter, and not the page's own filters", () => {
     const search = windowSearch("?exporter=10.0.0.1&host=a", new Date("2026-12-05T08:55:00Z"), new Date("2026-12-05T09:04:00Z"))
     expect(search.startsWith("?")).toBe(true)
     const params = new URLSearchParams(search)
     expect(params.get("from")).toBe("2026-12-05T08:55:00Z")
     expect(params.get("to")).toBe("2026-12-05T09:04:00Z")
     expect(params.get("exporter")).toBe("10.0.0.1")
-    expect(params.get("host")).toBe("a")
+    expect(params.has("host")).toBe(false)
   })
 
   it("replaces a preset or an earlier window", () => {

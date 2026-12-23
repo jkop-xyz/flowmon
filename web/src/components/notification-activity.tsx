@@ -1,9 +1,10 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 import { BellRing, CircleAlert, CircleCheck, CircleDashed, CircleSlash, X } from "lucide-react"
-import { Link, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { Diagnosis } from "@/components/diagnosis"
+import { Link } from "@/components/link"
 import { LocalHostName, NameWithAddress } from "@/components/named"
 import { Refreshing } from "@/components/refreshing"
 import { MuteButton } from "@/components/notification-mute"

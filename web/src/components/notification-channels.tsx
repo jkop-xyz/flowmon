@@ -1,8 +1,8 @@
+import { Link } from "@/components/link"
 import { eventDigestQuery } from "@/lib/queries"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, CircleCheck, Send, Trash2 } from "lucide-react"
 import { useRef, useState, type FormEvent } from "react"
-import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"

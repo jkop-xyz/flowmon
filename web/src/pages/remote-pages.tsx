@@ -1,12 +1,14 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle, RotateCw } from "lucide-react"
 import { useState } from "react"
-import { Link, useLocation, useParams } from "react-router"
+import { useParams } from "react-router"
 
 import { EstimateNote } from "@/components/estimate"
 import { FlowDetailSheet, FlowTable } from "@/components/flow-table"
 import { DetailTabs, type DetailTab } from "@/components/detail-tabs"
+import { Link } from "@/components/link"
 import { RemoteIPLogsCard } from "@/components/log-link-cards"
+import { explorerFor } from "@/lib/explorer-link"
 import { logCountLabel, useMentionLogCount } from "@/lib/log-counts"
 import { bytesColumns } from "@/components/bytes-table"
 import { NamedHost, RowTitleLink } from "@/components/named"
@@ -26,7 +28,6 @@ import { asnLabel, countryLabel } from "@/lib/geoip"
 import { useReverseDNS } from "@/lib/reverse-dns"
 import { localHostPath } from "@/lib/hosts"
 import { sortRows, useSort } from "@/lib/sort"
-import { pivotSearch } from "@/lib/tabs"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 import { rdapQuery, remoteFlowsQuery, remoteIPQuery, remoteNamesQuery } from "@/lib/queries"
@@ -141,7 +142,6 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
       sort.key
     ]
   const rows = sortRows(d.localHosts, value, sort.asc)
-  const { search } = useLocation()
   const bytes = bytesColumns((h: (typeof rows)[number]) => h)
   return (
     <Card>
@@ -180,7 +180,7 @@ function LocalHostsCard({ d, rangeFrom, label }: { d: RemoteDetail; rangeFrom: D
               },
             ]}
             sort={{ by: sort, onSort }}
-            open={(h) => ({ to: localHostPath(h.host, names[h.host]?.device?.mac) + pivotSearch(search) })}
+            open={(h) => ({ to: localHostPath(h.host, names[h.host]?.device?.mac) })}
           />
         )}
         <CoverageNote coverage={d} rangeFrom={rangeFrom} />
@@ -198,11 +198,8 @@ function useRemoteFlows(ip: string) {
 
 function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemoteFlows> }) {
   const { range } = useTimeRange()
-  const { search } = useLocation()
   const [selected, setSelected] = useState<string | null>(null)
   const rangeFrom = resolveRange(range).from
-  const explorer = new URLSearchParams(search)
-  explorer.set("remote", ip)
   const truncated = query.data?.rawFrom && new Date(query.data.rawFrom) > rangeFrom
   return (
     <Card refreshing={query.isPlaceholderData}>
@@ -210,7 +207,7 @@ function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemo
         <CardTitle>Flows</CardTitle>
         <CardDescription>Its raw Flows, newest first. Click one for every field.</CardDescription>
         <CardAction>
-          <Link to={{ pathname: "/flows", search: explorer.toString() }} className="text-sm underline-offset-4 hover:underline">
+          <Link to={explorerFor({ remote: ip })} className="text-sm underline-offset-4 hover:underline">
             Open in Flow Explorer
           </Link>
         </CardAction>
@@ -243,7 +240,6 @@ function FlowsCard({ ip, query }: { ip: string; query: ReturnType<typeof useRemo
 
 /** The names Local Hosts looked this address up as, from the DNS Data Sources. Shown only when there are any. */
 function LookedUpAsCard({ ip }: { ip: string }) {
-  const { search } = useLocation()
   const query = useQuery(remoteNamesQuery(ip))
   if (!query.data || query.data.names.length === 0) return null
   return (
@@ -287,7 +283,7 @@ function LookedUpAsCard({ ip }: { ip: string }) {
               phone: { slot: "detail", cell: (n) => <>last <TimeAgo iso={n.last} now={query.dataUpdatedAt} /></> },
             },
           ]}
-          open={(n) => ({ to: `/dns/${encodeURIComponent(n.name)}` + pivotSearch(search) })}
+          open={(n) => ({ to: `/dns/${encodeURIComponent(n.name)}` })}
         />
       </CardContent>
     </Card>

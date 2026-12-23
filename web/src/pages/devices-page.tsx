@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 import { Pencil, Trash2 } from "lucide-react"
 import { useState } from "react"
-import { Link, useLocation, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 
 import { LabelForm } from "@/components/host-label-form"
 import { AddButton } from "@/components/add-button"
 import { bytesColumns, type BytesColumn } from "@/components/bytes-table"
+import { Link } from "@/components/link"
 import { NamedHost, PlainAddress } from "@/components/named"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
@@ -22,7 +23,6 @@ import { hostPath, useHostLabels, useLabelInvalidation, localHostPath } from "@/
 import { useLocalNames } from "@/lib/names"
 import { macMatches, useDeviceLabels } from "@/lib/devices"
 import { sortRows, useSort } from "@/lib/sort"
-import { pivotSearch } from "@/lib/tabs"
 import { useTimeRange } from "@/lib/time-range"
 import { useSaveMutation } from "@/lib/query-client"
 import { quietDevicesQuery, topAllQuery } from "@/lib/queries"
@@ -41,7 +41,6 @@ export function LocalHostsPage() {
     setFilter(qParam)
   }
   const dimension = params.get("by") === "address" ? "hosts" : "devices"
-  const { search } = useLocation()
   const setBy = (by: "device" | "address") =>
     setParams(
       (prev) => {
@@ -190,8 +189,8 @@ export function LocalHostsPage() {
             sort={{ by: sort, onSort }}
             open={(r) => ({
               to: r.quiet
-                ? localHostPath(r.d.address, r.d.mac) + pivotSearch(search)
-                : localHostPath(r.it.host ?? "", r.it.mac ?? names[r.it.host ?? ""]?.device?.mac) + pivotSearch(search),
+                ? localHostPath(r.d.address, r.d.mac)
+                : localHostPath(r.it.host ?? "", r.it.mac ?? names[r.it.host ?? ""]?.device?.mac),
             })}
             desktopRow={(r, cells) =>
               r.quiet ? (
@@ -219,11 +218,10 @@ function HostLabelsCard() {
   const canLabel = useCan("labels:write")
   const labels = useHostLabels()
   const [adding, setAdding] = useState(false)
-  const { search } = useLocation()
   const opens = useOpenRows()
   // The Host Label whose row is the form that changes it, on a desktop.
   const [editing, setEditing] = useState<string>()
-  const labelTo = (l: HostLabel) => hostPath(l.prefix) + search
+  const labelTo = (l: HostLabel) => hostPath(l.prefix)
   const [sort, onSort] = useSort<"name" | "prefix" | "changed">({ key: "name", asc: true }, ["name", "prefix"])
   const rows = sortRows(
     labels.data?.labels ?? [],
@@ -311,12 +309,11 @@ function HostLabelsCard() {
 
 /** An opened Host Label on a phone: its actions, or the form that changes it. */
 function LabelPanel({ label }: { label: HostLabel }) {
-  const { search } = useLocation()
   const [editing, setEditing] = useState(false)
   if (editing) return <LabelForm label={label} onDone={() => setEditing(false)} />
   return (
     <div className="flex items-center justify-between gap-2">
-      <Link to={{ pathname: hostPath(label.prefix), search }} className="text-sm underline-offset-4 hover:underline">
+      <Link to={hostPath(label.prefix)} className="text-sm underline-offset-4 hover:underline">
         Open {label.prefix}
       </Link>
       <LabelActions label={label} onEdit={() => setEditing(true)} />

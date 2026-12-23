@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query"
 import { Download, History, KeyRound } from "lucide-react"
 import { useState, type FormEvent } from "react"
-import { Link, useLocation } from "react-router"
+import { useLocation } from "react-router"
 
+import { Link } from "@/components/link"
 import { Field, FormActions, FormError, QueryError, Section, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"

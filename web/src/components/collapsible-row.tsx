@@ -1,9 +1,11 @@
 import { ChevronRight } from "lucide-react"
 import { useId, useState, type ReactNode } from "react"
-import { Link, useLocation, useNavigate } from "react-router"
+import { useLocation } from "react-router"
 
 import { DocsLink, InfoHint, type DocsTarget } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { useArrival } from "@/hooks/use-arrival"
+import { useNavigate } from "@/hooks/use-navigate"
 import { RowTitleContext } from "@/hooks/use-row-title"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { decodeHash, hashTargets, rowOpen, type RowChoice } from "@/lib/rows"
@@ -122,7 +124,7 @@ export function CollapsibleRow({
   heading?: "h2" | "h3"
   children?: ReactNode
 } & RowHinted) {
-  const { hash, key, search, state } = useLocation()
+  const { hash, key, state } = useLocation()
   const navigate = useNavigate()
   const hashed = hashTargets(hash, id, holds)
   // A navigation this row made as it was opened by hand carries its token: the row is in view and
@@ -132,7 +134,7 @@ export function CollapsibleRow({
   useArrival(id, own && (state as { row?: string } | null)?.row !== token, key)
   const writeAnchor = (next: boolean) => {
     if (id === undefined || (next ? own : !hashed)) return
-    navigate({ search, hash: next ? `#${id}` : "" }, { replace: true, state: { row: token }, preventScrollReset: true })
+    navigate({ hash: next ? `#${id}` : "" }, { replace: true, state: { row: token }, preventScrollReset: true })
   }
   const [choice, setChoice] = useState<RowChoice>(null)
   // A navigation to the row's hash opens it, also after it was closed by hand and also

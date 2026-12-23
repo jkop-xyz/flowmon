@@ -1,6 +1,6 @@
-import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
+import { Link } from "@/components/link"
 import { NamedHost, NamedRemote } from "@/components/named"
 import { ServicePort } from "@/components/service-port"
 import type { TopDimension, TopItem } from "@/lib/api"
@@ -28,12 +28,12 @@ function itemKey(item: TopItem) {
   return `${item.mac}/${item.host}/${item.remoteIp}/${item.protocol}/${item.servicePort}/${item.country}/${item.asn}`
 }
 
-/** Bars for the top items of one dimension. Rows link to their pages with `search` (the page's own by default), e.g. to carry a window. */
+/** Bars for the top items of one dimension. Rows link to their pages, with `search` when it is given, such as a chart's window. */
 export function TopList({
   dimension,
   items,
   mono = true,
-  search: searchOverride,
+  search,
   updatedAt,
 }: {
   dimension: TopDimension
@@ -43,8 +43,6 @@ export function TopList({
   /** When the list was fetched, shown under it. */
   updatedAt?: number
 }) {
-  const location = useLocation()
-  const search = searchOverride ?? location.search
   const serviceNames = useServiceNames(
     dimension === "ports" ? items.map((i) => ({ protocol: i.protocol, port: i.servicePort })) : [],
   )
@@ -70,7 +68,7 @@ export function TopList({
         if (!item.country) break
         return (
           <Link
-            to={explorerFor(search, { country: item.country })}
+            to={explorerFor({ country: item.country }, search)}
             className="truncate underline-offset-4 hover:underline"
             title={`Flows with ${itemLabel(dimension, item)}`}
           >

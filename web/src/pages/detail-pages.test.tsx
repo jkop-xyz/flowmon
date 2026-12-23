@@ -13,6 +13,7 @@ import { DevicePage } from "@/pages/device-page"
 import { LocalHostPage } from "@/pages/host-pages"
 import { RemoteIPPage } from "@/pages/remote-pages"
 import { SNMPDevicePage } from "@/pages/snmp-pages"
+import { expectLinksCarryOnlyShared, sharedQuery, strayQuery } from "@/test/in-app-links"
 import { expectPhoneRowsLinkLikeDesktop } from "@/test/row-links"
 import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
@@ -184,6 +185,15 @@ describe.each(pages)("$name page", ({ path, subject, tabs }) => {
     await waitFor(() => expect(where()).toContain(`tab=${last.id.split("trigger-")[1]}`))
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1)
     expect(last.getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("links to other pages with the time range and Exporter, and no other page's filters", async () => {
+    const user = userEvent.setup()
+    renderAt(`${path}?${sharedQuery}&${strayQuery}`)
+    for (const t of tabs) {
+      await user.click(await tab(t))
+      expectLinksCarryOnlyShared()
+    }
   })
 
   it("keeps focus on the tab after an arrow key moves the selection", async () => {
@@ -410,5 +420,19 @@ describe("a table's rows link to the same place on a phone and on a desktop", ()
     const wifi = [{ mac: "02:00:5e:00:00:31", ifIndex: 3, interface: "wlan1", signal: -52, txRate: 6e7, rxRate: 5e7, connectedSeconds: 600, seen: iso }]
     with_(/^\/api\/snmp-devices\/[^/]+$/, { ...snmpDevice, wifi })
     await expectPhoneRowsLinkLikeDesktop(() => renderAt("/snmp/sw1?tab=wifi"), "Wi-Fi clients")
+  })
+})
+
+describe("Open in Flow Explorer", () => {
+  it("asks for the Remote IP alone, whatever the Explorer was last filtered to", async () => {
+    renderAt("/remote/198.51.100.20?range=7d&host=192.0.2.44&port=443&page=2&flow=f1&tab=flows")
+    const link = await screen.findByRole("link", { name: "Open in Flow Explorer" })
+    expect(link.getAttribute("href")).toBe("/flows?range=7d&remote=198.51.100.20")
+  })
+
+  it("asks for the Domain alone", async () => {
+    renderAt("/dns/example.com?exporter=198.51.100.1&host=192.0.2.44&port=443&page=2")
+    const link = await screen.findByRole("link", { name: "Its traffic in the Flow Explorer" })
+    expect(link.getAttribute("href")).toBe("/flows?exporter=198.51.100.1&domain=example.com")
   })
 })

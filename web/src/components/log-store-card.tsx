@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle } from "lucide-react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { NamedSource } from "@/components/named"
 import { Meter, Stat, StatGrid } from "@/components/stat"
 import { CollapsibleRow } from "@/components/collapsible-row"

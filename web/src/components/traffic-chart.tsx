@@ -1,7 +1,7 @@
 import { useRef, type RefObject } from "react"
-import { Link } from "react-router"
 import { Area, AreaChart, CartesianGrid, ReferenceArea, ReferenceLine, XAxis, YAxis } from "recharts"
 
+import { Link } from "@/components/link"
 import { NamedExporter } from "@/components/named"
 import { WindowPopover } from "@/components/window-popover"
 import {

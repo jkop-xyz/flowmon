@@ -1,8 +1,8 @@
 import { AlertTriangle, Cable, ChevronRight } from "lucide-react"
-import { Link } from "react-router"
 
 import { CollectorCard } from "@/components/collector-card"
 import { CollapsibleRow, RowHelp, RowList } from "@/components/collapsible-row"
+import { Link } from "@/components/link"
 import { EmptyState, QueryError } from "@/components/page"
 import { SetUpRouter } from "@/components/set-up-router"
 import { Status } from "@/components/status"

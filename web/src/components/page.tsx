@@ -2,7 +2,7 @@ import { useMutationState } from "@tanstack/react-query"
 import { AlertTriangle, ArrowLeft, Check } from "lucide-react"
 import type React from "react"
 import { useEffect, useState, type ReactNode } from "react"
-import { useLocation, useNavigate } from "react-router"
+import { useLocation } from "react-router"
 
 import { InfoHint, type DocsTarget } from "@/components/info-hint"
 import { RefreshNote } from "@/components/refreshing"
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useCan } from "@/hooks/use-can"
+import { useNavigate } from "@/hooks/use-navigate"
 import type { Permission } from "@/lib/auth"
 import { formatAgo, formatDateTime } from "@/lib/format"
 import { routeMeta } from "@/lib/navigation"
@@ -88,7 +89,7 @@ function PageFacts({ children }: { children: ReactNode }) {
 
 /** The page's name beside a tile in its area's colour, after a way back for a page below another. */
 function PageTitle({ actions, subject }: { actions?: ReactNode; subject?: string }) {
-  const { pathname, search, key } = useLocation()
+  const { pathname, key } = useLocation()
   const navigate = useNavigate()
   const { title, icon: Icon, parent } = routeMeta(pathname)
   // "default" is the first page of the session (a bookmark or a reload): nothing to go
@@ -103,7 +104,7 @@ function PageTitle({ actions, subject }: { actions?: ReactNode; subject?: string
           className="-ml-2 shrink-0"
           aria-label={first ? `To ${parent.title}` : "Back"}
           title={first ? `To ${parent.title}` : "Back"}
-          onClick={() => (first ? navigate({ pathname: parent.path, search }) : navigate(-1))}
+          onClick={() => (first ? navigate(parent.path) : navigate(-1))}
         >
           <ArrowLeft />
         </Button>

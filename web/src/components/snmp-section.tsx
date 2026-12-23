@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { AlertTriangle } from "lucide-react"
-import { Link } from "react-router"
 
 import { Diagnosis } from "@/components/diagnosis"
+import { Link } from "@/components/link"
 import { QueryError, Section, SectionHeading, SectionSkeleton, TimeAgo } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ResponsiveTable } from "@/components/responsive-table"

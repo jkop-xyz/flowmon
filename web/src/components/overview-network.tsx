@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
+import { Link } from "@/components/link"
 import { NamedHost } from "@/components/named"
 import { QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { TrafficChart } from "@/components/traffic-chart"
@@ -113,7 +113,6 @@ function uptime(seconds: number) {
 
 /** Each SNMP device's CPU, memory and temperature, and restarts in the last day; the first one leads. */
 export function DeviceHealthCard({ devices, fetched }: { devices: DeviceHealthSummary[]; fetched: number }) {
-  const { search } = useLocation()
   // The device that reports the most leads: usually the router.
   const ranked = [...devices].sort((a, b) => Object.keys(b.metrics).length - Object.keys(a.metrics).length)
   const [main, ...rest] = ranked
@@ -130,7 +129,7 @@ export function DeviceHealthCard({ devices, fetched }: { devices: DeviceHealthSu
             className={cn("flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1", i > 0 && "border-t pt-2")}
           >
             <Link
-              to={{ pathname: `/snmp/${encodeURIComponent(d.source)}`, search }}
+              to={`/snmp/${encodeURIComponent(d.source)}`}
               className="underline-offset-4 hover:underline"
             >
               {d.name}
@@ -176,7 +175,6 @@ function DeviceLine({ d, fetched }: { d: DeviceHealthSummary; fetched: number })
 
 /** Interfaces that are down, or had errors or discards in the last hour, on any SNMP device. */
 export function InterfaceProblemsCard({ problems }: { problems: InterfaceProblem[] }) {
-  const { search } = useLocation()
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -192,7 +190,7 @@ export function InterfaceProblemsCard({ problems }: { problems: InterfaceProblem
               <li key={`${p.source}/${p.ifIndex}`} className="flex items-start justify-between gap-3 py-2 first:pt-0">
                 <span className="min-w-0">
                   <Link
-                    to={{ pathname: `/snmp/${encodeURIComponent(p.source)}`, search }}
+                    to={`/snmp/${encodeURIComponent(p.source)}`}
                     className="underline-offset-4 hover:underline"
                   >
                     {p.sourceName}

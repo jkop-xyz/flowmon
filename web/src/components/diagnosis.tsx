@@ -1,7 +1,7 @@
 import { ChevronRight, CircleCheck } from "lucide-react"
 import type { ReactNode } from "react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { Status } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/hooks/use-confirm"

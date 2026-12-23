@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
-import { Link, useLocation } from "react-router"
 
 import { BarList, BarRow } from "@/components/bar-list"
 import { InfoHint } from "@/components/info-hint"
+import { Link } from "@/components/link"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { type DomainItem, type DomainResult } from "@/lib/api"
+import { explorerFor } from "@/lib/explorer-link"
 import { domainsQuery } from "@/lib/queries"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { formatDateTime } from "@/lib/format"
@@ -46,15 +47,9 @@ export function DomainsCard({ host, className }: { host?: string; className?: st
 }
 
 function DomainList({ result, host }: { result: DomainResult; host?: string }) {
-  const { search } = useLocation()
   const items = result.items
   if (items.length === 0) return <p className="text-sm text-muted-foreground">No traffic counted in this time range yet.</p>
-  const explorer = (domain: string) => {
-    const params = new URLSearchParams(search)
-    params.set("domain", domain)
-    if (host) params.set("host", host)
-    return { pathname: "/flows", search: `?${params}` }
-  }
+  const explorer = (domain: string) => explorerFor({ domain, ...(host && { host }) })
   const label = (item: DomainItem) =>
     item.registrable ? (
       <Link

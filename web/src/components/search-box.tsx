@@ -2,18 +2,17 @@ import { useQuery } from "@tanstack/react-query"
 import { ArrowRight, SearchIcon, XIcon } from "lucide-react"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
-import { useLocation, useNavigate } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import { CommandDialog, CommandEmpty, CommandFooter, CommandGroup, CommandInput, CommandItem, CommandList, Kbd } from "@/components/ui/command"
 import { useSession } from "@/hooks/use-can"
+import { useNavigate } from "@/hooks/use-navigate"
 import {
   browserStorage,
   extraGroups,
   enterAction,
   flatRows,
   iconOfKind,
-  keepRange,
   loadRecents,
   moveIndex,
   opensSearch,
@@ -85,7 +84,6 @@ export function SearchBox() {
 
 function SearchDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
-  const { search: currentSearch } = useLocation()
   const session = useSession()
   const username = session?.username ?? ""
   const permissions = useMemo(() => session?.permissions ?? [], [session])
@@ -120,7 +118,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     // The dialog closes, so the list it shows needn't follow.
     if (!r.more) rememberRecent(browserStorage(), username, query)
     onClose()
-    navigate(keepRange(r.path, currentSearch))
+    navigate(r.path)
   }
   // Enter before the server has answered for this text waits for the answer, then opens its first row.
   const queued = useRef("")

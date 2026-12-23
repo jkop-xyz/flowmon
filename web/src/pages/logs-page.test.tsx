@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Permission } from "@/lib/auth"
 import { LogsPage } from "@/pages/logs-page"
+import { expectLinksCarryOnlyShared, sharedQuery } from "@/test/in-app-links"
 import { expectNoInternalIds } from "@/test/no-internal-ids"
 import { DESKTOP, PHONE, stubViewport } from "@/test/viewport"
 
@@ -79,6 +80,23 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+})
+
+describe("the links on Logs", () => {
+  it("keep the time range and Exporter with no log sender yet, and add nothing else of the page's", async () => {
+    renderLogs({ permissions: admin, lines: [], sources: [], at: `/logs?${sharedQuery}&port=4433&page=3&flow=stray` })
+    await screen.findByRole("link", { name: "Show Flowmon's own lines" })
+    const hrefs = expectLinksCarryOnlyShared()
+    expect(hrefs).toContain(`/sources?${sharedQuery}#kind-otlp`)
+    expect(hrefs).toContain(`/logs?${sharedQuery}&own=1`)
+  })
+
+  it("open a line's Device on the time range of the lines", async () => {
+    const device = { mac: "02:00:5e:00:00:20", label: "Mail server" }
+    renderLogs({ permissions: admin, lines: [{ ...line, device }], sources: [syslog], at: "/logs?range=7d" })
+    const link = await screen.findByRole("link", { name: "Mail server" })
+    expect(link.getAttribute("href")).toBe("/devices/02:00:5e:00:00:20?range=7d")
+  })
 })
 
 describe("Logs and Flowmon's own lines", () => {

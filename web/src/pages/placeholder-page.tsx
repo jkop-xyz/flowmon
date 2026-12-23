@@ -1,6 +1,6 @@
 import { FileQuestion, Lock } from "lucide-react"
-import { Link } from "react-router"
 
+import { Link } from "@/components/link"
 import { EmptyState, Page } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import type { NavItem } from "@/lib/navigation"

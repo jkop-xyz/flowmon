@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { usePageSubject } from "@/hooks/use-page-subject"
 import { documentTitle } from "@/lib/navigation"
 import { createQueryClient } from "@/lib/query-client"
+import { expectLinksCarryOnlyShared, sharedQuery, strayQuery } from "@/test/in-app-links"
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 
@@ -130,6 +131,34 @@ describe("the page's structure", () => {
       </Card>,
     )
     expect(screen.getByRole("heading", { name: "Traffic", level: 2 })).toBeTruthy()
+  })
+})
+
+describe("the links around the page", () => {
+  const status = {
+    appStore: { driver: "sqlite" },
+    flowStore: { engine: "DuckDB" },
+    logStore: { engine: "DuckDB", retrying: true },
+  }
+
+  it("keep the time range and Exporter in the sidebar, the banners, the footer and the user menu, without the page's filters", async () => {
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, init) => (String(input).startsWith("/api/status") ? Promise.resolve(json(status)) : answer(input, init)))
+    const user = userEvent.setup()
+    renderApp(`/devices/aa:bb?${sharedQuery}&${strayQuery}`)
+    await screen.findByRole("link", { name: /^App Store: / })
+    // The logo starts over, on the Overview as it opens the first time.
+    const logo = screen.getByRole("link", { name: "Flowmon" })
+    expect(logo.getAttribute("href")).toBe("/")
+    logo.remove()
+    const hrefs = expectLinksCarryOnlyShared()
+    expect(hrefs).toContain(`/flows?${sharedQuery}`)
+    expect(hrefs).toContain(`/settings?${sharedQuery}#app-store`)
+    // The banner of a Log Store that can't be written.
+    expect(within(screen.getByRole("main")).getByRole("link").getAttribute("href")).toBe(`/settings?${sharedQuery}#log-store`)
+
+    await user.click(screen.getByRole("button", { name: "Account" }))
+    expect((await screen.findByRole("menuitem", { name: /Profile/ })).getAttribute("href")).toBe(`/profile?${sharedQuery}`)
   })
 })
 

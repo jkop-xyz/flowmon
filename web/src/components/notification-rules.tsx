@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ListChecks, MessageSquareText, Pencil, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Link, useLocation, useNavigate } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { CollapsibleRow, RowList } from "@/components/collapsible-row"
 import { LearningPeriodRow } from "@/components/collection-settings"
+import { Link } from "@/components/link"
 import { MessageSheet } from "@/components/notification-message-editor"
 import { ChannelPicker, CooldownSelect, UnreachableUsers } from "@/components/notification-pickers"
 import { RuleSheet } from "@/components/notification-rule-form"
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { useCan } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
+import { useNavigate } from "@/hooks/use-navigate"
 import {
   deleteNotificationRule,
   myNotifications,
@@ -301,12 +302,11 @@ export function RulesTab() {
   // The Rule just added: the address points at its row, which opens, comes into view with focus on
   // it, and is marked for a moment.
   const navigate = useNavigate()
-  const { search } = useLocation()
   const [arrived, setArrived] = useState<string | null>(null)
   const added = (rule: NotificationRule) => {
     refresh(rule)
     setArrived(rule.id)
-    navigate({ search, hash: `#${ruleRowId(rule.id)}` }, { replace: true })
+    navigate({ hash: `#${ruleRowId(rule.id)}` }, { replace: true })
   }
   useEffect(() => {
     if (!arrived) return
