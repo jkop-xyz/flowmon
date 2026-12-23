@@ -93,3 +93,34 @@ func TestAppendsWaitForASwapThatWasGivenUpOn(t *testing.T) {
 	}
 	wantLines(t, e, mutated, 15)
 }
+
+// A server refuses, by default, to drop a table or partition of over 50 GB. A day that large
+// is still replaced and dropped, and lines are not refused for a staging table that can't go.
+func TestADayOfAnySizeIsReplacedAndDropped(t *testing.T) {
+	ctx := context.Background()
+	e := open(t, userWith(t, clickhousetest.NewDatabase(t), "max_table_size_to_drop = 1, max_partition_size_to_drop = 1"))
+	for range 2 {
+		if _, err := e.ImportDay(ctx, swapDay, func(yield func(logstore.LogLine, error) bool) {
+			for _, l := range someLines(swapDay, "new", 10) {
+				if !yield(l, nil) {
+					return
+				}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staging := "`" + e.db + "`.log_lines_import_x"
+	for _, q := range []string{`CREATE TABLE ` + staging + ` AS ` + e.table(), `INSERT INTO ` + staging + ` SELECT * FROM ` + e.table()} {
+		if err := e.write.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.unsettled = &unsettledSwap{"ALTER TABLE x", staging}
+	if err := e.Append(ctx, someLines(swapDay, "later", 5)); err != nil {
+		t.Errorf("lines are refused for a staging table that the server doesn't drop: %v", err)
+	}
+	if err := e.DropDay(ctx, swapDay); err != nil {
+		t.Error(err)
+	}
+}

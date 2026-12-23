@@ -288,3 +288,75 @@ func TestAFillOfDNSNamesLeftRunningIsWaitedFor(t *testing.T) {
 		t.Errorf("%d lookups of a name that was looked up once: %v", n, err)
 	}
 }
+
+// A server refuses, by default, to drop a table or partition of over 50 GB. A day that large
+// is still replaced and dropped, and Flows don't wait for a staging table that can't go.
+func TestADayOfAnySizeIsReplacedAndDropped(t *testing.T) {
+	v := userWith(t, clickhousetest.NewDatabase(t), "max_table_size_to_drop = 1, max_partition_size_to_drop = 1")
+	s := open(t, v)
+	if err := s.Write(ctx, someFlows(0, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceDay(ctx, flowdata.TableFlows, day, rawRows(100, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.leftover) > 0 {
+		t.Errorf("staging tables stay behind: %v", s.leftover)
+	}
+	stage := func() string {
+		t.Helper()
+		stg, err := s.stage(ctx, "flows")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.write.Exec(ctx, `INSERT INTO `+stg+` SELECT * FROM `+s.qual("flows")); err != nil {
+			t.Fatal(err)
+		}
+		return stg
+	}
+	s.unsettled[dayKey{"flows", partitionID(day)}] = unsettledSwap{stmt: "ALTER TABLE x", stg: stage()}
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.Write(short, someFlows(200, 5)); err != nil {
+		t.Errorf("a write waits for a staging table that the server doesn't drop: %v", err)
+	}
+	if did, err := s.DropDay(ctx, flowdata.TableFlows, day); err != nil || !did {
+		t.Errorf("the day is not dropped: %v %v", did, err)
+	}
+	stage() // left behind by a run that ended
+	s.Close()
+	open(t, v)
+}
+
+// Names given to a day's Flows while it is rewritten are on the new rows too, also when the
+// swap took place but its answer was lost.
+func TestARewriteWhoseSwapGotNoAnswerKeepsTheNames(t *testing.T) {
+	proxy, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
+	s := open(t, v)
+	if err := s.Write(ctx, someFlows(0, 10)); err != nil {
+		t.Fatal(err)
+	}
+	limit(t, chconn.Swap, 300*time.Millisecond)
+	proxy.Slow("REPLACE PARTITION", time.Second)
+	name := func(netip.Addr, netip.Addr, time.Time) string { return "example.com" }
+	named := false
+	err := s.RewriteDay(ctx, flowdata.TableFlows, day, flowdata.Rewrite{
+		Rows: func(batch []flowdata.Row) ([]flowdata.Row, error) {
+			if !named {
+				named = true
+				if n, err := s.FillDomains(ctx, t0.Add(-time.Hour), name); err != nil || n != 10 {
+					t.Errorf("%d Flows named: %v", n, err)
+				}
+			}
+			return batch, nil
+		},
+		Arrived: func(batch []flowdata.Row) []flowdata.Row { return batch },
+	})
+	if err == nil {
+		t.Fatal("the swap got its answer")
+	}
+	var n uint64
+	if err := s.read.QueryRow(ctx, `SELECT count() FROM `+s.qual("flows")+` WHERE domain = 'example.com'`).Scan(&n); err != nil || n != 10 {
+		t.Errorf("%d of 10 Flows have their name: %v", n, err)
+	}
+}

@@ -164,7 +164,7 @@ func (e *Engine) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		err := e.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"`")
+		err := e.long.DropStaging(ctx, "`"+e.db+"`.`"+n+"`", false)
 		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}
@@ -490,7 +490,7 @@ func (e *Engine) swap(ctx context.Context, change, staging string) error {
 	if err := e.owned(); err != nil {
 		return err
 	}
-	stmt := `ALTER TABLE ` + e.table() + ` ` + change
+	stmt := `ALTER TABLE ` + e.table() + ` ` + change + chconn.AnySize
 	err := e.long.Exec(ctx, chconn.Swap, stmt)
 	if err != nil && !chconn.Answered(err) {
 		e.unsettled = &unsettledSwap{stmt, staging}
@@ -510,7 +510,7 @@ func (e *Engine) settle(ctx context.Context) error {
 	if e.unsettled.staging != "" {
 		// Without its staging table, a swap that hasn't reached the server yet fails there. One
 		// that is running keeps the lines it reads.
-		if err := e.long.Exec(ctx, chconn.Cleanup, `DROP TABLE IF EXISTS `+e.unsettled.staging); err != nil {
+		if err := e.long.DropStaging(ctx, e.unsettled.staging, false); err != nil {
 			return err
 		}
 	}

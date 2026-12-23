@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -439,15 +440,17 @@ func (s *Store) RewriteDay(ctx context.Context, t flowdata.Table, day time.Time,
 		return err
 	}
 	defer domainsDone()
-	if err := s.swapRewritten(ctx, t, sp, day, stg, had, arrival, rw); err != nil {
-		return err
+	swapErr := s.swapRewritten(ctx, t, sp, day, stg, had, arrival, rw)
+	if swapErr != nil && chconn.Answered(swapErr) {
+		return swapErr
 	}
+	// Without an answer the new rows may be in all the same, so they get their names too.
 	if since, name := arrival.Fill(); name != nil {
-		if _, err := s.FillDomains(ctx, since, name); err != nil {
+		if _, err := s.FillDomains(ctx, since, name); err != nil && swapErr == nil {
 			return fmt.Errorf("naming the Flows of %s again: %w", key.id, err)
 		}
 	}
-	return nil
+	return swapErr
 }
 
 // swapRewritten is the last step of RewriteDay.
@@ -512,7 +515,7 @@ func (s *Store) dropStage(stg string) {
 		}
 	}
 	s.mu.Unlock()
-	err := s.long.Exec(context.Background(), chconn.Cleanup, `DROP TABLE IF EXISTS `+stg+` SYNC`)
+	err := s.long.DropStaging(context.Background(), stg, true)
 	if err != nil && s.owned() == nil {
 		s.mu.Lock()
 		s.leftover = append(s.leftover, stg)
@@ -548,7 +551,7 @@ func (s *Store) swap(ctx context.Context, day dayKey, name, id, change, stg stri
 	if err := s.owned(); err != nil {
 		return err
 	}
-	stmt := `ALTER TABLE ` + s.qual(name) + ` ` + change
+	stmt := `ALTER TABLE ` + s.qual(name) + ` ` + change + chconn.AnySize
 	err := s.long.Exec(ctx, chconn.Swap, stmt)
 	if err != nil && !chconn.Answered(err) {
 		s.mu.Lock()
@@ -563,7 +566,7 @@ func (s *Store) swap(ctx context.Context, day dayKey, name, id, change, stg stri
 // written from now on stays. The caller holds the day, shared or not, so nothing is written
 // to it or swapped into it meanwhile.
 func (s *Store) settle(ctx context.Context, day dayKey) error {
-	for {
+	for warn := time.Now().Add(settleWarn); ; {
 		s.mu.Lock()
 		p, ok := s.unsettled[day]
 		s.mu.Unlock()
@@ -571,11 +574,16 @@ func (s *Store) settle(ctx context.Context, day dayKey) error {
 			return nil
 		}
 		// An error is no answer either. Writes wait for a server that fails.
-		if running, err := s.runs(ctx, p); err == nil && !running {
+		running, err := s.runs(ctx, p)
+		if err == nil && !running {
 			s.mu.Lock()
 			delete(s.unsettled, day)
 			s.mu.Unlock()
 			return nil
+		}
+		if time.Now().After(warn) {
+			warn = time.Now().Add(settleWarn)
+			slog.Warn("Flows wait until the ClickHouse server is done replacing or dropping a day", "table", day.table, "day", day.id, "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -588,11 +596,14 @@ func (s *Store) settle(ctx context.Context, day dayKey) error {
 // settlePoll is how long settle waits before it asks the server again.
 const settlePoll = 250 * time.Millisecond
 
+// settleWarn is how often settle says that it waits. A variable so tests can shorten it.
+var settleWarn = time.Minute
+
 func (s *Store) runs(ctx context.Context, p unsettledSwap) (bool, error) {
 	if p.stg != "" {
 		// Without its staging table, a swap that hasn't reached the server yet fails there. One
 		// that is running keeps the rows it reads.
-		if err := s.long.Exec(ctx, chconn.Cleanup, `DROP TABLE IF EXISTS `+p.stg); err != nil {
+		if err := s.long.DropStaging(ctx, p.stg, false); err != nil {
 			return true, err
 		}
 	}

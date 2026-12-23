@@ -95,6 +95,20 @@ func (p *Patient) Exec(ctx context.Context, kind Kind, query string, args ...any
 	return end(p.conn.Exec(ctx, query, args...))
 }
 
+// DropStaging drops a staging table, however large it is: by default a server refuses one of
+// over 50 GB. sync frees its space before the answer.
+func (p *Patient) DropStaging(ctx context.Context, table string, sync bool) error {
+	q := `DROP TABLE IF EXISTS ` + table
+	if sync {
+		q += ` SYNC`
+	}
+	return p.Exec(ctx, Cleanup, q+` SETTINGS max_table_size_to_drop = 0`)
+}
+
+// AnySize lets an ALTER replace or drop a partition however large it is: by default a server
+// refuses one of over 50 GB.
+const AnySize = ` SETTINGS max_partition_size_to_drop = 0`
+
 // Query runs a statement that returns rows, which must be closed. How long they take to be
 // read counts towards the limit of kind.
 func (p *Patient) Query(ctx context.Context, kind Kind, query string, args ...any) (driver.Rows, error) {

@@ -38,13 +38,18 @@ func TestASlowFinalCheckLetsWritesGoOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, slowest := 0, time.Duration(0)
-	for end := time.Now().Add(12 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	// The mover needs a while to get to its final check. Then the writes must go on.
+	var held time.Time
+	for end := time.Now().Add(2 * time.Minute); time.Now().Before(end) && (held.IsZero() || time.Since(held) < 5*time.Second); time.Sleep(50 * time.Millisecond) {
 		n++
 		began := time.Now()
 		if err := router.Write(ctx, revFlows(n*100, yesterday.Add(2*time.Hour), 1)); err != nil {
 			t.Fatal(err)
 		}
 		slowest = max(slowest, time.Since(began))
+		if held.IsZero() && slowest >= 500*time.Millisecond {
+			held = time.Now()
+		}
 	}
 	if slowest < 500*time.Millisecond || slowest > 3*time.Second {
 		t.Errorf("the slowest write took %s: held for up to a second or two is what the final check may do", slowest)

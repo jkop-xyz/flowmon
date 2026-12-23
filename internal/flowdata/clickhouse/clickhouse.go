@@ -280,7 +280,7 @@ func (s *Store) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		err := s.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`"))
+		err := s.long.DropStaging(ctx, s.qual("`"+n+"`"), false)
 		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}

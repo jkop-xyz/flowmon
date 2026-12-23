@@ -508,7 +508,7 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		if e.unsettled != nil {
 			return // settle drops it
 		}
-		_ = e.long.Exec(context.WithoutCancel(ctx), chconn.Cleanup, `DROP TABLE IF EXISTS `+staging+` SYNC`)
+		_ = e.long.DropStaging(context.WithoutCancel(ctx), staging, true)
 	}()
 	if err := e.long.Exec(ctx, chconn.Build, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
 		return 0, err

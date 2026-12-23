@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
+	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhousetest"
 )
@@ -154,21 +155,26 @@ func TestACancelledImportDoesNotWaitForItsStagingTable(t *testing.T) {
 	proxy.Down()
 }
 
-// A profile may cap max_execution_time below what Flowmon gives a long statement.
-func TestAProfileMayCapTheExecutionTime(t *testing.T) {
-	v := clickhousetest.NewDatabase(t)
+// userWith is a user of v with these settings in its profile, and all rights.
+func userWith(t *testing.T, v storeengine.Values, settings string) storeengine.Values {
+	t.Helper()
 	u := clickhousetest.NewUser(t, v, "test")
 	conn := clickhousetest.Open(t, v)
-	ctx := context.Background()
 	for _, q := range []string{
-		`ALTER USER ` + u[chconn.User] + ` SETTINGS max_execution_time = 600 MIN 0 MAX 3600`,
+		`ALTER USER ` + u[chconn.User] + ` SETTINGS ` + settings,
 		`GRANT CURRENT GRANTS ON *.* TO ` + u[chconn.User],
 	} {
-		if err := conn.Exec(ctx, q); err != nil {
+		if err := conn.Exec(context.Background(), q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	e := open(t, u)
+	return u
+}
+
+// A profile may cap max_execution_time below what Flowmon gives a long statement.
+func TestAProfileMayCapTheExecutionTime(t *testing.T) {
+	ctx := context.Background()
+	e := open(t, userWith(t, clickhousetest.NewDatabase(t), "max_execution_time = 600 MIN 0 MAX 3600"))
 	day := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
 	if err := e.Append(ctx, someLines(day, "ds", 3)); err != nil {
 		t.Fatal(err)
