@@ -209,4 +209,27 @@ describe("the Settings page", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("true")
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
   })
+
+  it("shows the redirect URL of single sign-on once the Public URL is saved, and keeps what is typed there", async () => {
+    renderAt("/settings")
+    let publicUrl = ""
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === "/api/settings" && init?.method === "PUT") {
+        publicUrl = JSON.parse(String(init.body)).publicUrl
+        return new Response(JSON.stringify({ ...settings, publicUrl: { ...settings.publicUrl, value: publicUrl } }))
+      }
+      if (url === "/api/settings/sso") return new Response(JSON.stringify({ ...sso, redirectUrl: publicUrl && `${publicUrl}/api/auth/oidc/callback` }))
+      return new Promise(() => {})
+    })
+    await userEvent.click(row("Single sign-on"))
+    expect(screen.getByText(/^Set the Public URL first/)).toBeTruthy()
+    await userEvent.type(screen.getByLabelText("Client ID"), "flowmon")
+
+    await userEvent.click(row("Public URL"))
+    const address = screen.getByPlaceholderText("e.g. https://flowmon.example.net")
+    await userEvent.type(address, "https://flowmon.example.org")
+    await userEvent.click(within(address.closest("form")!).getByRole("button", { name: "Save" }))
+    expect(await screen.findByText("https://flowmon.example.org/api/auth/oidc/callback")).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>("Client ID").value).toBe("flowmon")
+  })
 })

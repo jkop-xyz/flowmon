@@ -13,7 +13,7 @@ import { saveSettings, type Settings } from "@/lib/api"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { formatBitsPerSecond } from "@/lib/format"
 import { useSaveMutation } from "@/lib/query-client"
-import { settingsQuery } from "@/lib/queries"
+import { settingsQuery, ssoSettingsQuery } from "@/lib/queries"
 
 function useSettings() {
   return useQuery(settingsQuery())
@@ -25,7 +25,11 @@ function useSave(name: string, feedback: { failed: string; show: string }) {
   return useSaveMutation({
     mutationKey: ["settings", name],
     mutationFn: saveSettings,
-    onSuccess: (s) => client.setQueryData(settingsQuery().queryKey, s),
+    onSuccess: (s, change) => {
+      client.setQueryData(settingsQuery().queryKey, s)
+      // The redirect URL of single sign-on, a row of the same page, is built from it.
+      if (change.publicUrl !== undefined) void client.invalidateQueries({ queryKey: ssoSettingsQuery().queryKey })
+    },
   }, { success: null, ...feedback })
 }
 
