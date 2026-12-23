@@ -101,6 +101,7 @@ const reasons: Record<string, string> = {
   cooldown: "repeated within the Rule's cooldown",
   learning: "still learning what is normal",
   ongoing: "reported before and still going on",
+  network: "its IPv6 network had a message in the last 24 hours",
 }
 
 /** Why a delivery failed: its diagnosis's headline, or the error's own text when it has none. */

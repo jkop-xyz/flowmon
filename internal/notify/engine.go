@@ -43,6 +43,9 @@ type Event struct {
 	// hasn't had time to learn is normal, or a detector's own reason.
 	Hold string
 }
+	// Network, when set, is where hosts share one subject's worth of messages: an alert is
+	// recorded as suppressed when one about any address in it went out in the last NetworkQuiet.
+	Network netip.Prefix
 
 // Emitter takes Events. *Engine implements it.
 type Emitter interface {
@@ -248,8 +251,13 @@ const (
 // repeat within the Rule's cooldown, or about a muted subject, is recorded and marked
 // suppressed instead. An alert of a Rule that batches waits for the batch window and goes
 // out with the others of its Rule and subject.
+	ReasonNetwork  = "network"
 func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	rule, ok, err := e.rule(ctx, ev.Rule)
+// NetworkQuiet is how long after a message about one address of an Event's Network the
+// others there are held back.
+const NetworkQuiet = 24 * time.Hour
+
 	if err != nil {
 		return err
 	}
@@ -304,7 +312,7 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 		return err
 	}
 	var open map[flowstore.BatchKey]flowstore.OpenBatch
-	cooling := false
+	cooling, crowded := false, false
 	switch {
 	case muted, ev.Hold != "":
 	default:
@@ -329,6 +337,16 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	_ = json.Unmarshal([]byte(rule.Recipients), &recipients)
 	known := channelMap(e.channels.List())
 	book, err := loadUserBook(ctx, e.store)
+		if len(open) == 0 && !kind.Recovery && ev.Network.IsValid() {
+			told, err := e.store.CountedNotificationSubjects(ctx, rule.ID, at.Add(-NetworkQuiet))
+			if err != nil {
+				return err
+			}
+			crowded = slices.ContainsFunc(told, func(subject string) bool {
+				a, err := netip.ParseAddr(subject)
+				return err == nil && ev.Network.Contains(a)
+			})
+		}
 	if err != nil {
 		return err
 	}
@@ -358,15 +376,17 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 				d.Next = now.Add(e.window)
 				if b, ok := open[flowstore.BatchKey{Channel: t.Channel, User: t.User}]; ok {
 					d.Batch, d.Next = b.Lead, b.Due
+		case crowded:
+			d.Reason = ReasonNetwork
 					joined = true
 				}
 			}
 		}
 		deliveries = append(deliveries, d)
 	}
-	rec.Counted = !muted && !cooling && !joined && ev.Hold == ""
+	rec.Counted = !muted && !cooling && !crowded && !joined && ev.Hold == ""
 	e.logger.Debug("rule evaluated an event", "rule", rule.ID, "kind", ev.Kind, "subject", ev.Subject, "deliveries", len(deliveries),
-		"muted", muted, "cooling", cooling, "batched", joined, "held", ev.Hold != "")
+		"muted", muted, "cooling", cooling, "network", crowded, "batched", joined, "held", ev.Hold != "")
 	if err := e.store.AddNotificationEvent(ctx, rec, deliveries); err != nil {
 		return err
 	}

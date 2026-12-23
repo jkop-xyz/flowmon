@@ -148,6 +148,8 @@ One Event tells when a Device starts to send DNS elsewhere, and names every serv
 - Every later day has one Event that names the servers used since the last one. It is recorded in Activity as "reported before and still going on", and no Channel gets it. Days are the server's (`TZ`).
 - Once the Device has sent no DNS elsewhere for a day, the bypass is over, and the next one is reported as new.
 
+A Local Host without a known MAC counts by its address. Many hosts change their IPv6 address daily, and without a MAC each new address looks like another host. So each address has its Events in Activity, but a Channel gets at most one message in 24 hours for all such hosts of one IPv6 network (a /64). The others are marked "its IPv6 network had a message in the last 24 hours".
+
 Activity shows one row for each Device. Switching the Rule on reports the bypasses that go on at that moment.
 
 What the Rule can't tell:

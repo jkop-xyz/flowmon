@@ -1434,7 +1434,7 @@ export type NotificationDelivery = {
   sentAt?: string
   /** Why the last try failed, as classified when it happened; one stored before Flowmon kept diagnoses reads as unknown. */
   diagnosis?: Diagnosis
-  /** Why it was suppressed: "muted", "cooldown", or a Channel that can't be used. */
+  /** Why it was suppressed: "muted", "cooldown", "learning", "ongoing", "network", or a Channel that can't be used. */
   reason?: string
   /** The id of the Event whose message carried this one, when it was batched. */
   batch?: string
