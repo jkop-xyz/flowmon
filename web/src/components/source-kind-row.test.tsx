@@ -124,8 +124,8 @@ const replace = async (el: HTMLInputElement, text: string) => {
   await userEvent.type(el, text)
 }
 const save = (id: string) => userEvent.click(within(input(id, "name").closest("form")!).getByRole("button", { name: "Save" }))
-/** A save ends with the focus on the kind's row. Before that, it would move away from what is typed. */
-const saved = () => waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^AdGuard Home/ })))
+/** A save, and opening the add form, ends with the focus on the kind's row, which comes before its sources. Before that, it would move away from what is typed. */
+const saved = () => waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole("button", { name: /^AdGuard Home/ })[0]))
 /** Long enough for an answer to be drawn, and for the focus to move if it is going to. */
 const settle = () => act(() => new Promise((r) => setTimeout(r, 60)))
 const poll = (change?: (s: DataSource[]) => DataSource[]) =>
@@ -300,9 +300,11 @@ describe("a Data Source's form", () => {
     await replace(input("b", "url"), "http://192.0.2.77")
     await userEvent.click(screen.getByRole("button", { name: /^Add/ }))
     await waitFor(() => expect(input("new", "url")).toBeTruthy())
+    await saved()
     await userEvent.type(input("new", "url"), "http://192.0.2.3")
     await userEvent.click(within(input("new", "name").closest("form")!).getByRole("button", { name: "Add" }))
     await waitFor(() => expect(input("made", "url")).toBeTruthy())
+    await saved()
     await replace(input("a", "name"), "Alpha 2")
     // The refresh also brings a change someone else made to Beta.
     sources = sources.map((s) => (s.id === "b" ? { ...s, name: "Beta renamed", health: { ...s.health, state: "failing" } } : s))
