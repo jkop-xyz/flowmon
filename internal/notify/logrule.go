@@ -76,8 +76,8 @@ var logMatchKind = EventKind{
 	Kind: KindLogMatch, Label: "Log lines matched", Priority: Normal, Tags: []string{"scroll"},
 	Message: MessageTemplate{
 		Title: `{{.Headline}}`,
-		Body: "{{.Headline}}. The limit is {{.Limit}}.{{if .First}}\n\nThe first line, at {{.FirstAt}} from {{.FirstFrom}}: `{{.First}}`{{end}}" +
-			"\n\nThe Rule: {{.Rule}}",
+		Body: "{{md .Headline}}. The limit is {{.Limit}}.{{if .First}}\n\nThe first line, at {{.FirstAt}} from {{md .FirstFrom}}: `{{.First}}`{{end}}" +
+			"\n\nThe Rule: {{md .Rule}}",
 	},
 	Sample: LogMatchData{Subject: "198.51.100.7", Per: "remoteIp", Count: 11, Limit: 10, Window: "5 minutes",
 		Headline: "198.51.100.7: 11 log lines matched in 5 minutes",

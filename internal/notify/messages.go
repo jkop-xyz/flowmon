@@ -94,6 +94,8 @@ func messageFuncs(link func(path string) string) template.FuncMap {
 			return t.In(time.Local).Format(l), nil
 		},
 		"link": link,
+		// md is for text from elsewhere in a body: a device's name, a value from a Log Line.
+		"md":   md,
 		"call": func(...any) (string, error) { return "", errors.New("call is not available") },
 	}
 }

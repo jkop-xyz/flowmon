@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // The Markdown Flowmon writes is small: paragraphs, lists, **bold**, *italic*, `code` and
@@ -102,13 +103,69 @@ func inlineHTML(s string, link func(text, href string) string) string {
 			s = s[len(m[0]):]
 		} else {
 			// A backslash escapes the next character.
-			if s[0] == '\\' && len(s) > 1 && strings.ContainsRune("\\`*_[]()#-+.!", rune(s[1])) {
+			if escaped(s) {
 				s = s[1:]
 			}
 			r := []rune(s)[0]
 			b.WriteString(html.EscapeString(string(r)))
 			s = s[len(string(r)):]
 		}
+	}
+	return b.String()
+}
+
+// escaped says s starts with a backslash that makes the next character text. As in
+// CommonMark, that is any ASCII punctuation.
+func escaped(s string) bool {
+	return len(s) > 1 && s[0] == '\\' && strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", s[1]) >= 0
+}
+
+var (
+	// mdSpecial are the characters that mean something anywhere in a line, in the Markdown
+	// of any Channel: Discord has <@mentions> and ||spoilers||, others <https://links>,
+	// tables and &entities;.
+	mdSpecial = regexp.MustCompile("[\\\\`*_\\[\\]<>~|]|&#?[0-9A-Za-z]+;")
+	// mdStart is what makes a heading, a list item, a rule or small text at the start of a line.
+	mdStart = regexp.MustCompile(`^(?:[-+#=]|\d+[.)](?:\s|$))`)
+)
+
+// md writes text that isn't Markdown, such as a name a device gave itself or a value from a
+// Log Line, so that Markdown shows it as it is, on one line.
+func md(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	start := ""
+	if m := mdStart.FindString(s); m != "" {
+		at := strings.IndexAny(m, "-+#=.)")
+		start, s = s[:at]+`\`+s[at:at+1], s[at+1:]
+	}
+	return start + mdSpecial.ReplaceAllString(s, `\$0`)
+}
+
+// mdCut is md of s cut to at most n characters, the backslashes included.
+func mdCut(s string, n int) string {
+	for keep := n; ; keep-- {
+		if out := md(cut(s, keep)); utf8.RuneCountInString(out) <= n {
+			return out
+		}
+	}
+}
+
+// unescaped is Markdown shown as plain text: the marks stay, and the backslashes that
+// escape a character go.
+func unescaped(src string) string {
+	var b strings.Builder
+	for len(src) > 0 {
+		if m := mdCode.FindString(src); m != "" {
+			b.WriteString(m)
+			src = src[len(m):]
+			continue
+		}
+		if escaped(src) {
+			src = src[1:]
+		}
+		_, n := utf8.DecodeRuneInString(src)
+		b.WriteString(src[:n])
+		src = src[n:]
 	}
 	return b.String()
 }

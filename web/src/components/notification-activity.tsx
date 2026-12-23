@@ -90,9 +90,11 @@ function useSourceDiagnosis(e: NotificationEvent): { lead: string; diagnosis: Di
   const health = sources.data?.sources.find((s) => s.id === e.subject)?.health
   // Only the raw error the Event ends on is compared; the diagnosis is what shows.
   const failing = e.diagnosis ?? (health?.state === "failing" ? health.diagnosis : undefined)
-  if (!failing || !e.body.includes(failing.raw)) return undefined
+  // A message is on one line, whatever the error was. One logged before 2.8.1 kept its lines.
+  const raw = failing && [failing.raw.split(/\s+/).filter(Boolean).join(" "), failing.raw].find((r) => e.body.includes(r))
+  if (!failing || raw === undefined) return undefined
   // The built-in message ends ": <error>"; a message of the Rule's own keeps its words.
-  const tail = `: ${failing.raw}`
+  const tail = `: ${raw}`
   return { lead: e.body.endsWith(tail) ? `${e.body.slice(0, -tail.length)}.` : e.body, diagnosis: failing }
 }
 

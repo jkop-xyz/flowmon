@@ -307,6 +307,7 @@ func (e *Engine) PreviewMessage(ctx context.Context, ruleID string, in MessagePr
 			p.Body = bb
 		}
 	}
+	p.Body = unescaped(p.Body)
 	return p, nil
 }
 
@@ -388,7 +389,7 @@ func (e *Engine) Events(ctx context.Context, q EventQuery, who LinkAccess) (Even
 	page := EventPage{Events: make([]EventView, 0, len(logged)), Total: total}
 	for _, l := range logged {
 		v := EventView{ID: l.ID, Time: l.At, Rule: l.Rule, Kind: l.Kind, Subject: l.Subject,
-			Title: l.Title, Body: l.Body, Note: l.Note, Deliveries: []DeliveryView{}}
+			Title: l.Title, Body: unescaped(l.Body), Note: l.Note, Deliveries: []DeliveryView{}}
 		v.RuleName, v.KindLabel = label(l.Rule, l.Kind)
 		path := pathOfLink(l.Link)
 		if path != "" {

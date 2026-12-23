@@ -96,7 +96,7 @@ Any `2xx` answer counts as delivered. Anything else is an error, and the message
 |---|---|---|
 | `version` | number | The body's version, `1`. It changes only for a breaking change |
 | `title` | string | The message's title |
-| `body` | string | The message, in Markdown |
+| `body` | string | The message, in Markdown. Characters in a name or a log value that Markdown would read are escaped with a backslash; `event.data` has them as they are |
 | `priority` | string | `low`, `normal`, `high` or `urgent` |
 | `link` | string | Absolute URL of the Flowmon page the message is about; `""` without a Public URL |
 | `tags` | array of strings | Short labels, `[]` for none |
@@ -208,6 +208,9 @@ An empty part keeps the built-in text. **Reset to default** removes the Rule's o
 | `duration` | Seconds, or a duration, as `12 minutes` |
 | `time` | A time, an RFC 3339 string or Unix seconds, in the server's time zone. An optional Go layout of at most 64 characters follows, `{{time .X "15:04"}}` |
 | `link` | The address of a Flowmon path, `{{link "/sources"}}`; empty without a Public URL |
+| `md` | Text for the body, with the characters Markdown would read escaped, `{{md .Device.Label}}` |
+
+**Text from elsewhere.** A device names itself, and a log sender chooses its host name and field values. Placeholders hold such text as it is, so in the body a name with `*` or `[text](address)` in it would show as bold text or a link. The built-in messages write it with `md`, and so should yours: `{{md .Headline}}`. A template saved without `md` keeps working as before, and still shows such text as Markdown. The title is plain text and needs no `md`. An address in a name is still shown in full, and most apps make any address they show clickable.
 
 Besides these only the template language's own functions (`if`, `range`, `eq`, `len`, `index`, `print`, `printf` and so on) work. A template can't define or call other templates, `call` is off, `printf` refuses widths above 99, `range` works only over a list placeholder such as `.Lines`, never over a number, and a `range` can't be inside another `range`. What the functions make, written or not, is limited to four times the message's length limit.
 

@@ -76,7 +76,8 @@ func (d discord) Send(ctx context.Context, m Message) error {
 			Text string `json:"text"`
 		} `json:"footer"`
 	}
-	e := embed{Title: cut(m.Title, discordMaxTitle), Description: cut(m.Body, discordMaxDescription), URL: m.Link, Color: discordColor(m.Priority)}
+	// The title is plain text, and Discord reads Markdown in it.
+	e := embed{Title: mdCut(m.Title, discordMaxTitle), Description: cut(m.Body, discordMaxDescription), URL: m.Link, Color: discordColor(m.Priority)}
 	e.Footer.Text = "Flowmon"
 	body := struct {
 		Embeds []embed `json:"embeds"`

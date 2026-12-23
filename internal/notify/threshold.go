@@ -56,7 +56,7 @@ var thresholdKind = EventKind{
 	Kind: KindThreshold, Label: "Limit crossed", Priority: Normal, Tags: []string{"chart_with_upwards_trend"},
 	Message: MessageTemplate{
 		Title: `{{.Headline}}`,
-		Body:  "{{.Headline}}. The limit is {{.Limit}}.\n\nThe Rule: {{.Rule}}",
+		Body:  "{{md .Headline}}. The limit is {{.Limit}}.\n\nThe Rule: {{md .Rule}}",
 	},
 	Sample: ThresholdData{Subject: "Laptop", Device: DeviceRef{MAC: "02:00:00:00:00:01", Name: "Laptop"}, Headline: "Laptop downloaded 2.4 GB in 1 hour",
 		Rule: "When Laptop downloads more than 2 GB in 1 hour.", Measured: "2.4 GB", Limit: "2 GB"},

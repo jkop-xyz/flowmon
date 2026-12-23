@@ -18,18 +18,20 @@ type logRig struct {
 	*rig
 	logs logstore.Engine
 	det  *LogsDetector
+	sink *sink
 }
 
 func newLogRig(t *testing.T) *logRig {
 	t.Helper()
-	r := newRig(t, "", newSink(t, 200))
+	s := newSink(t, 200)
+	r := newRig(t, "", s)
 	logs, err := logduckdb.Open(context.Background(), filepath.Join(t.TempDir(), "logs.duckdb"), logduckdb.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { logs.Close() })
 	r.eng.logs = logs
-	return &logRig{rig: r, logs: logs, det: &LogsDetector{State: r.store, Emit: r.eng, Rules: r.store, Logs: logs}}
+	return &logRig{rig: r, logs: logs, sink: s, det: &LogsDetector{State: r.store, Emit: r.eng, Rules: r.store, Logs: logs}}
 }
 
 func (r *logRig) add(t *testing.T, ls ...logstore.LogLine) {

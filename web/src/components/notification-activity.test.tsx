@@ -304,6 +304,16 @@ describe("Activity", () => {
     expect((await open(/^A host bypasses/)).textContent).toContain("not sent: its IPv6 network had a message in the last 24 hours")
   })
 
+  it("finds the diagnosis of an error of several lines, which the message has on one", async () => {
+    const page = "AdGuard Home answered 502 Bad Gateway to status: <html>\r\n<head></head>\r\n"
+    sources = []
+    const diagnosis = { code: "unknown" as const, raw: page }
+    events = [event(1, { rule: "source_unhealthy", kind: "unhealthy", subject: "s1", title: "Home is failing", body: `AdGuard Home source "Home" can't be read: AdGuard Home answered 502 Bad Gateway to status: <html> <head></head>`, diagnosis })]
+    renderActivity()
+    await open("Home is failing")
+    expect(await screen.findByText(`AdGuard Home source "Home" can't be read.`)).toBeTruthy()
+  })
+
   it("says why a delivery failed in words, and the raw text for an error it can't read", async () => {
     const refused = "Post \"http://192.0.2.9/hook\": dial tcp 192.0.2.9:80: connect: connection refused"
     events = [
