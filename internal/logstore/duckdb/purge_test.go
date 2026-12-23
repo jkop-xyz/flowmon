@@ -251,3 +251,38 @@ func TestDeleteLinesFreesTheirSpace(t *testing.T) {
 		t.Errorf("days with lines: %v", days)
 	}
 }
+
+// A restart after a delete of the newest lines gives their ids out again. A Tail from before it
+// is told to start over, as it would skip the lines with those ids.
+func TestTailFromBeforeADeleteAndARestart(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "logs.duckdb")
+	now := time.Now()
+	e, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Append(ctx, []logstore.LogLine{{Time: now, Source: "kept", Message: "m"}, {Time: now, Source: "gone", Message: "m"}, {Time: now, Source: "gone", Message: "m"}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.Tail(ctx, logstore.Filter{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DeleteLines(ctx, logstore.Filter{Sources: []string{"gone"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tail(ctx, logstore.Filter{}, p.Next); err != nil {
+		t.Errorf("before the restart: %v", err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if e, err = Open(ctx, path, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	if _, err := e.Tail(ctx, logstore.Filter{}, p.Next); !errors.Is(err, logstore.ErrStaleCursor) {
+		t.Errorf("after the restart: %v, want ErrStaleCursor", err)
+	}
+}

@@ -970,3 +970,44 @@ func TestAnAppendLetGoAfterTheSwitchReportsTheNewEnginesFailure(t *testing.T) {
 		t.Errorf("the old copy got %d lines after the switch", got)
 	}
 }
+
+// A delete that waits while the mover holds the writes and switches deletes from the engine
+// that serves afterwards.
+func TestDeleteLinesDuringTheSwitchGoesToTheNewEngine(t *testing.T) {
+	ctx := context.Background()
+	old, next := newDuck(t), newDuck(t)
+	for _, e := range []logstore.Engine{old, next} {
+		if err := e.Append(ctx, []logstore.LogLine{line(0, 1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := logstore.NewRouter(old, nil)
+	g := storemove.NewGate()
+	beginDual(t, r, next, g)
+	release, err := g.HoldAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int64
+		err error
+	}
+	deleted := make(chan result, 1)
+	go func() {
+		n, err := r.DeleteLines(ctx, logstore.Filter{Sources: []string{line(0, 1).Source}})
+		deleted <- result{n, err}
+	}()
+	select {
+	case d := <-deleted:
+		t.Fatalf("deleted %d lines (%v) while writes were held", d.n, d.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	r.Promote()
+	release()
+	if d := <-deleted; d.err != nil || d.n != 1 {
+		t.Errorf("deleted %d lines (%v), want 1", d.n, d.err)
+	}
+	if b, err := r.Count(ctx, logstore.Filter{}, 0); err != nil || len(b) != 1 || b[0].Count != 0 {
+		t.Errorf("lines still served: %v (%v)", b, err)
+	}
+}

@@ -48,7 +48,7 @@ Takes the filters above (`limit` and `cursor` don't apply) and answers how many 
 
 ## `DELETE /api/logs`
 
-Deletes the lines that the filters above match. Needs `sources:write` as well as `logs:read`. Name each Data Source with a `source`; `flowmon` is refused. Without `to`, it deletes up to now. Unlike a search it doesn't cap the range of a `regex`. A `device` with more than 500 addresses is refused with 400.
+Deletes the lines that the filters above match. Needs `sources:write` as well as `logs:read`. Name each Data Source with a `source`; `flowmon` is refused. Without `to`, it deletes up to now. Unlike a search it doesn't cap the range of a `regex`. `GET /api/logs/count` with the same filters and `forDelete=true` counts what it would delete. A `device` with more than 500 addresses is refused with 400.
 
 `{"done": true, "lines": 9059}` says how many lines were deleted. A delete that takes more than 5 seconds answers `{"done": false, "lines": 0}` and goes on in the background. When 100 deletes wait, the next gets 409.
 

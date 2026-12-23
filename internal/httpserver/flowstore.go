@@ -47,7 +47,7 @@ type FlowStoreOptions struct {
 	// Pruner drops old Flow Data on request; nil leaves the routes out.
 	Pruner interface {
 		Preview(ctx context.Context, r flowdata.Retention, now time.Time) (map[flowdata.Table][]time.Time, error)
-		Prune(r flowdata.Retention, now time.Time) <-chan flowdata.PruneResult
+		Prune(r flowdata.Retention, now time.Time) (<-chan flowdata.PruneResult, error)
 	}
 	// BackupToken, when set, lets "Authorization: Bearer <token>" download backups
 	// without a session, for scheduled backups.

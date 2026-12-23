@@ -506,7 +506,11 @@ func registerLogCount(rt *router, lr logRoutes, lim LogSearchLimits, opts Option
 		if !ok {
 			return
 		}
-		searched := capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
+		// What a delete would take is counted over all of its range, like the delete.
+		var searched *logRangeJSON
+		if r.URL.Query().Get("forDelete") != "true" {
+			searched = capRegexRange(&q.f, opts.Now(), lim.RegexMaxRange)
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), lim.Timeout)
 		defer cancel()
 		var n int64

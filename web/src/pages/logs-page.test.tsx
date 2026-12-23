@@ -46,7 +46,7 @@ const logRequests = () => requests("/api/logs?")
 
 function renderLogs({ permissions, lines, sources, sourceFacets = [], at = "/logs" }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[]; at?: string }) {
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-    const body = init?.method === "DELETE" ? { done: true, lines: 9059 } : url.startsWith("/api/logs/count") ? { count: 9059, cutShort: [] } : url.startsWith("/api/logs/facets")
+    const body = url === "/api/log-store/sizes" ? { complete: true, sources: [] } : init?.method === "DELETE" ? { done: true, lines: 9059 } : url.startsWith("/api/logs/count") ? { count: 9059, cutShort: [] } : url.startsWith("/api/logs/facets")
       ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [] }
       : url.startsWith("/api/logs/histogram")
         ? histogram
@@ -387,7 +387,7 @@ describe("Delete lines", () => {
   it("takes the lines the page's filters match, narrowed to the less severe", async () => {
     await open(`/logs?source=${syslog.id}&app=dns&own=0`)
     await userEvent.click(button()!)
-    expect(screen.getByRole<HTMLInputElement>("radio", { name: "The lines this page shows" }).getAttribute("aria-checked")).toBe("true")
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "Lines that match this page's filters" }).getAttribute("aria-checked")).toBe("true")
     await userEvent.click(screen.getByRole("combobox", { name: "Severity" }))
     await userEvent.click(await screen.findByRole("option", { name: "Only debug" }))
     const q = await confirm()

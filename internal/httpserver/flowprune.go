@@ -103,10 +103,15 @@ func registerFlowPrune(rt *router, opts Options) {
 			return
 		}
 		opts.Logger.Info("deleting old flow data", "what", r.URL.RawQuery, "by", currentUser(r.Context()))
+		result, err := p.Prune(what, opts.Now())
+		if err != nil {
+			errorJSON(w, http.StatusConflict, "raw Flows are being reprocessed: try again when that is done")
+			return
+		}
 		wait := time.NewTimer(flowPruneWait)
 		defer wait.Stop()
 		select {
-		case res := <-p.Prune(what, opts.Now()):
+		case res := <-result:
 			if queryError(w, r, opts.Logger, "deleting old flow data", res.Err) {
 				return
 			}

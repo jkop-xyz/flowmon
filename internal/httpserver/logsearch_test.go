@@ -302,6 +302,16 @@ func TestLogSearchLimitsReportInsteadOfFailing(t *testing.T) {
 		t.Errorf("text: %+v", got)
 	}
 
+	// The count for a delete covers the delete's whole range, as the delete itself does.
+	for query, want := range map[string]string{
+		"regex=timeout":                `{"count":0,"cutShort":["regexRange"]}`,
+		"regex=timeout&forDelete=true": `{"count":1,"cutShort":[]}`,
+	} {
+		if w := s.operator.do("GET", "/api/logs/count?"+query, ""); strings.TrimSpace(w.Body.String()) != want {
+			t.Errorf("count of %s: %d %s, want %s", query, w.Code, w.Body.String(), want)
+		}
+	}
+
 	// A query that runs out of time answers 200 with what it has.
 	slow := newLogServer(t, LogSearchLimits{Timeout: time.Nanosecond})
 	slow.seed()

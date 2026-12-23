@@ -34,6 +34,9 @@ type Status struct {
 
 // Runner is safe for concurrent use.
 type Runner struct {
+	// Hold, if set, says that old Flow Data is being deleted. Set it before the first Start.
+	Hold func() bool
+
 	store    Store
 	observe  func(ctx context.Context, flows []flow.Flow) error
 	classify func(*flow.Flow)
@@ -56,6 +59,9 @@ func New(store Store, observe func(ctx context.Context, flows []flow.Flow) error
 // ErrBusy is returned while another job runs.
 var ErrBusy = errors.New("reprocess: a job is already running")
 
+// ErrPruning is returned while old Flow Data is being deleted.
+var ErrPruning = errors.New("reprocess: old Flow Data is being deleted")
+
 // Start reprocesses an Exporter's raw Flows from from on, in the background.
 func (r *Runner) Start(exporter netip.Addr, from time.Time) error {
 	r.mu.Lock()
@@ -63,8 +69,15 @@ func (r *Runner) Start(exporter netip.Addr, from time.Time) error {
 		r.mu.Unlock()
 		return ErrBusy
 	}
+	last := r.status
 	r.status = Status{Running: true, Exporter: exporter.String(), From: from.UTC(), StartedAt: time.Now().UTC()}
 	r.mu.Unlock()
+	if r.Hold != nil && r.Hold() { // asked while Running, see flowdata.Pruner
+		r.mu.Lock()
+		r.status = last
+		r.mu.Unlock()
+		return ErrPruning
+	}
 
 	go func() {
 		ctx := context.Background()

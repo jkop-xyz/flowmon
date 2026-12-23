@@ -1,6 +1,7 @@
 package duckdb
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -37,7 +38,11 @@ func TestPruneDropsWhatItsPreviewNames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res := <-p.Prune(r, t0); res.Err != nil || len(res.Dropped) == 0 {
+		result, err := p.Prune(r, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := <-result; res.Err != nil || len(res.Dropped) == 0 {
 			t.Fatalf("dropped %v (%v)", res.Dropped, res.Err)
 		}
 		for tb, had := range before {
@@ -53,5 +58,37 @@ func TestPruneDropsWhatItsPreviewNames(t *testing.T) {
 	// t0 is in November, so only September's hour Rollups are a whole month past a week.
 	if hour := days(flowdata.TableRollupHour); len(hour) != 30 {
 		t.Errorf("%d days of hour Rollups left, want the month of t0", len(hour))
+	}
+}
+
+// A Reprocess that found a day's raw Flows gone would write its Rollups anew from none.
+func TestPruneAndReprocessKeepApart(t *testing.T) {
+	s := open(t)
+	old := t0.AddDate(0, 0, -10)
+	if err := s.Write(ctx, []flow.Flow{mkFlow(flow.DirectionOutbound, old, old, 100), mkFlow(flow.DirectionOutbound, t0, t0, 100)}); err != nil {
+		t.Fatal(err)
+	}
+	reprocessing := true
+	p := flowdata.NewPruner(ctx, s.engine, func() time.Duration { return 37 * time.Minute })
+	p.Hold = func() bool {
+		if !p.Running() {
+			t.Error("a Reprocess that starts now wouldn't see the prune")
+		}
+		return reprocessing
+	}
+	r := flowdata.Retention{Raw: 24 * time.Hour}
+	if _, err := p.Prune(r, t0); !errors.Is(err, flowdata.ErrReprocessing) || p.Running() {
+		t.Errorf("during a Reprocess: %v, running %v", err, p.Running())
+	}
+	if days, _ := s.Days(ctx, flowdata.TableFlows); len(days) != 2 {
+		t.Errorf("raw days left: %v", days)
+	}
+	reprocessing = false
+	result, err := p.Prune(r, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := <-result; res.Err != nil || len(res.Dropped) != 1 {
+		t.Errorf("after it: %+v", res)
 	}
 }

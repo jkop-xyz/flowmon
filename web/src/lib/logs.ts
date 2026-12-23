@@ -258,7 +258,12 @@ export function fetchLogCount(query: URLSearchParams, signal?: AbortSignal) {
   return getJSON<{ count: number; cutShort: LogCutShort[] }>(`${logsApi.base}/count?${query}`, signal)
 }
 
-/** Deletes the lines that match, which have to be of one Data Source. */
+/** How many lines deleteLogLines would delete. */
+export function fetchLogDeleteCount(query: URLSearchParams, signal?: AbortSignal) {
+  return fetchLogCount(new URLSearchParams([...query, ["forDelete", "true"]]), signal)
+}
+
+/** Deletes the lines that match, of the Data Sources it names. */
 export const deleteLogLines = (query: URLSearchParams) => deleteJSON<DeletedLines>(`${logsApi.base}?${query}`)
 
 export const lineCount = (n: number) => `${formatNumber(n)} ${n === 1 ? "line" : "lines"}`

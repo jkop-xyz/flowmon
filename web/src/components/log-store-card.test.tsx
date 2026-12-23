@@ -138,7 +138,7 @@ describe("LogStoreRow", () => {
       await show(everyone)
       await userEvent.click(screen.getByRole("button", { name: "Delete lines of deleted source" }))
       const dialog = within(screen.getByRole("dialog"))
-      expect(dialog.queryByRole("radio", { name: "The lines this page shows" })).toBeNull() // there is no search here
+      expect(dialog.queryByRole("radio", { name: "Lines that match this page's filters" })).toBeNull() // there is no search here
       expect(await dialog.findByText(lineCount(2))).toBeTruthy()
       await userEvent.click(dialog.getByRole("button", { name: "Delete lines" }))
       await vi.waitFor(() => expect(screen.queryByText("deleted source")).toBeNull())

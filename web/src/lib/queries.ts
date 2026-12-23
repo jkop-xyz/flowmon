@@ -88,7 +88,7 @@ import { fetchMySSO, fetchSignInMethods, fetchSSOSettings } from "@/lib/sso"
 import { fetchTokens, fetchUserTokens } from "@/lib/tokens"
 import { fetchTwoFactor, fetchTwoFactorPolicy } from "@/lib/two-factor"
 import { fetchProfile, fetchSessions, fetchUsers } from "@/lib/users"
-import { fetchLogCount, fetchLogFacets, fetchLogHistogram, fetchLogs, fetchLogSession, type LogApi } from "@/lib/logs"
+import { fetchLogCount, fetchLogDeleteCount, fetchLogFacets, fetchLogHistogram, fetchLogs, fetchLogSession, type LogApi } from "@/lib/logs"
 import { fetchSystemLogLevel } from "@/lib/system-logs"
 import { pollEvery, resolveRange, type TimeRange } from "@/lib/time-range"
 import type { Dimension } from "@/lib/logs"
@@ -364,7 +364,7 @@ export const logCountQuery = (range: TimeRange, param: "mention" | "device", val
 export const logDeleteCountQuery = (query: string, enabled: boolean) =>
   queryOptions({
     queryKey: ["log-count", "delete", query],
-    queryFn: ({ signal }) => fetchLogCount(new URLSearchParams(query), signal),
+    queryFn: ({ signal }) => fetchLogDeleteCount(new URLSearchParams(query), signal),
     enabled,
     placeholderData: keepPreviousData,
     retry: false,

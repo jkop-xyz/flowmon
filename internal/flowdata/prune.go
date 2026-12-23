@@ -2,17 +2,27 @@ package flowdata
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
+// ErrReprocessing means that a Reprocess runs, which would write the Rollups of a day whose raw
+// Flows go meanwhile anew from none.
+var ErrReprocessing = errors.New("flowdata: a Reprocess is running")
+
 // Pruner drops old Flow Data once, on request, apart from retention.
 type Pruner struct {
+	// Hold, if set, says that a Reprocess runs. Set it before the first Prune.
+	Hold func() bool
+
 	ctx     context.Context
 	store   Store
 	lateFor func() time.Duration
-	one     sync.Mutex // one prune at a time
+	one     sync.Mutex   // one prune at a time
+	running atomic.Int32 // prunes that run or wait
 }
 
 // NewPruner returns a Pruner whose prunes end with ctx. lateFor is ingest's Pipeline.LateFor.
@@ -28,9 +38,18 @@ type PruneResult struct {
 
 // Prune drops what is older than r and, like retention, never a day that can still get Flows.
 // A zero in r keeps that kind. It goes on when nobody waits for the result any more.
-func (p *Pruner) Prune(r Retention, now time.Time) <-chan PruneResult {
+// It fails with ErrReprocessing while a Reprocess runs, and none may start while Running.
+func (p *Pruner) Prune(r Retention, now time.Time) (<-chan PruneResult, error) {
+	// Running first and asked after, as a Reprocess does the other way round, so that of two
+	// that start at once at least one gives way.
+	p.running.Add(1)
+	if p.Hold != nil && p.Hold() {
+		p.running.Add(-1)
+		return nil, ErrReprocessing
+	}
 	out := make(chan PruneResult, 1)
 	go func() {
+		defer p.running.Add(-1)
 		p.one.Lock()
 		defer p.one.Unlock()
 		dropped, err := ApplyRetention(p.ctx, p.store, r, now, p.lateFor())
@@ -39,8 +58,11 @@ func (p *Pruner) Prune(r Retention, now time.Time) <-chan PruneResult {
 		}
 		out <- PruneResult{dropped, err}
 	}()
-	return out
+	return out, nil
 }
+
+// Running says whether a prune goes on.
+func (p *Pruner) Running() bool { return p.running.Load() > 0 }
 
 // Preview returns the days that Prune would drop of the raw Flows, of the DNS Queries and of
 // the minute and hour Rollups, by Table, oldest first.

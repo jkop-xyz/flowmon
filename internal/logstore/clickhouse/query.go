@@ -321,6 +321,11 @@ func (e *Engine) Tail(ctx context.Context, f logstore.Filter, after logstore.Cur
 		if err != nil {
 			return logstore.TailPage{}, logstore.ErrBadCursor
 		}
+		if n > head {
+			// Ids go on from the highest stored one after a restart, which a delete may have
+			// lowered: lines the cursor hasn't seen would seem seen.
+			return logstore.TailPage{}, logstore.ErrStaleCursor
+		}
 		from = n
 	}
 	cond, args := where(f)

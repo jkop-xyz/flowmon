@@ -85,8 +85,8 @@ var ErrCopyBuffer = errors.New("logstore: too many lines arrived while the day w
 var routerCursor = regexp.MustCompile(`^[a-z]+\.[0-9]+:`)
 
 // ErrStaleCursor means a Search or Tail cursor was made before the Log Store switched
-// engines. It is a bad cursor; the client starts the search or the tail again.
-var ErrStaleCursor = fmt.Errorf("%w: the Log Store switched engines; start again", ErrBadCursor)
+// engines, or restarted without the newest lines. It is a bad cursor; the client starts the search or the tail again.
+var ErrStaleCursor = fmt.Errorf("%w: the Log Store has changed; start again", ErrBadCursor)
 
 var (
 	_ Engine      = (*Router)(nil)
@@ -543,7 +543,9 @@ func (r *Router) DropDay(ctx context.Context, day time.Time) error {
 	}
 	done := gate.Write()
 	defer done()
-	if err := active.DropDay(ctx, day); err != nil {
+	// The switch may have come while this waited.
+	active, target, _ = r.targets()
+	if err := active.DropDay(ctx, day); err != nil || target == nil {
 		return err
 	}
 	if r.copying() || time.Now().UnixNano() < r.down.Load() {
@@ -560,7 +562,13 @@ func (r *Router) DropDay(ctx context.Context, day time.Time) error {
 // DeleteLines deletes on the active engine and, during a move, on the new one, except while a
 // day is copied (see DropDay): the days it left differ then, and the mover copies them again.
 func (r *Router) DeleteLines(ctx context.Context, f Filter) (int64, error) {
-	active, target, _ := r.targets()
+	active, target, gate := r.targets()
+	if target != nil {
+		// No switch comes before both engines have deleted, or the counts show that one hasn't.
+		done := gate.Write()
+		defer done()
+		active, target, _ = r.targets()
+	}
 	d, ok := active.(LineDeleter)
 	if !ok {
 		return 0, nil

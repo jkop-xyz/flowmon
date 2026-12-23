@@ -17,11 +17,11 @@ func (f *fakePruner) Preview(_ context.Context, r flowdata.Retention, now time.T
 	return map[flowdata.Table][]time.Time{flowdata.TableFlows: {now.AddDate(0, 0, -9), now.AddDate(0, 0, -8)}, flowdata.TableDNS: {}}, nil
 }
 
-func (f *fakePruner) Prune(r flowdata.Retention, _ time.Time) <-chan flowdata.PruneResult {
+func (f *fakePruner) Prune(r flowdata.Retention, _ time.Time) (<-chan flowdata.PruneResult, error) {
 	f.asked = append(f.asked, r)
 	out := make(chan flowdata.PruneResult, 1)
 	out <- flowdata.PruneResult{Dropped: []string{"flows_20261201"}}
-	return out
+	return out, nil
 }
 
 func TestDeletingOldFlowData(t *testing.T) {

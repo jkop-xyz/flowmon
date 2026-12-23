@@ -454,6 +454,8 @@ func serve(stderr io.Writer) int {
 		attribute(f)
 	}, component("reprocess"))
 	diskCap.Hold = func() bool { return reprocessor.Status().Running }
+	pruner := flowdata.NewPruner(pipelineCtx, data, pipeline.LateFor)
+	pruner.Hold, reprocessor.Hold = diskCap.Hold, pruner.Running
 	go maintain(pipelineCtx, component("retention"), component("rollup"), store, data, diskCap, pipeline, func() flowdata.Retention { return collectionSettings.Current().Retention }, cfg.FlowStoreMaxBytes)
 
 	sourceEnv, err := datasource.FromEnviron(os.Environ())
@@ -824,7 +826,7 @@ func serve(stderr io.Writer) int {
 		RouterOS:          routeros.NewClient(routeros.Options{UserAgent: "flowmon/" + version}),
 		NoFlowsWarning:    cfg.NoFlowsWarning,
 		Metrics:           &httpserver.MetricsOptions{Token: cfg.MetricsToken, Pipeline: pipeline, Sources: sources},
-		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Pruner: flowdata.NewPruner(pipelineCtx, data, pipeline.LateFor), Engine: "duckdb", Mover: flowMover, Path: flowStorePath,
+		FlowStore: &httpserver.FlowStoreOptions{Store: file, Cap: diskCap, Data: data, Pruner: pruner, Engine: "duckdb", Mover: flowMover, Path: flowStorePath,
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
 		OTLP:    otlpKind.Handler(),
 		Journal: journalKind.Handler(),
@@ -951,6 +953,9 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 		}
 		start = time.Now()
 		r := retention()
+		if diskCap.Hold() {
+			r.Raw = 0 // a Reprocess writes the Rollups of a day whose raw Flows go anew from none
+		}
 		dropped, err := flowdata.ApplyRetention(ctx, data, r, time.Now(), pipeline.LateFor())
 		if err != nil && ctx.Err() == nil {
 			logger.Error("applying retention", "err", err)

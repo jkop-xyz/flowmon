@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowUp, Download } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, type ReactNode } from "react"
 import { useSearchParams } from "react-router"
 
 import { DeleteLines } from "@/components/delete-lines"
@@ -80,8 +80,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
   const { view, setView } = useLogView()
   const queryClient = useQueryClient()
   // Stands above the lines, in either mode.
-  const top = useRef<HTMLDivElement>(null)
-  const atTop = useTopInView(top)
+  const { atTop, mark, showTop } = useTopInView()
 
   // Live tail has no time range: it shows what arrives now.
   const tailQuery = logQuery(view, undefined, ownLines).toString()
@@ -169,7 +168,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
           />
         )}
         {!tailing && <RefreshError what="log lines" query={view.group ? facets : lines} />}
-        <div ref={top} aria-hidden className="-mb-4" />
+        <div ref={mark} aria-hidden className="-mb-4" />
         {tailing ? (
           <TailView
             atTop={atTop}
@@ -177,7 +176,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
             stream={stream}
             onPause={pause}
             onResume={resume}
-            onShowTop={() => top.current?.scrollIntoView({ block: "center" })}
+            onShowTop={showTop}
             actions={actions}
             hideHost={hideHost}
           />

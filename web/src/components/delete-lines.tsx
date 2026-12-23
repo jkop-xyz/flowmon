@@ -129,7 +129,8 @@ function DeleteLinesForm({ source: initial, start, page, seen, onEmptied, onClos
   if (which === "older" && olderThan) query.set("to", new Date(now.getTime() - olderThan * 86_400_000).toISOString())
   if (atMost !== ANY) query.set("atMost", atMost)
 
-  const ready = !!id && (which !== "older" || !!olderThan)
+  // Deleted ones are known from the sizes, which can take a while to measure.
+  const ready = !!id && (!every || !!sizes.data?.complete) && (which !== "older" || !!olderThan)
   const count = useQuery(logDeleteCountQuery(query.toString(), ready))
   const n = count.data?.count
   const atLeast = !!count.data && count.data.cutShort.length > 0
@@ -176,7 +177,7 @@ function DeleteLinesForm({ source: initial, start, page, seen, onEmptied, onClos
           Those older than a number of days.
         </RadioCard>
         {page && (
-          <RadioCard id="delete-matching" value="matching" title="The lines this page shows">
+          <RadioCard id="delete-matching" value="matching" title="Lines that match this page's filters">
             {[range.phrase[0].toUpperCase() + range.phrase.slice(1), ...words].join(", ")}. Change the page's filters to pick others.
           </RadioCard>
         )}
@@ -199,10 +200,13 @@ function DeleteLinesForm({ source: initial, start, page, seen, onEmptied, onClos
           </SelectContent>
         </Select>
       </Field>
+      {every && <RefreshError what="the Data Sources with lines" query={sizes} />}
       <RefreshError what="the count of lines" query={count} />
       <p role="status" className="text-sm">
         {!id ? (
           <span className="text-muted-foreground">Pick a Data Source to see how many lines that is.</span>
+        ) : every && !sizes.data?.complete ? (
+          sizes.isLoadingError ? "The Data Sources with lines couldn't be read. Pick one instead." : <span className="text-muted-foreground">Counting…</span>
         ) : !ready ? null : count.isLoadingError ? (
           "The lines couldn't be counted."
         ) : n === undefined || count.isPlaceholderData ? (
