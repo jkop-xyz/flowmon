@@ -22,8 +22,9 @@ type busyRig struct {
 	flows atomic.Int64
 	// writing says that writes are being made, without which there is nothing to wait for.
 	writing atomic.Bool
-	// perCopy is how many Flows arrive during the copy of each day.
-	perCopy int64
+	// perCopy is how many Flows arrive during the copy of each day, and perCompact during the
+	// Compact after it.
+	perCopy, perCompact int64
 	// failWrites is how many of the writes made on the new engine from now on fail.
 	failWrites atomic.Int32
 	copies     atomic.Int32
@@ -55,7 +56,7 @@ func (r *busyRig) waitRows(ctx context.Context, n int64) error {
 }
 
 // busyTarget is the engine being moved to. Its copy of a day lasts until perCopy Flows have
-// arrived, and while it compacts, which lasts until some have, it refuses writes, as DuckDB
+// arrived, and while it compacts, which lasts until perCompact have, it refuses writes, as DuckDB
 // does once they have waited for longer than they may.
 type busyTarget struct {
 	flowdata.Store
@@ -76,7 +77,7 @@ func (b busyTarget) ReplaceDay(ctx context.Context, t flowdata.Table, day time.T
 func (b busyTarget) Compact(ctx context.Context) error {
 	b.compacting.Store(true)
 	defer b.compacting.Store(false)
-	if err := b.r.waitRows(ctx, 1); err != nil {
+	if err := b.r.waitRows(ctx, b.r.perCompact); err != nil {
 		return err
 	}
 	return b.Store.Compact(ctx)
@@ -93,7 +94,7 @@ func (b busyTarget) Write(ctx context.Context, fs []flow.Flow) error {
 }
 
 func newBusyRig(t *testing.T, perCopy int64) *busyRig {
-	r := &busyRig{rig: newRig(t), perCopy: perCopy, dir: t.TempDir()}
+	r := &busyRig{rig: newRig(t), perCopy: perCopy, perCompact: 1, dir: t.TempDir()}
 	r.fill(4, 200)
 	r.reboot()
 	return r
@@ -219,35 +220,42 @@ func TestAMoveOfABusyStoreSurvivesARestart(t *testing.T) {
 	})
 }
 
-// More arrives than the file may hold. The move says so and doesn't switch, writes go on,
-// and it finishes when less arrives.
+// More arrives than the file may hold. The move gives up the copy at once, says so and
+// doesn't switch, writes go on, and it finishes once nothing arrives.
 func TestAMoveSaysWhenMoreArrivesThanItCanKeep(t *testing.T) {
-	restore := flowdata.KeepLimits(100, 1, 60)
-	t.Cleanup(restore)
-	r := newBusyRig(t, 6000)
-	_, stop := r.writeAlways()
-	defer stop()
-	if err := r.mover.Start(ctx, "other"); err != nil {
-		t.Fatal(err)
+	const forever = 1 << 40
+	for name, during := range map[string]func(r *busyRig){
+		"while the day is copied": func(r *busyRig) { r.perCopy = forever },
+		"while it is compacted":   func(r *busyRig) { r.perCompact = forever },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(flowdata.KeepLimits(100, 1, 60))
+			r := newBusyRig(t, 0)
+			during(r)
+			_, stop := r.writeAlways()
+			defer stop()
+			if err := r.mover.Start(ctx, "other"); err != nil {
+				t.Fatal(err)
+			}
+			r.waitWaiting("than there is room to keep")
+			if s := r.mover.Status(); s.Phase != storemove.Moving {
+				t.Fatalf("status %+v", s)
+			}
+			stop()
+			r.waitPhase(storemove.Switched)
+			same(t, "after the move", dump(t, r.router), dump(t, r.ref))
+		})
 	}
-	for deadline := time.Now().Add(60 * time.Second); r.mover.Status().Waiting == ""; time.Sleep(time.Millisecond) {
+}
+
+// waitWaiting returns once the move says that it waits, for a reason that has why in it.
+func (r *busyRig) waitWaiting(why string) {
+	r.t.Helper()
+	for deadline := time.Now().Add(60 * time.Second); !strings.Contains(r.mover.Status().Waiting, why); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the move doesn't say that it waits: %+v", r.mover.Status())
+			r.t.Fatalf("the move doesn't say %q: %+v", why, r.mover.Status())
 		}
 	}
-	stop()
-	if s := r.mover.Status(); s.Phase != storemove.Moving {
-		t.Fatalf("status %+v", s)
-	}
-	r.mover.Close()
-	restore()
-	r.perCopy = 0
-	r.reboot()
-	_, stop = r.writeAlways()
-	defer stop()
-	r.waitPhase(storemove.Switched)
-	stop()
-	same(t, "after the move", dump(t, r.router), dump(t, r.ref))
 }
 
 // keptFiles is how many files of kept writes this process has open. They have no name.

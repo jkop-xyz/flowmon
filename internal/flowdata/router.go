@@ -376,6 +376,8 @@ func (r *Router) RecordSeen(ctx context.Context, obs []Seen) error {
 // is busy replacing the day: every write is made on the old engine at once and kept here,
 // in the order it arrived, for the new engine once the day is in.
 type dayCopy struct {
+	// stop ends what the copy is doing, for one that can't succeed any more.
+	stop context.CancelFunc
 	// mu guards what follows. It is not opMu, which a write to an engine that is away holds
 	// for as long as that lasts: a copy that is cancelled frees its file without waiting for it.
 	mu   sync.Mutex
@@ -403,6 +405,7 @@ func (c *dayCopy) keep(o op, days []time.Time) bool {
 	}
 	if c.failed = c.kept.add(o.own()); c.failed != nil {
 		c.kept.close()
+		c.stop()
 	}
 	return true
 }
@@ -787,7 +790,7 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time, dir
 
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c := &dayCopy{kept: kept{dir: dir}}
+	c := &dayCopy{stop: cancel, kept: kept{dir: dir}}
 	defer func() {
 		// Writes kept for the new engine and dropped with a failed copy, or half applied by
 		// it, are on the old engine only: every day they touch is copied again. When ctx has
@@ -828,10 +831,10 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time, dir
 	}
 	// Before the kept writes are made and while more are kept: on DuckDB this rewrites the hour
 	// Rollups of a whole month, and writes would wait for it.
-	if err := to.Store.Compact(ctx); err != nil {
+	if err := to.Store.Compact(cctx); err != nil {
 		return 0, fmt.Errorf("compacting the copy: %w", err)
 	}
-	if err := r.replay(ctx, to, c); err != nil {
+	if err := r.replay(cctx, to, c); err != nil {
 		return 0, err
 	}
 	// A copied list is as built, and as stale, as the one it was copied from. This reads the
