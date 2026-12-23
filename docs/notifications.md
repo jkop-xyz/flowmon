@@ -96,7 +96,7 @@ Any `2xx` answer counts as delivered. Anything else is an error, and the message
 |---|---|---|
 | `version` | number | The body's version, `1`. It changes only for a breaking change |
 | `title` | string | The message's title |
-| `body` | string | The message, in Markdown. Characters in a name or a log value that Markdown would read are escaped with a backslash; `event.data` has them as they are |
+| `body` | string | The message, in Markdown. Characters in a name or a log value that Markdown would read are escaped with a backslash; `event.data` has them as they are, cut to 200 characters like the message; `event.subject` is never cut |
 | `priority` | string | `low`, `normal`, `high` or `urgent` |
 | `link` | string | Absolute URL of the Flowmon page the message is about; `""` without a Public URL |
 | `tags` | array of strings | Short labels, `[]` for none |

@@ -113,16 +113,17 @@ func TestNamesStayTextInEveryBuiltinMessage(t *testing.T) {
 func TestMarkdownEscapesCoverEveryChannelsSyntax(t *testing.T) {
 	for in, want := range map[string]string{
 		"living-room.lan": "living-room.lan", "198.51.100.7": "198.51.100.7", "3 AM": "3 AM", "AT&T": "AT&T", "C++": "C++",
-		"my_phone":   `my\_phone`,
-		"<@123>":     `\<@123\>`,
-		"||x||":      `\|\|x\|\|`,
-		"~~x~~":      `\~\~x\~\~`,
-		"&lt;b&gt;":  `\&lt;b\&gt;`,
-		"[a](b)":     `\[a\](b)`,
-		"# a":        `\# a`,
-		"-# a":       `\-# a`,
-		"12. a":      `12\. a`,
-		"a\r\n\r\nb": "a b",
+		"my_phone":    "my_phone",
+		"_my__phone_": `\_my\_\_phone\_`,
+		"<@123>":      `\<@123\>`,
+		"||x||":       `\|\|x\|\|`,
+		"~~x~~":       `\~\~x\~\~`,
+		"&lt;b&gt;":   `\&lt;b\&gt;`,
+		"[a](b)":      `\[a\](b)`,
+		"# a":         `\# a`,
+		"-# a":        `\-# a`,
+		"12. a":       `12\. a`,
+		"a\r\n\r\nb":  "a b",
 	} {
 		if got := md(in); got != want {
 			t.Errorf("md(%q) = %q, want %q", in, got, want)
@@ -168,7 +169,7 @@ func TestALogRuleSendsTheSendersTextAsText(t *testing.T) {
 func TestDiscordTitleIsText(t *testing.T) {
 	srv, got := receiver(t, 204, "")
 	ch := channel(t, "discord", nil, map[string]string{"webhook": srv.URL + "/h/T"})
-	for title, want := range map[string]string{"New Device: my_phone_1": `New Device: my\_phone\_1`, strings.Repeat("_", 300): strings.Repeat(`\_`, 127) + "…"} {
+	for title, want := range map[string]string{"New Device: my_phone_1": `New Device: my_phone_1`, strings.Repeat("_", 300): strings.Repeat(`\_`, 127) + "…"} {
 		if err := ch.Send(context.Background(), Message{Title: title}); err != nil {
 			t.Fatal(err)
 		}

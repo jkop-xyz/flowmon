@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -138,7 +139,27 @@ func md(s string) string {
 		at := strings.IndexAny(m, "-+#=.)")
 		start, s = s[:at]+`\`+s[at:at+1], s[at+1:]
 	}
-	return start + mdSpecial.ReplaceAllString(s, `\$0`)
+	var b strings.Builder
+	b.WriteString(start)
+	last := 0
+	for _, at := range mdSpecial.FindAllStringIndex(s, -1) {
+		b.WriteString(s[last:at[0]])
+		if !insideWord(s, at[0]) {
+			b.WriteByte('\\')
+		}
+		last = at[0]
+	}
+	return b.String() + s[last:]
+}
+
+// insideWord says the character at i of s is a _ with a letter or digit on either side, as in
+// my_phone. It is text in every Channel's Markdown, and an app that shows the message as it is
+// would show the backslash.
+func insideWord(s string, i int) bool {
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	before, _ := utf8.DecodeLastRuneInString(s[:i])
+	after, _ := utf8.DecodeRuneInString(s[i+1:])
+	return s[i] == '_' && word(before) && word(after)
 }
 
 // mdCut is md of s cut to at most n characters, the backslashes included.
