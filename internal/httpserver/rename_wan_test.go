@@ -205,3 +205,29 @@ func TestAWANNamedByHandBeforeSNMPIsFoundByItsNumber(t *testing.T) {
 	r.now = start.Add(time.Hour)
 	r.check("named by hand", start, "Fiber", 1, 60, reconciled{"Fiber", 1, 1, 0})
 }
+
+// "Fiber" was typed on the wrong row and that number marked WAN. Correcting both names leaves
+// one WAN, with its own load.
+func TestCorrectedNamesLeaveOneWANLoad(t *testing.T) {
+	r := newWANRig(t)
+	router, start := netip.MustParseAddr("192.168.88.1"), r.now
+	names := map[uint32]string{1: "ether1", 2: "ether2"}
+	r.poll("sw1", start.Add(-time.Hour), names, map[uint32]uint64{1: 60, 2: 600})
+	name := func(index uint32, name string, at time.Time) {
+		if _, err := r.reg.SetName(context.Background(), router, index, name, interfaces.SourceUser, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name(1, "Fiber", start.Add(-30*time.Minute))
+	if err := r.reg.SetRoles(context.Background(), router, nil, map[uint32]interfaces.Role{1: interfaces.RoleWAN}); err != nil {
+		t.Fatal(err)
+	}
+	name(1, "Office", start.Add(-20*time.Minute))
+	name(2, "Fiber", start.Add(-10*time.Minute))
+	r.poll("sw1", start, names, map[uint32]uint64{1: 60, 2: 600})
+	r.now = start.Add(time.Hour)
+	got, speed, in := r.load(start)
+	if len(got) != 1 || got["Office"] != 1 || speed != 1_000_000_000 || in != 60 {
+		t.Errorf("WAN %v at %d bit/s with %v MiB, want Office (1) at 1000000000 with 60", got, speed, in)
+	}
+}

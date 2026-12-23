@@ -119,6 +119,20 @@ func (s *Store) InterfaceIndexRoles(ctx context.Context) (map[netip.Addr]map[uin
 
 // SetInterfaceRoles replaces all roles of an Exporter, those by name and those by number.
 func (s *Store) SetInterfaceRoles(ctx context.Context, exporter netip.Addr, byName map[string]string, byIndex map[uint32]string) error {
+	return s.setInterfaceRoles(ctx, exporter, byName, byIndex, func(*sql.Tx) error { return nil })
+}
+
+// RestoreInterfaceRoles is SetInterfaceRoles that also records a classification change, both
+// or neither, if the Exporter is classified by interface.
+func (s *Store) RestoreInterfaceRoles(ctx context.Context, exporter netip.Addr, byName map[string]string, byIndex map[uint32]string, at time.Time, description string) error {
+	return s.setInterfaceRoles(ctx, exporter, byName, byIndex, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO classification_changes SELECT address, ?, ? FROM exporters WHERE address = ? AND classification_mode = 'interface'`,
+			at.UTC(), description, exporter.String())
+		return err
+	})
+}
+
+func (s *Store) setInterfaceRoles(ctx context.Context, exporter netip.Addr, byName map[string]string, byIndex map[uint32]string, also func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -138,6 +152,9 @@ func (s *Store) SetInterfaceRoles(ctx context.Context, exporter netip.Addr, byNa
 		if _, err := tx.ExecContext(ctx, `INSERT INTO interface_index_roles VALUES (?, ?, ?)`, exporter.String(), index, role); err != nil {
 			return err
 		}
+	}
+	if err := also(tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
