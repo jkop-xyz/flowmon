@@ -398,6 +398,11 @@ func TestHostsWithoutAMACInOneIPv6NetworkSendOneMessageADay(t *testing.T) {
 	subjects := map[string]bool{}
 	for _, e := range page.Events {
 		if e.Ongoing {
+			for _, d := range e.Deliveries {
+				if a, err := netip.ParseAddr(e.Subject); err == nil && netip.MustParsePrefix("2001:db8::/64").Contains(a) && d.State == "sent" {
+					sent = append(sent, e.Time)
+				}
+			}
 			continue
 		}
 		subjects[e.Subject] = true
@@ -426,6 +431,23 @@ func TestHostsWithoutAMACInOneIPv6NetworkSendOneMessageADay(t *testing.T) {
 	if tooSoon > 0 || len(sent) < 2 {
 		t.Errorf("%d messages about the network, %d within 24 hours of the last; want one again after a day", len(sent), tooSoon)
 	}
+}
+
+// Three hosts with fixed addresses bypass from the same moment on.
+func TestEachHostOfAnIPv6NetworkGetsItsTurn(t *testing.T) {
+	b := newBypassRig(t)
+	hosts := []string{"2001:db8::1", "2001:db8::2", "2001:db8::3"}
+	b.uses = func(now time.Time) []flowdata.DNSUse {
+		var out []flowdata.DNSUse
+		for _, h := range hosts {
+			out = append(out, dnsUse(netip.MustParseAddr(h), flow.MAC{}, dns(1), now))
+		}
+		return out
+	}
+	for range 14 * 48 {
+		b.step(t, 30*time.Minute)
+	}
+	eq(t, b.good.titles(), []string{hosts[0] + " bypasses AdGuard Home", hosts[1] + " still bypasses AdGuard Home", hosts[2] + " still bypasses AdGuard Home"})
 }
 
 // A muted host doesn't use up the one message of its network, and a server that is new

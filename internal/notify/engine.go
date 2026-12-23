@@ -45,6 +45,8 @@ type Event struct {
 	Hold string
 	// Network, when set, is where hosts share one subject's worth of messages: an alert is
 	// recorded as suppressed when one about any address in it went out in the last NetworkQuiet.
+	// Hold doesn't apply to a subject of a Network until an Event about it has counted, so a
+	// host whose first alert was suppressed for its Network has its turn once that is quiet.
 	Network netip.Prefix
 }
 
@@ -316,6 +318,15 @@ func (e *Engine) Emit(ctx context.Context, ev Event) error {
 	muted, err := e.isMuted(ctx, ev.Subject, now)
 	if err != nil {
 		return err
+	}
+	if ev.Hold != "" && ev.Network.IsValid() {
+		_, _, found, err := e.store.LastCountedNotificationEvent(ctx, rule.ID, ev.Subject)
+		if err != nil {
+			return err
+		}
+		if !found {
+			ev.Hold = ""
+		}
 	}
 	var open map[flowstore.BatchKey]flowstore.OpenBatch
 	cooling, crowded := false, false
