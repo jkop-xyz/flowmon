@@ -51,9 +51,9 @@ func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.
 		return res, nil
 	}
 	a := &sqlArgs{}
-	fq := flowdata.FlowQuery{From: from, To: to, Exporter: q.Exporter, LocalHosts: q.LocalHosts, Device: q.Device, DeviceMACs: q.DeviceMACs,
+	fq := flowdata.FlowQuery{From: from, To: to, Exporter: q.Exporter, LocalHosts: q.LocalHosts, Device: q.Device,
 		Directions: []flow.Direction{flow.DirectionInbound, flow.DirectionOutbound, flow.DirectionInternal}}
-	if q.Device != "" {
+	if q.Device != nil {
 		fq.LocalHosts = nil
 	} else if fq.LocalHosts == nil {
 		fq.LocalHosts = []string{} // no subject, no Peers
@@ -63,9 +63,8 @@ func (s *Store) HostPeers(ctx context.Context, q flowdata.PeersQuery) (flowdata.
 	// an Internal Flow also on its Peer's, as received and with no Flow. An Internal Flow
 	// with both ends in the subject gives both rows.
 	localIn, peerIn := inList(a, "local_host", q.LocalHosts), inList(a, "peer", q.LocalHosts)
-	if q.Device != "" {
-		macs := macList(append([]string{q.Device}, q.DeviceMACs...))
-		localIn, peerIn = "local_mac IN "+macs, "peer_mac IN "+macs
+	if q.Device != nil {
+		localIn, peerIn = deviceWhere(a, q.Device, "local_mac", "local_host"), deviceWhere(a, q.Device, "peer_mac", "peer")
 	}
 	p0, p1 := a.add(from), a.add(to)
 	inWindow, share := windowShare(p0, p1)

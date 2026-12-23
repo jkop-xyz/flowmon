@@ -271,7 +271,12 @@ export type WithIncomplete<T> = {
   incompleteFrom: string
   /** When an Exporter's classification changed (bandwidth only). */
   changes?: ClassificationChange[]
+  /** A Device's addresses that others had too, when the answer counts by address (Remote IP lists only). */
+  sharedAddresses?: SharedAddress[]
 }
+
+/** An address of a Device that other Devices had in the same time range. */
+export type SharedAddress = { address: string; devices: string[] }
 
 type RangeParams = { from: Date; to: Date; exporter?: string }
 
@@ -1668,7 +1673,7 @@ export function fetchDNS(range: RangeParams, opts: { host?: string; domain?: str
   const params = rangeParams(range)
   if (opts.host) params.set("host", opts.host)
   if (opts.domain) params.set("domain", opts.domain)
-  return getJSON<{ result: DNSSummary; dnsSources: number }>(`/api/dns?${params}`, signal)
+  return getJSON<{ result: DNSSummary; dnsSources: number; sharedAddresses?: SharedAddress[] }>(`/api/dns?${params}`, signal)
 }
 
 export type DeviceAddress = { address: string; firstSeen: string; lastSeen: string }

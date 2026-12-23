@@ -32,8 +32,8 @@ func (r *Router) DNSQueries(ctx context.Context, from time.Time, to time.Time, l
 	return r.read().DNSQueries(ctx, from, to, limit)
 }
 
-func (r *Router) DNSServers(ctx context.Context, addrs []string, from time.Time, to time.Time) ([]DNSServer, error) {
-	return r.read().DNSServers(ctx, addrs, from, to)
+func (r *Router) DNSServers(ctx context.Context, q DNSServersQuery) ([]DNSServer, error) {
+	return r.read().DNSServers(ctx, q)
 }
 
 func (r *Router) DNSSummary(ctx context.Context, f DNSFilter) (DNSSummary, error) {
@@ -46,6 +46,10 @@ func (r *Router) DNSUses(ctx context.Context, from time.Time, to time.Time, devs
 
 func (r *Router) Days(ctx context.Context, t Table) ([]time.Time, error) {
 	return r.read().Days(ctx, t)
+}
+
+func (r *Router) DeviceTraffic(ctx context.Context, q DeviceQuery) (DeviceTraffic, error) {
+	return r.read().DeviceTraffic(ctx, q)
 }
 
 func (r *Router) DomainRollupsBuilt(ctx context.Context) (time.Time, error) {

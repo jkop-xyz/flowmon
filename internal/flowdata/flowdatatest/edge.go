@@ -63,7 +63,7 @@ func testEmptyEngine(t *testing.T, newEngine NewEngine) {
 	if r, err := s.DNSQueries(ctx, from, to, 10); err != nil || len(r) != 0 {
 		t.Errorf("DNSQueries %v %v", r, err)
 	}
-	if r, err := s.DNSServers(ctx, []string{"192.168.88.44"}, from, to); err != nil || len(r) != 0 {
+	if r, err := s.DNSServers(ctx, flowdata.DNSServersQuery{From: from, To: to, LocalHosts: []string{"192.168.88.44"}}); err != nil || len(r) != 0 {
 		t.Errorf("DNSServers %v %v", r, err)
 	}
 	if r, err := s.DNSUses(ctx, from, to, flowdata.Devices{}); err != nil || len(r) != 0 {

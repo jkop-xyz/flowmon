@@ -175,7 +175,12 @@ func TestHostQueriesByDevice(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	q := flowdata.HostQuery{MAC: phoneMAC.String(), From: t0.Add(-time.Hour), To: t0.Add(time.Hour)}
+	from, to := t0.Add(-time.Hour), t0.Add(time.Hour)
+	phone, err := s.DeviceTraffic(ctx, flowdata.DeviceQuery{MAC: phoneMAC, From: from, To: to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := flowdata.HostQuery{Device: &phone, From: from, To: to}
 	addrs, err := s.HostAddresses(ctx, q)
 	if err != nil || len(addrs) != 2 || addrs[0] != "192.168.88.44" || addrs[1] != "192.168.88.77" {
 		t.Errorf("addresses %v %v", addrs, err)
@@ -184,7 +189,7 @@ func TestHostQueriesByDevice(t *testing.T) {
 	if err != nil || sum.SentBytes != 300 {
 		t.Errorf("the phone's traffic %+v %v; want both addresses' 300 bytes", sum, err)
 	}
-	page, err := s.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Device: phoneMAC.String(), Limit: 10})
+	page, err := s.Flows(ctx, flowdata.FlowQuery{From: from, To: to, Device: &phone, Limit: 10})
 	if err != nil || page.Total != 2 {
 		t.Errorf("Flows of the phone: %d %v", page.Total, err)
 	}
@@ -236,11 +241,11 @@ func TestDeviceMerges(t *testing.T) {
 	if err := s.MergeDevice(ctx, third, newPhone, "manual", t0); err != flowstore.ErrMergeSelf {
 		t.Errorf("merging a Device into one merged into it: %v", err)
 	}
-	addrs, _ := s.HostAddresses(ctx, flowdata.HostQuery{MAC: third.String(), From: t0.Add(-time.Hour), To: t0.Add(time.Hour)})
-	if len(addrs) != 3 {
-		t.Errorf("the merged Device's addresses %v", addrs)
+	d, err := s.DeviceTraffic(ctx, flowdata.DeviceQuery{MAC: third, From: t0.Add(-time.Hour), To: t0.Add(time.Hour)})
+	if err != nil || len(d.Addresses) != 3 {
+		t.Errorf("the merged Device's addresses %v %v", d.Addresses, err)
 	}
-	if page, _ := s.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Device: third.String(), Limit: 10}); page.Total != 3 {
+	if page, _ := s.Flows(ctx, flowdata.FlowQuery{From: t0.Add(-time.Hour), To: t0.Add(time.Hour), Device: &d, Limit: 10}); page.Total != 3 {
 		t.Errorf("the merged Device's Flows: %d", page.Total)
 	}
 	if of, _ := s.DeviceAddressesOf(ctx, third); len(of) != 3 {

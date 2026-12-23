@@ -391,6 +391,9 @@ func (s *Store) TopDomains(ctx context.Context, q flowdata.DomainQuery) (flowdat
 	if q.LocalHosts != nil {
 		where += ` AND ` + inList(a, "local_host", q.LocalHosts)
 	}
+	if q.Device != nil {
+		where += ` AND ` + deviceWhere(a, q.Device, "local_mac", "local_host")
+	}
 	rows, err := s.db.QueryContext(ctx, `WITH d AS (SELECT * FROM (`+strings.Join(parts, ` UNION ALL `)+`) WHERE `+where+`),
 		g AS (SELECT registrable, sum(bytes_rx) AS rx, sum(bytes_tx) AS tx, sum(flows)::UBIGINT AS flows,
 			count(DISTINCT local_host) AS hosts, count(DISTINCT local_mac) FILTER (WHERE local_mac <> '') AS devices

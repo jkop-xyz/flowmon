@@ -59,7 +59,7 @@ func (u Unavailable) DNSQueries(_ context.Context, _ time.Time, _ time.Time, _ i
 	return
 }
 
-func (u Unavailable) DNSServers(_ context.Context, _ []string, _ time.Time, _ time.Time) (r0 []DNSServer, err error) {
+func (u Unavailable) DNSServers(_ context.Context, _ DNSServersQuery) (r0 []DNSServer, err error) {
 	err = u.err
 	return
 }
@@ -75,6 +75,11 @@ func (u Unavailable) DNSUses(_ context.Context, _ time.Time, _ time.Time, _ Devi
 }
 
 func (u Unavailable) Days(_ context.Context, _ Table) (r0 []time.Time, err error) {
+	err = u.err
+	return
+}
+
+func (u Unavailable) DeviceTraffic(_ context.Context, _ DeviceQuery) (r0 DeviceTraffic, err error) {
 	err = u.err
 	return
 }

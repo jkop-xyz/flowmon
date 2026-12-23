@@ -25,9 +25,8 @@ type PeersQuery struct {
 	// LocalHosts are the subject's addresses (as HostAddresses lists them); none matches
 	// nothing. Ignored when Device is set.
 	LocalHosts []string
-	// Device, when set, makes a Device the subject, with the MACs merged into it.
-	Device     string
-	DeviceMACs []string
+	// Device, when set, makes a Device the subject.
+	Device *DeviceTraffic
 	// Limit bounds the rows; 0 or more than MaxPeerRows means MaxPeerRows.
 	Limit int
 }

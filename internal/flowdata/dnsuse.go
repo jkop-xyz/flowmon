@@ -7,6 +7,14 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flow"
 )
 
+// DNSServersQuery asks which DNS servers a Local Host or Device sent to in [From, To).
+type DNSServersQuery struct {
+	From, To time.Time
+	// LocalHosts are the subject's addresses; none matches nothing. Ignored when Device is set.
+	LocalHosts []string
+	Device     *DeviceTraffic
+}
+
 // DNSServer is a server a Local Host sent DNS to (port 53, or 853 for DNS over TLS),
 // from raw Flows.
 type DNSServer struct {

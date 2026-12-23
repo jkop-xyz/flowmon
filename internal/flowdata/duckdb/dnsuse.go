@@ -11,39 +11,21 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-// deviceAddresses lists the addresses macs used in the Rollup tables' [from, to).
-func (s *Store) deviceAddresses(ctx context.Context, tables []string, from, to time.Time, macs []string) ([]string, error) {
-	parts := make([]string, len(tables))
-	for i, t := range tables {
-		parts[i] = fmt.Sprintf(`SELECT DISTINCT local_host FROM %s WHERE bucket >= $1 AND bucket < $2 AND local_mac IN `+macList(macs), t)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT local_host FROM (`+strings.Join(parts, "\nUNION ALL\n")+`) ORDER BY 1`, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("device addresses: %w", err)
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
-}
-
-// DNSServers lists the DNS servers addrs sent to in [from, to), busiest first. Raw Flows
+// DNSServers lists the DNS servers a Local Host or Device sent to, busiest first. Raw Flows
 // only: older ranges have none.
-func (s *Store) DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]flowdata.DNSServer, error) {
+func (s *Store) DNSServers(ctx context.Context, q flowdata.DNSServersQuery) ([]flowdata.DNSServer, error) {
 	out := []flowdata.DNSServer{}
-	tables := s.tablesFor(from, to)
-	if len(tables) == 0 || len(addrs) == 0 {
+	tables := s.tablesFor(q.From, q.To)
+	if len(tables) == 0 {
 		return out, nil
 	}
 	a := &sqlArgs{}
+	subject := inList(a, "local_host", q.LocalHosts)
+	if q.Device != nil {
+		subject = deviceWhere(a, q.Device, "local_mac", "local_host")
+	}
 	where := fmt.Sprintf(`end_ts >= %s AND start_ts < %s AND direction IN (2, 3) AND peer_port IN (53, 853) AND %s`,
-		a.add(from.UTC()), a.add(to.UTC()), inList(a, "local_host", addrs))
+		a.add(q.From.UTC()), a.add(q.To.UTC()), subject)
 	parts := make([]string, len(tables))
 	for i, t := range tables {
 		parts[i] = fmt.Sprintf(`SELECT peer, peer_port, bytes, end_ts FROM %s WHERE %s`, t, where)

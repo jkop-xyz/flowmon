@@ -316,6 +316,9 @@ type withIncomplete struct {
 	IncompleteFrom time.Time `json:"incompleteFrom"`
 	// Changes marks when an Exporter's classification changed (charts only).
 	Changes []flowstore.ClassificationChange `json:"changes,omitempty"`
+	// SharedAddresses are a Device's addresses that other Devices had in the range too. Only
+	// Remote IP lists have them: they know no MAC, so they count everything on an address.
+	SharedAddresses []flowdata.SharedAddress `json:"sharedAddresses,omitempty"`
 }
 
 func incompleteFrom(opts Options) time.Time {

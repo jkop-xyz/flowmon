@@ -72,6 +72,15 @@ func (fakeDeviceStore) MergedMACs(context.Context, string) ([]string, error) { r
 func (fakeDeviceStore) DeviceState(context.Context) (flowdata.Devices, error) {
 	return flowdata.Devices{}, nil
 }
+
+// DeviceTraffic finds every Device on 192.168.88.44, which it shared, and on 192.168.88.45.
+func (fakeDeviceStore) DeviceTraffic(_ context.Context, q flowdata.DeviceQuery) (flowdata.DeviceTraffic, error) {
+	return q.Traffic([]flowdata.AddressMACs{
+		{Address: "192.168.88.44", MACs: []string{q.MAC.String(), "3c:5a:b4:00:00:99"}},
+		{Address: "192.168.88.45", MACs: []string{q.MAC.String()}},
+	}), nil
+}
+
 func (fakeDeviceStore) BusyMACs(context.Context, time.Time, time.Time) ([]string, error) {
 	return nil, nil
 }
@@ -128,7 +137,7 @@ func TestDeviceEndpoints(t *testing.T) {
 	if rec := c.do("DELETE", "/api/devices/da:a1:19:00:00:01/merge", ""); rec.Code != http.StatusNoContent || len(store.merged) != 0 {
 		t.Errorf("split: %d %v", rec.Code, store.merged)
 	}
-	if _, mac, err := parseSubject("device:3C:5A:B4:00:00:44"); err != nil || mac != "3c:5a:b4:00:00:44" {
+	if _, mac, err := parseSubject("device:3C:5A:B4:00:00:44"); err != nil || mac.String() != "3c:5a:b4:00:00:44" {
 		t.Errorf("parseSubject: %q %v", mac, err)
 	}
 	if _, _, err := parseSubject("device:nope"); err == nil {

@@ -66,6 +66,8 @@ type Store interface {
 	// bytes (100 when unset, at most MaxFlowGroups). q's sort and offset don't apply.
 	FlowGroups(ctx context.Context, q FlowQuery, by FlowGroupBy) (FlowGroupPage, error)
 	Flow(ctx context.Context, id string) (FlowDetail, error)
+	// DeviceTraffic says which traffic counts as a Device's, for the reads that take one.
+	DeviceTraffic(ctx context.Context, q DeviceQuery) (DeviceTraffic, error)
 	HostAddresses(ctx context.Context, q HostQuery) ([]string, error)
 	HostTraffic(ctx context.Context, q HostQuery) (HostTrafficResult, error)
 	HostDetail(ctx context.Context, q HostQuery) (HostSummary, error)
@@ -80,7 +82,9 @@ type Store interface {
 	LatestDNS(ctx context.Context, source string, within time.Duration) (time.Time, []DNSQuery, error)
 	DNSQueries(ctx context.Context, from, to time.Time, limit int) ([]DNSQuery, error)
 	DNSSummary(ctx context.Context, f DNSFilter) (DNSSummary, error)
-	DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]DNSServer, error)
+	// DNSServers lists the servers a Local Host or Device sent DNS to, busiest first, from raw
+	// Flows.
+	DNSServers(ctx context.Context, q DNSServersQuery) ([]DNSServer, error)
 	DNSUses(ctx context.Context, from, to time.Time, devs Devices) ([]DNSUse, error)
 	RemoteNames(ctx context.Context, ip netip.Addr, from, to time.Time, limit int) ([]RemoteName, error)
 	// ASNName is the ASN Owner stored for asn, or "".

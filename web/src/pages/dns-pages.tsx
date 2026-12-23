@@ -8,6 +8,7 @@ import { Link } from "@/components/link"
 import { NamedHost, NamedRemote, PlainAddress, RowTitleLink } from "@/components/named"
 import { Page, QueryError, SectionSkeleton, TimeAgo } from "@/components/page"
 import { RefreshError } from "@/components/refresh-error"
+import { SharedAddressNote } from "@/components/shared-address-note"
 import { Stat, StatGrid } from "@/components/stat"
 import { TrafficChart, type TrafficSeries } from "@/components/traffic-chart"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -497,6 +498,7 @@ export function HostDNSCard({ host }: { host: string }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
         <Totals s={s} oneHost />
+        <SharedAddressNote what="Lookups" addresses={query.data.sharedAddresses} />
         <div className="grid items-start gap-6 lg:grid-cols-2">
           <div className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">Top domains</h3>

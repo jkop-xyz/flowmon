@@ -153,14 +153,16 @@ func testHostPeersDevice(t *testing.T, newEngine NewEngine) {
 		recv, // the phone is the Peer of this one
 		withMAC(instant(flow.DirectionOutbound, "192.168.88.45", "198.51.100.1", 443, a, 999), laptopMAC),
 	)
-	q := flowdata.PeersQuery{From: t0.Add(-time.Hour), To: t0, Device: phoneMAC.String(), DeviceMACs: []string{privateMAC.String()}}
+	q := flowdata.PeersQuery{From: t0.Add(-time.Hour), To: t0, Device: traffic(t, s, phoneMAC, t0.Add(-time.Hour), t0, netip.Addr{})}
 	res, err := s.HostPeers(ctx, q)
 	must(t, err)
 	eq(t, "rows", peerTable(res.Items), map[peerKey][3]any{
 		{"198.51.100.1", flowdata.PeerKindRemote, 443}: {0.0, 250.0, ""},
 		{"192.168.88.20", flowdata.PeerKindLocal, 22}:  {60.0, 10.0, ""},
 	})
-	q.DeviceMACs = nil
+	alone, err := s.DeviceTraffic(ctx, flowdata.DeviceQuery{MAC: phoneMAC, From: q.From, To: q.To})
+	must(t, err)
+	q.Device = &alone
 	res, err = s.HostPeers(ctx, q)
 	must(t, err)
 	eq(t, "without the merge", peerTable(res.Items)[peerKey{"198.51.100.1", flowdata.PeerKindRemote, 443}], [3]any{0.0, 200.0, ""})
@@ -170,7 +172,7 @@ func testHostPeersDevice(t *testing.T, newEngine NewEngine) {
 	self := withMAC(instant(flow.DirectionInternal, "192.168.88.44", "192.168.88.46", 8080, a, 33), phoneMAC)
 	self.PeerMAC = privateMAC
 	s = load(t, newEngine, self, recv)
-	q.DeviceMACs = []string{privateMAC.String()}
+	q.Device = traffic(t, s, phoneMAC, q.From, q.To, netip.Addr{})
 	res, err = s.HostPeers(ctx, q)
 	must(t, err)
 	eq(t, "inside the Device", peerCounts(res.Items), map[peerKey][3]float64{
@@ -178,7 +180,7 @@ func testHostPeersDevice(t *testing.T, newEngine NewEngine) {
 		{"192.168.88.44", flowdata.PeerKindLocal, 8080}: {33, 0, 0},
 		{"192.168.88.20", flowdata.PeerKindLocal, 22}:   {60, 0, 0},
 	})
-	d, err := s.HostDetail(ctx, flowdata.HostQuery{MAC: q.Device, MACs: q.DeviceMACs, From: q.From, To: q.To})
+	d, err := s.HostDetail(ctx, flowdata.HostQuery{Device: q.Device, From: q.From, To: q.To})
 	must(t, err)
 	eq(t, "as Rollups count it", localPerPeer(res.Items), rollupPerPeer(d.LocalPeers))
 }
@@ -362,7 +364,7 @@ func testFlowsLocalPeerPair(t *testing.T, newEngine NewEngine) {
 	}
 	eq(t, "host and Local Peer, both ways", list(flowdata.FlowQuery{LocalHosts: []string{"192.168.88.44"}, Remote: addr("192.168.88.20")}), []uint64{10, 11})
 	eq(t, "the Local Peer's side", list(flowdata.FlowQuery{LocalHosts: []string{"192.168.88.20"}, Remote: addr("192.168.88.44")}), []uint64{10, 11})
-	eq(t, "device and Local Peer", list(flowdata.FlowQuery{Device: phoneMAC.String(), Remote: addr("192.168.88.20")}), []uint64{10, 11})
+	eq(t, "device and Local Peer", list(flowdata.FlowQuery{Device: traffic(t, s, phoneMAC, t0.Add(-time.Hour), t0, netip.Addr{}), Remote: addr("192.168.88.20")}), []uint64{10, 11})
 	eq(t, "a prefix of Local Peers", list(flowdata.FlowQuery{LocalHosts: []string{"192.168.88.44"}, RemoteNet: prefix("192.168.88.20/31")}), []uint64{10, 11})
 	eq(t, "host, Remote IP: as before", list(flowdata.FlowQuery{LocalHosts: []string{"192.168.88.5"}, Remote: addr("198.51.100.1")}), []uint64{30, 100, 1000})
 	// Alone, a Remote filter is still about Remote IPs.

@@ -106,7 +106,7 @@ _Avoid_: Counterpart, destination
 Traffic for the whole network with every byte counted once: received from Remote IPs, sent to Remote IPs, and Internal traffic counted only on the side that sent it.
 
 **Device** _(v2)_:
-A piece of hardware on the network, identified by its MAC address, with everything seen from it: the Local Hosts (addresses) it used over time, its traffic, DNS Queries and, through SNMP, where it is connected. A Local Host stays the address-level unit; a Device groups its addresses across DHCP changes and IPv4/IPv6.
+A piece of hardware on the network, identified by its MAC address, with everything seen from it: the Local Hosts (addresses) it used over time, its traffic, DNS Queries and, through SNMP, where it is connected. A Local Host stays the address-level unit; a Device groups its addresses across DHCP changes and IPv4/IPv6. Its traffic is the traffic with its MAC address, or one merged into it, and the traffic without a MAC address on an address no other Device had in the time range. The Devices list, the Device's page and the Flow Explorer count it the same way.
 _Avoid_: Client, host (for the hardware), endpoint, node
 
 **Private Address** _(v2)_:

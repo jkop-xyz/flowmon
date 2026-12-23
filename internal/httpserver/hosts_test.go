@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +42,9 @@ func (f *fakeHosts) HostTraffic(_ context.Context, q flowdata.HostQuery) (flowda
 
 func (f *fakeHosts) HostAddresses(_ context.Context, q flowdata.HostQuery) ([]string, error) {
 	f.hq = q
+	if q.Device != nil {
+		return q.Device.Addresses, nil
+	}
 	return []string{"2001:db8::a", "2001:db8::b"}, nil
 }
 
@@ -147,7 +152,7 @@ func TestHostPeersEndpoint(t *testing.T) {
 		{Peer: "8.8.8.8", Kind: flowdata.PeerKindRemote, Protocol: 6, ServicePort: 443, Country: "US", TotalBytes: 5},
 	}}}
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
-	h := New(Options{UI: builtUI, Hosts: &HostOptions{Store: f}, Now: func() time.Time { return now }})
+	h := New(Options{UI: builtUI, Hosts: &HostOptions{Store: f}, DeviceData: fakeDeviceStore{}, Now: func() time.Time { return now }})
 	type answer struct {
 		Result struct {
 			Exact     bool
@@ -157,6 +162,7 @@ func TestHostPeersEndpoint(t *testing.T) {
 			Source    flowdata.Source
 			From, To  time.Time
 		}
+		SharedAddresses []flowdata.SharedAddress
 	}
 	read := func(path string) answer {
 		t.Helper()
@@ -170,13 +176,16 @@ func TestHostPeersEndpoint(t *testing.T) {
 
 	// Within a day, the engine answers from raw Flows: exact, with the service.
 	a := read("/api/local-hosts/peers?host=2001:db8::a&from=2026-11-18T10:00:00Z")
-	if !a.Result.Exact || len(a.Result.Items) != 1 || a.Result.Items[0].ServicePort != 443 || len(f.pq.LocalHosts) != 2 || f.pq.Device != "" {
+	if !a.Result.Exact || len(a.Result.Items) != 1 || a.Result.Items[0].ServicePort != 443 || len(f.pq.LocalHosts) != 2 || f.pq.Device != nil {
 		t.Errorf("host: %+v %+v", a, f.pq)
 	}
-	// A Device is asked for by its MAC, with no addresses.
-	read("/api/local-hosts/peers?host=device:AA:BB:CC:DD:EE:FF")
-	if f.pq.Device != "aa:bb:cc:dd:ee:ff" || f.pq.LocalHosts != nil {
+	// A Device is asked for by the traffic that counts as the Device's, with no addresses.
+	a = read("/api/local-hosts/peers?host=device:AA:BB:CC:DD:EE:FF")
+	if f.pq.Device == nil || !slices.Equal(f.pq.Device.MACs, []string{"aa:bb:cc:dd:ee:ff"}) || !slices.Equal(f.pq.Device.Sole, []string{"192.168.88.45"}) || f.pq.LocalHosts != nil {
 		t.Errorf("device: %+v", f.pq)
+	}
+	if a.SharedAddresses != nil {
+		t.Errorf("an exact answer says it counts another Device's traffic: %+v", a.SharedAddresses)
 	}
 
 	// Longer than a day the engine can't, and the lists answer: no service, not exact,
@@ -205,6 +214,15 @@ func TestHostPeersEndpoint(t *testing.T) {
 	}
 	if !f.hq.From.Equal(from) || !f.hq.To.Equal(to) {
 		t.Errorf("Local Peers read from %s to %s", f.hq.From, f.hq.To)
+	}
+	// The lists know no MAC: a Device's are those of its addresses, and the answer says which
+	// of them another Device had too.
+	shared := []flowdata.SharedAddress{{Address: "192.168.88.44", Devices: []string{"3c:5a:b4:00:00:99"}}}
+	for _, path := range []string{"peers", "remote-ips"} {
+		a = read("/api/local-hosts/" + path + "?host=device:aa:bb:cc:dd:ee:ff&from=2026-11-01T10:00:00Z")
+		if !reflect.DeepEqual(a.SharedAddresses, shared) {
+			t.Errorf("%s of a Device: shared addresses %+v", path, a.SharedAddresses)
+		}
 	}
 	for _, path := range []string{"/api/local-hosts/peers", "/api/local-hosts/peers?host=x"} {
 		if rec := get(t, h, path); rec.Code != http.StatusBadRequest {

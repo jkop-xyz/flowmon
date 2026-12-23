@@ -52,6 +52,13 @@ func (a *args) in(col string, values []string) string {
 	return col + " IN (" + strings.Join(ps, ", ") + ")"
 }
 
+// deviceWhere is the condition that keeps the rows that count as a Device's: mac and host are
+// the columns of a Local Host's MAC and address. A row without a Local Host matches by its MAC only.
+// The first half lets the scan skip the rows of other Devices.
+func deviceWhere(a *args, d *flowdata.DeviceTraffic, mac, host string) string {
+	return "(" + a.in(mac, d.Candidates()) + " AND (" + a.in(mac, d.MACs) + " OR ifNull(" + a.in(host, d.Sole) + ", 0)))"
+}
+
 // flowWhere is the filters of q as SQL.
 func flowWhere(q flowdata.FlowQuery, a *args) string {
 	// Flows are filed by end time and last at most a few active timeouts, so only the days
@@ -66,7 +73,7 @@ func flowWhere(q flowdata.FlowQuery, a *args) string {
 	}
 	// With a Local Host or Device in the query, a Remote filter also keeps Internal Flows
 	// between it and that address: the pair a Local Peer is.
-	pair := q.LocalHosts != nil || q.Device != ""
+	pair := q.LocalHosts != nil || q.Device != nil
 	if q.Remote.IsValid() {
 		ip := q.Remote.Unmap().String()
 		if pair {
@@ -101,9 +108,8 @@ func flowWhere(q flowdata.FlowQuery, a *args) string {
 	if q.Domain != "" {
 		w = append(w, "(domain = "+a.add(q.Domain)+" OR endsWith(domain, concat('.', "+a.add(q.Domain)+")))")
 	}
-	if q.Device != "" {
-		macs := append([]string{q.Device}, q.DeviceMACs...)
-		w = append(w, "("+a.in("local_mac", macs)+" OR (direction = 3 AND "+a.in("peer_mac", macs)+"))")
+	if q.Device != nil {
+		w = append(w, "("+deviceWhere(a, q.Device, "local_mac", "local_host")+" OR (direction = 3 AND "+deviceWhere(a, q.Device, "peer_mac", "peer")+"))")
 	}
 	if q.NoDomain {
 		w = append(w, "direction IN (1, 2) AND domain = ''")

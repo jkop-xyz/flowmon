@@ -1,6 +1,7 @@
 package duckdb
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +39,14 @@ func deviceExpr(d flowdata.Devices, col string) string {
 		notRouter = col + ` NOT IN (` + strings.Join(list, ", ") + `)`
 	}
 	return `CASE WHEN ` + col + ` <> '' AND ` + notRouter + ` THEN ` + mergedExpr(d, col) + ` ELSE '' END`
+}
+
+// deviceWhere is the condition that keeps the rows that count as a Device's: mac and host are
+// the columns of a Local Host's MAC and address. The first half lets the scan skip the rows of
+// other Devices.
+func deviceWhere(a *sqlArgs, d *flowdata.DeviceTraffic, mac, host string) string {
+	return fmt.Sprintf(`(%[1]s IN %[2]s AND (%[1]s IN %[3]s OR %[4]s))`,
+		mac, macList(d.Candidates()), macList(d.MACs), inList(a, host, d.Sole))
 }
 
 // macList is MACs as a SQL list of literals, or a list that matches nothing.

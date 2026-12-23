@@ -11,22 +11,31 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-type fakeDomains struct{ got flowdata.DomainQuery }
+type fakeDomains struct {
+	got     flowdata.DomainQuery
+	servers flowdata.DNSServersQuery
+	dns     flowdata.DNSFilter
+}
 
 func (f *fakeDomains) TopDomains(_ context.Context, q flowdata.DomainQuery) (flowdata.DomainResult, error) {
 	f.got = q
 	return flowdata.DomainResult{Items: []flowdata.DomainItem{{Registrable: "bbc.co.uk", TotalBytes: 10}}}, nil
 }
 
-func (f *fakeDomains) HostAddresses(context.Context, flowdata.HostQuery) ([]string, error) {
+func (f *fakeDomains) HostAddresses(_ context.Context, q flowdata.HostQuery) ([]string, error) {
+	if q.Device != nil {
+		return q.Device.Addresses, nil
+	}
 	return []string{"192.168.88.44", "192.168.88.77"}, nil
 }
 
 func (f *fakeDomains) DNSSummary(_ context.Context, q flowdata.DNSFilter) (flowdata.DNSSummary, error) {
+	f.dns = q
 	return flowdata.DNSSummary{Queries: 7, TopNames: []flowdata.DNSName{{Name: q.Domain}}}, nil
 }
 
-func (f *fakeDomains) DNSServers(context.Context, []string, time.Time, time.Time) ([]flowdata.DNSServer, error) {
+func (f *fakeDomains) DNSServers(_ context.Context, q flowdata.DNSServersQuery) ([]flowdata.DNSServer, error) {
+	f.servers = q
 	return []flowdata.DNSServer{{Server: "192.168.88.2", Port: 53}, {Server: "192.168.88.1", Port: 53}, {Server: "8.8.8.8", Port: 853}}, nil
 }
 
@@ -37,7 +46,7 @@ func (f *fakeDomains) RemoteNames(_ context.Context, ip netip.Addr, _, _ time.Ti
 func TestDomainEndpoints(t *testing.T) {
 	fd := &fakeDomains{}
 	settled := true
-	h := New(Options{UI: builtUI, Domains: &DomainOptions{Store: fd, DNSSources: func() int { return 2 },
+	h := New(Options{UI: builtUI, DeviceData: fakeDeviceStore{}, Domains: &DomainOptions{Store: fd, DNSSources: func() int { return 2 },
 		DNSServerAddrs: func() (map[netip.Addr]bool, bool) {
 			return map[netip.Addr]bool{netip.MustParseAddr("192.168.88.2"): true}, settled
 		},
@@ -65,6 +74,21 @@ func TestDomainEndpoints(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("dns servers lack %s: %s", want, rec.Body)
 		}
+	}
+	if fd.servers.Device == nil || fd.servers.LocalHosts != nil {
+		t.Errorf("a Device's DNS servers asked for by %+v", fd.servers)
+	}
+	if rec := get(t, h, "/api/domains?preset=1h&host=device:3c:5a:b4:00:00:44"); rec.Code != http.StatusOK || fd.got.Device == nil || fd.got.LocalHosts != nil {
+		t.Errorf("a Device's domains: %d, asked for by %+v", rec.Code, fd.got)
+	}
+	// DNS Queries know no MAC: a Device's are those of its addresses, and the answer says which
+	// of them another Device had too.
+	rec = get(t, h, "/api/dns?preset=1h&host=device:3c:5a:b4:00:00:44")
+	if want := `"sharedAddresses":[{"address":"192.168.88.44","devices":["3c:5a:b4:00:00:99"]}]`; len(fd.dns.Clients) != 2 || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("a Device's DNS: clients %v, %s", fd.dns.Clients, rec.Body)
+	}
+	if body := get(t, h, "/api/dns?preset=1h&host=192.168.88.44").Body.String(); strings.Contains(body, "sharedAddresses") {
+		t.Errorf("a Local Host's DNS has shared addresses: %s", body)
 	}
 	// While a source's address is unknown, the page can't say that a server isn't one.
 	settled = false

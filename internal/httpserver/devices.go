@@ -33,8 +33,8 @@ type DeviceStore interface {
 	SplitDevice(ctx context.Context, mac flow.MAC) error
 	NeighborsOf(ctx context.Context, mac flow.MAC) ([]flowstore.Neighbor, error)
 	QuietDevices(ctx context.Context, from, to time.Time, busy []string) ([]flowstore.QuietDevice, error)
-	// MergedMACs are the MACs merged into mac, and DeviceState the router hops and merges:
-	// the state queries on Flow Data take as parameters.
+	// MergedMACs are the MACs merged into mac, and DeviceState the router hops and every
+	// merge: the state queries on Flow Data take as parameters.
 	MergedMACs(ctx context.Context, mac string) ([]string, error)
 	DeviceState(ctx context.Context) (flowdata.Devices, error)
 }
@@ -43,16 +43,35 @@ type DeviceStore interface {
 type DeviceData interface {
 	SeenOf(ctx context.Context, mac string, merged []string, limit int) ([]flowdata.Seen, error)
 	BusyMACs(ctx context.Context, from, to time.Time) ([]string, error)
+	DeviceTraffic(ctx context.Context, q flowdata.DeviceQuery) (flowdata.DeviceTraffic, error)
 	ASNName(asn uint32) string
 }
 
-// mergedMACs reads the MACs merged into mac, for a query on Flow Data that counts them as
-// that Device. Without a Device store there are none.
-func mergedMACs(ctx context.Context, opts Options, mac string) ([]string, error) {
-	if opts.Devices == nil || mac == "" {
+// deviceTraffic says which traffic in [from, to) counts as the Device's, as the Devices list
+// counts it. A zero mac names no Device, and gives nil. It is one read of the Rollups, so a
+// request asks once and passes the answer to every query over that range.
+func deviceTraffic(ctx context.Context, opts Options, mac flow.MAC, from, to time.Time, exporter netip.Addr) (*flowdata.DeviceTraffic, error) {
+	if mac.IsZero() {
 		return nil, nil
 	}
-	return opts.Devices.MergedMACs(ctx, mac)
+	if opts.DeviceData == nil {
+		return nil, errors.New("no Flow Data to read a Device from")
+	}
+	devs, err := deviceState(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	d, err := opts.DeviceData.DeviceTraffic(ctx, flowdata.DeviceQuery{MAC: mac, Devices: devs, From: from, To: to, Exporter: exporter})
+	return &d, err
+}
+
+// sharedAddresses are d's addresses that other Devices had too, for an answer that counts
+// everything on an address. A Local Host (nil) has none.
+func sharedAddresses(d *flowdata.DeviceTraffic) []flowdata.SharedAddress {
+	if d == nil {
+		return nil
+	}
+	return d.Shared
 }
 
 // deviceState reads what a query on Flow Data that counts by Device needs.

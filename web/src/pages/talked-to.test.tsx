@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConfirmProvider } from "@/components/confirm-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import type { HostPeers, PeerRow } from "@/lib/api"
+import type { HostPeers, PeerRow, SharedAddress } from "@/lib/api"
 import type { Permission } from "@/lib/auth"
 import { countedNote } from "@/lib/format"
 import { DevicePage } from "@/pages/device-page"
@@ -69,16 +69,20 @@ const summary = {
 }
 
 let peers: HostPeers
+let sharedAddresses: SharedAddress[] | undefined
+let router: boolean
 let urls: string[]
 /** Leaves the peers request unanswered, as while it loads. */
 let holdPeers = false
 
 beforeEach(() => {
   peers = exact
+  sharedAddresses = undefined
+  router = false
   urls = []
   holdPeers = false
   const answers: [RegExp, () => unknown][] = [
-    [/^\/api\/local-hosts\/peers$/, () => ({ result: peers, incompleteFrom: iso })],
+    [/^\/api\/local-hosts\/peers$/, () => ({ result: peers, incompleteFrom: iso, sharedAddresses })],
     [/^\/api\/local-hosts\/summary$/, () => ({ result: summary, incompleteFrom: iso })],
     [
       /^\/api\/local-hosts\/traffic$/,
@@ -86,9 +90,10 @@ beforeEach(() => {
     ],
     [
       /^\/api\/devices\/[^/]+$/,
-      () => ({ mac: "aa:bb:cc:dd:ee:ff", addresses: [{ address: "192.0.2.7", firstSeen: iso, lastSeen: iso }] }),
+      () => ({ mac: "aa:bb:cc:dd:ee:ff", router, addresses: [{ address: "192.0.2.7", firstSeen: iso, lastSeen: iso }] }),
     ],
     [/^\/api\/service-names/, () => ({ names: [] })],
+    [/^\/api\/device-labels$/, () => ({ labels: { "3c:5a:b4:00:00:02": "Laptop" } })],
   ]
   vi.stubGlobal(
     "fetch",
@@ -152,7 +157,30 @@ const table = async () => within(await screen.findByRole("table"))
 const hrefOf = (name: RegExp | string) => screen.getByRole("link", { name }).getAttribute("href")!
 const params = (href: string) => new URLSearchParams(href.split("?")[1])
 
+describe("A router's page", () => {
+  it("says its traffic passed through it and is counted for the hosts behind it", async () => {
+    router = true
+    renderAt("/devices/aa:bb:cc:dd:ee:ff")
+    expect(await screen.findByText(/passed through it, and the Devices list counts it under the hosts behind it/)).toBeTruthy()
+  })
+})
+
 describe("Talked to", () => {
+  it("names the Devices that had the same address where the rows are counted by address", async () => {
+    peers = { ...exact, exact: false, reason: "range", source: "hour" }
+    sharedAddresses = [{ address: "192.0.2.7", devices: ["3c:5a:b4:00:00:02", "3c:5a:b4:00:00:03"] }]
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=talked-to")
+    const note = await screen.findByText(/^Remote IPs are counted by address/)
+    await waitFor(() => expect(note.textContent).toContain("192.0.2.7, also used by Laptop, 3c:5a:b4:00:00:03."))
+    expect(hrefOf("Laptop")).toContain("/devices/3c:5a:b4:00:00:02")
+  })
+
+  it("has no such note when no other Device had the address", async () => {
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=talked-to")
+    await table()
+    expect(screen.queryByText(/counted by address/)).toBeNull()
+  })
+
   it("is one table with a Peer on each row, its services, country and bytes, and counts its Peers in the tab", async () => {
     renderAt("/hosts/192.0.2.7?tab=talked-to")
     const t = await table()

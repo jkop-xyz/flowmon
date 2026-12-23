@@ -40,7 +40,7 @@ var groups = []struct {
 	name  string
 	cases []testCase
 }{
-	{"flows", flowCases}, {"bandwidth", bandwidthCases}, {"kept", keptCases}, {"late", lateCases}, {"top", topCases}, {"hosts", hostCases}, {"remote", remoteCases},
+	{"flows", flowCases}, {"bandwidth", bandwidthCases}, {"kept", keptCases}, {"late", lateCases}, {"top", topCases}, {"hosts", hostCases}, {"devices", deviceCases}, {"remote", remoteCases},
 	{"domains", domainCases}, {"dns", dnsCases}, {"interfaces", interfaceCases}, {"health", healthCases}, {"seen", seenCases},
 	{"search", searchCases}, {"peers", peerCases}, {"days", dayCases}, {"edge", edgeCases}, {"write", writeCases},
 }

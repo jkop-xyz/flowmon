@@ -55,11 +55,8 @@ type FlowQuery struct {
 	// "www.bbc.co.uk"); NoDomain keeps Inbound and Outbound Flows without one.
 	Domain   string
 	NoDomain bool
-	// Device keeps Flows whose Local Host, or Internal Peer, was this MAC.
-	Device string
-	// DeviceMACs are the MACs merged into Device, which count as it. The
-	// caller reads them from the Flow Store's state.
-	DeviceMACs []string
+	// Device, when set, keeps Flows whose Local Host, or Internal Peer, counts as this Device.
+	Device *DeviceTraffic
 	// Directions keeps these Directions; empty keeps all.
 	Directions []flow.Direction
 	Sort       FlowSort

@@ -11,18 +11,59 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 )
 
-// hostRollups returns a union over the Rollups of g in [from, to) restricted to the
-// Local Host's addresses, and those addresses. It is "" when there is nothing to read.
-func (s *Store) hostRollups(ctx context.Context, a *sqlArgs, g flowdata.Granularity, from, to time.Time, q flowdata.HostQuery) (string, []string, error) {
+// DeviceTraffic says which traffic counts as a Device's in the range.
+func (s *Store) DeviceTraffic(ctx context.Context, q flowdata.DeviceQuery) (flowdata.DeviceTraffic, error) {
+	g, from, to, err := q.Rollups(ctx, s)
+	if err != nil {
+		return flowdata.DeviceTraffic{}, err
+	}
 	tables := s.rollupTablesFor(g, from, to)
 	if len(tables) == 0 {
-		return "", nil, nil
+		return q.Traffic(nil), nil
 	}
-	addrs, err := s.hostAddresses(ctx, tables, from, to, q)
-	if err != nil || len(addrs) == 0 {
-		return "", addrs, err
+	a := &sqlArgs{}
+	where := fmt.Sprintf(`bucket >= %s AND bucket < %s AND local_mac <> ''`, a.add(from), a.add(to))
+	if q.Exporter.IsValid() {
+		where += ` AND exporter = ` + a.add(q.Exporter.String())
 	}
-	where := fmt.Sprintf(`bucket >= %s AND bucket < %s AND %s`, a.add(from), a.add(to), inList(a, "local_host", addrs))
+	parts := make([]string, len(tables))
+	for i, t := range tables {
+		parts[i] = fmt.Sprintf(`SELECT local_host, local_mac FROM %s WHERE %s GROUP BY ALL`, t, where)
+	}
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT local_host, string_agg(DISTINCT local_mac, ',') FROM (%s)
+GROUP BY local_host HAVING bool_or(local_mac IN %s)`, strings.Join(parts, "\nUNION ALL\n"), macList(q.Owners())), a.args...)
+	if err != nil {
+		return flowdata.DeviceTraffic{}, fmt.Errorf("device traffic: %w", err)
+	}
+	defer rows.Close()
+	var seen []flowdata.AddressMACs
+	for rows.Next() {
+		var host, macs string
+		if err := rows.Scan(&host, &macs); err != nil {
+			return flowdata.DeviceTraffic{}, err
+		}
+		seen = append(seen, flowdata.AddressMACs{Address: host, MACs: strings.Split(macs, ",")})
+	}
+	return q.Traffic(seen), rows.Err()
+}
+
+// hostRollups returns a union over the Rollups of g in [from, to) restricted to the
+// Local Host's or Device's traffic. It is "" when there is nothing to read.
+func (s *Store) hostRollups(ctx context.Context, a *sqlArgs, g flowdata.Granularity, from, to time.Time, q flowdata.HostQuery) (string, error) {
+	tables := s.rollupTablesFor(g, from, to)
+	if len(tables) == 0 {
+		return "", nil
+	}
+	where := fmt.Sprintf(`bucket >= %s AND bucket < %s AND `, a.add(from), a.add(to))
+	if q.Device != nil {
+		where += deviceWhere(a, q.Device, "local_mac", "local_host")
+	} else {
+		addrs, err := s.hostAddresses(ctx, tables, from, to, q)
+		if err != nil || len(addrs) == 0 {
+			return "", err
+		}
+		where += inList(a, "local_host", addrs)
+	}
 	if q.Exporter.IsValid() {
 		where += ` AND exporter = ` + a.add(q.Exporter.String())
 	}
@@ -30,15 +71,12 @@ func (s *Store) hostRollups(ctx context.Context, a *sqlArgs, g flowdata.Granular
 	for i, t := range tables {
 		parts[i] = fmt.Sprintf(`SELECT * FROM %s WHERE %s`, t, where)
 	}
-	return strings.Join(parts, "\nUNION ALL\n"), addrs, nil
+	return strings.Join(parts, "\nUNION ALL\n"), nil
 }
 
 // hostAddresses lists the addresses of q.Host that have traffic in the tables. When
 // q.Host is a host group, that is the addresses that count towards it, as in Top.
 func (s *Store) hostAddresses(ctx context.Context, tables []string, from, to time.Time, q flowdata.HostQuery) ([]string, error) {
-	if q.MAC != "" {
-		return s.deviceAddresses(ctx, tables, from, to, append([]string{q.MAC}, q.MACs...))
-	}
 	if q.Host.IsSingleIP() {
 		return []string{q.Host.Addr().String()}, nil
 	}
@@ -73,13 +111,16 @@ func (s *Store) hostAddresses(ctx context.Context, tables []string, from, to tim
 	return out, rows.Err()
 }
 
-// HostAddresses returns the addresses of a Local Host that had traffic in the range, for
+// HostAddresses returns the addresses of a Local Host or Device that had traffic in the range, for
 // filtering other queries (such as Top Remote IPs) to it.
 func (s *Store) HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error) {
 	if err := q.Validate(); err != nil {
 		return nil, err
 	}
-	if q.Host.IsSingleIP() && q.MAC == "" {
+	if q.Device != nil {
+		return q.Device.Addresses, nil
+	}
+	if q.Host.IsSingleIP() {
 		return []string{q.Host.Addr().String()}, nil
 	}
 	g, from, to, err := q.Rollups(ctx, s)
@@ -101,7 +142,7 @@ func (s *Store) HostTraffic(ctx context.Context, q flowdata.HostQuery) (flowdata
 		return flowdata.HostTrafficResult{}, err
 	}
 	a := &sqlArgs{}
-	union, _, err := s.hostRollups(ctx, a, g, res.From, res.To, q)
+	union, err := s.hostRollups(ctx, a, g, res.From, res.To, q)
 	if err != nil || union == "" {
 		return res, err
 	}
@@ -135,7 +176,7 @@ func (s *Store) HostDetail(ctx context.Context, q flowdata.HostQuery) (flowdata.
 	res := flowdata.HostSummary{From: from, To: to, Source: flowdata.Source(g), Addresses: []flowdata.HostAddress{},
 		Ports: []flowdata.HostItem{}, LocalPeers: []flowdata.HostItem{}, Countries: []flowdata.HostItem{}, ASNs: []flowdata.HostItem{}}
 	a := &sqlArgs{}
-	union, _, err := s.hostRollups(ctx, a, g, from, to, q)
+	union, err := s.hostRollups(ctx, a, g, from, to, q)
 	if err != nil || union == "" {
 		return res, err
 	}

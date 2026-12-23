@@ -424,6 +424,20 @@ describe("a table's rows link to the same place on a phone and on a desktop", ()
   })
 })
 
+describe("A Device's DNS", () => {
+  afterEach(() => routes.shift())
+
+  it("names the Device that had the same address, as lookups are counted by address", async () => {
+    routes.unshift([
+      /^\/api\/dns$/,
+      { result: { ...dnsSummary, queries: 5 }, dnsSources: 1, sharedAddresses: [{ address: "192.0.2.7", devices: ["3c:5a:b4:00:00:02"] }] },
+    ])
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=dns")
+    const note = await screen.findByText(/^Lookups are counted by address/)
+    expect(note.textContent).toContain("192.0.2.7, also used by 3c:5a:b4:00:00:02.")
+  })
+})
+
 describe("Open in Flow Explorer", () => {
   it("asks for the Remote IP alone, whatever the Explorer was last filtered to", async () => {
     renderAt("/remote/198.51.100.20?range=7d&host=192.0.2.44&port=443&page=2&flow=f1&tab=flows")

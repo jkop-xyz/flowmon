@@ -275,16 +275,20 @@ func dnsFlows(from, to time.Time) string {
 		micro(from), micro(to), flow.DirectionOutbound, flow.DirectionInternal)
 }
 
-// DNSServers lists the DNS servers addrs sent to in [from, to), busiest first. Raw Flows
+// DNSServers lists the DNS servers a Local Host or Device sent to, busiest first. Raw Flows
 // only: older ranges have none.
-func (s *Store) DNSServers(ctx context.Context, addrs []string, from, to time.Time) ([]flowdata.DNSServer, error) {
+func (s *Store) DNSServers(ctx context.Context, q flowdata.DNSServersQuery) ([]flowdata.DNSServer, error) {
 	out := []flowdata.DNSServer{}
-	if len(addrs) == 0 {
-		return out, nil
+	var a args
+	subject := ""
+	if q.Device != nil {
+		subject = deviceWhere(&a, q.Device, "local_mac", "local_host")
+	} else {
+		subject = a.in("local_host", q.LocalHosts)
 	}
 	rows, err := s.read.Query(s.rctx(ctx), `SELECT peer, peer_port, count(), sum(bytes), max(end_ts) FROM `+s.qual("flows")+`
-		WHERE `+dnsFlows(from, to)+` AND local_host IN (?)
-		GROUP BY peer, peer_port ORDER BY count() DESC, peer, peer_port LIMIT 20`, addrs)
+		WHERE `+dnsFlows(q.From, q.To)+` AND `+subject+`
+		GROUP BY peer, peer_port ORDER BY count() DESC, peer, peer_port LIMIT 20`, a...)
 	if err != nil {
 		return nil, err
 	}

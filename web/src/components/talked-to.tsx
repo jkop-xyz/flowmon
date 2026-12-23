@@ -10,6 +10,7 @@ import { useOpenRows } from "@/hooks/use-open-rows"
 import { QueryError, SectionSkeleton } from "@/components/page"
 import { RefreshError } from "@/components/refresh-error"
 import { ServicePort } from "@/components/service-port"
+import { SharedAddressNote } from "@/components/shared-address-note"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -92,6 +93,7 @@ export function TalkedToCard({ host, peers }: { host: string; peers: UseQueryRes
             </div>
             <PeersTable host={host} result={result!} by={by} />
             <TalkedToNote result={result!} />
+            <SharedAddressNote what="Remote IPs" addresses={peers.data?.sharedAddresses} />
           </>
         )}
       </CardContent>

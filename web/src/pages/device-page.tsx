@@ -198,7 +198,7 @@ function DeviceAddressesCard({ mac, query, named }: { mac: string; query: Device
           <QueryError title={`Couldn't load ${mac}`} error={query.error!} />
         ) : query.data!.router ? (
           <p className="text-sm text-muted-foreground">
-            This MAC address is a router's: Flows are never counted for it, but for the hosts behind it.
+            This MAC address is a router's. The traffic here passed through it, and the Devices list counts it under the hosts behind it.
           </p>
         ) : addresses.length === 0 ? (
           <p className="text-sm text-muted-foreground">No addresses known for this Device yet.</p>

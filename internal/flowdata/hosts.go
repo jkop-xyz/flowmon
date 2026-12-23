@@ -10,11 +10,8 @@ import (
 // one Local Host.
 type HostQuery struct {
 	Host netip.Prefix
-	// MAC, when set, asks about a Device instead: the addresses it used in the range,
-	// with all their traffic. Host is then ignored.
-	MAC string
-	// MACs are the MACs merged into MAC, which count as that Device. The caller reads them from the Flow Store's state.
-	MACs     []string
+	// Device, when set, asks about a Device's traffic instead. Host is then ignored.
+	Device   *DeviceTraffic
 	From, To time.Time
 	Exporter netip.Addr
 	// HostGroups are Host Labels' prefixes, as in TopQuery. They group Local Peers, and
