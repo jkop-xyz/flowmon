@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/netip"
 	"slices"
 	"sync"
@@ -71,13 +72,14 @@ type Router struct {
 	touched map[time.Time]bool
 	quiet   atomic.Bool
 
-	// replacing is held shared by a call that rewrites days (ReplaceDay, RewriteDay,
-	// ImportDay, RebuildDomainRollups) and exclusively for an instant by BeginDual, so none is under
-	// way when a move starts.
-	replacing sync.RWMutex
+	// replacing is held for 1 by each call that rewrites days (ReplaceDay, RewriteDay,
+	// ImportDay, RebuildDomainRollups) and for replacingAll for an instant by beginDual, so none
+	// is under way when a move starts.
+	replacing *semaphore.Weighted
 	// buildingTop and buildingDomain are held by the builders (Top Remote IPs, Domain
-	// Rollups) while they run, for the same reason.
-	buildingTop, buildingDomain sync.Mutex
+	// Rollups) while they run, for the same reason. These calls take hours on a big store, so
+	// these are semaphores, whose wait ends with a context.
+	buildingTop, buildingDomain *semaphore.Weighted
 
 	// down is when the new engine may be tried again, in nanoseconds since the Unix epoch.
 	down atomic.Int64
@@ -90,6 +92,9 @@ type Router struct {
 	fillSince time.Time
 	fillName  func(local, remote netip.Addr, start time.Time) string
 }
+
+// replacingAll is all of Router.replacing: no call that rewrites days runs beside it.
+const replacingAll = math.MaxInt64
 
 // How the new engine is written to during a move.
 var (
@@ -125,7 +130,8 @@ func NewRouter(active *Side, logger *slog.Logger) *Router {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Router{active: active, logger: logger, opMu: semaphore.NewWeighted(1)}
+	return &Router{active: active, logger: logger, opMu: semaphore.NewWeighted(1),
+		replacing: semaphore.NewWeighted(replacingAll), buildingTop: semaphore.NewWeighted(1), buildingDomain: semaphore.NewWeighted(1)}
 }
 
 func (r *Router) read() Store {
@@ -167,33 +173,50 @@ func (r *Router) targets() (active, target *Side, gate *storemove.Gate) {
 	return r.active, r.target, r.gate
 }
 
-// beginDual starts writing to target too, taking gate around each write.
-func (r *Router) beginDual(target *Side, gate *storemove.Gate) {
+// beginDual starts writing to target too, taking gate around each write. What was under way
+// when the target was set doesn't write to it, so beginDual returns once all of that has
+// ended. A write goes on for as long as the engine is away and a build for hours, so the wait
+// ends with ctx too, with its error.
+func (r *Router) beginDual(ctx context.Context, target *Side, gate *storemove.Gate) error {
 	r.mu.Lock()
 	r.target, r.gate = target, gate
 	r.mu.Unlock()
 	r.down.Store(0)
-	// What was under way when the target was set is let finish, and what starts later sees it.
-	r.replacing.Lock()
-	r.replacing.Unlock() //nolint:staticcheck // an empty section waits for the holders
-	r.drainBuilders()
+	if err := drain(ctx, r.opMu, 1); err != nil {
+		return err
+	}
+	if err := drain(ctx, r.replacing, replacingAll); err != nil {
+		return err
+	}
+	return r.drainBuilders(ctx)
 }
 
-func (r *Router) drainBuilders() {
-	r.buildingTop.Lock()
-	r.buildingTop.Unlock() //nolint:staticcheck // an empty section waits for the holders
-	r.buildingDomain.Lock()
-	r.buildingDomain.Unlock() //nolint:staticcheck // an empty section waits for the holders
+// drain waits until all n of s are free, or ctx ends, and keeps none.
+func drain(ctx context.Context, s *semaphore.Weighted, n int64) error {
+	if err := s.Acquire(ctx, n); err != nil {
+		return err
+	}
+	s.Release(n)
+	return nil
+}
+
+func (r *Router) drainBuilders(ctx context.Context) error {
+	if err := drain(ctx, r.buildingTop, 1); err != nil {
+		return err
+	}
+	return drain(ctx, r.buildingDomain, 1)
 }
 
 // quietly says whether the move is copying (false) or not, because it is paused or waiting
 // (true). While it is not, the builders run on the old engine, and the days they touch are
-// copied again.
-func (r *Router) quietly(q bool) {
+// copied again. A build that began while it was quiet is let finish before the move goes on,
+// unless ctx ends first, which is an error.
+func (r *Router) quietly(ctx context.Context, q bool) error {
 	r.quiet.Store(q)
-	if !q {
-		r.drainBuilders() // a build that began while it was quiet is let finish
+	if q {
+		return nil
 	}
+	return r.drainBuilders(ctx)
 }
 
 // taint says the new engine may lack what was written to the old one on these days.
@@ -499,8 +522,10 @@ func (r *Router) building() (run, moving bool) {
 
 // BuildTopRemote builds Top Remote IPs on the active engine (see building).
 func (r *Router) BuildTopRemote(ctx context.Context, now time.Time, watermark time.Duration) (int, error) {
-	r.buildingTop.Lock()
-	defer r.buildingTop.Unlock()
+	if err := r.buildingTop.Acquire(ctx, 1); err != nil {
+		return 0, err
+	}
+	defer r.buildingTop.Release(1)
 	run, moving := r.building()
 	if !run {
 		return 0, nil
@@ -515,8 +540,10 @@ func (r *Router) BuildTopRemote(ctx context.Context, now time.Time, watermark ti
 
 // BuildDomainRollups builds Domain Rollups on the active engine (see building).
 func (r *Router) BuildDomainRollups(ctx context.Context, now time.Time) (int, error) {
-	r.buildingDomain.Lock()
-	defer r.buildingDomain.Unlock()
+	if err := r.buildingDomain.Acquire(ctx, 1); err != nil {
+		return 0, err
+	}
+	defer r.buildingDomain.Release(1)
 	run, moving := r.building()
 	if !run {
 		return 0, nil
@@ -540,8 +567,10 @@ func (r *Router) BuildDomainRollups(ctx context.Context, now time.Time) (int, er
 // RebuildDomainRollups counts an Exporter's Domain Rollups again, after a reprocess. It is
 // refused during a move.
 func (r *Router) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, window time.Time) error {
-	r.replacing.RLock()
-	defer r.replacing.RUnlock()
+	if err := r.replacing.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer r.replacing.Release(1)
 	if r.Moving() {
 		return ErrMoving
 	}
@@ -557,8 +586,10 @@ var errNoReprocess = errors.New("flowdata: the engine can't reprocess Flows")
 
 // RewriteDay rewrites a day of the active engine. It is refused during a move.
 func (r *Router) RewriteDay(ctx context.Context, t Table, day time.Time, rw Rewrite) error {
-	r.replacing.RLock()
-	defer r.replacing.RUnlock()
+	if err := r.replacing.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer r.replacing.Release(1)
 	if r.Moving() {
 		return ErrMoving
 	}
@@ -686,8 +717,10 @@ func (r *Router) DropDay(ctx context.Context, t Table, day time.Time) (bool, err
 
 // ImportDay adds rows to a day of the active engine. It is refused during a move.
 func (r *Router) ImportDay(ctx context.Context, t Table, day time.Time, rows Rows) error {
-	r.replacing.RLock()
-	defer r.replacing.RUnlock()
+	if err := r.replacing.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer r.replacing.Release(1)
 	if r.Moving() {
 		return ErrMoving
 	}
@@ -696,8 +729,10 @@ func (r *Router) ImportDay(ctx context.Context, t Table, day time.Time, rows Row
 
 // ReplaceDay replaces a day of the active engine. It is refused during a move.
 func (r *Router) ReplaceDay(ctx context.Context, t Table, day time.Time, rows Rows) error {
-	r.replacing.RLock()
-	defer r.replacing.RUnlock()
+	if err := r.replacing.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer r.replacing.Release(1)
 	if r.Moving() {
 		return ErrMoving
 	}

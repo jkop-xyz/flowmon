@@ -338,8 +338,8 @@ func (s MoveSubject) Active() storemove.Side { return s.Router.Active() }
 func (s MoveSubject) CopyDay(ctx context.Context, from, to storemove.Side, day time.Time) (int64, error) {
 	return s.Router.copyDay(ctx, from.(*Side), to.(*Side), day)
 }
-func (s MoveSubject) BeginDual(to storemove.Side, gate *storemove.Gate) {
-	s.Router.beginDual(to.(*Side), gate)
+func (s MoveSubject) BeginDual(ctx context.Context, to storemove.Side, gate *storemove.Gate) error {
+	return s.Router.beginDual(ctx, to.(*Side), gate)
 }
 func (s MoveSubject) CancelDual() { s.Router.cancelDual() }
 func (s MoveSubject) Promote() storemove.Side {
@@ -367,4 +367,4 @@ func (s MoveSubject) TakeStale() []time.Time { return s.Router.takeStale() }
 func (s MoveSubject) TakeTouched() []time.Time { return s.Router.takeTouched() }
 
 // Quiet says whether the move is copying (false) or not (true).
-func (s MoveSubject) Quiet(q bool) { s.Router.quietly(q) }
+func (s MoveSubject) Quiet(ctx context.Context, q bool) error { return s.Router.quietly(ctx, q) }

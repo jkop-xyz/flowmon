@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/jkop-xyz/flowmon/internal/storemove"
 )
 
@@ -41,7 +43,9 @@ type Router struct {
 	//
 	// appendMu lets one Append at a time write, and guards the contents of the copy. The
 	// mover takes it for the moment it counts a day to cut it.
-	appendMu sync.Mutex
+	//
+	// It is a semaphore, whose wait ends with a context: an Append can take a minute.
+	appendMu *semaphore.Weighted
 	// copy is the day being copied, if one is. Set and cleared by the mover; read by
 	// anyone.
 	copy atomic.Pointer[dayCopy]
@@ -95,7 +99,7 @@ func NewRouter(active Engine, logger *slog.Logger) *Router {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Router{active: active, logger: logger}
+	return &Router{active: active, logger: logger, appendMu: semaphore.NewWeighted(1)}
 }
 
 func (r *Router) read() Engine {
@@ -118,12 +122,19 @@ func (r *Router) SetActive(e Engine) Engine {
 // Active is the engine that serves now.
 func (r *Router) Active() Engine { return r.read() }
 
-// BeginDual starts writing new lines to target too, taking gate around each write.
-func (r *Router) BeginDual(target Engine, gate *storemove.Gate) {
+// BeginDual starts writing new lines to target too, taking gate around each write. An
+// Append under way when the target was set doesn't write to it, so BeginDual returns once
+// that has ended, or with the error of ctx when ctx ends first.
+func (r *Router) BeginDual(ctx context.Context, target Engine, gate *storemove.Gate) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.target, r.gate = target, gate
 	r.down.Store(0)
+	r.mu.Unlock()
+	if err := r.appendMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	r.appendMu.Release(1)
+	return nil
 }
 
 // CancelDual stops writing to the engine from BeginDual.
@@ -173,12 +184,17 @@ func (r *Router) targets() (active, target Engine, gate *storemove.Gate) {
 // When the active engine fails, the new one is not written to, so the Queue's next try is
 // an ordinary Append to whichever engines there are by then.
 func (r *Router) Append(ctx context.Context, batch []LogLine) error {
-	r.appendMu.Lock()
-	defer r.appendMu.Unlock()
+	if err := r.appendMu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer r.appendMu.Release(1)
 	active, target, gate := r.targets()
 	if target != nil {
 		done := gate.Write()
 		defer done()
+		// One that waited for a hold on writes may have been let go after the switch, when what
+		// was the new engine is the only one.
+		active, target, _ = r.targets()
 	}
 	err := active.Append(ctx, batch)
 	r.settle(batch, BatchID(ctx), err)
@@ -326,17 +342,19 @@ func (r *Router) warn(err error, lines int) {
 // in order. If the size doesn't land on a batch, the copy fails and is repeated.
 func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (int64, error) {
 	day = Day(day)
-	r.appendMu.Lock()
+	if err := r.appendMu.Acquire(ctx, 1); err != nil {
+		return 0, err
+	}
 	held, cancel := context.WithTimeout(ctx, storemove.HoldLimit)
 	n0, err := from.CountDay(held, day)
 	cancel()
 	if err != nil {
-		r.appendMu.Unlock()
+		r.appendMu.Release(1)
 		return 0, err
 	}
 	c := &dayCopy{day: day}
 	r.copy.Store(c)
-	r.appendMu.Unlock()
+	r.appendMu.Release(1)
 	defer r.copy.CompareAndSwap(c, nil)
 
 	n, err := to.ImportDay(ctx, day, from.ExportDay(ctx, day))
@@ -346,9 +364,11 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 
 	// The kept batches whose lines of the day the export already holds: those lines are
 	// dropped from them, since they are in the new engine.
-	r.appendMu.Lock()
+	if err := r.appendMu.Acquire(ctx, 1); err != nil {
+		return 0, err
+	}
 	if c.overflow {
-		r.appendMu.Unlock()
+		r.appendMu.Release(1)
 		return 0, ErrCopyBuffer
 	}
 	extra, inExport, acc := n-n0, 0, int64(0)
@@ -357,7 +377,7 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 		inExport++
 	}
 	if acc != extra {
-		r.appendMu.Unlock()
+		r.appendMu.Release(1)
 		return 0, fmt.Errorf("copying a day of logs: the copy holds %d lines of the day and the old engine held %d when it was cut, which is not a whole number of writes", n, n0)
 	}
 	for i := 0; i < inExport; i++ {
@@ -371,16 +391,18 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 		c.lines -= len(k.lines) - len(rest)
 		k.lines, k.inDay = rest, 0
 	}
-	r.appendMu.Unlock()
+	r.appendMu.Release(1)
 
 	// Write what was kept in rounds, without holding Appends, until a short tail is left;
 	// that is written under appendMu so nothing can slip in after it. Each round empties
 	// the buffer, so what waits is only what arrived during that round.
 	const tail = 2000
 	for {
-		r.appendMu.Lock()
+		if err := r.appendMu.Acquire(ctx, 1); err != nil {
+			return 0, err
+		}
 		if c.overflow {
-			r.appendMu.Unlock()
+			r.appendMu.Release(1)
 			return 0, ErrCopyBuffer
 		}
 		rest, lines := c.batches, c.lines
@@ -388,13 +410,13 @@ func (r *Router) copyDay(ctx context.Context, from, to Engine, day time.Time) (i
 		if lines <= tail {
 			r.copy.Store(nil)
 			n, err = r.writeKept(ctx, to, rest, n)
-			r.appendMu.Unlock()
+			r.appendMu.Release(1)
 			if err != nil {
 				return 0, fmt.Errorf("writing what arrived while the day was copied: %w", err)
 			}
 			return n, nil
 		}
-		r.appendMu.Unlock()
+		r.appendMu.Release(1)
 		if n, err = r.writeKept(ctx, to, rest, n); err != nil {
 			return 0, fmt.Errorf("writing what arrived while the day was copied: %w", err)
 		}
@@ -580,8 +602,8 @@ func (s MoveSubject) Active() storemove.Side { return s.Router.Active() }
 func (s MoveSubject) CopyDay(ctx context.Context, from, to storemove.Side, day time.Time) (int64, error) {
 	return s.Router.copyDay(ctx, from.(Engine), to.(Engine), day)
 }
-func (s MoveSubject) BeginDual(to storemove.Side, gate *storemove.Gate) {
-	s.Router.BeginDual(to.(Engine), gate)
+func (s MoveSubject) BeginDual(ctx context.Context, to storemove.Side, gate *storemove.Gate) error {
+	return s.Router.BeginDual(ctx, to.(Engine), gate)
 }
 func (s MoveSubject) CancelDual() { s.Router.CancelDual() }
 

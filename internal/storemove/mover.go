@@ -76,8 +76,11 @@ type Comparer interface {
 type Staler interface{ TakeStale() []time.Time }
 
 // Quieter is a Subject told when a move isn't copying (paused, or waiting after a failure),
-// so a store may do on the old engine what it holds back while a move copies.
-type Quieter interface{ Quiet(quiet bool) }
+// so a store may do on the old engine what it holds back while a move copies. Quiet(false)
+// returns once that has ended, and fails only when ctx ends first.
+type Quieter interface {
+	Quiet(ctx context.Context, quiet bool) error
+}
 
 // Readier is a Subject that can say its old engine can't be moved from right now.
 type Readier interface{ Ready() error }
@@ -94,8 +97,10 @@ type Subject interface {
 	// is kept and written to to once the copy is in, so none is lost or doubled.
 	CopyDay(ctx context.Context, from, to Side, day time.Time) (int64, error)
 	// BeginDual starts writing new data to to as well as to the active engine, taking gate
-	// around every write. It is called again after a restart.
-	BeginDual(to Side, gate *Gate)
+	// around every write. It returns once the writes that were under way, which go to the
+	// active engine alone, have ended, and fails only when ctx ends first. It is called again
+	// after a restart.
+	BeginDual(ctx context.Context, to Side, gate *Gate) error
 	// CancelDual stops writing to the engine passed to BeginDual, which stays as it is.
 	CancelDual()
 	// Promote makes the engine passed to BeginDual the one that serves reads, stops
@@ -616,7 +621,10 @@ func (m *Mover) run(ctx context.Context, to Side) {
 			return
 		}
 	}
-	m.o.Subject.BeginDual(to, m.gate)
+	if m.o.Subject.BeginDual(ctx, to, m.gate) != nil {
+		_ = to.Close() // ctx ended
+		return
+	}
 	differs := 0
 	for ctx.Err() == nil {
 		if !m.waitWhilePaused(ctx) {
@@ -639,11 +647,11 @@ func (m *Mover) run(ctx context.Context, to Side) {
 			// rounds the move rests as it does after a failure, which lets builders run.
 			failed := !errors.Is(err, errDiffer) || differs >= 3
 			if failed {
-				m.quiet(true)
+				m.quiet(ctx, true)
 			}
 			sleep(ctx, m.o.Retry)
 			if failed {
-				m.quiet(false)
+				m.quiet(ctx, false)
 			}
 		}
 	}
@@ -651,29 +659,31 @@ func (m *Mover) run(ctx context.Context, to Side) {
 	_ = to.Close()
 }
 
-func (m *Mover) quiet(q bool) {
+// quiet tells the Subject whether the move is copying. After quiet(ctx, false) the caller
+// asks ctx whether to go on.
+func (m *Mover) quiet(ctx context.Context, q bool) {
 	if qr, ok := m.o.Subject.(Quieter); ok {
-		qr.Quiet(q)
+		_ = qr.Quiet(ctx, q) // fails only with ctx
 	}
 }
 
+// waitWhilePaused returns when the move isn't paused, or ctx ends. It reports whether ctx is
+// still live.
 func (m *Mover) waitWhilePaused(ctx context.Context) bool {
 	waited := false
-	defer func() {
-		if waited {
-			m.quiet(false)
-		}
-	}()
 	for {
 		m.mu.Lock()
 		paused := m.st.Paused
 		m.mu.Unlock()
 		if !paused {
+			if waited {
+				m.quiet(ctx, false)
+			}
 			return ctx.Err() == nil
 		}
 		if !waited {
 			waited = true
-			m.quiet(true)
+			m.quiet(ctx, true)
 		}
 		select {
 		case <-ctx.Done():

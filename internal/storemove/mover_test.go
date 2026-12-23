@@ -47,10 +47,11 @@ func (s *fakeSubject) CopyDay(context.Context, Side, Side, time.Time) (int64, er
 	s.copies++
 	return 1, nil
 }
-func (s *fakeSubject) BeginDual(_ Side, g *Gate) {
+func (s *fakeSubject) BeginDual(_ context.Context, _ Side, g *Gate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gate = g
+	return nil
 }
 func (s *fakeSubject) CancelDual()   {}
 func (s *fakeSubject) Promote() Side { return s.from }

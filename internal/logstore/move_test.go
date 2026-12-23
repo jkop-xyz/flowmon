@@ -454,7 +454,7 @@ func TestADeadTargetNeverStallsWritesToTheOldEngine(t *testing.T) {
 	defer logstore.SetTargetLimits(100*time.Millisecond, time.Minute)()
 	src := newDuck(t)
 	router := logstore.NewRouter(src, nil)
-	router.BeginDual(hangingEngine{newDuck(t)}, storemove.NewGate())
+	beginDual(t, router, hangingEngine{newDuck(t)}, storemove.NewGate())
 	began := time.Now()
 	for i := 0; i < 200; i++ {
 		if err := router.Append(ctx, []logstore.LogLine{line(0, i)}); err != nil {
@@ -657,6 +657,13 @@ func receiveWithin(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
+func beginDual(t *testing.T, r *logstore.Router, target logstore.Engine, g *storemove.Gate) {
+	t.Helper()
+	if err := r.BeginDual(context.Background(), target, g); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func appendLines(t *testing.T, r *logstore.Router, day, from, n int) {
 	t.Helper()
 	for i := from; i < from+n; i++ {
@@ -681,7 +688,7 @@ func TestWritesDontWaitForACopyOfToday(t *testing.T) {
 	if err := router.Append(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
-	router.BeginDual(dst, storemove.NewGate())
+	beginDual(t, router, dst, storemove.NewGate())
 	h := newHooks()
 	copied := make(chan error, 1)
 	go func() {
@@ -724,7 +731,7 @@ func TestTheBufferLimitCountsWhatWaitsNotWhatArrived(t *testing.T) {
 	defer logstore.SetMaxBuffered(3000)()
 	src, dst := newDuck(t), newDuck(t)
 	router := logstore.NewRouter(src, nil)
-	router.BeginDual(dst, storemove.NewGate())
+	beginDual(t, router, dst, storemove.NewGate())
 	h := newHooks()
 	close(h.releaseExport)
 	target := &heldAppend{Engine: gatedEngine{dst, h}, entered: make(chan struct{}), release: make(chan struct{})}
@@ -767,7 +774,7 @@ func batchOf(from, n int) []logstore.LogLine {
 func TestCancelReachesTheWritesOfACopy(t *testing.T) {
 	src, dst := newDuck(t), newDuck(t)
 	router := logstore.NewRouter(src, nil)
-	router.BeginDual(dst, storemove.NewGate())
+	beginDual(t, router, dst, storemove.NewGate())
 	h := newHooks()
 	close(h.releaseExport)
 	target := &heldAppend{Engine: gatedEngine{dst, h}, entered: make(chan struct{}), release: make(chan struct{})}
@@ -805,7 +812,7 @@ func TestADropDuringACopyDoesNotWaitOrBackOffTheTarget(t *testing.T) {
 	if err := router.Append(ctx, []logstore.LogLine{{Time: old.Add(time.Hour), Received: old, Source: "s", Severity: logstore.Info, Message: "old"}, line(0, 1)}); err != nil {
 		t.Fatal(err)
 	}
-	router.BeginDual(dst, storemove.NewGate())
+	beginDual(t, router, dst, storemove.NewGate())
 	h := newHooks()
 	copied := make(chan error, 1)
 	go func() {
@@ -845,7 +852,7 @@ func TestDropDayHoldAllAndAppendDontDeadlock(t *testing.T) {
 	ctx := context.Background()
 	r := logstore.NewRouter(slowDropEngine{newDuck(t)}, nil)
 	g := storemove.NewGate()
-	r.BeginDual(newDuck(t), g)
+	beginDual(t, r, newDuck(t), g)
 	old := time.Now().UTC().AddDate(0, 0, -40).Truncate(24 * time.Hour)
 	go func() { _ = r.DropDay(ctx, old) }() // the Keeper
 	time.Sleep(50 * time.Millisecond)
@@ -892,5 +899,74 @@ func TestStartFailsForAConnectionRemovedWhileItOpens(t *testing.T) {
 	}
 	if m.Uses("new") || m.Status().Opening != "" || m.Status().Target != "" {
 		t.Fatalf("the connection is still in use: %+v", m.Status())
+	}
+}
+
+// The mover counts days as equal once it has compared them, so an Append that was under way
+// when a move began or resumed, and goes to the old engine alone, must land before that.
+// Cancel doesn't wait for it.
+func TestAMoveWaitsForAnAppendUnderWay(t *testing.T) {
+	ctx := context.Background()
+	old := &heldAppend{Engine: newDuck(t), entered: make(chan struct{}), release: make(chan struct{})}
+	r := logstore.NewRouter(old, nil)
+	appended := make(chan error, 1)
+	go func() { appended <- r.Append(ctx, []logstore.LogLine{line(0, 1)}) }()
+	receiveWithin(t, old.entered, "the Append")
+
+	cancelled, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := r.BeginDual(cancelled, newDuck(t), storemove.NewGate()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a move began beside an Append that writes to the old engine alone: %v", err)
+	}
+	r.CancelDual()
+
+	began := make(chan error, 1)
+	target := newDuck(t)
+	go func() { began <- r.BeginDual(ctx, target, storemove.NewGate()) }()
+	time.Sleep(50 * time.Millisecond)
+	close(old.release)
+	for what, ch := range map[string]chan error{"the Append": appended, "BeginDual": began} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s never ended", what)
+		}
+	}
+	appendLines(t, r, 0, 2, 1)
+	if got := len(messages(t, target, base)); got != 1 {
+		t.Errorf("the new engine has %d lines of what came after the move began, want 1", got)
+	}
+}
+
+// refusing is an engine whose Append fails.
+type refusing struct{ logstore.Engine }
+
+func (refusing) Append(context.Context, []logstore.LogLine) error { return errors.New("injected") }
+
+// An Append that waited for the final check, and is let go after the switch, belongs to the
+// new engine alone: when that fails to store it, the Queue has to hear of it.
+func TestAnAppendLetGoAfterTheSwitchReportsTheNewEnginesFailure(t *testing.T) {
+	ctx := context.Background()
+	old := newDuck(t)
+	r := logstore.NewRouter(old, nil)
+	g := storemove.NewGate()
+	beginDual(t, r, refusing{newDuck(t)}, g)
+	release, err := g.HoldAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appended := make(chan error, 1)
+	go func() { appended <- r.Append(ctx, []logstore.LogLine{line(0, 1)}) }()
+	time.Sleep(50 * time.Millisecond) // it waits for the hold by now
+	r.Promote()
+	release()
+	if err := <-appended; err == nil {
+		t.Error("the line is on neither engine that serves, and the Append said it was stored")
+	}
+	if got := len(messages(t, old, base)); got != 0 {
+		t.Errorf("the old copy got %d lines after the switch", got)
 	}
 }
