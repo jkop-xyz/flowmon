@@ -446,6 +446,16 @@ func (c *dayCopy) applied(rows int) error {
 	return nil
 }
 
+// waited moves leastAt on by a wait for the old engine, which says nothing about how fast the
+// new one is.
+func (c *dayCopy) waited(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.leastAt.IsZero() {
+		c.leastAt = c.leastAt.Add(d)
+	}
+}
+
 // fail ends a copy that failed with err. It frees what is kept, and returns the days of the
 // writes that were kept and why the copy failed first.
 func (c *dayCopy) fail(err error) ([]time.Time, error) {
@@ -995,9 +1005,12 @@ func (r *Router) emptyTargetOnly(ctx context.Context, from, to *Side, day time.T
 // isn't, applied says so.
 func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 	for {
+		// A write to an old engine that is away holds opMu until it is back.
+		began := time.Now()
 		if err := r.lockOps(ctx); err != nil {
 			return err
 		}
+		c.waited(time.Since(began))
 		k, err := c.take()
 		if err != nil {
 			r.opMu.Release(1)
