@@ -169,7 +169,7 @@ func (u Unavailable) InterfacePeaks(_ context.Context, _ []InterfaceRef, _ time.
 	return
 }
 
-func (u Unavailable) InterfaceSeries(_ context.Context, _ string, _ uint32, _ time.Time, _ time.Time) (r0 []InterfacePoint, err error) {
+func (u Unavailable) InterfaceSeries(_ context.Context, _ string, _ uint32, _ time.Time, _ time.Time) (points []InterfacePoint, step time.Duration, err error) {
 	err = u.err
 	return
 }

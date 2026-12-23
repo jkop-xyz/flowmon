@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/interfaces"
 )
 
 // Reconciliation thresholds (ADR 0003, #10): an hour counts only with enough traffic,
@@ -19,9 +20,9 @@ const (
 	ReconcileWindow = 24 * time.Hour
 )
 
-// Store is what reconciliation reads. *flowstore.Store implements it.
+// Store is what reconciliation reads.
 type Store interface {
-	SNMPHours(ctx context.Context, exporter netip.Addr, ifName string, from, to time.Time) ([]flowdata.SNMPHour, error)
+	SNMPHours(ctx context.Context, exporter netip.Addr, iface interfaces.Interface, from, to time.Time) ([]flowdata.SNMPHour, error)
 	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]flowdata.InterfaceHour, error)
 }
 
@@ -63,21 +64,21 @@ func compare(ifBytes, flowBytes float64) Direction {
 func large(d Direction) bool { return d.Gap != nil && math.Abs(*d.Gap) > GapThreshold }
 
 // Reconcile compares SNMP counters with Flow bytes per complete hour of the last
-// ReconcileWindow, for each WAN Interface (name → current interface number).
-func Reconcile(ctx context.Context, s Store, exporter netip.Addr, wan map[string]uint32, overhead int, now time.Time) ([]InterfaceReport, error) {
+// ReconcileWindow, for each of the Exporter's WAN Interfaces.
+func Reconcile(ctx context.Context, s Store, exporter netip.Addr, wan []interfaces.Interface, overhead int, now time.Time) ([]InterfaceReport, error) {
 	to := now.UTC().Truncate(time.Hour) // the current hour is still running
 	from := to.Add(-ReconcileWindow)
 	out := []InterfaceReport{}
-	for name, idx := range wan {
-		hours, err := s.SNMPHours(ctx, exporter, name, from, to)
+	for _, iface := range wan {
+		hours, err := s.SNMPHours(ctx, exporter, iface, from, to)
 		if err != nil {
 			return nil, err
 		}
-		flows, err := s.FlowBytesByInterface(ctx, exporter, idx, from, to)
+		flows, err := s.FlowBytesByInterface(ctx, exporter, iface.Index, from, to)
 		if err != nil {
 			return nil, err
 		}
-		rep := InterfaceReport{Name: name, Index: idx, Hours: []Hour{}}
+		rep := InterfaceReport{Name: iface.Name, Index: iface.Index, Hours: []Hour{}}
 		for _, h := range hours {
 			f := flows[h.Hour]
 			rep.Hours = append(rep.Hours, Hour{

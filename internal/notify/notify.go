@@ -103,8 +103,44 @@ type Env struct {
 const ClientTimeout = 10 * time.Second
 
 // NewClient returns the HTTP client shared Channels use. An admin sets those up, and may
-// point them at services on the local network.
-func NewClient() *http.Client { return &http.Client{Timeout: ClientTimeout} }
+// point them at services on the local network. It follows a redirect only when the message
+// goes with it.
+func NewClient() *http.Client {
+	return &http.Client{Timeout: ClientTimeout, CheckRedirect: keepMessage}
+}
+
+// maxRedirects is how many redirects net/http follows by default.
+const maxRedirects = 10
+
+// keepMessage refuses a redirect that would send the request on as a GET without its body,
+// which is what net/http makes of a POST after a 301, 302 or 303. The page at the other end
+// may well answer 200, so the message would count as sent. A 307 or 308 keeps the POST.
+func keepMessage(req *http.Request, via []*http.Request) error {
+	if last := via[len(via)-1]; req.Method != last.Method {
+		return &droppedByRedirect{status: req.Response.StatusCode,
+			toHTTPS: last.URL.Scheme == "http" && req.URL.Scheme == "https" && last.URL.Hostname() == req.URL.Hostname()}
+	}
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	return nil
+}
+
+// droppedByRedirect is a redirect that would have lost the message. It names no address:
+// either may hold a token.
+type droppedByRedirect struct {
+	status int
+	// toHTTPS says the redirect goes to the same host over https.
+	toHTTPS bool
+}
+
+func (e *droppedByRedirect) Error() string {
+	fix := "Enter the address it redirects to, usually the one that starts with https://."
+	if e.toHTTPS {
+		fix = "Enter the address that starts with https:// instead of http://."
+	}
+	return fmt.Sprintf("the address answers with a redirect (%d %s), which would lose the message. %s", e.status, http.StatusText(e.status), fix)
+}
 
 // newPersonalClient returns the HTTP client personal Channels use. It connects only to
 // public addresses, checked on the address it dials after DNS has answered, so no name
@@ -175,7 +211,11 @@ type deliveryFailed struct {
 func (e *deliveryFailed) Error() string {
 	// A personal Channel reaches only public addresses, so a status is the internet's.
 	if re, ok := errors.AsType[*replyError](e.err); ok {
-		return fmt.Sprintf("%s: %d %s", e.what, re.status, http.StatusText(re.status))
+		said := fmt.Sprintf("%s: %d %s", e.what, re.status, http.StatusText(re.status))
+		if re.status/100 == 3 {
+			said += ". A personal Channel follows no redirect: enter the address it redirects to, usually the one that starts with https://."
+		}
+		return said
 	}
 	return e.what + ": the message couldn't be delivered. Check the address and the login; a personal Channel can only reach addresses on the internet."
 }

@@ -33,7 +33,7 @@ function useSettled<T>(value: T, ms: number): T {
 }
 
 /** Edits the title and body of a Rule's messages, with the placeholders they can use and a live preview. */
-export function MessageSheet({ rule, open, onClose, onSaved }: { rule: NotificationRule; open: boolean; onClose: () => void; onSaved: () => void }) {
+export function MessageSheet({ rule, open, onClose, onSaved }: { rule: NotificationRule; open: boolean; onClose: () => void; onSaved: (saved: NotificationRule) => void }) {
   return (
     <GuardedSheet thing="message" open={open} onClose={onClose}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
@@ -47,7 +47,7 @@ export function MessageSheet({ rule, open, onClose, onSaved }: { rule: Notificat
   )
 }
 
-function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClose: () => void; onSaved: () => void }) {
+function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClose: () => void; onSaved: (saved: NotificationRule) => void }) {
   const [drafts, setDrafts] = useState<Drafts>(() => Object.fromEntries(rule.kinds.map((k) => [k.kind, effective(k)])))
   const [current, setCurrent] = useState(rule.kinds[0]?.kind ?? "")
   const kind = rule.kinds.find((k) => k.kind === current) ?? rule.kinds[0]
@@ -62,15 +62,14 @@ function MessageForm({ rule, onClose, onSaved }: { rule: NotificationRule; onClo
   type Change = { messages: Drafts; said: string }
   const save = useSaveMutation({
     mutationFn: ({ messages }: Change) => updateNotificationRule(rule.id, { messages }),
-    onSuccess: () => {
-      onSaved()
+    onSuccess: (saved) => {
+      onSaved(saved)
       onClose()
     },
   }, {
     success: (c) => c.said,
     undo: async () => {
-      await updateNotificationRule(rule.id, { messages: Object.fromEntries(rule.kinds.filter((k) => k.override.title || k.override.body).map((k) => [k.kind, k.override])) })
-      onSaved()
+      onSaved(await updateNotificationRule(rule.id, { messages: Object.fromEntries(rule.kinds.filter((k) => k.override.title || k.override.body).map((k) => [k.kind, k.override])) }))
     },
     failed: "Couldn't save the message",
   })

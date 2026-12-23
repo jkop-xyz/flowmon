@@ -569,22 +569,7 @@ func TestAMoveRefusesWhatItCantFollowAndPausesTheBuilders(t *testing.T) {
 	r := newRig(t)
 	r.fill(3, 100)
 	built, _ := r.router.DomainRollupsBuilt(ctx)
-	started := make(chan struct{})
-	release := make(chan struct{})
-	// Hold the move at its first copy, which is when the new engine is open and written to.
-	var once sync.Once
-	r.mover.Close()
-	r.router = flowdata.NewRouter(r.router.Active(), nil)
-	r.mover = storemove.New("flows", storemove.Options{
-		Subject: flowdata.MoveSubject{Router: r.router, Opener: func(ctx context.Context, id string) (*flowdata.Side, error) {
-			s, err := r.open(ctx, id)
-			if err != nil || id == storemove.Builtin {
-				return s, err
-			}
-			return &flowdata.Side{Store: holdReplace{Store: s.Store, started: started, release: release, once: &once}, Closer: s.Closer}, nil
-		}},
-		Ledger: r.ledger, Label: "Flow Store", Retry: 20 * time.Millisecond, CloseDelay: time.Millisecond,
-	})
+	started, release := r.holdFirstCopy()
 	if err := r.mover.Start(ctx, "other"); err != nil {
 		t.Fatal(err)
 	}
@@ -643,6 +628,75 @@ func TestAMoveRefusesWhatItCantFollowAndPausesTheBuilders(t *testing.T) {
 	if now, _ := r.router.DomainRollupsBuilt(ctx); !now.After(built) {
 		t.Errorf("Domain Rollups are still counted through %v after Cancel", now)
 	}
+}
+
+// Which Table answers a window follows what the active engine still holds, before, during and
+// after a move.
+func TestAWindowOlderThanRawFlowsReadsRollupsThroughAMove(t *testing.T) {
+	r := newRig(t)
+	r.fill(3, 100)
+	day := today.AddDate(0, 0, -2)
+	from := day.Add(5*time.Hour + 30*time.Minute)
+	check := func(when string, want flowdata.Source) {
+		t.Helper()
+		q := flowdata.BandwidthQuery{From: from, To: from.Add(time.Hour)}
+		got, err := r.router.Bandwidth(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, err := r.ref.Bandwidth(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := func(b flowdata.BandwidthResult) (n float64) {
+			for _, p := range b.Points {
+				n += p.OutboundBps * b.StepS
+			}
+			return n
+		}
+		if got.Source != want || sum(all) == 0 || math.Abs(sum(got)-sum(all)) > 1 {
+			t.Errorf("%s: %.0f bits from %s, want %.0f from %s", when, sum(got), got.Source, sum(all), want)
+		}
+	}
+	drop := func(tb flowdata.Table) {
+		t.Helper()
+		if ok, err := r.router.DropDay(ctx, tb, day); err != nil || !ok {
+			t.Fatalf("dropping %s: %v, %v", tb, ok, err)
+		}
+	}
+	check("before", flowdata.SourceRaw)
+	started, release := r.holdFirstCopy()
+	if err := r.mover.Start(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	drop(flowdata.TableFlows)
+	check("raw day dropped during the move", flowdata.SourceMinute)
+	close(release)
+	r.waitPhase(storemove.Switched)
+	check("after the move", flowdata.SourceMinute)
+	drop(flowdata.TableRollupMinute)
+	check("minute day dropped after it", flowdata.SourceHour)
+}
+
+// holdFirstCopy makes the next move wait at its first copy, which is when the new engine is
+// open and written to. started is closed once it does, and closing release lets it go on.
+func (r *rig) holdFirstCopy() (started, release chan struct{}) {
+	started, release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r.mover.Close()
+	r.router = flowdata.NewRouter(r.router.Active(), nil)
+	r.mover = storemove.New("flows", storemove.Options{
+		Subject: flowdata.MoveSubject{Router: r.router, Opener: func(ctx context.Context, id string) (*flowdata.Side, error) {
+			s, err := r.open(ctx, id)
+			if err != nil || id == storemove.Builtin {
+				return s, err
+			}
+			return &flowdata.Side{Store: holdReplace{Store: s.Store, started: started, release: release, once: &once}, Closer: s.Closer}, nil
+		}},
+		Ledger: r.ledger, Label: "Flow Store", Retry: 20 * time.Millisecond, CloseDelay: time.Millisecond,
+	})
+	return started, release
 }
 
 // holdReplace is an engine whose first ReplaceDay waits for release, as a slow copy does.

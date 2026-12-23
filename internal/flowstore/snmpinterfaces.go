@@ -59,22 +59,3 @@ func (s *Store) SaveInterfaces(ctx context.Context, now time.Time, ifaces []seri
 	}
 	return nil
 }
-
-// InterfaceNumbers returns the interface numbers an SNMP source's interfaces of that name
-// have, for queries on Interface Counters.
-func (s *Store) InterfaceNumbers(ctx context.Context, source, name string) ([]uint32, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT if_index FROM snmp_interfaces WHERE source = ? AND name = ? ORDER BY if_index`, source, name)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []uint32
-	for rows.Next() {
-		var n uint32
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out = append(out, n)
-	}
-	return out, rows.Err()
-}

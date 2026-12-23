@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,9 +27,12 @@ import (
 
 // Engine is the ClickHouse Log Store engine.
 type Engine struct {
-	// read serves queries and write serves inserts, drops, imports and deletes. They are
-	// separate pools, so a few slow reads can never starve a write of a connection.
+	// read serves queries and write serves inserts, both with a short time limit. long runs
+	// what takes as long as the data does: exports, imports, drops, deletes and exact counts.
+	// They are separate pools, so none can starve another of a connection.
 	read, write driver.Conn
+	long        *chconn.Patient
+	pools       []driver.Conn // all of them, and the claim's
 	// db is the database name, which chconn.Open has checked is a plain identifier.
 	db string
 
@@ -43,7 +47,14 @@ type Engine struct {
 	committed atomic.Uint64
 	// last is the batch Append was last asked to store, for StoredDays. writeMu guards it.
 	last lastBatch
+	// unsettled is the last import or drop of a day when it got no answer (settle), and
+	// imports numbers the staging tables. writeMu guards both.
+	unsettled *unsettledSwap
+	imports   int
 }
+
+// unsettledSwap is a swap that got no answer: its statement, and the staging table it reads.
+type unsettledSwap struct{ stmt, staging string }
 
 // lastBatch is a batch with an ID, the first arrival id of its first try, and how many tries
 // it had. Every id from first on belongs to one of its tries.
@@ -70,7 +81,7 @@ var ErrInUse = errors.New("logstore: another Flowmon is using this ClickHouse da
 var ErrLostOwnership = errors.New("logstore: another Flowmon took over this ClickHouse database")
 
 // readLimit is the server-side time limit of a read, in seconds. It backstops calls that
-// have no deadline of their own, such as the Keeper's and the journal rebuild's.
+// have no deadline of their own.
 const readLimit = 300
 
 // Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
@@ -79,25 +90,30 @@ const readLimit = 300
 // crash gets in, and fails with ErrInUse if one is still alive. It closes its connections
 // when it fails.
 func Open(ctx context.Context, v storeengine.Values) (*Engine, error) {
-	read, err := chconn.Open(v)
+	// One long statement, such as a day's export, runs at a time, and a few beside it.
+	long, err := chconn.OpenLong(v, 4)
 	if err != nil {
 		return nil, fmt.Errorf("opening log store: %w", err)
 	}
-	write, err := chconn.Open(v)
+	pools, err := chconn.OpenPools(v, 4, 4, 2)
 	if err != nil {
-		read.Close()
+		long.Close()
 		return nil, fmt.Errorf("opening log store: %w", err)
 	}
-	e := &Engine{read: read, write: write, db: v[chconn.Database]}
-	e.own = chconn.NewOwner(write, e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
-	if err := e.init(ctx); err != nil {
+	e := &Engine{read: pools[0], write: pools[1], pools: append(pools, long), db: v[chconn.Database]}
+	e.own = chconn.NewOwner(pools[2], e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
+	e.long = chconn.NewPatient(long, e.own)
+	if err := e.init(ctx, v[chconn.User]); err != nil {
 		e.Close()
 		return nil, err
 	}
 	return e, nil
 }
 
-func (e *Engine) init(ctx context.Context) error {
+func (e *Engine) init(ctx context.Context, user string) error {
+	if err := chconn.CheckRights(ctx, e.read, user, "log store"); err != nil {
+		return err
+	}
 	// CREATE DATABASE needs a right a user who works only inside it may lack, so look first.
 	var exists uint64
 	if err := e.write.QueryRow(ctx, `SELECT count() FROM system.databases WHERE name = ?`, e.db).Scan(&exists); err != nil {
@@ -114,17 +130,24 @@ func (e *Engine) init(ctx context.Context) error {
 	if err := e.migrate(ctx); err != nil {
 		return err
 	}
+	if err := e.dropStaging(ctx); err != nil {
+		return err
+	}
+	// Such a swap may bring lines with newer ids.
+	if err := chconn.EndStatements(ctx, e.read, e.db, "log store"); err != nil {
+		return err
+	}
 	var top uint64
-	if err := e.write.QueryRow(ctx, `SELECT max(id) FROM `+e.table()).Scan(&top); err != nil {
+	if err := e.long.QueryRow(ctx, chconn.Count, `SELECT max(id) FROM `+e.table()).Scan(&top); err != nil {
 		return fmt.Errorf("log store: reading the newest id: %w", err)
 	}
 	e.nextID.Store(top)
 	e.committed.Store(top)
-	return e.dropStaging(ctx)
+	return nil
 }
 
-// dropStaging removes the staging tables of imports that a crash left behind. Only the
-// owner of the database runs it.
+// dropStaging removes the staging tables of imports that an earlier run left behind. Only the
+// owner of the database runs it. It doesn't wait for a swap that still reads one: EndStatements does.
 func (e *Engine) dropStaging(ctx context.Context) error {
 	rows, err := e.write.Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND startsWith(name, 'log_lines_import_')`, e.db)
 	if err != nil {
@@ -141,7 +164,8 @@ func (e *Engine) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		if err := e.write.Exec(ctx, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"` SYNC"); err != nil {
+		err := e.long.DropStaging(ctx, "`"+e.db+"`.`"+n+"`", false)
+		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}
 	}
@@ -167,14 +191,14 @@ func (e *Engine) Name() string { return "clickhouse" }
 func (e *Engine) Close() error {
 	e.own.Release()
 	e.closeOnce.Do(func() {
-		e.read.Close()
-		e.write.Close()
+		for _, p := range e.pools {
+			p.Close()
+		}
 	})
 	return nil
 }
 
 func (e *Engine) table() string        { return "`" + e.db + "`.log_lines" }
-func (e *Engine) importTable() string  { return "`" + e.db + "`.log_lines_import_" + e.own.Instance() }
 func (e *Engine) migrations() string   { return "`" + e.db + "`.logstore_migrations" }
 func partitionID(day time.Time) string { return logstore.Day(day).Format("20060102") }
 
@@ -231,7 +255,7 @@ func (e *Engine) migrate(ctx context.Context) error {
 	for i, m := range migrations {
 		all[i] = m(e)
 	}
-	return chconn.Migrate(ctx, e.write, e.migrations(), "log store", all)
+	return chconn.Migrate(ctx, e.long, e.migrations(), "log store", all)
 }
 
 // SchemaVersion returns the applied schema version.
@@ -339,6 +363,9 @@ func (e *Engine) Append(ctx context.Context, batch []logstore.LogLine) error {
 	if err := e.owned(); err != nil {
 		return err
 	}
+	if err := e.settle(ctx); err != nil {
+		return appendErr(err, false)
+	}
 	ictx, cancel := context.WithTimeout(ctx, insertLimit)
 	defer cancel()
 	id := logstore.BatchID(ctx)
@@ -433,7 +460,7 @@ func (e *Engine) Days(ctx context.Context) ([]time.Time, error) {
 // CountDay is how many lines the day holds, counted exactly.
 func (e *Engine) CountDay(ctx context.Context, day time.Time) (int64, error) {
 	var n uint64
-	err := e.read.QueryRow(e.rctx(ctx), `SELECT count() FROM `+e.table()+` WHERE `+dayCond, dayArgs(day)...).Scan(&n)
+	err := e.long.QueryRow(ctx, chconn.Count, `SELECT count() FROM `+e.table()+` WHERE `+dayCond, dayArgs(day)...).Scan(&n)
 	return int64(n), err
 }
 
@@ -444,13 +471,57 @@ func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 	if err := e.owned(); err != nil {
 		return err
 	}
+	if err := e.settle(ctx); err != nil {
+		return err
+	}
 	return e.dropPartition(ctx, day)
 }
 
 func (e *Engine) dropPartition(ctx context.Context, day time.Time) error {
-	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` DROP PARTITION ID '`+partitionID(day)+`'`); err != nil {
+	if err := e.swap(ctx, `DROP PARTITION ID '`+partitionID(day)+`'`, ""); err != nil {
 		return fmt.Errorf("dropping %s: %w", partitionID(day), err)
 	}
+	return nil
+}
+
+// swap replaces or drops the partition of a day. writeMu is held.
+func (e *Engine) swap(ctx context.Context, change, staging string) error {
+	// What led here may have taken hours, in which another Flowmon can have taken over.
+	if err := e.owned(); err != nil {
+		return err
+	}
+	stmt := `ALTER TABLE ` + e.table() + ` ` + change + chconn.AnySize
+	err := e.long.Exec(ctx, chconn.Swap, stmt)
+	if err != nil && !chconn.Answered(err) {
+		e.unsettled = &unsettledSwap{stmt, staging}
+	}
+	return err
+}
+
+// errSwapping means the server is still working on a swap that was given up on.
+var errSwapping = errors.New("log store: the ClickHouse server is still replacing a day")
+
+// settle fails while the server may still carry out a swap that got no answer, which would
+// remove what is written to its day meanwhile. writeMu is held.
+func (e *Engine) settle(ctx context.Context) error {
+	if e.unsettled == nil {
+		return nil
+	}
+	if e.unsettled.staging != "" {
+		// Without its staging table, a swap that hasn't reached the server yet fails there. One
+		// that is running keeps the lines it reads.
+		if err := e.long.DropStaging(ctx, e.unsettled.staging, false); err != nil {
+			return err
+		}
+	}
+	running, err := chconn.SwapRunning(e.rctx(ctx), e.read, e.unsettled.stmt)
+	if err != nil {
+		return err
+	}
+	if running {
+		return errSwapping
+	}
+	e.unsettled = nil
 	return nil
 }
 
@@ -463,8 +534,12 @@ func (e *Engine) Disk(ctx context.Context) (logstore.Disk, error) {
 }
 
 // PruneSource deletes the lines of source from before cutoff, one day's partition at a
-// time. A delete costs what its partition holds, not the table, and it holds no lock that
-// Append waits for.
+// time. A delete reads and rewrites the parts of its partition alone: the server passes over
+// the others by their _partition_id (24.8 doesn't know DELETE ... IN PARTITION). It holds no
+// lock that Append waits for. The server can keep a delete waiting, without an error, while
+// its disk has less free than the partition's largest part. PruneSource gives up on it after
+// chconn.Prune and leaves it to the server, and until it is done it asks for no other delete
+// of that day, which would only wait behind it.
 func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
 	if err := e.owned(); err != nil {
 		return 0, err
@@ -474,32 +549,69 @@ func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Tim
 	if err != nil {
 		return 0, fmt.Errorf("pruning %s: %w", source, err)
 	}
+	queued, err := e.unfinished(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("pruning %s: %w", source, err)
+	}
 	cond := `source = ? AND time < ` + micros
 	var total int64
+	var waiting []string
 	for _, d := range days {
 		if !d.Before(cutoff) {
 			break
 		}
 		// Counted first, because a delete reports nothing.
 		var n uint64
-		if err := e.read.QueryRow(e.rctx(ctx), `SELECT count() FROM `+e.table()+` WHERE `+dayCond+` AND `+cond,
+		if err := e.long.QueryRow(ctx, chconn.Prune, `SELECT count() FROM `+e.table()+` WHERE `+dayCond+` AND `+cond,
 			append(dayArgs(d), source, cutoff.UnixMicro())...).Scan(&n); err != nil {
 			return total, fmt.Errorf("pruning %s: %w", source, err)
 		}
 		if n == 0 {
 			continue
 		}
-		if err := e.write.Exec(ctx, `DELETE FROM `+e.table()+` IN PARTITION ID '`+partitionID(d)+`' WHERE `+cond, source, cutoff.UnixMicro()); err != nil {
+		if slices.ContainsFunc(queued, func(command string) bool { return strings.Contains(command, "'"+partitionID(d)+"'") }) {
+			waiting = append(waiting, d.Format("2006-01-02"))
+			continue
+		}
+		if err := e.long.Exec(ctx, chconn.Prune, `DELETE FROM `+e.table()+` WHERE _partition_id = '`+partitionID(d)+`' AND `+cond, source, cutoff.UnixMicro()); err != nil {
 			return total, fmt.Errorf("pruning %s: %w", source, err)
 		}
 		total += int64(n)
 	}
+	if len(waiting) > 0 {
+		return total, fmt.Errorf("%w: the lines of %s on %s", logstore.ErrPruneQueued, source, strings.Join(waiting, ", "))
+	}
 	return total, nil
+}
+
+// unfinished lists the deletes of lines the server hasn't finished, as it writes them. Each
+// has the partition's id in quotes, also one of an earlier Flowmon (IN PARTITION ID '...').
+func (e *Engine) unfinished(ctx context.Context) ([]string, error) {
+	rows, err := e.read.Query(e.rctx(ctx), `SELECT command FROM system.mutations WHERE database = ? AND table = 'log_lines' AND NOT is_done`, e.db)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // rctx adds the server-side time limit every read gets.
 func (e *Engine) rctx(ctx context.Context) context.Context {
 	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit}))
+}
+
+// exportCtx is for a day's export, whose lines wait while what they feed is busy. By default
+// the server ends a statement whose client takes nothing for 5 minutes (send_timeout).
+func exportCtx(ctx context.Context) context.Context {
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"send_timeout": int(chconn.Limits[chconn.Export].Seconds())}))
 }
 
 // micros is a placeholder for a time given as Unix microseconds.

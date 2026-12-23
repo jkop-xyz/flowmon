@@ -128,7 +128,7 @@ function ExporterView({ address }: { address: string }) {
       </Page>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <Page>
         <QueryError title="Couldn't load the Exporter" error={query.error} />
@@ -190,6 +190,7 @@ function ExporterView({ address }: { address: string }) {
         </>
       }
     >
+      {query.isError && <QueryError title="Couldn't refresh the Exporter" error={query.error} />}
       <div className="self-start">
         <AuditHistoryLink filter={{ target: exporter.address }} />
       </div>

@@ -10,11 +10,12 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/interfaces"
 )
 
 type fakeReconStore struct{ source string }
 
-func (f *fakeReconStore) ReconciliationHours(_ context.Context, source string, _ netip.Addr, _ string, _, _ time.Time) ([]flowdata.SNMPHour, error) {
+func (f *fakeReconStore) ReconciliationHours(_ context.Context, source string, _ netip.Addr, _ interfaces.Interface, _, _ time.Time) ([]flowdata.SNMPHour, error) {
 	f.source = source
 	return nil, nil
 }
@@ -31,7 +32,7 @@ func TestSNMPEndpoints(t *testing.T) {
 	h := New(Options{UI: builtUI, SNMP: &SNMPOptions{
 		SourceFor: func(a netip.Addr) (datasource.Status, bool) { return src, a == router },
 		Store:     store,
-		WAN:       func(netip.Addr) map[string]uint32 { return map[string]uint32{"ether1": 1} },
+		WAN:       func(netip.Addr) []interfaces.Interface { return wanInterfaces("ether1") },
 	}})
 	rec := get(t, h, "/api/exporters/192.168.88.1/snmp")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"sw1"`) || !strings.Contains(rec.Body.String(), `"state":"ok"`) {

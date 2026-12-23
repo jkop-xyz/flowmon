@@ -90,10 +90,11 @@ func (s *memSubject) CopyDay(ctx context.Context, from, to storemove.Side, day t
 	}
 	return n, nil
 }
-func (s *memSubject) BeginDual(to storemove.Side, _ *storemove.Gate) {
+func (s *memSubject) BeginDual(_ context.Context, to storemove.Side, _ *storemove.Gate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.target = to.(*memSide)
+	return nil
 }
 func (s *memSubject) Promote() storemove.Side {
 	s.mu.Lock()

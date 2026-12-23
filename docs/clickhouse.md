@@ -54,7 +54,7 @@ Flowmon uses host networking (see [the deploy guide](deploy.md)), so it reaches 
 
 ## Users and rights
 
-Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`, `SELECT`, `ALTER` (partition swaps, deletes and mutations), `OPTIMIZE`, `TRUNCATE` and `DROP` on that database, and `CREATE DATABASE` if the database doesn't exist yet. **Test** checks each of these and names the first one that is missing. `clickhouse-users.xml`:
+Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`, `SELECT`, `ALTER` (partition swaps, deletes and mutations), `OPTIMIZE`, `TRUNCATE` and `DROP` on that database, and `CREATE DATABASE` if the database doesn't exist yet. The user also needs `SELECT` on three `system` tables: `parts` (what a day holds), `mutations` (deletes that wait) and `processes` (Flowmon's own statements that still run). **Test** checks each right and names the first one that is missing. `clickhouse-users.xml`:
 
 ```xml
 <clickhouse><users><flowmon>
@@ -62,11 +62,24 @@ Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`,
   <networks><ip>::/0</ip></networks>
   <profile>default</profile><quota>default</quota>
   <access_management>0</access_management>
-  <grants><query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON flowmon.* TO flowmon</query></grants>
+  <grants>
+    <query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT, ALTER, OPTIMIZE, TRUNCATE, DROP ON flowmon.* TO flowmon</query>
+    <query>GRANT SELECT ON system.parts TO flowmon</query>
+    <query>GRANT SELECT ON system.mutations TO flowmon</query>
+    <query>GRANT SELECT ON system.processes TO flowmon</query>
+  </grants>
 </flowmon></users></clickhouse>
 ```
 
+Flowmon 2.8.0 didn't read `system.processes`, and its Log Store didn't read `system.mutations`. When you upgrade from it, add the missing grants first. Without them Flowmon starts but can't open the store. Its own log gives the `GRANT` to run, and so does **Test**. It tries again every 30 seconds, so it goes on by itself once the right is there. Flows wait in memory meanwhile, up to 100,000 of them.
+
 Only one Flowmon may use a database: a second one is refused. The Log Store can share the database.
+
+## Limits on the server
+
+Flowmon opens up to 31 connections for the Flow Store and 14 for the Log Store, 45 when ClickHouse holds both. Most of them are idle except during a move. A move back to DuckDB reads up to 13 tables at once while pages and inserts go on, so allow the user at least 30 queries at a time. Fewer than about 15 in `max_concurrent_queries_for_user` makes that move fail. A server with its defaults allows far more.
+
+If the user's profile sets `max_execution_time`, it applies to merges, builds and exports too. A move or a build of a busy day can need more than a few minutes, so leave the setting at 0 (the default) or give it hours. A cap below 300 seconds makes ClickHouse refuse the pages' reads.
 
 ## TLS
 
@@ -75,6 +88,8 @@ Turn on `FLOWMON_CLICKHOUSE_TLS=true` (Settings has the same switch) and use the
 ## When ClickHouse goes away
 
 **The Log Store.** Lines that arrive while the server restarts, can't be reached or refuses them wait in Flowmon's memory, up to 100,000 lines or about 128 MiB, and are stored when it is back. After that log senders are told to keep theirs. Stopping Flowmon meanwhile loses what waits. [Logs](logs.md#when-the-log-store-is-down) has the details.
+
+**Upkeep.** Merges, builds, deletes, a Reprocess and a move may each have statements that run for minutes or hours. Flowmon waits for them as long as the server answers its heartbeat, a small insert every 5 seconds. When the server hasn't answered one for a minute, they fail. A server that answers but keeps a delete waiting, which ClickHouse does without an error when its disk has less free than the largest part of the day, doesn't stop the rest: retention gives up on the delete after a minute and goes on with the disk budget, a Reprocess after 10 minutes, and a merge after an hour. A move, the builds and the merges try again by themselves; a Reprocess has to be started again.
 
 ## Moving Flow Data
 
@@ -88,13 +103,13 @@ What happens, with Flowmon running and Flows arriving the whole time:
 - When every day matches, with writes held for an instant, reads switch to ClickHouse in one step. The footer says "Flow Store: moving to ClickHouse" until then.
 - A restart in the middle is fine: the move picks up where it was. If ClickHouse is down the move waits and Flowmon keeps writing to DuckDB.
 
-While it copies, Domain Rollups and Top Remote IPs are not built (the copy carries what was built), so the last hours of the Domains page lag until the switch; they catch up afterwards. While the move is paused, or waits because ClickHouse is down or a copy failed, they are built on DuckDB as usual and the days they changed are copied again. Retention keeps a raw day that Domain Rollups haven't counted yet until they have. Reprocessing is refused until the move is done, and a move won't start while a reprocess runs. Before it switches, the move compares every table and day on both engines by rows and by the sums of their numbers, and copies a day again when they differ. If you move Flow Data *into* DuckDB, the DuckDB file is locked for each table-day while it is copied, so Devices' address history pauses for that long.
+While it copies, Domain Rollups and Top Remote IPs are not built (the copy carries what was built), so the last hours of the Domains page lag until the switch; they catch up afterwards. While the move is paused, or waits because ClickHouse is down or a copy failed, they are built on DuckDB as usual and the days they changed are copied again. Retention keeps a raw day that Domain Rollups haven't counted yet until they have. Reprocessing is refused until the move is done, and a move won't start while a reprocess runs. Before it switches, the move compares every table and day on both engines by rows and by the sums of their numbers, and copies a day again when they differ. Only the days written to since that comparison are compared once more with writes held, for a minute at most. If a server is too slow for that, the writes go on, the move says that it waits, and it tries again until it fits. A store whose current day can't be compared in a minute stays on its old engine, with everything written to both, until you cancel the move or the server gets faster.
 
 A move takes as long as its data does: in a test with 30 days of 50,000 generated Flows a day (1.5 million Flows) it took 37 seconds to ClickHouse, with a restart in the middle.
 
 ## Moving back
 
-Pick **DuckDB** on the same row and press **Move to DuckDB**. It works the same way and reuses whatever the old copy left in the DuckDB file: every day is copied over it. Moving back takes longer, since DuckDB takes rows slower than ClickHouse (about 10 minutes in the same run).
+Pick **DuckDB** on the same row and press **Move to DuckDB**. It works the same way and reuses whatever the old copy left in the DuckDB file: every day is copied over it. Moving back takes longer, since DuckDB takes rows slower than ClickHouse: in a test, a day of 1.2 million Flows (4 million rows with its Rollups and DNS Queries) took 31 seconds and a day of 3.6 million Flows 80 seconds, with Flows arriving meanwhile.
 
 ## What stays in /data after a move
 

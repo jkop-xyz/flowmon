@@ -178,11 +178,11 @@ If Postgres (or the SQLite file) stops answering, Flowmon keeps collecting and s
 The Flow Store grows with traffic and raw retention: raw Flows take by far the most space. Settings shows its size, how far back raw Flows reach, and DuckDB's memory use.
 
 - **`FLOWMON_FLOW_STORE_MAX_GB`** caps it, for a small disk or SD card. Every ten minutes, while the Flow Store is over the cap, Flowmon drops the oldest day of DNS Queries (from DNS Data Sources such as AdGuard Home), then the next, and then the oldest day of raw Flows, before their retention ends. When no raw day is left to drop, it drops minute Rollup days older than a day. It never drops:
-  - a raw day that may still receive late Flows (until its Watermark passes),
+  - a raw day, or a day of DNS Queries, that may still receive late Flows: for 2 hours 37 minutes after it ends (2 hours plus `FLOWMON_WATERMARK`, if you set that), and longer while Flows wait for a Flow Store that is busy or away. While such a day waits, no minute Rollups are dropped in its place, and the Flow Store stays over the cap until then,
   - today's raw Flows or DNS Queries, or the last day of minute Rollups,
   - hour Rollups, which hold the long history and take little space.
 
-  Every Flow is rolled up as it is stored, and a day's Top Remote IPs are built before its raw Flows go, so charts and top lists keep their whole history. Only the Flow Explorer and exact Top Remote IPs reach back less far. Settings warns while the cap drops data early. If what's left is still over the cap, a banner says so on every page; raise the cap or shorten Rollup retention.
+  Every Flow is rolled up as it is stored, and a day's Top Remote IPs are built before its raw Flows go, so charts and top lists keep their whole history. A chart of an older hour then has a point per minute, or per hour once the minutes are gone too. Only the Flow Explorer and exact Top Remote IPs reach back less far. Settings warns while the cap drops data early. If what's left is still over the cap, a banner says so on every page; raise the cap or shorten Rollup retention.
 
   Dropped data's space is reused before the file grows, but the file doesn't shrink, so the file on disk can stay larger than the data. Leave headroom: the cap is checked every ten minutes, it waits while a Reprocess runs, and a backup needs space of its own (below).
 - **`FLOWMON_FLOW_STORE_MEMORY_LIMIT`** (default `1GB`) bounds DuckDB's memory. Large queries spill to `/data/flows.duckdb.tmp/` rather than use more. Lower it on a small host, such as `400MB` on a Raspberry Pi with 1 GB.

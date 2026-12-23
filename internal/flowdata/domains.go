@@ -1,6 +1,7 @@
 package flowdata
 
 import (
+	"context"
 	"net/netip"
 	"time"
 )
@@ -16,6 +17,21 @@ type DomainQuery struct {
 	// LocalHosts, when not nil, keeps the traffic of these Local Hosts (addresses).
 	LocalHosts []string
 	Limit      int
+}
+
+// Rollups validates q, applies the default and the largest Limit, and says which Domain
+// Rollups answer it, chosen as for Top. The result starts empty. An engine passes itself as
+// h.
+func (q *DomainQuery) Rollups(ctx context.Context, h Holder) (Granularity, DomainResult, error) {
+	if !q.To.After(q.From) || q.To.Sub(q.From) > MaxRange {
+		return "", DomainResult{}, ErrInvalidRange
+	}
+	if q.Limit <= 0 {
+		q.Limit = 10
+	}
+	q.Limit = min(q.Limit, MaxTopLimit)
+	g, to, err := finestRollups(ctx, h, listGranularity(q.From, q.To), TableDomainMinute, TableDomainHour, q.From, q.To)
+	return g, DomainResult{From: q.From.UTC().Truncate(g.Bucket()), To: to, Source: Source(g), Items: []DomainItem{}}, err
 }
 
 // DomainItem is one Registrable Domain's traffic; Registrable is "" for traffic whose

@@ -37,20 +37,26 @@ func TestMappingsHaveValidityRanges(t *testing.T) {
 	_, _ = r.SetName(ctx, exp, 3, "ether5", SourceSNMP, t0.Add(time.Hour))
 	_, _ = r.SetName(ctx, exp, 7, "pppoe-out1", SourceSNMP, t0.Add(time.Hour))
 
-	for _, c := range []struct {
-		idx  uint32
-		at   time.Time
-		want string
-	}{
-		{3, t0.Add(30 * time.Minute), "pppoe-out1"},
-		{3, t0.Add(2 * time.Hour), "ether5"},
-		{7, t0.Add(2 * time.Hour), "pppoe-out1"},
-		{3, t0.Add(-time.Hour), "pppoe-out1"}, // before the first mapping: the earliest name
-	} {
-		if got, _ := r.NameAt(exp, c.idx, c.at); got != c.want {
-			t.Errorf("index %d at %v: %q, want %q", c.idx, c.at, got, c.want)
+	if err := r.SetRoles(ctx, exp, map[string]Role{"pppoe-out1": RoleWAN, "ether5": RoleLAN}, nil); err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string, r *Registry) {
+		for _, c := range []struct {
+			idx  uint32
+			at   time.Time
+			want classify.InterfaceRole
+		}{
+			{3, t0.Add(30 * time.Minute), classify.IfWAN},
+			{3, t0.Add(2 * time.Hour), classify.IfLAN},
+			{7, t0.Add(2 * time.Hour), classify.IfWAN},
+			{3, t0.Add(-time.Hour), classify.IfWAN}, // before the first mapping: the earliest name
+		} {
+			if got := r.RoleAt(exp, c.idx, c.at); got != c.want {
+				t.Errorf("%s: index %d at %v: %v, want %v", what, c.idx, c.at, got, c.want)
+			}
 		}
 	}
+	check("live", r)
 	if ch := r.Changes(exp, t0.Add(2*time.Hour)); len(ch) != 1 || ch[0].OldName != "pppoe-out1" || ch[0].NewName != "ether5" {
 		t.Errorf("changes %+v", ch)
 	}
@@ -60,9 +66,7 @@ func TestMappingsHaveValidityRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := r2.NameAt(exp, 3, t0.Add(30*time.Minute)); got != "pppoe-out1" {
-		t.Errorf("after reload: %q", got)
-	}
+	check("after reload", r2)
 	if cur := r2.Current(exp); len(cur) != 2 || cur[0].Name != "ether5" || cur[1].Name != "pppoe-out1" {
 		t.Errorf("current %+v", cur)
 	}

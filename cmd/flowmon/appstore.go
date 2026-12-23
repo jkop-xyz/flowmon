@@ -50,15 +50,27 @@ func appStoreConfig(cfg config.Config) (c appstore.Config, locked bool, err erro
 }
 
 // openAppStore opens the App Store, retrying in the background until it works:
-// collection never waits for it (ADR 0001). onOpen runs once it is open.
+// collection never waits for it (ADR 0001). onOpen runs once it is open. It gives up once
+// setup has chosen another App Store, and never replaces that one.
 func openAppStore(ctx context.Context, logger *slog.Logger, c appstore.Config, holder *appstore.Holder, onOpen func(*appstore.Store)) {
+	superseded := func() bool {
+		logger.Info("an App Store was chosen in setup, so the one configured before isn't opened again", "database", c.Redacted())
+		return true
+	}
+	// try reports whether there is nothing left to do.
 	try := func() bool {
+		if holder.Get() != nil {
+			return superseded()
+		}
 		s, err := appstore.Open(ctx, c)
 		if err != nil {
 			logger.Error("app store unavailable; retrying in 30 s", "database", c.Redacted(), "err", err)
 			return false
 		}
-		holder.Set(s)
+		if !holder.Set(s) {
+			s.Close()
+			return superseded()
+		}
 		logger.Info("app store open", "database", c.Redacted())
 		onOpen(s)
 		return true

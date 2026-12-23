@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -75,8 +76,11 @@ type Comparer interface {
 type Staler interface{ TakeStale() []time.Time }
 
 // Quieter is a Subject told when a move isn't copying (paused, or waiting after a failure),
-// so a store may do on the old engine what it holds back while a move copies.
-type Quieter interface{ Quiet(quiet bool) }
+// so a store may do on the old engine what it holds back while a move copies. Quiet(false)
+// returns once that has ended, and fails only when ctx ends first.
+type Quieter interface {
+	Quiet(ctx context.Context, quiet bool) error
+}
 
 // Readier is a Subject that can say its old engine can't be moved from right now.
 type Readier interface{ Ready() error }
@@ -93,8 +97,10 @@ type Subject interface {
 	// is kept and written to to once the copy is in, so none is lost or doubled.
 	CopyDay(ctx context.Context, from, to Side, day time.Time) (int64, error)
 	// BeginDual starts writing new data to to as well as to the active engine, taking gate
-	// around every write. It is called again after a restart.
-	BeginDual(to Side, gate *Gate)
+	// around every write. It returns once the writes that were under way, which go to the
+	// active engine alone, have ended, and fails only when ctx ends first. It is called again
+	// after a restart.
+	BeginDual(ctx context.Context, to Side, gate *Gate) error
 	// CancelDual stops writing to the engine passed to BeginDual, which stays as it is.
 	CancelDual()
 	// Promote makes the engine passed to BeginDual the one that serves reads, stops
@@ -128,6 +134,22 @@ type Ledger interface {
 	SaveMove(ctx context.Context, s State) error
 	// SaveCopied records one day as copied.
 	SaveCopied(ctx context.Context, store string, day time.Time, records int64) error
+}
+
+// HoldLimit is how long the mover may hold a store's writes at a time, for the final check
+// and for the moment a day is cut. What arrives meanwhile waits in a queue of 100,000 Flows
+// or Log Lines, so this is safe up to about 1,600 a second. A variable so tests can shorten it.
+var HoldLimit = time.Minute
+
+// errHeld says the final check didn't fit in HoldLimit.
+var errHeld = errors.New("the final check took too long to keep writes waiting; it is tried again")
+
+// Toucher is a Subject that knows which days are written to. The Mover then compares every
+// day before it holds writes, and in the final check only those touched since.
+type Toucher interface {
+	// TakeTouched lists the days a write, or a drop, that has ended may have changed on
+	// either engine since the last call, and forgets them.
+	TakeTouched() []time.Time
 }
 
 // errDiffer says days differed between the engines at the final check and are copied again.
@@ -599,7 +621,10 @@ func (m *Mover) run(ctx context.Context, to Side) {
 			return
 		}
 	}
-	m.o.Subject.BeginDual(to, m.gate)
+	if m.o.Subject.BeginDual(ctx, to, m.gate) != nil {
+		_ = to.Close() // ctx ended
+		return
+	}
 	differs := 0
 	for ctx.Err() == nil {
 		if !m.waitWhilePaused(ctx) {
@@ -622,11 +647,11 @@ func (m *Mover) run(ctx context.Context, to Side) {
 			// rounds the move rests as it does after a failure, which lets builders run.
 			failed := !errors.Is(err, errDiffer) || differs >= 3
 			if failed {
-				m.quiet(true)
+				m.quiet(ctx, true)
 			}
 			sleep(ctx, m.o.Retry)
 			if failed {
-				m.quiet(false)
+				m.quiet(ctx, false)
 			}
 		}
 	}
@@ -634,29 +659,31 @@ func (m *Mover) run(ctx context.Context, to Side) {
 	_ = to.Close()
 }
 
-func (m *Mover) quiet(q bool) {
+// quiet tells the Subject whether the move is copying. After quiet(ctx, false) the caller
+// asks ctx whether to go on.
+func (m *Mover) quiet(ctx context.Context, q bool) {
 	if qr, ok := m.o.Subject.(Quieter); ok {
-		qr.Quiet(q)
+		_ = qr.Quiet(ctx, q) // fails only with ctx
 	}
 }
 
+// waitWhilePaused returns when the move isn't paused, or ctx ends. It reports whether ctx is
+// still live.
 func (m *Mover) waitWhilePaused(ctx context.Context) bool {
 	waited := false
-	defer func() {
-		if waited {
-			m.quiet(false)
-		}
-	}()
 	for {
 		m.mu.Lock()
 		paused := m.st.Paused
 		m.mu.Unlock()
 		if !paused {
+			if waited {
+				m.quiet(ctx, false)
+			}
 			return ctx.Err() == nil
 		}
 		if !waited {
 			waited = true
-			m.quiet(true)
+			m.quiet(ctx, true)
 		}
 		select {
 		case <-ctx.Done():
@@ -691,7 +718,74 @@ func (m *Mover) pass(ctx context.Context, to Side) (bool, error) {
 	if m.isPaused() {
 		return false, nil
 	}
-	return m.switchIfEqual(ctx, from, to)
+	settled, err := m.settle(ctx, from, to)
+	if err != nil {
+		return false, err
+	}
+	if m.isPaused() {
+		return false, nil
+	}
+	return m.switchIfEqual(ctx, from, to, settled)
+}
+
+// settle compares every day while writes go on, which takes as long as the store is big, and
+// returns the days that are equal. A day that differs without having been written to is
+// marked not copied. It returns nil when the Subject can't tell which days are written to.
+func (m *Mover) settle(ctx context.Context, from, to Side) (map[time.Time]bool, error) {
+	cmp, ok := from.(Comparer)
+	touch, ok2 := m.o.Subject.(Toucher)
+	if !ok || !ok2 {
+		return nil, nil
+	}
+	touch.TakeTouched()
+	every, err := bothDays(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	differ, err := cmp.Differ(ctx, to, every)
+	if err != nil {
+		return nil, err
+	}
+	settled := map[time.Time]bool{}
+	for _, d := range every {
+		settled[d] = true
+	}
+	touched := touch.TakeTouched()
+	for _, d := range touched {
+		delete(settled, Day(d))
+	}
+	var wrong []time.Time
+	for _, d := range differ {
+		// One that is being written to can differ for a moment. The final check decides.
+		if settled[Day(d)] {
+			wrong = append(wrong, Day(d))
+		}
+		delete(settled, Day(d))
+	}
+	if len(wrong) > 0 {
+		if err := m.unmark(ctx, wrong); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %d days will be copied again", errDiffer, len(wrong))
+	}
+	return settled, nil
+}
+
+// bothDays lists the days either engine has.
+func bothDays(ctx context.Context, from, to Side) ([]time.Time, error) {
+	fd, err := from.Days(ctx)
+	if err != nil {
+		return nil, err
+	}
+	td, err := to.Days(ctx)
+	if err != nil {
+		return nil, err
+	}
+	days := map[time.Time]bool{}
+	for _, d := range append(fd, td...) {
+		days[Day(d)] = true
+	}
+	return slices.Collect(maps.Keys(days)), nil
 }
 
 // plan lists the days to copy: every day either engine holds that isn't copied yet, the
@@ -794,12 +888,12 @@ func (m *Mover) copyDay(ctx context.Context, from, to Side, day time.Time, expec
 	return nil
 }
 
-// switchIfEqual holds all writes, compares every day's count on both engines, and when
-// they all match makes the new engine the one that serves reads, in one step. A day that
+// switchIfEqual holds all writes, for HoldLimit at most, compares every day that isn't
+// settled on both engines, and when they all match makes the new engine the one that serves reads, in one step. A day that
 // differs, because a write to the new engine failed or a day was dropped on one side
 // only, is marked not copied, so the next pass copies it again.
-func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) {
-	switched, active, old, err := m.trySwitch(ctx, from, to)
+func (m *Mover) switchIfEqual(ctx context.Context, from, to Side, settled map[time.Time]bool) (bool, error) {
+	switched, active, old, err := m.trySwitch(ctx, from, to, settled)
 	// Said after the locks are let go: naming an engine reads the connections, which ask
 	// the Mover which engines are in use.
 	if switched && m.o.Audit != nil {
@@ -809,49 +903,48 @@ func (m *Mover) switchIfEqual(ctx context.Context, from, to Side) (bool, error) 
 	return switched, err
 }
 
+// finalCheck lists the days that differ, of those that aren't settled or were touched since.
+func (m *Mover) finalCheck(ctx context.Context, from, to Side, settled map[time.Time]bool) ([]time.Time, error) {
+	every, err := bothDays(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	if touch, ok := m.o.Subject.(Toucher); ok && settled != nil {
+		for _, d := range touch.TakeTouched() {
+			delete(settled, Day(d))
+		}
+	}
+	every = slices.DeleteFunc(every, func(d time.Time) bool { return settled[d] })
+	if cmp, ok := from.(Comparer); ok {
+		return cmp.Differ(ctx, to, every)
+	}
+	a, err := countDays(ctx, from, every)
+	if err != nil {
+		return nil, err
+	}
+	b, err := countDays(ctx, to, every)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(every, func(d time.Time) bool { return a[d] == b[d] }), nil
+}
+
 // trySwitch is the check and the switch, under a hold on every write. It calls nothing
 // that could come back to the Mover.
-func (m *Mover) trySwitch(ctx context.Context, from, to Side) (switched bool, active, old string, err error) {
-	release, err := m.gate.HoldAll(ctx)
+func (m *Mover) trySwitch(ctx context.Context, from, to Side, settled map[time.Time]bool) (switched bool, active, old string, err error) {
+	held, cancel := context.WithTimeoutCause(ctx, HoldLimit, errHeld)
+	defer cancel()
+	release, err := m.gate.HoldAll(held)
 	if err != nil {
-		return false, "", "", err
+		return false, "", "", context.Cause(held)
 	}
 	defer release()
-	fd, err := from.Days(ctx)
+	differ, err := m.finalCheck(held, from, to, settled)
 	if err != nil {
+		if errors.Is(context.Cause(held), errHeld) {
+			err = errHeld
+		}
 		return false, "", "", err
-	}
-	td, err := to.Days(ctx)
-	if err != nil {
-		return false, "", "", err
-	}
-	days := map[time.Time]bool{}
-	for _, d := range append(fd, td...) {
-		days[Day(d)] = true
-	}
-	var differ []time.Time
-	every := make([]time.Time, 0, len(days))
-	for d := range days {
-		every = append(every, d)
-	}
-	if cmp, ok := from.(Comparer); ok {
-		if differ, err = cmp.Differ(ctx, to, every); err != nil {
-			return false, "", "", err
-		}
-	} else {
-		a, err := countDays(ctx, from, every)
-		if err != nil {
-			return false, "", "", err
-		}
-		b, err := countDays(ctx, to, every)
-		if err != nil {
-			return false, "", "", err
-		}
-		for _, d := range every {
-			if a[d] != b[d] {
-				differ = append(differ, d)
-			}
-		}
 	}
 	// Days a write or a build may have left behind on the new engine, which no comparison
 	// could see if it was lost with a restart's memory, are copied again too.

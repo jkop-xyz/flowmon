@@ -10,6 +10,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/interfaces"
 	"github.com/jkop-xyz/flowmon/internal/routeros"
 )
 
@@ -18,6 +19,15 @@ type fakeUsage struct{ from, to time.Time }
 func (f *fakeUsage) UsageNow(_ context.Context, from, to time.Time, _ []netip.Prefix, _ int, _ flowdata.Devices) (flowdata.NowResult, error) {
 	f.from, f.to = from, to
 	return flowdata.NowResult{Devices: []flowdata.NowDevice{{MAC: "3c:5a:b4:00:00:44", Host: "192.168.88.44", InBps: 2e6}}, Domains: []flowdata.NowDomain{}}, nil
+}
+
+// wanInterfaces are WAN Interfaces of these names, numbered from 1.
+func wanInterfaces(names ...string) []interfaces.Interface {
+	var out []interfaces.Interface
+	for i, name := range names {
+		out = append(out, interfaces.Interface{Index: uint32(i + 1), Name: name, Role: interfaces.RoleWAN})
+	}
+	return out
 }
 
 func TestOverviewEndpoints(t *testing.T) {
@@ -29,9 +39,9 @@ func TestOverviewEndpoints(t *testing.T) {
 	}
 	usage := &fakeUsage{}
 	h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: fakeInterfaces{now}, Usage: usage,
-		SNMP: &SNMPOptions{WAN: func(a netip.Addr) map[string]uint32 {
+		SNMP: &SNMPOptions{WAN: func(a netip.Addr) []interfaces.Interface {
 			if a == netip.MustParseAddr("192.168.88.1") {
-				return map[string]uint32{"ether1": 1}
+				return wanInterfaces("ether1")
 			}
 			return nil
 		}}})
@@ -65,18 +75,18 @@ func TestOverviewEndpoints(t *testing.T) {
 // seriesInterfaces serves a known counter series for the WAN interface.
 type seriesInterfaces struct{ fakeInterfaces }
 
-func (f seriesInterfaces) InterfaceSeries(context.Context, string, uint32, time.Time, time.Time) ([]flowdata.InterfacePoint, error) {
+func (f seriesInterfaces) InterfaceSeries(_ context.Context, _ string, _ uint32, from, to time.Time) ([]flowdata.InterfacePoint, time.Duration, error) {
 	return []flowdata.InterfacePoint{
 		{T: f.now.Add(-2 * time.Minute), InBps: 80, OutBps: 16, InOctets: 600, OutOctets: 120, Coverage: 1},
 		{T: f.now.Add(-time.Minute), InBps: 160, OutBps: 32, InOctets: 600, OutOctets: 120, Coverage: 0.5},
-	}, nil
+	}, time.Duration(seriesStep(from, to)) * time.Second, nil
 }
 
 func TestWANLoadTotals(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	sources := fakeSourceList{{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": "192.168.88.1"}}}}
 	h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: seriesInterfaces{fakeInterfaces{now}},
-		SNMP: &SNMPOptions{WAN: func(netip.Addr) map[string]uint32 { return map[string]uint32{"ether1": 1} }}})
+		SNMP: &SNMPOptions{WAN: func(netip.Addr) []interfaces.Interface { return wanInterfaces("ether1") }}})
 	body := get(t, h, "/api/overview/network?from=2026-11-25T11:00:00Z&to=2026-11-25T12:00:00Z").Body.String()
 	// 600+600 octets in, 120+120 out; polling covered 60s + 30s.
 	if want := `"total":{"inBytes":1200,"outBytes":240,"seconds":90}`; !strings.Contains(body, want) {
@@ -89,7 +99,7 @@ func TestWANLoadTotals(t *testing.T) {
 	}
 	// A bucket that two WAN interfaces share sums both.
 	both := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: seriesInterfaces{fakeInterfaces{now}},
-		SNMP: &SNMPOptions{WAN: func(netip.Addr) map[string]uint32 { return map[string]uint32{"ether1": 1, "ether2": 2} }}})
+		SNMP: &SNMPOptions{WAN: func(netip.Addr) []interfaces.Interface { return wanInterfaces("ether1", "ether2") }}})
 	body = get(t, both, "/api/overview/network?from=2026-11-25T11:00:00Z&to=2026-11-25T12:00:00Z").Body.String()
 	if want := `"inBps":160,"outBps":32,"inBytes":1200,"outBytes":240`; !strings.Contains(body, want) {
 		t.Errorf("two interfaces: network lacks %s: %s", want, body)
@@ -190,9 +200,9 @@ func TestWANLoadFlowCoverage(t *testing.T) {
 	flows := &byExporterFlows{rates: map[netip.Addr]flowdata.BandwidthPoint{
 		router: {InboundBps: 70, OutboundBps: 10}, other: {InboundBps: 9000, OutboundBps: 9000}}}
 	opts := Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: seriesInterfaces{fakeInterfaces{now}}, Flows: flows,
-		SNMP: &SNMPOptions{WAN: func(a netip.Addr) map[string]uint32 {
+		SNMP: &SNMPOptions{WAN: func(a netip.Addr) []interfaces.Interface {
 			if a == router {
-				return map[string]uint32{"ether1": 1}
+				return wanInterfaces("ether1")
 			}
 			return nil
 		}}}
@@ -259,7 +269,7 @@ func TestWANLoadPeaks(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	sources := fakeSourceList{{Source: datasource.Source{ID: "sw1", Kind: "snmp", Name: "Router", Enabled: true, Settings: datasource.Settings{"address": "192.168.88.1"}}}}
 	h := New(Options{UI: builtUI, Now: func() time.Time { return now }, Sources: sources, InterfaceCounters: peakInterfaces{seriesInterfaces{fakeInterfaces{now}}},
-		SNMP: &SNMPOptions{WAN: func(netip.Addr) map[string]uint32 { return map[string]uint32{"ether1": 1, "ether2": 2} }}})
+		SNMP: &SNMPOptions{WAN: func(netip.Addr) []interfaces.Interface { return wanInterfaces("ether1", "ether2") }}})
 	// Hour steps carry the busiest minute, on the point they match only.
 	body := get(t, h, "/api/overview/network?from=2026-11-24T12:00:00Z&to=2026-11-25T12:00:00Z").Body.String()
 	if want := `"peakInBps":220,"peakOutBps":44`; strings.Count(body, want) != 1 {

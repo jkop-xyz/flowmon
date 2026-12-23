@@ -387,8 +387,14 @@ type Engine interface {
 type SourcePruner interface {
 	// PruneSource deletes the lines of source whose Time is before cutoff and returns
 	// how many it deleted.
+	// It must not take long to give up on an engine that doesn't get on with a delete: the
+	// disk budget waits for it.
 	PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error)
 }
+
+// ErrPruneQueued is returned by PruneSource when the engine is still busy with an earlier
+// delete of some days, which is left to end first. The other days were pruned.
+var ErrPruneQueued = errors.New("logstore: an earlier delete is still waiting on the server")
 
 // Day is the UTC midnight that starts t's day.
 func Day(t time.Time) time.Time {

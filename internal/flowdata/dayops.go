@@ -86,7 +86,8 @@ type Days interface {
 	// Compact.
 	CountDay(ctx context.Context, t Table, day time.Time) (int64, error)
 	// ExportDay streams the rows of t that belong to day (by end time for Flows, by bucket
-	// or period for the rest).
+	// or period for the rest). A store move runs one for every Table at once, and yield may
+	// block for minutes.
 	ExportDay(ctx context.Context, t Table, day time.Time, yield func([]Row) error) error
 	// ImportDay adds rows to day of t. It adds, so importing a day that has rows gives it
 	// both; ReplaceDay is what makes a day equal to rows.

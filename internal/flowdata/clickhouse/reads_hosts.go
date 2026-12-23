@@ -15,21 +15,6 @@ import (
 // are summing tables: rows that the server has not merged yet are partial, so every
 // query here sums by what it asks for and is exact either way.
 
-func validHostQuery(q flowdata.HostQuery) error {
-	if !q.To.After(q.From) || q.To.Sub(q.From) > flowdata.MaxRange {
-		return flowdata.ErrInvalidRange
-	}
-	return nil
-}
-
-// hostGranularity answers ranges of a day or more from hour Rollups, like Top.
-func hostGranularity(q flowdata.HostQuery) (flowdata.Granularity, flowdata.Source) {
-	if q.To.Sub(q.From) >= 24*time.Hour {
-		return flowdata.Hour, flowdata.SourceHour
-	}
-	return flowdata.Minute, flowdata.SourceMinute
-}
-
 // rollupName is the qualified Rollup table of g.
 func (s *Store) rollupName(g flowdata.Granularity) string {
 	return s.table(specByTable[rollupTable(g)])
@@ -93,14 +78,17 @@ func (s *Store) readStrings(ctx context.Context, out []string, query string, a .
 // HostAddresses returns the addresses of a Local Host that had traffic in the range, for
 // filtering other queries (such as Top Remote IPs) to it.
 func (s *Store) HostAddresses(ctx context.Context, q flowdata.HostQuery) ([]string, error) {
-	if err := validHostQuery(q); err != nil {
+	if err := q.Validate(); err != nil {
 		return nil, err
 	}
 	if q.Host.IsSingleIP() && q.MAC == "" {
 		return []string{q.Host.Addr().String()}, nil
 	}
-	g, _ := hostGranularity(q)
-	return s.hostAddresses(ctx, g, q.From.UTC().Truncate(g.Bucket()), q.To.UTC(), q)
+	g, from, to, err := q.Rollups(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return s.hostAddresses(ctx, g, from, to, q)
 }
 
 // hostWhere is the condition that keeps a Local Host's Rollup rows in [from, to): those of
@@ -116,64 +104,43 @@ func hostWhere(a *args, from, to time.Time, addrs []string, q flowdata.HostQuery
 // HostTraffic returns what a Local Host received and sent per time bucket, from every
 // Peer. It is answered from Rollups, so the finest step is a minute.
 func (s *Store) HostTraffic(ctx context.Context, q flowdata.HostQuery) (flowdata.HostTrafficResult, error) {
-	if err := validHostQuery(q); err != nil {
+	g, res, err := flowdata.NewHostTraffic(ctx, s, q)
+	if err != nil {
 		return flowdata.HostTrafficResult{}, err
 	}
-	if q.MaxPoints <= 0 {
-		q.MaxPoints = 300
-	}
-	step := max(flowdata.StepFor(q.To.Sub(q.From), q.MaxPoints), time.Minute)
-	g, source := flowdata.Minute, flowdata.SourceMinute
-	if step >= time.Hour {
-		g, source = flowdata.Hour, flowdata.SourceHour
-	}
-	from, to := q.From.UTC().Truncate(step), q.To.UTC()
-	res := flowdata.HostTrafficResult{From: from, To: to, StepS: step.Seconds(), Source: source, Points: []flowdata.HostPoint{}}
-	buckets := map[int64]int{}
-	for t := from; t.Before(to); t = t.Add(step) {
-		buckets[t.Unix()] = len(res.Points)
-		res.Points = append(res.Points, flowdata.HostPoint{Time: t})
-	}
-	addrs, err := s.hostAddresses(ctx, g, from, to, q)
+	addrs, err := s.hostAddresses(ctx, g, res.From, res.To, q)
 	if err != nil || len(addrs) == 0 {
 		return res, err
 	}
 	var a args
 	rows, err := s.read.Query(s.rctx(ctx), fmt.Sprintf(`SELECT toUnixTimestamp(toStartOfInterval(bucket, toIntervalSecond(%d))) AS b,
 	sum(bytes_rx), sum(bytes_tx), sum(estimated_rx + estimated_tx)
-FROM %s WHERE %s GROUP BY b`, int64(step.Seconds()), s.rollupName(g), hostWhere(&a, from, to, addrs, q)), a...)
+FROM %s WHERE %s GROUP BY b`, int64(res.Step.Seconds()), s.rollupName(g), hostWhere(&a, res.From, res.To, addrs, q)), a...)
 	if err != nil {
 		return flowdata.HostTrafficResult{}, fmt.Errorf("local host traffic query: %w", err)
 	}
 	defer rows.Close()
-	perSecond := 8 / step.Seconds()
 	for rows.Next() {
 		var b uint32
 		var rx, tx, est float64
 		if err := rows.Scan(&b, &rx, &tx, &est); err != nil {
 			return flowdata.HostTrafficResult{}, err
 		}
-		if i, ok := buckets[int64(b)]; ok {
-			res.Points[i].ReceivedBps += rx * perSecond
-			res.Points[i].SentBps += tx * perSecond
-			res.Points[i].EstimatedBps += est * perSecond
-			res.EstimatedBytes += est
-		}
+		res.Add(time.Unix(int64(b), 0), rx, tx, est)
 	}
 	return res, rows.Err()
 }
 
 // HostDetail summarises a Local Host's traffic over a range.
 func (s *Store) HostDetail(ctx context.Context, q flowdata.HostQuery) (flowdata.HostSummary, error) {
-	if err := validHostQuery(q); err != nil {
+	g, from, to, err := q.Rollups(ctx, s)
+	if err != nil {
 		return flowdata.HostSummary{}, err
 	}
 	if q.Limit <= 0 {
 		q.Limit = 20
 	}
-	g, source := hostGranularity(q)
-	from, to := q.From.UTC().Truncate(g.Bucket()), q.To.UTC()
-	res := flowdata.HostSummary{From: from, To: to, Source: source, Addresses: []flowdata.HostAddress{},
+	res := flowdata.HostSummary{From: from, To: to, Source: flowdata.Source(g), Addresses: []flowdata.HostAddress{},
 		Ports: []flowdata.HostItem{}, LocalPeers: []flowdata.HostItem{}, Countries: []flowdata.HostItem{}, ASNs: []flowdata.HostItem{}}
 	addrs, err := s.hostAddresses(ctx, g, from, to, q)
 	if err != nil || len(addrs) == 0 {

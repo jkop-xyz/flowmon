@@ -304,7 +304,8 @@ function DatabaseStep({ status, token }: { status: SetupStatus; token: string })
   const test = useMutation({ mutationFn: () => testDatabase(token, choice) })
   const save = useMutation({
     mutationFn: () => configureDatabase(token, choice),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: roots.setup }),
+    // After a failure too: the database configured before may be back, and setup has moved on.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: roots.setup }),
   })
   const { errors, check, clear } = useFieldErrors({ host: "pg-host", port: "pg-port", database: "pg-database", user: "pg-user" })
   const set = (field: keyof PostgresFields) => (e: React.ChangeEvent<HTMLInputElement>) => {

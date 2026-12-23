@@ -137,7 +137,9 @@ func registerInterfaces(rt *router, opts Options) {
 		if !readJSON(w, r, &req) {
 			return
 		}
-		changed, err := io.Registry.SetName(r.Context(), a, uint32(idx), req.Name, interfaces.SourceUser, opts.Now())
+		// The Interface keeps its role under its new name, so a rename isn't marked on charts;
+		// mapping changes are listed on the Sources page instead.
+		_, err = io.Registry.SetName(r.Context(), a, uint32(idx), req.Name, interfaces.SourceUser, opts.Now())
 		if errors.Is(err, interfaces.ErrBadName) {
 			errorJSON(w, http.StatusBadRequest, "name must be 1–64 characters")
 			return
@@ -147,9 +149,6 @@ func registerInterfaces(rt *router, opts Options) {
 			errorJSON(w, http.StatusInternalServerError, "couldn't save the name")
 			return
 		}
-		// Renaming alone doesn't change classification (roles follow names), so it isn't
-		// marked on charts; mapping changes are listed on the Sources page instead.
-		_ = changed
 		writeJSON(w, http.StatusOK, view(a))
 	})
 	rt.handle(auth.ExportersWrite, "PUT /api/exporters/{address}/classification", func(w http.ResponseWriter, r *http.Request) {

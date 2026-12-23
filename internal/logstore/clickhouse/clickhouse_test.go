@@ -62,6 +62,59 @@ func TestPruneSource(t *testing.T) {
 	}
 }
 
+// A delete costs what its day holds: the server reads nothing of the other days.
+func TestPruneSourceReadsItsOwnDaysOnly(t *testing.T) {
+	ctx := context.Background()
+	e := open(t, clickhousetest.NewDatabase(t))
+	today := logstore.Day(time.Now())
+	for i := range 3 {
+		day := today.AddDate(0, 0, -i)
+		if err := e.Append(ctx, append(someLines(day, "ds", 5), someLines(day, "other", 5)...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldest := today.AddDate(0, 0, -2)
+	if n, err := e.PruneSource(ctx, "ds", oldest.AddDate(0, 0, 1)); err != nil || n != 5 {
+		t.Fatalf("pruned %d, %v; want the 5 lines of the oldest day", n, err)
+	}
+	if err := e.write.Exec(ctx, `SYSTEM FLUSH LOGS`); err != nil {
+		t.Fatal(err)
+	}
+	var own, others uint64
+	if err := e.read.QueryRow(ctx, `SELECT sumIf(read_rows, partition_id = ?), sumIf(read_rows, partition_id != ?)
+		FROM system.part_log WHERE database = ? AND table = 'log_lines' AND event_type = 'MutatePart'`,
+		partitionID(oldest), partitionID(oldest), e.db).Scan(&own, &others); err != nil {
+		t.Fatal(err)
+	}
+	if own == 0 || others != 0 {
+		t.Errorf("the delete read %d rows of its day and %d of other days, want some and none", own, others)
+	}
+}
+
+// Flowmon 2.8.0 asked for a delete with IN PARTITION ID. One it left on the server counts as
+// a delete of that day too, and no other is asked for.
+func TestADeleteOfAnEarlierFlowmonIsWaitedFor(t *testing.T) {
+	ctx := context.Background()
+	e := open(t, clickhousetest.NewDatabase(t))
+	day := logstore.Day(time.Now()).AddDate(0, 0, -3)
+	if err := e.Append(ctx, someLines(day, "ds", 5)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.write.Exec(ctx, `SYSTEM STOP MERGES `+e.table()); err != nil {
+		t.Fatal(err)
+	}
+	// What the server makes of DELETE FROM ... IN PARTITION ID, in a form 24.8 takes too.
+	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` UPDATE _row_exists = 0 IN PARTITION ID '`+partitionID(day)+`' WHERE source = 'ds' SETTINGS mutations_sync = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PruneSource(ctx, "ds", day.AddDate(0, 0, 1)); !errors.Is(err, logstore.ErrPruneQueued) {
+		t.Errorf("PruneSource while the delete waits: %v", err)
+	}
+	if queued, err := e.unfinished(ctx); err != nil || len(queued) != 1 {
+		t.Errorf("deletes that wait: %v, %v; want the earlier one alone", queued, err)
+	}
+}
+
 // A newer schema than this Flowmon knows is refused, and reopening applies nothing twice.
 func TestMigrations(t *testing.T) {
 	ctx := context.Background()

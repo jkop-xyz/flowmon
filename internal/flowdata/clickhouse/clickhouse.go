@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
@@ -40,29 +41,37 @@ var ErrLostOwnership = errors.New("flowdata: another Flowmon took over this Clic
 
 // Store is the ClickHouse Flow Data engine. It is safe for concurrent use.
 type Store struct {
-	// read serves queries; write serves inserts, drops and replaces. Separate pools, so a
-	// few slow reads can never starve the ingest path of a connection.
+	// read serves the pages' queries and write the inserts, both with a short time limit.
+	// long runs what takes as long as the data does, such as exports, builds, merges and
+	// deletes. Separate pools, so none can starve another of a connection.
 	read, write driver.Conn
+	long        *chconn.Patient
+	pools       []driver.Conn // all of them, and the claim's
 	db          string
 	own         *chconn.Owner
 	closeOnce   sync.Once
 
-	// stageMu serialises the use of the per-instance staging tables, and the builds that
-	// read-modify-write a partition.
-	stageMu sync.Mutex
-	// rewriteMu serialises RewriteDay, whose calls share a staging table per Table, and
-	// arrivals keeps what is written to a day meanwhile.
-	rewriteMu sync.Mutex
+	// stageMu lets one ReplaceDay or build fill its staging table at a time. A store move
+	// replaces every Table of a day at once.
+	stageMu turn
+	// stages numbers the staging tables, so that no two uses share a name.
+	stages atomic.Uint64
+	// rewriteMu serialises RewriteDay, and arrivals keeps what is written to a day meanwhile.
+	rewriteMu turn
 	arrivals  flowdata.Arrivals[dayKey]
 	// domainMu keeps the Domain Rollup builder and a rebuild after reprocessing apart.
-	domainMu sync.Mutex
+	domainMu turn
 	// fillMu serialises FillDomains, whose calls share one scratch table.
-	fillMu sync.Mutex
+	fillMu turn
 
 	mu       sync.Mutex
 	dayLocks map[dayKey]*semaphore.Weighted
 	asns     map[uint32]string
 	dirty    map[dirtyKey]time.Time // partitions of aggregating tables, and when each was last written, since the last Compact
+	// unsettled are the days whose last swap got no answer (settle), and leftover the staging
+	// tables that could not be dropped yet.
+	unsettled map[dayKey]unsettledSwap
+	leftover  []string
 
 	// beforeInsert, set by tests, fails an insert into a table before it is sent.
 	beforeInsert func(table string) error
@@ -83,33 +92,41 @@ var _ flowdata.ReprocessStore = (*Store)(nil)
 // readLimit is the server-side time limit of a read, in seconds.
 const readLimit = 300
 
-// bulkLimit is the limit of a day export or build, which may read a day of raw Flows.
-const bulkLimit = 3600
+// longConns is how many statements of s.long can run at once: the exports of a whole day,
+// which a store move starts together, and some counts and builds beside them.
+var longConns = len(flowdata.Tables) + 8
 
 // Open connects with v (settings that storeengine's ClickHouse Engine().Resolve accepted),
 // creates the database if it is missing, claims it, and applies pending migrations. It
 // closes its connections when it fails.
 func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
-	read, err := chconn.Open(v)
+	pools, err := chconn.OpenPools(v, 4, 4, 2)
 	if err != nil {
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	write, err := chconn.Open(v)
+	long, err := chconn.OpenLong(v, longConns)
 	if err != nil {
-		read.Close()
+		for _, p := range pools {
+			p.Close()
+		}
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	s := &Store{read: read, write: write, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
-		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
-	s.own = chconn.NewOwner(write, s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
-	if err := s.init(ctx); err != nil {
+	s := &Store{read: pools[0], write: pools[1], pools: append(pools, long), db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{}, unsettled: map[dayKey]unsettledSwap{},
+		topBuilt: map[period]bool{}, topDirty: map[period]bool{},
+		stageMu: newTurn(), rewriteMu: newTurn(), domainMu: newTurn(), fillMu: newTurn()}
+	s.own = chconn.NewOwner(pools[2], s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
+	s.long = chconn.NewPatient(long, s.own)
+	if err := s.init(ctx, v[chconn.User]); err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) init(ctx context.Context) error {
+func (s *Store) init(ctx context.Context, user string) error {
+	if err := chconn.CheckRights(ctx, s.read, user, "Flow Data"); err != nil {
+		return err
+	}
 	var exists uint64
 	if err := s.write.QueryRow(ctx, `SELECT count() FROM system.databases WHERE name = ?`, s.db).Scan(&exists); err != nil {
 		return fmt.Errorf("Flow Data: %w", err)
@@ -122,14 +139,19 @@ func (s *Store) init(ctx context.Context) error {
 	if err := s.own.Claim(ctx); err != nil {
 		return err
 	}
-	if err := s.migrate(ctx); err != nil {
-		return err
-	}
 	// A previous run may have died with a fill mutation queued; its scratch table goes next.
 	if err := s.killFillMutations(ctx); err != nil {
 		return err
 	}
 	if err := s.dropStaging(ctx); err != nil {
+		return err
+	}
+	// What an earlier run left running ends before the migrations, which would fill DNS Names
+	// beside it.
+	if err := chconn.EndStatements(ctx, s.read, s.db, "Flow Data", s.dnsNamesFill()...); err != nil {
+		return err
+	}
+	if err := s.migrate(ctx); err != nil {
 		return err
 	}
 	if err := s.loadASNNames(ctx); err != nil {
@@ -142,8 +164,9 @@ func (s *Store) init(ctx context.Context) error {
 func (s *Store) Close() error {
 	s.own.Release()
 	s.closeOnce.Do(func() {
-		s.read.Close()
-		s.write.Close()
+		for _, p := range s.pools {
+			p.Close()
+		}
 	})
 	return nil
 }
@@ -156,8 +179,10 @@ func (s *Store) qual(name string) string { return "`" + s.db + "`." + name }
 // table is the qualified name of a Table's ClickHouse table.
 func (s *Store) table(sp *spec) string { return s.qual(sp.name) }
 
-func (s *Store) stagingName(sp *spec) string {
-	return s.qual("stg_" + s.own.Instance() + "_" + sp.name)
+// stagingName is a new name for a staging table of table name. A statement that was given
+// up on can still run on the server later, and must not find the staging table of another use.
+func (s *Store) stagingName(name string) string {
+	return s.qual(fmt.Sprintf("stg_%s_%d_%s", s.own.Instance(), s.stages.Add(1), name))
 }
 
 // Extra tables, besides the one of each Table.
@@ -200,7 +225,7 @@ func (s *Store) migrations() [][]string {
 }
 
 func (s *Store) migrate(ctx context.Context) error {
-	return chconn.Migrate(ctx, s.write, s.qual("flowdata_migrations"), "Flow Data", s.migrations())
+	return chconn.Migrate(ctx, s.long, s.qual("flowdata_migrations"), "Flow Data", s.migrations())
 }
 
 // SchemaVersion returns the applied schema version.
@@ -220,8 +245,13 @@ func (s *Store) rctx(ctx context.Context) context.Context {
 	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": readLimit, "max_query_size": maxQuerySize}))
 }
 
-func bulk(ctx context.Context) context.Context {
-	return ch.Context(ctx, ch.WithSettings(ch.Settings{"max_execution_time": bulkLimit, "max_partitions_per_insert_block": 0}))
+// exportCtx is for an export, whose rows wait while what they feed is busy. By default the
+// server ends a statement whose client takes nothing for 5 minutes (send_timeout). Two
+// threads keep small what each of a day's exports holds on the server meanwhile.
+func exportCtx(ctx context.Context) context.Context {
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{
+		"send_timeout": int(chconn.Limits[chconn.Export].Seconds()), "max_block_size": exportBatch, "max_threads": 2,
+	}))
 }
 
 // insertCtx lets one insert block span any number of days.
@@ -232,8 +262,8 @@ func insertCtx(ctx context.Context) context.Context {
 // owned fails when another Flowmon has taken the database over.
 func (s *Store) owned() error { return s.own.Err() }
 
-// dropStaging removes the staging tables of runs a crash left behind. Only the owner of
-// the database runs it.
+// dropStaging removes the staging tables an earlier run left behind. Only the owner of the
+// database runs it. It doesn't wait for a swap that still reads one: EndStatements does.
 func (s *Store) dropStaging(ctx context.Context) error {
 	rows, err := s.write.Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND startsWith(name, 'stg_')`, s.db)
 	if err != nil {
@@ -250,7 +280,8 @@ func (s *Store) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		if err := s.write.Exec(ctx, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`")+" SYNC"); err != nil {
+		err := s.long.DropStaging(ctx, s.qual("`"+n+"`"), false)
+		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}
 	}

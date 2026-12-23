@@ -2,6 +2,7 @@ package logstore
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -143,23 +144,27 @@ func (k *Keeper) Once(ctx context.Context) error {
 }
 
 // pruneSources deletes the lines of each Data Source with its own retention that are
-// older than it.
+// older than it. It ends at the first failure, so that an engine that keeps each delete
+// waiting holds the disk budget up only once a run.
 func (k *Keeper) pruneSources(ctx context.Context, now time.Time) error {
 	pr, ok := k.Engine.(SourcePruner)
 	if !ok || k.SourceRetention == nil {
 		return nil
 	}
+	var queued []error
 	for source, keep := range k.SourceRetention() {
 		if keep <= 0 {
 			continue
 		}
 		n, err := pr.PruneSource(ctx, source, now.Add(-keep))
-		if err != nil {
-			return err
+		if errors.Is(err, ErrPruneQueued) {
+			queued = append(queued, err) // took no time, so the others get their turn
+		} else if err != nil {
+			return errors.Join(append(queued, err)...)
 		}
 		if n > 0 {
 			k.logger().Info("retention deleted old lines of a Data Source", "source", source, "lines", n)
 		}
 	}
-	return nil
+	return errors.Join(queued...)
 }

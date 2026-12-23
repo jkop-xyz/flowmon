@@ -507,15 +507,6 @@ func serve(stderr io.Writer) int {
 		logger.Error("stored notification channels unavailable", "err", err)
 	}
 
-	wanInterfaces := func(a netip.Addr) map[string]uint32 {
-		out := map[string]uint32{}
-		for _, i := range ifaceRegistry.Current(a) {
-			if i.Role == interfaces.RoleWAN {
-				out[i.Name] = i.Index
-			}
-		}
-		return out
-	}
 	// The SNMP Data Source that polls an Exporter: an enabled one first.
 	snmpSourceFor := func(a netip.Addr) (datasource.Status, bool) {
 		var found datasource.Status
@@ -685,7 +676,7 @@ func serve(stderr io.Writer) int {
 	nameDevice := deviceNamer(holder)
 	// Rules about the WAN read it as the Overview's WAN load chart does.
 	wanReader := httpserver.NewWANReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: counters,
-		SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: wanInterfaces}})
+		SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: ifaceRegistry.WAN}})
 	// Log Rules write a Data Source by its name, and by its ID once it is gone.
 	sourceName := func(id string) string {
 		for _, src := range sources.List() {
@@ -745,7 +736,7 @@ func serve(stderr io.Writer) int {
 		PublicURL: func() string { return collectionSettings.Current().PublicURL }, Watermark: pipeline.MaxWatermark,
 		Sources: notify.ReportSources{
 			WAN: httpserver.NewWANUsageReader(httpserver.Options{Now: time.Now, Sources: sources, Settings: collectionSettings, InterfaceCounters: counters,
-				SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: wanInterfaces}}),
+				SNMP: &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: ifaceRegistry.WAN}}),
 			Network: func(ctx context.Context, from, to time.Time) ([]flowdata.TrafficRow, error) {
 				return both.MinuteTraffic(ctx, flowdata.TrafficNetwork, from, to, false, "")
 			},
@@ -777,7 +768,7 @@ func serve(stderr io.Writer) int {
 		Interfaces: &httpserver.InterfaceOptions{
 			Registry: ifaceRegistry, Stats: pipeline, Changes: store, Reprocess: reprocessor, RawRetention: func() time.Duration { return collectionSettings.Current().Retention.Raw },
 		},
-		SNMP:   &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: wanInterfaces},
+		SNMP:   &httpserver.SNMPOptions{SourceFor: snmpSourceFor, Store: counters, WAN: ifaceRegistry.WAN},
 		GeoIP:  geoSettings,
 		Remote: &httpserver.RemoteOptions{Store: data, Lookup: resolver, Names: reverseDNS, RDAP: rdap},
 		Hosts:  &httpserver.HostOptions{Store: data, Directory: hostDirectory},
@@ -922,7 +913,7 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 		}
 		start = time.Now()
 		r := retention()
-		dropped, err := flowdata.ApplyRetention(ctx, data, r, time.Now(), pipeline.MaxWatermark())
+		dropped, err := flowdata.ApplyRetention(ctx, data, r, time.Now(), pipeline.LateFor())
 		if err != nil && ctx.Err() == nil {
 			logger.Error("applying retention", "err", err)
 		}
@@ -935,7 +926,7 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 		}
 		if maxBytes > 0 {
 			wasOver := diskCap.Status().Over
-			dropped, err := diskCap.Enforce(ctx, data, maxBytes, time.Now(), pipeline.MaxWatermark())
+			dropped, err := diskCap.Enforce(ctx, data, maxBytes, time.Now(), pipeline.LateFor())
 			if err != nil && ctx.Err() == nil {
 				logger.Error("applying the Flow Store size cap", "err", err)
 			}
@@ -943,7 +934,7 @@ func maintain(ctx context.Context, logger, rollupLog *slog.Logger, store *flowst
 				logger.Warn("the Flow Store size cap dropped data before its retention ended", "tables", dropped, "max_bytes", maxBytes)
 			}
 			if over := diskCap.Status().Over; over && !wasOver {
-				logger.Warn("the Flow Store is over its size cap and nothing more may be dropped: raise FLOWMON_FLOW_STORE_MAX_GB or shorten minute and hour Rollup retention", "max_bytes", maxBytes)
+				logger.Warn("the Flow Store is over its size cap and nothing more may be dropped yet: a raw day is kept for about 3 hours after it ends, for late Flows. If this lasts, raise FLOWMON_FLOW_STORE_MAX_GB or shorten minute and hour Rollup retention", "max_bytes", maxBytes)
 			} else if !over && wasOver {
 				logger.Info("the Flow Store is back under its size cap")
 			}

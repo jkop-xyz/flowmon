@@ -1,6 +1,7 @@
 package flowdata
 
 import (
+	"context"
 	"net/netip"
 	"time"
 )
@@ -69,9 +70,11 @@ func StepFor(rng time.Duration, maxPoints int) time.Duration {
 	return niceSteps[len(niceSteps)-1]
 }
 
-// NewBandwidth validates q and lays out the answer: the step, the store it comes from and
-// one empty point per bucket. An engine adds what it reads with Add.
-func NewBandwidth(q BandwidthQuery) (BandwidthResult, error) {
+// NewBandwidth validates q and lays out the answer: the store it comes from, the step, and
+// one empty point per bucket. The step is the one that fits MaxPoints, or the width of the
+// store's buckets when the finer stores no longer hold the range. An engine passes itself
+// as h, and adds what it reads with Add.
+func NewBandwidth(ctx context.Context, h Holder, q BandwidthQuery) (BandwidthResult, error) {
 	if !q.To.After(q.From) || q.To.Sub(q.From) > MaxRange {
 		return BandwidthResult{}, ErrInvalidRange
 	}
@@ -79,29 +82,34 @@ func NewBandwidth(q BandwidthQuery) (BandwidthResult, error) {
 		q.MaxPoints = 300
 	}
 	step := StepFor(q.To.Sub(q.From), q.MaxPoints)
-	source := sourceForStep(step)
-	if source == SourceRaw && q.To.Sub(q.From) > MaxRawRange {
-		source = SourceMinute
-		step = time.Minute
+	tables := []Table{TableFlows, TableRollupMinute, TableRollupHour}
+	switch {
+	case step >= time.Hour:
+		tables = tables[2:]
+	case step >= time.Minute || q.To.Sub(q.From) > MaxRawRange:
+		tables = tables[1:]
+	}
+	t, err := finest(ctx, h, q.From, q.To, tables...)
+	if err != nil {
+		return BandwidthResult{}, err
+	}
+	source, to := SourceRaw, q.To.UTC()
+	if t != TableFlows {
+		g := Minute
+		if t == TableRollupHour {
+			g = Hour
+		}
+		source, step = Source(g), max(step, g.Bucket())
+		if t != tables[0] {
+			to = bucketEnd(to, g)
+		}
 	}
 	from := q.From.UTC().Truncate(step)
-	to := q.To.UTC()
 	res := BandwidthResult{From: from, To: to, Step: step, StepS: step.Seconds(), Source: source}
 	for t := from; t.Before(to); t = t.Add(step) {
 		res.Points = append(res.Points, BandwidthPoint{Time: t})
 	}
 	return res, nil
-}
-
-// sourceForStep picks the coarsest store whose buckets are no larger than step.
-func sourceForStep(step time.Duration) Source {
-	switch {
-	case step < time.Minute:
-		return SourceRaw
-	case step < time.Hour:
-		return SourceMinute
-	}
-	return SourceHour
 }
 
 // Add counts bytes into the bucket that starts at bucket, as bits per second over the

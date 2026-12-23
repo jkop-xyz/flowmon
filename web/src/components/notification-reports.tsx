@@ -38,6 +38,7 @@ import {
 } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import { notificationChannelsQuery, notificationReportsQuery, notificationUsersQuery, reportSectionsQuery } from "@/lib/queries"
+import { withSaved } from "@/lib/saved"
 
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -163,14 +164,14 @@ function ReportForm({
   channels: Channel[]
   sections: ReportSection[]
   onClose: () => void
-  onSaved: () => void
+  onSaved: (saved: Report) => void
 }) {
   const [v, setV] = useState<ReportInput>(() => (report ? inputOf(report) : blank(channels)))
   const preview = useMutation({ mutationFn: () => previewReport(v) })
   const save = useSaveMutation({
     mutationFn: () => (report ? updateReport(report.id, v) : createReport(v)),
-    onSuccess: () => {
-      onSaved()
+    onSuccess: (saved) => {
+      onSaved(saved)
       onClose()
     },
   }, { success: report ? `${v.name.trim()} saved.` : `${v.name.trim()} added.`, failed: "Couldn't save the Report" })
@@ -428,11 +429,15 @@ export function ReportsTab() {
   const sections = useQuery(reportSectionsQuery())
   // "new", a Report's id, or nothing for a closed sheet.
   const [editing, setEditing] = useState<string | null>(null)
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: notificationReportsQuery().queryKey })
+  const refresh = (saved?: Report) => {
+    const { queryKey } = notificationReportsQuery()
+    if (saved) queryClient.setQueryData(queryKey, (old) => withSaved(old, saved))
+    void queryClient.invalidateQueries({ queryKey })
+  }
   const confirm = useConfirm()
   const remove = useSaveMutation({
     mutationFn: (r: Report) => deleteReport(r.id),
-    onSuccess: refresh,
+    onSuccess: () => refresh(),
   }, { success: (r) => `${r.name} deleted.`, failed: "Couldn't delete the Report" })
   type Change = { report: Report; input: ReportInput }
   const save = useSaveMutation({
@@ -443,21 +448,22 @@ export function ReportsTab() {
     undo: async (c) => {
       // Only "on" or "off" goes back; a rename or a new time since stays.
       const now = queryClient.getQueryData<Report[]>(notificationReportsQuery().queryKey)?.find((r) => r.id === c.report.id) ?? c.report
-      await updateReport(c.report.id, { ...inputOf(now), enabled: c.report.enabled })
-      refresh()
+      refresh(await updateReport(c.report.id, { ...inputOf(now), enabled: c.report.enabled }))
     },
     failed: "Couldn't save the Report",
     show: (c) => reportRowId(c.report.id),
   })
 
   if (reports.isPending || channels.isPending || users.isPending || sections.isPending) return <SectionSkeleton rows={2} />
-  if (reports.isError) return <QueryError title="Couldn't load the Reports" error={reports.error} />
-  if (channels.isError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
-  if (users.isError) return <QueryError title="Couldn't load the users" error={users.error} />
-  if (sections.isError) return <QueryError title="Couldn't load the sections" error={sections.error} />
+  if (reports.isLoadingError) return <QueryError title="Couldn't load the Reports" error={reports.error} />
+  if (channels.isLoadingError) return <QueryError title="Couldn't load the Channels" error={channels.error} />
+  if (users.isLoadingError) return <QueryError title="Couldn't load the users" error={users.error} />
+  if (sections.isLoadingError) return <QueryError title="Couldn't load the sections" error={sections.error} />
+  const stale = reports.error ?? channels.error ?? users.error ?? sections.error
   const edited = reports.data.find((r) => r.id === editing)
   return (
     <div className="flex flex-col gap-4">
+      {stale && <QueryError title="Couldn't refresh the Reports" error={stale} />}
       <Section
         description="A summary that arrives on a schedule, such as last week's WAN usage."
         hintLabel="Reports"

@@ -16,7 +16,8 @@ var estimateColumns = strings.NewReplacer("bytes_rx", "estimated_rx", "bytes_tx"
 // Top ranks Local Hosts, protocols, Service Ports, countries or ASN Owners by bytes, and
 // orders equal totals by the value ranked (columns 1, 3, 4, 5 and 6 of g: host, protocol,
 // Service Port, country, ASN), so a Limit keeps the same ones every time. Ranges of a day
-// or more are answered from hour Rollups, shorter ones from minute Rollups.
+// or more are answered from hour Rollups, shorter ones from minute Rollups
+// while those still hold the range.
 func (s *Store) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {
 	if err := q.Normalize(); err != nil {
 		return flowdata.TopResult{}, err
@@ -28,7 +29,10 @@ func (s *Store) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResul
 		}
 		return r.AsTop(), nil
 	}
-	g, res := q.Rollups()
+	g, res, err := q.Rollups(ctx, s)
+	if err != nil {
+		return flowdata.TopResult{}, err
+	}
 	from, to := res.From, res.To
 	if q.Dimension == flowdata.TopDevices {
 		return s.topDevices(ctx, q, g, res, q.Devices)

@@ -92,7 +92,7 @@ func TestSourcePollsIntoInterfaceCounters(t *testing.T) {
 	if err != nil || len(ifs) != 1 || ifs[0].Speed != 1_000_000_000 || ifs[0].Alias != "WAN" {
 		t.Fatalf("interfaces %+v %v", ifs, err)
 	}
-	pts, err := store.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	pts, _, err := store.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
 	if err != nil || len(pts) < 2 || pts[0].InBps != 1_000_000 {
 		t.Errorf("points %+v %v; want 1 Mbit/s from the second poll on", pts, err)
 	}
@@ -263,7 +263,7 @@ func TestFailedWriteIsSentAgain(t *testing.T) {
 	if len(w.written) < 3 || !reflect.DeepEqual(w.written[0], w.written[1]) {
 		t.Fatalf("writes %+v; want the failed batch sent again unchanged", w.written)
 	}
-	mins, err := store.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	mins, _, err := store.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestFailedWriteIsSentAgain(t *testing.T) {
 	for _, p := range mins {
 		minute += p.InOctets
 	}
-	hours, err := store.InterfaceSeries(ctx, "sw1", 1, t0.Truncate(24*time.Hour), t0.Truncate(24*time.Hour).Add(24*time.Hour))
+	hours, _, err := store.InterfaceSeries(ctx, "sw1", 1, t0.Truncate(24*time.Hour), t0.Truncate(24*time.Hour).Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

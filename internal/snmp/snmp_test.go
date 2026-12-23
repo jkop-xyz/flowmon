@@ -10,6 +10,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/interfaces"
 	"github.com/jkop-xyz/flowmon/internal/secret"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
 )
@@ -28,6 +29,13 @@ func openStore(t *testing.T) *storetest.Stores {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+// byName reads an Interface's hours by its name.
+type byName struct{ *storetest.Stores }
+
+func (s byName) SNMPHours(ctx context.Context, exporter netip.Addr, iface interfaces.Interface, from, to time.Time) ([]flowdata.SNMPHour, error) {
+	return s.Stores.SNMPHours(ctx, exporter, iface.Name, from, to)
 }
 
 func TestReconcile(t *testing.T) {
@@ -49,7 +57,7 @@ func TestReconcile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reps, err := Reconcile(ctx, store, exp, map[string]uint32{"ether1": 1}, 14, now)
+	reps, err := Reconcile(ctx, byName{store}, exp, []interfaces.Interface{{Index: 1, Name: "ether1"}}, 14, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +75,7 @@ func TestReconcile(t *testing.T) {
 		t.Error("three hours above 15% must warn")
 	}
 	// Only two bad hours: no warning yet.
-	reps, _ = Reconcile(ctx, store, exp, map[string]uint32{"ether1": 1}, 14, t0.Add(4*time.Hour).Add(10*time.Minute))
+	reps, _ = Reconcile(ctx, byName{store}, exp, []interfaces.Interface{{Index: 1, Name: "ether1"}}, 14, t0.Add(4*time.Hour).Add(10*time.Minute))
 	if reps[0].Warning {
 		t.Error("two bad hours must not warn")
 	}
@@ -141,7 +149,7 @@ func contains(s, sub string) bool {
 // With SNMP on and no WAN Interface marked yet, the report is an empty list, not
 // null: the Sources page reads its length.
 func TestReconcileWithoutWANInterfacesIsAnEmptyList(t *testing.T) {
-	reps, err := Reconcile(ctx, openStore(t), exp, map[string]uint32{}, 14, t0)
+	reps, err := Reconcile(ctx, byName{openStore(t)}, exp, nil, 14, t0)
 	if err != nil {
 		t.Fatal(err)
 	}

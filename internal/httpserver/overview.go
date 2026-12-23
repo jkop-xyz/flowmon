@@ -11,6 +11,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/auth"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	"github.com/jkop-xyz/flowmon/internal/flowstore"
 
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/snmp"
@@ -175,8 +176,8 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 		if !ok {
 			continue
 		}
-		names := opts.SNMP.WAN(e)
-		if len(names) == 0 {
+		wans := opts.SNMP.WAN(e)
+		if len(wans) == 0 {
 			continue
 		}
 		ifs, err := is.SNMPInterfaces(ctx, src.ID)
@@ -187,20 +188,32 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 		if err != nil {
 			return nil, err
 		}
-		for _, i := range ifs {
-			if _, isWAN := names[i.Name]; !isWAN {
+		// Interface numbers mean something only on the Exporter this source polls. The numbers
+		// an Interface has had each hold a part of its counters, and are one line.
+		var numbers []uint32
+		for _, w := range wans {
+			rows := slices.DeleteFunc(w.SNMP(ifs), func(i flowstore.SNMPInterface) bool { return slices.Contains(numbers, i.IfIndex) })
+			if len(rows) == 0 {
 				continue
 			}
-			wan.Interfaces = append(wan.Interfaces, wanInterfaceJSON{src.ID, src.Name, i.IfIndex, i.Name, i.Speed})
+			latest := slices.MaxFunc(rows, func(a, b flowstore.SNMPInterface) int { return a.LastSeen.Compare(b.LastSeen) })
+			wan.Interfaces = append(wan.Interfaces, wanInterfaceJSON{src.ID, src.Name, latest.IfIndex, w.Name, latest.Speed})
+			speed += latest.Speed
+			for _, i := range rows {
+				numbers = append(numbers, i.IfIndex)
+				refs = append(refs, flowdata.InterfaceRef{Source: src.ID, IfIndex: i.IfIndex})
+			}
 			if !slices.Contains(exporters, e) {
 				exporters = append(exporters, e)
 			}
-			refs = append(refs, flowdata.InterfaceRef{Source: src.ID, IfIndex: i.IfIndex})
-			speed += i.Speed
-			pts, err := is.InterfaceSeries(ctx, src.ID, i.IfIndex, from, to)
+		}
+		for _, number := range numbers {
+			pts, step, err := is.InterfaceSeries(ctx, src.ID, number, from, to)
 			if err != nil {
 				return nil, err
 			}
+			// The same for every Interface: it depends on the range and on what is still kept.
+			wan.StepSeconds = int(step.Seconds())
 			var covered float64
 			for _, p := range pts {
 				wan.Total.InBytes += p.InOctets
@@ -218,7 +231,7 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 				w.OutBytes += p.OutOctets
 			}
 			wan.Total.Seconds = max(wan.Total.Seconds, covered)
-			if n, ok := latest[i.IfIndex]; ok && opts.Now().Sub(n.At) < recentlyPolled {
+			if n, ok := latest[number]; ok && opts.Now().Sub(n.At) < recentlyPolled {
 				now.InBps += n.InBps
 				now.OutBps += n.OutBps
 				if n.At.After(now.T) {

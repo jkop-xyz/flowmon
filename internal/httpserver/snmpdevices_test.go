@@ -44,8 +44,8 @@ func (f fakeInterfaces) InterfacesNow(context.Context, string, time.Time) (map[u
 	return map[uint32]flowdata.InterfaceNow{1: {IfIndex: 1, At: f.now.Add(-time.Minute), InBps: 250_000_000, OutBps: 20_000_000, HourErrors: 3}}, nil
 }
 
-func (f fakeInterfaces) InterfaceSeries(_ context.Context, _ string, idx uint32, _, _ time.Time) ([]flowdata.InterfacePoint, error) {
-	return []flowdata.InterfacePoint{{T: f.now, InBps: float64(idx)}}, nil
+func (f fakeInterfaces) InterfaceSeries(_ context.Context, _ string, idx uint32, _, _ time.Time) ([]flowdata.InterfacePoint, time.Duration, error) {
+	return []flowdata.InterfacePoint{{T: f.now, InBps: float64(idx)}}, time.Minute, nil
 }
 
 func (f fakeInterfaces) LatestHealth(context.Context, string) (map[string]flowdata.HealthNow, error) {

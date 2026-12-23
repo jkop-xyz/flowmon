@@ -154,7 +154,8 @@ func testDaysMove(t *testing.T, newEngine NewEngine) {
 			return s.DNSSummary(ctx, flowdata.DNSFilter{From: day, To: day.Add(24 * time.Hour)})
 		},
 		"interfaces": func(s flowdata.Store) (any, error) {
-			return s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(time.Hour*24))
+			pts, _, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(time.Hour*24))
+			return pts, err
 		},
 		"health": func(s flowdata.Store) (any, error) { return s.HealthSeries(ctx, "ap", day, day.Add(24*time.Hour)) },
 		"remotes": func(s flowdata.Store) (any, error) {

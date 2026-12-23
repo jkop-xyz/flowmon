@@ -7,140 +7,17 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
-	"net"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
-	"github.com/jkop-xyz/flowmon/internal/storeengine"
 	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 	"github.com/jkop-xyz/flowmon/internal/storeengine/clickhousetest"
 )
-
-// proxy stands between Flowmon and the test server, so a test can take the server away
-// without stopping it for the other tests.
-type proxy struct {
-	t        *testing.T
-	addr, to string
-
-	mu    sync.Mutex
-	ln    net.Listener
-	conns map[net.Conn]bool
-	// The next losing connections that send marker don't hear the server's answer to it.
-	marker []byte
-	losing int
-}
-
-func newProxy(t *testing.T, v storeengine.Values) (*proxy, storeengine.Values) {
-	t.Helper()
-	p := &proxy{t: t, addr: "127.0.0.1:0", to: net.JoinHostPort(v[chconn.Host], v[chconn.Port]), conns: map[net.Conn]bool{}}
-	p.up()
-	t.Cleanup(p.down)
-	via := maps.Clone(v)
-	via[chconn.Host], via[chconn.Port], _ = net.SplitHostPort(p.addr)
-	return p, via
-}
-
-// up accepts connections, on the same port every time.
-func (p *proxy) up() {
-	p.t.Helper()
-	ln, err := net.Listen("tcp", p.addr)
-	if err != nil {
-		p.t.Fatal(err)
-	}
-	p.mu.Lock()
-	p.ln, p.addr = ln, ln.Addr().String()
-	p.mu.Unlock()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go p.serve(c)
-		}
-	}()
-}
-
-// down refuses connections and breaks the open ones.
-func (p *proxy) down() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.ln.Close()
-	for c := range p.conns {
-		c.Close()
-	}
-	clear(p.conns)
-}
-
-// lose lets the server store the next insert that has marker in it, and loses its answer,
-// as many times as given.
-func (p *proxy) lose(marker string, times int) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.marker, p.losing = []byte(marker), times
-}
-
-func (p *proxy) left() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.losing
-}
-
-func (p *proxy) serve(c net.Conn) {
-	defer c.Close()
-	s, err := net.Dial("tcp", p.to)
-	if err != nil {
-		return
-	}
-	defer s.Close()
-	p.mu.Lock()
-	p.conns[c], p.conns[s] = true, true
-	p.mu.Unlock()
-	swallow := make(chan struct{})
-	go func() {
-		buf := make([]byte, 1<<20)
-		for {
-			n, err := c.Read(buf)
-			if n > 0 {
-				p.mu.Lock()
-				if p.losing > 0 && bytes.Contains(buf[:n], p.marker) {
-					p.losing--
-					close(swallow)
-				}
-				p.mu.Unlock()
-				if _, err := s.Write(buf[:n]); err != nil {
-					break
-				}
-			}
-			if err != nil {
-				break
-			}
-		}
-		s.Close()
-	}()
-	buf := make([]byte, 64<<10)
-	for {
-		n, err := s.Read(buf)
-		if err != nil {
-			return
-		}
-		select {
-		case <-swallow:
-			return // the server has answered the insert, and the client never hears it
-		default:
-		}
-		if _, err := c.Write(buf[:n]); err != nil {
-			return
-		}
-	}
-}
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
@@ -167,7 +44,7 @@ func messages(t *testing.T, e logstore.Engine) []string {
 // While the server can't be reached, lines the Queue took wait in it and are stored once,
 // when it is back.
 func TestQueueKeepsLinesThroughAnOutage(t *testing.T) {
-	p, v := newProxy(t, clickhousetest.NewDatabase(t))
+	p, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
 	e := open(t, v)
 	q := logstore.NewQueue(logstore.NewRouter(e, quiet()), logstore.QueueOptions{Logger: quiet()})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -188,12 +65,12 @@ func TestQueueKeepsLinesThroughAnOutage(t *testing.T) {
 	if err := q.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p.down()
+	p.Down()
 	send(50)
 	if got := q.Stats().Queued; got != 50 {
 		t.Errorf("%d lines queued while the server is away, want 50", got)
 	}
-	p.up()
+	p.Up()
 	send(10)
 	if err := q.Close(ctx); err != nil {
 		t.Fatal(err)
@@ -209,12 +86,12 @@ func TestQueueKeepsLinesThroughAnOutage(t *testing.T) {
 // The server stores a batch and the answer never arrives, twice in a row. The batch, which
 // spans several days, is stored once.
 func TestLostAnswerStoresTheBatchOnce(t *testing.T) {
-	p, v := newProxy(t, clickhousetest.NewDatabase(t))
+	p, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
 	e := open(t, v)
 	q := logstore.NewQueue(logstore.NewRouter(e, quiet()), logstore.QueueOptions{Logger: quiet()})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	p.lose("7c1f-marker", 2)
+	p.Lose("7c1f-marker", 2)
 	var ls []logstore.LogLine
 	var want []string
 	for i := range 40 {
@@ -228,7 +105,7 @@ func TestLostAnswerStoresTheBatchOnce(t *testing.T) {
 	if err := q.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if left := p.left(); left != 0 {
+	if left := p.Left(); left != 0 {
 		t.Fatalf("%d answers were not lost, so nothing was tested", left)
 	}
 	if got := messages(t, e); !slices.Equal(got, want) {
@@ -251,22 +128,35 @@ func TestEveryFailureCanBeTriedAgain(t *testing.T) {
 		}
 	}
 	exec("GRANT ALL ON " + db + ".* TO " + name)
-	exec("GRANT SELECT ON system.* TO " + name)
-	p, v := newProxy(t, user)
+	exec("GRANT SELECT ON system.parts, SELECT ON system.mutations, SELECT ON system.processes TO " + name)
+	p, v := clickhousetest.NewProxy(t, user)
 	e := open(t, v)
 	var want []string
-	// A session keeps the settings and the login it began with.
-	reconnect := func() { p.down(); p.up() }
+	// A session keeps the settings and the login it began with. On a busy host the client can
+	// take a while to see that its old one is gone.
+	reconnect := func() {
+		t.Helper()
+		p.Down()
+		p.Up()
+		for range 50 {
+			err := e.write.Ping(ctx)
+			var answer *ch.Exception
+			if err == nil || errors.As(err, &answer) {
+				return
+			}
+		}
+		t.Fatal("no new session")
+	}
 	// Each step breaks something, and undo mends it.
 	for _, s := range []struct {
 		name            string
 		do, undo        func()
 		answered, maybe bool
 	}{
-		{"server away", p.down, p.up, false, false},
+		{"server away", p.Down, p.Up, false, false},
 		{"over the memory limit", func() { exec("ALTER USER " + name + " SETTINGS max_memory_usage = 1"); reconnect() },
 			func() { exec("ALTER USER " + name + " SETTINGS NONE"); reconnect() }, true, true},
-		{"answer lost", func() { p.lose("answer lost", 1) }, func() {}, false, true},
+		{"answer lost", func() { p.Lose("answer lost", 1) }, func() {}, false, true},
 		{"right taken away", func() { exec("REVOKE INSERT ON " + db + ".log_lines FROM " + name) },
 			func() { exec("GRANT INSERT ON " + db + ".log_lines TO " + name) }, true, false},
 		{"quota used up", func() {
@@ -310,7 +200,7 @@ func TestEveryFailureCanBeTriedAgain(t *testing.T) {
 
 // StoredDays finds which days of a batch are there, whatever the client was told.
 func TestStoredDays(t *testing.T) {
-	p, v := newProxy(t, clickhousetest.NewDatabase(t))
+	p, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
 	e := open(t, v)
 	ctx := context.Background()
 	today := time.Now().UTC()
@@ -319,15 +209,15 @@ func TestStoredDays(t *testing.T) {
 	}
 	batch := []logstore.LogLine{{Time: today, Message: "mark-1"}, {Time: today.AddDate(0, 0, -1), Message: "mark-2"}}
 	id := logstore.WithBatchID(ctx, "b")
-	p.down()
+	p.Down()
 	if err := e.Append(id, batch); !errors.Is(err, logstore.ErrNoAnswer) {
 		t.Fatal(err)
 	}
-	p.up()
+	p.Up()
 	if days, err := e.StoredDays(ctx, "b"); err != nil || len(days) != 0 {
 		t.Errorf("stored days %v, %v; want none", days, err)
 	}
-	p.lose("mark-1", 1)
+	p.Lose("mark-1", 1)
 	if err := e.Append(id, batch); !errors.Is(err, logstore.ErrMaybeStored) {
 		t.Fatal(err)
 	}
@@ -381,10 +271,10 @@ func TestAFullQueueDrainsIntoASmallServer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, v := newProxy(t, user)
+	p, v := clickhousetest.NewProxy(t, user)
 	e := open(t, v)
 	q := logstore.NewQueue(logstore.NewRouter(e, quiet()), logstore.QueueOptions{Logger: quiet()})
-	p.down()
+	p.Down()
 	var want []string
 	for i := range 1200 {
 		var b bytes.Buffer
@@ -397,7 +287,7 @@ func TestAFullQueueDrainsIntoASmallServer(t *testing.T) {
 		}
 		want = append(want, b.String())
 	}
-	p.up()
+	p.Up()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	tooBig := false

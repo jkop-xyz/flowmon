@@ -19,6 +19,19 @@ import (
 // The lock is a weighted semaphore, which a context can cancel: ingest stops waiting when
 // Flowmon stops.
 
+// turn is a mutex whose wait a context can end, for the same reason: what holds one may
+// wait on the server for a long time.
+type turn struct{ s *semaphore.Weighted }
+
+func newTurn() turn { return turn{semaphore.NewWeighted(1)} }
+
+func (t turn) take(ctx context.Context) (done func(), err error) {
+	if err := t.s.Acquire(ctx, 1); err != nil {
+		return nil, err
+	}
+	return func() { t.s.Release(1) }, nil
+}
+
 type dayKey struct{ table, id string }
 
 // exclusive is the weight of an exclusive hold: more than any number of shared ones.
@@ -53,8 +66,8 @@ func sortedKeys(keys []dayKey) []dayKey {
 	return uniq
 }
 
-// acquire holds every key with weight n until the returned function is called. It gives
-// up, holding nothing, when ctx ends first.
+// acquire holds every key with weight n until the returned function is called, once no swap
+// of theirs is under way on the server. It gives up, holding nothing, when ctx ends first.
 func (s *Store) acquire(ctx context.Context, keys []dayKey, n int64) (unlock func(), err error) {
 	uniq := sortedKeys(keys)
 	var held []*semaphore.Weighted
@@ -70,6 +83,12 @@ func (s *Store) acquire(ctx context.Context, keys []dayKey, n int64) (unlock fun
 			return nil, err
 		}
 		held = append(held, l)
+	}
+	for _, k := range uniq {
+		if err := s.settle(ctx, k); err != nil {
+			release()
+			return nil, err
+		}
 	}
 	return release, nil
 }

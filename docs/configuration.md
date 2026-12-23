@@ -18,7 +18,7 @@ Flowmon is set with environment variables. All of them are optional: with none s
 | `FLOWMON_LOG_STORE_MEMORY_LIMIT` | `512MB` | DuckDB memory limit for the Log Store |
 | `FLOWMON_LOG_STORE_THREADS` | `2` | DuckDB threads for the Log Store. Kept low so a log search leaves CPU for collection |
 | `FLOWMON_LOG_STORE_MAX_GB` | no budget | Keep the Log Store under this many GiB, e.g. `10`, by dropping the oldest days of logs before their retention ends (see the [deploy guide](deploy.md)) |
-| `FLOWMON_RETENTION_RAW` | `7d` | How long raw Flows are kept (whole days are dropped) |
+| `FLOWMON_RETENTION_RAW` | `7d` | How long raw Flows are kept (whole days are dropped). Charts of an older window use minute Rollups, then hour Rollups |
 | `FLOWMON_RETENTION_MINUTE` | `90d` | How long minute Rollups are kept |
 | `FLOWMON_RETENTION_HOUR` | `730d` | How long hour Rollups are kept |
 | `FLOWMON_RETENTION_DNS` | `7d` | How long DNS Queries from DNS Data Sources (such as AdGuard Home) are kept (whole days are dropped) |
@@ -73,7 +73,7 @@ Flowmon decodes IPFIX, NetFlow v9 and NetFlow v5 on any of its UDP ports; each d
 
 Biflow exporters (RFC 5103, such as YAF) send both directions of a connection in one record. Flowmon stores each as two Flows, one per direction, so they count the same as from exporters that send each direction separately.
 
-Exporters that sample packets (count 1 in N) are supported: Flowmon reads the rate from the records, the exporter's Options records or the NetFlow v5 header, and scales bytes and packets up by N. An exporter that samples without saying so can have its rate set on the Sources page. Sampled traffic is an estimate, and charts, lists and the Flow Explorer mark it with ≈. Counting every packet (sampling off) is more accurate where the router can afford it.
+Exporters that sample packets (count 1 in N) are supported: Flowmon reads the rate from the records, the exporter's Options records or the NetFlow v5 header, and scales bytes and packets up by N. An exporter that samples without saying so can have its rate set on the Sources page. A rate the exporter states wins over that one until the exporter's Options records state 0, which means sampling is switched off. A 0 in a flow record itself says nothing. Sampled traffic is an estimate, and charts, lists and the Flow Explorer mark it with ≈. Counting every packet (sampling off) is more accurate where the router can afford it.
 
 ## Debug capture
 

@@ -183,15 +183,16 @@ func (s *Store) compactIfaceTable(ctx context.Context, name string) error {
 	return tx.Commit()
 }
 
-// InterfaceSeries returns an interface's counters over [from, to): minute buckets for
-// ranges under a day, hour buckets otherwise. Buckets without samples are left out.
-func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, error) {
+// InterfaceSeries returns an interface's counters over [from, to), and how wide the buckets
+// are: a minute for ranges under a day, an hour otherwise or where the minutes are gone
+// (flowdata.CounterGranularity). Buckets without samples are left out.
+func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, time.Duration, error) {
 	if !to.After(from) || to.Sub(from) > flowdata.MaxRange {
-		return nil, flowdata.ErrInvalidRange
+		return nil, 0, flowdata.ErrInvalidRange
 	}
-	g := flowdata.Minute
-	if to.Sub(from) >= 24*time.Hour {
-		g = flowdata.Hour
+	g, err := flowdata.CounterGranularity(ctx, s, from, to)
+	if err != nil {
+		return nil, 0, err
 	}
 	s.mu.Lock()
 	var parts []string
@@ -203,14 +204,14 @@ func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint
 	s.mu.Unlock()
 	out := []flowdata.InterfacePoint{}
 	if len(parts) == 0 {
-		return out, nil
+		return out, g.Bucket(), nil
 	}
 	sort.Strings(parts)
 	rows, err := s.db.QueryContext(ctx, `SELECT bucket, sum(in_octets), sum(out_octets), sum(in_errors + out_errors), sum(in_discards + out_discards), sum(seconds)
 		FROM (`+strings.Join(parts, ` UNION ALL `)+`) WHERE source = ? AND if_index = ? AND bucket >= ? AND bucket < ?
 		GROUP BY bucket ORDER BY bucket`, source, ifIndex, from.UTC().Truncate(g.Bucket()), to.UTC())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -218,7 +219,7 @@ func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint
 		var in, outB float64
 		var secs float64
 		if err := rows.Scan(&p.T, &in, &outB, &p.Errors, &p.Discards, &secs); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		p.T = p.T.UTC()
 		p.InOctets, p.OutOctets = in, outB
@@ -228,7 +229,7 @@ func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint
 		p.Coverage = min(secs/g.Bucket().Seconds(), 1)
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	return out, g.Bucket(), rows.Err()
 }
 
 // completeHour is how many seconds of an hour polling must cover for Reconciliation to

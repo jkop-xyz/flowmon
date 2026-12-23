@@ -123,6 +123,39 @@ func TestPingMissingRight(t *testing.T) {
 	}
 }
 
+// Each system table Flowmon reads needs a grant, and Test gives the ones to run.
+func TestPingMissingSystemTables(t *testing.T) {
+	admin := clickhousetest.NewDatabase(t)
+	conn := clickhousetest.Open(t, admin)
+	u := clickhousetest.NewUser(t, admin, "pw")
+	exec := func(q string) {
+		t.Helper()
+		if err := conn.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("GRANT ALL ON " + admin[clickhouse.Database] + ".* TO " + u[clickhouse.User])
+	missing := []string{}
+	for _, table := range []string{"processes", "mutations", "parts"} {
+		missing = append(missing, "GRANT SELECT ON system."+table+" TO "+u[clickhouse.User])
+	}
+	for i := range missing {
+		r := ping(t, u)
+		if r.Outcome != storeengine.MissingRight {
+			t.Fatalf("%+v", r)
+		}
+		for j, g := range missing {
+			if strings.Contains(r.Message, g) != (j >= i) {
+				t.Errorf("with %d granted the message is %q", i, r.Message)
+			}
+		}
+		exec(missing[i])
+	}
+	if r := ping(t, u); r.Outcome != storeengine.OK {
+		t.Errorf("with every grant: %+v", r)
+	}
+}
+
 func TestPingMissingCreateDatabase(t *testing.T) {
 	admin := clickhousetest.Server(t)
 	u := clickhousetest.NewUser(t, admin, "pw")

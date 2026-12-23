@@ -164,7 +164,8 @@ function OverCapBanner({ s }: { s: FlowStoreCapStatus }) {
       <AlertDescription>
         <p>
           It takes {formatBytes(s.usedBytes)} of the {formatBytes(s.maxBytes)} FLOWMON_FLOW_STORE_MAX_GB allows, and
-          everything the cap may drop is gone, so it keeps growing. See the{" "}
+          nothing more may be dropped now. A raw day goes about 3 hours after it ends; if this lasts longer, the Flow Store
+          keeps growing. See the{" "}
           <Link to="/settings#flow-store" className="underline underline-offset-4">
             Flow Store
           </Link>{" "}

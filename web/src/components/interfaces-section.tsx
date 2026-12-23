@@ -31,6 +31,8 @@ import {
 } from "@/lib/api"
 import { roleHelp, snmpAndRoles } from "@/lib/classification-help"
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format"
+import { changed, choose, leftAfter, shown, typeText, without, type Edits } from "@/lib/edits"
+import { namesOf, renumbered, rolesOf, suggestion, type Roles } from "@/lib/interface-edits"
 import { useSaveMutation } from "@/lib/query-client"
 import { interfacesQuery } from "@/lib/queries"
 
@@ -63,7 +65,7 @@ export function InterfacesSection({
       </Section>
     )
   }
-  if (query.isError) {
+  if (query.isLoadingError) {
     return (
       <Section>
         <SectionHeading title="Interfaces" />
@@ -71,17 +73,20 @@ export function InterfacesSection({
       </Section>
     )
   }
-  // Remount the editor when the saved state changes, so drafts start from it.
-  const key = `${query.data.classificationMode}|${query.data.interfaces.map((i) => `${i.index}:${i.role}`).join(",")}`
-  return <InterfacesEditor
-      key={key}
-      address={address}
-      data={query.data}
-      now={query.dataUpdatedAt}
-      setup={setup}
-      lastPacket={lastPacket}
-      onSkip={onSkip}
-    />
+  return (
+    <>
+      {query.isError && <QueryError title="Couldn't refresh the Interfaces" error={query.error} />}
+      <InterfacesEditor
+        key={address}
+        address={address}
+        data={query.data}
+        now={query.dataUpdatedAt}
+        setup={setup}
+        lastPacket={lastPacket}
+        onSkip={onSkip}
+      />
+    </>
+  )
 }
 
 /** How long setup waits for the first Flows before it says the router may not be exporting. */
@@ -123,12 +128,71 @@ function NoFlowsYet({ lastPacket, now, onSkip }: { lastPacket?: string; now: num
   )
 }
 
-/** The Interface Role each number holds, starting from the saved ones. In setup an unmarked WAN starts as the suggested Interface. */
-function startingRoles(data: InterfacesResponse, setup: boolean): Record<number, InterfaceRole> {
-  const roles = Object.fromEntries(data.interfaces.map((i) => [i.index, i.role]))
-  const suggested = data.interfaces.find((i) => i.suggestedWan)
-  if (setup && suggested && !data.interfaces.some((i) => i.role === "wan") && !suggested.role) roles[suggested.index] = "wan"
-  return roles
+/**
+ * One save of an Exporter's Interfaces at a time: each answer has the whole list, so one built
+ * before another save must not arrive after it. The last name typed is also the one that stays.
+ */
+const saveScope = (address: string) => ({ id: `interfaces-${address}` })
+
+/**
+ * The names typed for Interfaces, by number, kept until they are saved: when the field loses
+ * focus, on Enter, or on the way out of the page. A field with nothing typed shows the server's
+ * name and never saves one. A name whose save failed stays, to try again.
+ */
+function useTypedNames(address: string, interfaces: InterfaceView[], onSaved: (next: InterfacesResponse) => void) {
+  const [typed, setTyped] = useState<Edits<string>>({})
+  // By Interface: another one's save says nothing about a name that failed.
+  const [errors, setErrors] = useState<Record<string, Error | null>>({})
+  const setError = (index: string | number, error: Error | null) => setErrors((now) => ({ ...now, [index]: error }))
+  // Names on their way to the server, so Enter, then leaving the field, saves once.
+  const sending = useRef<Record<number, string>>({})
+  const saved = namesOf(interfaces)
+  const unsaved = changed(typed, saved)
+  const rename = useSaveMutation({
+    mutationFn: (v: { index: number; name: string }) => setInterfaceName(address, v.index, v.name),
+    onSuccess: (next, { index, name }) => {
+      onSaved(next)
+      setError(index, null)
+      setTyped((now) => leftAfter(now, { [index]: { value: name, from: name } }, namesOf(next.interfaces)))
+    },
+    onError: (error, { index }) => setError(index, error),
+    onSettled: (_next, _error, { index, name }) => {
+      if (sending.current[index] === name) delete sending.current[index]
+    },
+    scope: saveScope(address),
+  }, {
+    success: ({ index, name }) => `Interface ${index} named ${name.trim()}.`,
+    failed: ({ index }) => `Couldn't name interface ${index}`,
+    show: ({ index }) => `interface-name-${index}`,
+  })
+  const forget = (indexes: Iterable<string | number>) => {
+    setTyped((now) => without(now, indexes))
+    for (const index of indexes) setError(index, null)
+  }
+  const commit = ({ index }: InterfaceView) => {
+    // While a save is under way, going back to the name it replaces is a change too.
+    const name = (index in sending.current ? typed : unsaved)[index]?.value
+    if (name === undefined || sending.current[index] === name) return
+    if (!name.trim()) return forget([index])
+    sending.current[index] = name
+    setError(index, null)
+    rename.mutate({ index, name })
+  }
+  // Leaving the page brings no blur, so what is still typed is saved here, for the Interfaces
+  // that are still listed.
+  const commitAll = useRef(() => {})
+  useEffect(() => {
+    commitAll.current = () => interfaces.forEach(commit)
+  })
+  useEffect(() => () => commitAll.current(), [])
+  const names = shown(typed, saved)
+  return {
+    shown: (i: InterfaceView) => names[i.index],
+    type: (i: InterfaceView, name: string) => setTyped((now) => typeText(now, saved, String(i.index), name)),
+    commit,
+    forget,
+    errorOf: (index: number) => (index in unsaved ? (errors[index] ?? null) : null),
+  }
 }
 
 function InterfacesEditor({
@@ -147,29 +211,66 @@ function InterfacesEditor({
   onSkip?: () => void
 }) {
   const queryClient = useQueryClient()
-  const [mode, setMode] = useState<ClassificationMode>(data.classificationMode)
-  const [roles, setRoles] = useState(() => startingRoles(data, setup))
-  const refresh = (next: InterfacesResponse) => queryClient.setQueryData(interfacesQuery(address).queryKey, next)
-  const rowProps = (i: InterfaceView): RowProps => ({
-    address,
-    iface: i,
-    role: roles[i.index] ?? "",
-    onRole: (role) => setRoles({ ...roles, [i.index]: role }),
-    onSaved: refresh,
-  })
-
+  // Only what the person changed and hasn't saved is kept here. The rest is the server's, so what a
+  // poll brings shows at once and is never saved over.
+  const [pickedMode, setPickedMode] = useState<ClassificationMode>()
+  // undefined while no role was picked: setup then still shows its suggestion. The first pick takes
+  // the suggestion along, so it neither goes away nor moves to another Interface from then on.
+  const [picks, setPicks] = useState<Edits<InterfaceRole>>()
+  const mode = pickedMode ?? data.classificationMode
+  const savedRoles = rolesOf(data.interfaces)
+  const picked = picks ?? suggestion(data, setup)
+  const roles = shown(picked, savedRoles)
+  const setLeftPicks = (left: (now: Edits<InterfaceRole>) => Edits<InterfaceRole>) =>
+    setPicks((now) => {
+      const next = left(now ?? {})
+      return Object.keys(next).length > 0 ? next : undefined
+    })
+  const refresh = (next: InterfacesResponse) => {
+    const { queryKey } = interfacesQuery(address)
+    queryClient.setQueryData(queryKey, next)
+    // Also stops a poll that left before the save, which would put the old state back.
+    void queryClient.invalidateQueries({ queryKey })
+  }
+  const names = useTypedNames(address, data.interfaces, refresh)
+  // An edit belongs to an Interface, not to its number: when the Exporter numbers them anew, the
+  // edits of the numbers that changed hands go. The last name of one not listed now is kept.
+  const [known, setKnown] = useState({ interfaces: data.interfaces, names: namesOf(data.interfaces) })
+  if (known.interfaces !== data.interfaces) {
+    const moved = renumbered(known.names, data.interfaces)
+    const still = Object.entries(known.names).filter(([index]) => !moved.has(index))
+    setKnown({ interfaces: data.interfaces, names: { ...Object.fromEntries(still), ...namesOf(data.interfaces) } })
+    if (moved.size > 0) {
+      names.forget(moved)
+      setLeftPicks((now) => without(now, moved))
+    }
+  }
   const save = useSaveMutation({
-    mutationFn: () => setClassification(address, mode, roles),
-    onSuccess: (next) => {
+    mutationFn: (v: { mode: ClassificationMode; roles: Roles; picks: Edits<InterfaceRole> }) =>
+      setClassification(address, v.mode, v.roles),
+    onSuccess: (next, sent) => {
       refresh(next)
+      setPickedMode((now) => (now === sent.mode ? undefined : now))
+      setLeftPicks((now) => leftAfter(now, sent.picks, rolesOf(next.interfaces)))
     },
+    scope: saveScope(address),
   }, { success: setup ? "WAN saved." : "Interface classification saved.", failed: "Couldn't save the classification" })
   const reprocess = useSaveMutation({
     mutationFn: () => startReprocess(address),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: interfacesQuery(address).queryKey }),
   }, { success: "Reprocessing started.", failed: "Couldn't start reprocessing" })
 
-  const dirty = mode !== data.classificationMode || data.interfaces.some((i) => (roles[i.index] ?? "") !== i.role)
+  const rowProps = (i: InterfaceView): RowProps => ({
+    iface: i,
+    role: roles[i.index],
+    onRole: (role) => setPicks(choose(picked, savedRoles, String(i.index), role)),
+    name: names.shown(i),
+    onName: (name) => names.type(i, name),
+    onNameDone: () => names.commit(i),
+    nameError: names.errorOf(i.index),
+  })
+
+  const dirty = mode !== data.classificationMode || data.interfaces.some((i) => roles[i.index] !== i.role)
   const hasWAN = Object.values(roles).includes("wan")
   const rp = data.reprocess
   const thisJob = rp.exporter === address
@@ -268,7 +369,7 @@ function InterfacesEditor({
           <ClassificationModeField
             idPrefix={`interfaces-${address}`}
             value={mode}
-            onChange={setMode}
+            onChange={(m) => setPickedMode(m === data.classificationMode && !save.isPending ? undefined : m)}
             interfaceAvailable={data.hasInterfaceNumbers}
           />
         </Field>
@@ -280,7 +381,11 @@ function InterfacesEditor({
       )}
       <FormError error={save.error} />
       <FormActions>
-        <Button size="sm" disabled={!dirty || (setup && !hasWAN) || save.isPending} onClick={() => save.mutate()}>
+        <Button
+          size="sm"
+          disabled={!dirty || (setup && !hasWAN) || save.isPending}
+          onClick={() => save.mutate({ mode, roles, picks: changed(picked, savedRoles) })}
+        >
           {save.isPending ? "Saving…" : setup ? "Save and continue" : "Save classification"}
         </Button>
       </FormActions>
@@ -328,36 +433,17 @@ function InterfacesEditor({
 }
 
 type RowProps = {
-  address: string
   iface: InterfaceView
   role: InterfaceRole
   onRole: (role: InterfaceRole) => void
-  onSaved: (next: InterfacesResponse) => void
+  name: string
+  onName: (name: string) => void
+  /** The field lost focus, or Enter. */
+  onNameDone: () => void
+  nameError: Error | null
 }
 
-/** An Interface's name, saved when the field loses focus or on Enter. */
-function InterfaceNameField({ address, iface, onSaved }: RowProps) {
-  const [name, setName] = useState(iface.name)
-  const rename = useSaveMutation({
-    mutationFn: () => setInterfaceName(address, iface.index, name),
-    onSuccess: onSaved,
-  }, {
-    success: `Interface ${iface.index} named ${name.trim()}.`,
-    failed: `Couldn't name interface ${iface.index}`,
-    show: `interface-name-${iface.index}`,
-  })
-  const commit = () => {
-    // On failure the field goes back to the saved name.
-    if (name.trim() && name !== iface.name) rename.mutate(undefined, { onError: () => setName(iface.name) })
-  }
-  // A row can unmount with a name typed but not committed, such as when a turned phone swaps
-  // list rows for the table; React sends no blur then, so the last commit runs on the way out.
-  const commitLater = useRef(commit)
-  useEffect(() => {
-    commitLater.current = commit
-  })
-  useEffect(() => () => commitLater.current(), [])
-
+function InterfaceNameField({ iface, name, onName, onNameDone, nameError }: RowProps) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -368,9 +454,9 @@ function InterfaceNameField({ address, iface, onSaved }: RowProps) {
           value={name}
           maxLength={64}
           aria-label={`Name of interface ${iface.index}`}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => e.key === "Enter" && commit()}
+          onChange={(e) => onName(e.target.value)}
+          onBlur={onNameDone}
+          onKeyDown={(e) => e.key === "Enter" && onNameDone()}
         />
         {iface.suggestedWan && <Badge variant="outline">Suggested WAN</Badge>}
         {iface.role === "wan" && !iface.name && (
@@ -380,7 +466,7 @@ function InterfaceNameField({ address, iface, onSaved }: RowProps) {
           <span className="text-xs text-muted-foreground">from {iface.source}</span>
         )}
       </div>
-      <FormError error={rename.error} />
+      <FormError error={nameError} />
     </>
   )
 }
@@ -420,7 +506,7 @@ function RoleKey() {
 }
 
 /** What the picked roles would sort so far: Flows entering the WAN Interfaces are inbound, Flows leaving them outbound. */
-function WanTraffic({ interfaces, roles }: { interfaces: InterfaceView[]; roles: Record<number, InterfaceRole> }) {
+function WanTraffic({ interfaces, roles }: { interfaces: InterfaceView[]; roles: Roles }) {
   const wan = interfaces.filter((i) => roles[i.index] === "wan")
   const sum = (pick: (i: InterfaceView) => number) => wan.reduce((total, i) => total + pick(i), 0)
   return (

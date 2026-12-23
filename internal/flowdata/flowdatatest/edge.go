@@ -72,7 +72,7 @@ func testEmptyEngine(t *testing.T, newEngine NewEngine) {
 	if r, err := s.BusyMACs(ctx, from, to); err != nil || len(r) != 0 {
 		t.Errorf("BusyMACs %v %v", r, err)
 	}
-	if r, err := s.InterfaceSeries(ctx, "sw1", 1, from, to); err != nil || len(r) != 0 {
+	if r, _, err := s.InterfaceSeries(ctx, "sw1", 1, from, to); err != nil || len(r) != 0 {
 		t.Errorf("InterfaceSeries %v %v", r, err)
 	}
 	if r, err := s.InterfacesNow(ctx, "sw1", t0); err != nil || len(r) != 0 {

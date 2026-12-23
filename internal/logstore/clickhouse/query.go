@@ -15,6 +15,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 )
 
 const columns = `id, time, received, source, sender, host, app, unit, container, severity, message, fields, trace_id, span_id`
@@ -74,6 +75,11 @@ func anySlice(s []string) []any {
 // likeEscaper escapes what LIKE reads as a pattern.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
+// goRegex goes in front of a pattern so that match reads it as Go and DuckDB do: . doesn't
+// match a newline, and case counts, unless the pattern itself says otherwise. (?-s) alone
+// would do, but ClickHouse 24.8 takes a pattern that starts with it for plain text.
+const goRegex = "(?i)(?-is)"
+
 // where builds the conditions a Filter makes, and their arguments. Every query that
 // takes a Filter builds its condition here.
 func where(f logstore.Filter) (string, []any) {
@@ -108,8 +114,7 @@ func where(f logstore.Filter) (string, []any) {
 		add(`lowerUTF8(message) LIKE lowerUTF8(?)`, "%"+likeEscaper.Replace(f.Text)+"%")
 	}
 	if f.Regex != "" {
-		// (?-s) keeps . from matching a newline, as it does in Go and DuckDB.
-		add(`match(message, ?)`, "(?-s)"+f.Regex)
+		add(`match(message, ?)`, goRegex+f.Regex)
 	}
 	// A map answers a missing key with "", so ask that the key is there too.
 	for k, v := range f.Fields {
@@ -138,7 +143,7 @@ func where(f logstore.Filter) (string, []any) {
 	if f.Mention != "" {
 		// The substring test is far cheaper than the regex, so it runs first.
 		ors := []string{`sender = ?`, `(positionCaseInsensitive(message, ?) > 0 AND match(message, ?))`}
-		oargs := []any{f.Mention, f.Mention, "(?-s)" + logstore.MentionRegex(f.Mention)}
+		oargs := []any{f.Mention, f.Mention, goRegex + logstore.MentionRegex(f.Mention)}
 		for _, name := range logstore.IPFields {
 			ors = append(ors, `(mapContains(fields, ?) AND fields[?] = ?)`)
 			oargs = append(oargs, name, name, f.Mention)
@@ -461,7 +466,7 @@ func (e *Engine) Facets(ctx context.Context, f logstore.Filter, perFacet int) (l
 // so the server reads the day in order and sends rows as it goes.
 func (e *Engine) ExportDay(ctx context.Context, day time.Time) iter.Seq2[logstore.LogLine, error] {
 	return func(yield func(logstore.LogLine, error) bool) {
-		rows, err := e.read.Query(e.rctx(ctx), `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
+		rows, err := e.long.Query(exportCtx(ctx), chconn.Export, `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
 		if err != nil {
 			yield(logstore.LogLine{}, err)
 			return
@@ -492,15 +497,22 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 	if err := e.owned(); err != nil {
 		return 0, err
 	}
-	staging := e.importTable()
-	drop := func() { _ = e.write.Exec(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+staging+` SYNC`) }
-	if err := e.write.Exec(ctx, `DROP TABLE IF EXISTS `+staging+` SYNC`); err != nil {
+	if err := e.settle(ctx); err != nil {
 		return 0, err
 	}
-	if err := e.write.Exec(ctx, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
+	// Every import has a staging table of its own: a statement that was given up on can still
+	// run on the server later.
+	e.imports++
+	staging := fmt.Sprintf("`%s`.log_lines_import_%s_%d", e.db, e.own.Instance(), e.imports)
+	defer func() {
+		if e.unsettled != nil {
+			return // settle drops it
+		}
+		_ = e.long.DropStaging(context.WithoutCancel(ctx), staging, true)
+	}()
+	if err := e.long.Exec(ctx, chconn.Build, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
 		return 0, err
 	}
-	defer drop()
 	e.last.mixed = true
 	n, top, err := e.fill(ctx, staging, day, lines)
 	if err != nil {
@@ -510,7 +522,7 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		// An empty day has no partition.
 		return 0, e.dropPartition(ctx, day)
 	}
-	if err := e.write.Exec(ctx, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
+	if err := e.swap(ctx, `REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging, staging); err != nil {
 		return 0, fmt.Errorf("replacing %s: %w", partitionID(day), err)
 	}
 	if top > e.committed.Load() {

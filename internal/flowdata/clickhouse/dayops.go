@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 )
 
 // The day operations (flowdata.Days). A day of a Table is one ClickHouse partition.
@@ -22,7 +24,10 @@ import (
 // REPLACE statements, which take no parameters, so nothing else gets through.
 var partitionIDPattern = regexp.MustCompile(`^[0-9]{8}$`)
 
-const exportBatch = 10_000
+// exportBatch is the most rows an export asks the server for in one block, and yields at
+// once. A few blocks of each export wait in memory while what it feeds is busy, for every
+// Table of a day at once (Router.copyDay). A variable so tests can lower it.
+var exportBatch = 10_000
 
 // loadChunk is the most rows one insert of a day operation carries.
 const loadChunk = 50_000
@@ -89,6 +94,25 @@ func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
 	return out, nil
 }
 
+// Counts says whether t has a Flow, or a poll, in a bucket in [from, to).
+func (s *Store) Counts(ctx context.Context, t flowdata.Table, from, to time.Time) (bool, error) {
+	what := "flows"
+	switch t {
+	case flowdata.TableIfaceHour:
+		what = "seconds"
+	case flowdata.TableRollupMinute, flowdata.TableRollupHour, flowdata.TableDomainMinute, flowdata.TableDomainHour:
+	default:
+		return false, fmt.Errorf("%s doesn't say what it counts", t)
+	}
+	sp, err := s.spec(t)
+	if err != nil {
+		return false, err
+	}
+	var n uint64
+	err = s.read.QueryRow(s.rctx(ctx), `SELECT count() FROM (SELECT 1 FROM `+s.table(sp)+` WHERE `+rollupRange(from, to)+` AND `+what+` > 0 LIMIT 1)`).Scan(&n)
+	return n > 0, err
+}
+
 func sortTimes(ts []time.Time) {
 	for i := 1; i < len(ts); i++ {
 		for j := i; j > 0 && ts[j].Before(ts[j-1]); j-- {
@@ -111,7 +135,7 @@ func (s *Store) CountDay(ctx context.Context, t flowdata.Table, day time.Time) (
 		q = `SELECT count() FROM (SELECT 1 FROM ` + s.table(sp) + ` WHERE _partition_id = ? GROUP BY ` + group + `)`
 	}
 	var n uint64
-	if err := s.read.QueryRow(bulk(ctx), q, partitionID(day)).Scan(&n); err != nil {
+	if err := s.long.QueryRow(ctx, chconn.Count, q, partitionID(day)).Scan(&n); err != nil {
 		return 0, err
 	}
 	return int64(n), nil
@@ -128,7 +152,7 @@ func (s *Store) ExportDay(ctx context.Context, t flowdata.Table, day time.Time, 
 	if group != "" {
 		q += ` GROUP BY ` + group
 	}
-	rows, err := s.read.Query(bulk(ctx), q, partitionID(day))
+	rows, err := s.long.Query(exportCtx(ctx), chconn.Export, q, partitionID(day))
 	if err != nil {
 		return fmt.Errorf("exporting %s: %w", sp.name, err)
 	}
@@ -228,6 +252,10 @@ func (s *Store) insertToken(ctx context.Context, name string, sp *spec, batch []
 }
 
 func (s *Store) insertOnce(ctx context.Context, name string, sp *spec, batch []flowdata.Row) error {
+	// The day operations have no deadline. Without one the driver limits only the wait for
+	// the answer, not the sending, which can stand still for as long as TCP tries.
+	ctx, cancel := context.WithTimeout(ctx, flowdata.WriteTimeout)
+	defer cancel()
 	if s.beforeInsert != nil {
 		if err := s.beforeInsert(sp.name); err != nil {
 			return err
@@ -288,8 +316,7 @@ func (s *Store) afterImport(t flowdata.Table, day time.Time) {
 	}
 }
 
-// ReplaceDay makes day exactly rows. The rows are built in this instance's staging table
-// and the day's partition is swapped for it in one step, so readers see the old day or the
+// ReplaceDay makes day exactly rows. The rows are built in a staging table of this call and the day's partition is swapped for it in one step, so readers see the old day or the
 // new one. A stream that fails leaves the day as it was.
 func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time, rows flowdata.Rows) error {
 	sp, err := s.spec(t)
@@ -310,13 +337,16 @@ func (s *Store) ReplaceDay(ctx context.Context, t flowdata.Table, day time.Time,
 		return err
 	}
 	defer unlock()
-	s.stageMu.Lock()
-	defer s.stageMu.Unlock()
-	stg, err := s.stage(ctx, sp, s.stagingName(sp))
+	done, err := s.stageMu.take(ctx)
 	if err != nil {
 		return err
 	}
-	defer s.clearStage(stg)
+	defer done()
+	stg, err := s.stage(ctx, sp.name)
+	if err != nil {
+		return err
+	}
+	defer s.dropStage(stg)
 	if err := s.load(ctx, stg, sp, rows); err != nil {
 		return err
 	}
@@ -328,13 +358,13 @@ func (s *Store) swapDay(ctx context.Context, t flowdata.Table, sp *spec, day tim
 	id := partitionID(day)
 	// Rows that belong to other days would be ignored by the swap; say so instead.
 	var total, inDay uint64
-	if err := s.write.QueryRow(ctx, `SELECT count(), countIf(_partition_id = ?) FROM `+stg, id).Scan(&total, &inDay); err != nil {
+	if err := s.long.QueryRow(ctx, chconn.Count, `SELECT count(), countIf(_partition_id = ?) FROM `+stg, id).Scan(&total, &inDay); err != nil {
 		return err
 	}
 	if total != inDay {
 		return fmt.Errorf("replacing %s of %s: %d of %d rows belong to other days", sp.name, id, total-inDay, total)
 	}
-	if err := s.swapPartition(ctx, sp, id, stg); err != nil {
+	if err := s.swapPartition(ctx, dayKey{sp.name, id}, sp.name, id, stg); err != nil {
 		return err
 	}
 	if t == flowdata.TableDNS {
@@ -359,15 +389,17 @@ func (s *Store) RewriteDay(ctx context.Context, t flowdata.Table, day time.Time,
 	if err := s.owned(); err != nil {
 		return err
 	}
-	// Its staging table is its own: stageMu is taken after a day's lock, and this would
-	// have to hold it before.
-	s.rewriteMu.Lock()
-	defer s.rewriteMu.Unlock()
-	stg, err := s.stage(ctx, sp, s.qual("stg_"+s.own.Instance()+"_rewrite_"+sp.name))
+	done, err := s.rewriteMu.take(ctx)
 	if err != nil {
 		return err
 	}
-	defer s.clearStage(stg)
+	defer done()
+	// It holds no stageMu, which is taken after a day's lock and would have to come before.
+	stg, err := s.stage(ctx, sp.name)
+	if err != nil {
+		return err
+	}
+	defer s.dropStage(stg)
 
 	key := dayKey{sp.name, partitionID(day)}
 	unlock, err := s.lockDays(ctx, key)
@@ -403,17 +435,22 @@ func (s *Store) RewriteDay(ctx context.Context, t flowdata.Table, day time.Time,
 	}
 
 	// The Domain Rollup builder waits until names given to the old rows are on the new ones.
-	s.domainMu.Lock()
-	defer s.domainMu.Unlock()
-	if err := s.swapRewritten(ctx, t, sp, day, stg, had, arrival, rw); err != nil {
+	domainsDone, err := s.domainMu.take(ctx)
+	if err != nil {
 		return err
 	}
+	defer domainsDone()
+	swapErr := s.swapRewritten(ctx, t, sp, day, stg, had, arrival, rw)
+	if swapErr != nil && chconn.Answered(swapErr) {
+		return swapErr
+	}
+	// Without an answer the new rows may be in all the same, so they get their names too.
 	if since, name := arrival.Fill(); name != nil {
-		if _, err := s.FillDomains(ctx, since, name); err != nil {
+		if _, err := s.FillDomains(ctx, since, name); err != nil && swapErr == nil {
 			return fmt.Errorf("naming the Flows of %s again: %w", key.id, err)
 		}
 	}
-	return nil
+	return swapErr
 }
 
 // swapRewritten is the last step of RewriteDay.
@@ -450,43 +487,127 @@ func (s *Store) insertAll(ctx context.Context, name string, sp *spec, rows []flo
 // Follow calls see with the Flows of every Write that lands, while it holds its days.
 func (s *Store) Follow(see func([]flow.Flow)) (stop func()) { return s.arrivals.Follow(see) }
 
-// stage empties the staging table stg, shaped like sp's table, and returns it.
-func (s *Store) stage(ctx context.Context, sp *spec, stg string) (string, error) {
-	if err := s.write.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+stg+` AS `+s.table(sp)); err != nil {
-		return "", fmt.Errorf("staging %s: %w", sp.name, err)
+// stage makes an empty staging table shaped like table name, for one use.
+func (s *Store) stage(ctx context.Context, name string) (string, error) {
+	s.mu.Lock()
+	left := s.leftover
+	s.leftover = nil
+	s.mu.Unlock()
+	for _, stg := range left {
+		s.dropStage(stg)
 	}
-	if err := s.write.Exec(ctx, `TRUNCATE TABLE `+stg); err != nil {
-		return "", fmt.Errorf("staging %s: %w", sp.name, err)
+	stg := s.stagingName(name)
+	if err := s.long.Exec(ctx, chconn.Build, `CREATE TABLE `+stg+` AS `+s.qual(name)); err != nil {
+		s.dropStage(stg) // the server may have made it and not said so
+		return "", fmt.Errorf("staging %s: %w", name, err)
 	}
 	return stg, nil
 }
 
-func (s *Store) clearStage(stg string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	_ = s.write.Exec(ctx, `TRUNCATE TABLE IF EXISTS `+stg)
+// dropStage removes a staging table and frees its space. One that can't be dropped now is
+// tried again at the next use of a staging table.
+func (s *Store) dropStage(stg string) {
+	s.mu.Lock()
+	for _, p := range s.unsettled {
+		if p.stg == stg {
+			s.mu.Unlock()
+			return // settle drops it
+		}
+	}
+	s.mu.Unlock()
+	err := s.long.DropStaging(context.Background(), stg, true)
+	if err != nil && s.owned() == nil {
+		s.mu.Lock()
+		s.leftover = append(s.leftover, stg)
+		s.mu.Unlock()
+	}
 }
 
-// swapPartition replaces partition id of sp's table with stg's rows (none: the partition
-// is dropped).
-func (s *Store) swapPartition(ctx context.Context, sp *spec, id, stg string) error {
-	if !partitionIDPattern.MatchString(id) {
-		return fmt.Errorf("partition id %q is not a day", id)
-	}
-	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` REPLACE PARTITION ID '`+id+`' FROM `+stg); err != nil {
-		return fmt.Errorf("replacing %s of %s: %w", sp.name, id, err)
+// swapPartition replaces partition id of table name with stg's rows (none: the partition is
+// dropped). day is the lock that keeps writes out of the partition, held exclusively.
+func (s *Store) swapPartition(ctx context.Context, day dayKey, name, id, stg string) error {
+	if err := s.swap(ctx, day, name, id, `REPLACE PARTITION ID '`+id+`' FROM `+stg, stg); err != nil {
+		return fmt.Errorf("replacing %s of %s: %w", name, id, err)
 	}
 	return nil
 }
 
-func (s *Store) dropPartition(ctx context.Context, sp *spec, id string) error {
+// dropPartition drops partition id of table name. day is as for swapPartition.
+func (s *Store) dropPartition(ctx context.Context, day dayKey, name, id string) error {
+	if err := s.swap(ctx, day, name, id, `DROP PARTITION ID '`+id+`'`, ""); err != nil {
+		return fmt.Errorf("dropping %s of %s: %w", name, id, err)
+	}
+	return nil
+}
+
+// unsettledSwap is a swap that got no answer: its statement, and the staging table it reads.
+type unsettledSwap struct{ stmt, stg string }
+
+func (s *Store) swap(ctx context.Context, day dayKey, name, id, change, stg string) error {
 	if !partitionIDPattern.MatchString(id) {
 		return fmt.Errorf("partition id %q is not a day", id)
 	}
-	if err := s.write.Exec(ctx, `ALTER TABLE `+s.table(sp)+` DROP PARTITION ID '`+id+`'`); err != nil {
-		return fmt.Errorf("dropping %s of %s: %w", sp.name, id, err)
+	// What led here may have taken hours, in which another Flowmon can have taken over.
+	if err := s.owned(); err != nil {
+		return err
 	}
-	return nil
+	stmt := `ALTER TABLE ` + s.qual(name) + ` ` + change + chconn.AnySize
+	err := s.long.Exec(ctx, chconn.Swap, stmt)
+	if err != nil && !chconn.Answered(err) {
+		s.mu.Lock()
+		s.unsettled[day] = unsettledSwap{stmt, stg}
+		s.mu.Unlock()
+	}
+	return err
+}
+
+// settle waits until the server is done with the last swap of day, if that got no answer.
+// Whether it took place then no longer matters: the day is whole either way, and what is
+// written from now on stays. The caller holds the day, shared or not, so nothing is written
+// to it or swapped into it meanwhile.
+func (s *Store) settle(ctx context.Context, day dayKey) error {
+	for warn := time.Now().Add(settleWarn); ; {
+		s.mu.Lock()
+		p, ok := s.unsettled[day]
+		s.mu.Unlock()
+		if !ok {
+			return nil
+		}
+		// An error is no answer either. Writes wait for a server that fails.
+		running, err := s.runs(ctx, p)
+		if err == nil && !running {
+			s.mu.Lock()
+			delete(s.unsettled, day)
+			s.mu.Unlock()
+			return nil
+		}
+		if time.Now().After(warn) {
+			warn = time.Now().Add(settleWarn)
+			slog.Warn("Flows wait until the ClickHouse server is done replacing or dropping a day", "table", day.table, "day", day.id, "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(settlePoll):
+		}
+	}
+}
+
+// settlePoll is how long settle waits before it asks the server again.
+const settlePoll = 250 * time.Millisecond
+
+// settleWarn is how often settle says that it waits. A variable so tests can shorten it.
+var settleWarn = time.Minute
+
+func (s *Store) runs(ctx context.Context, p unsettledSwap) (bool, error) {
+	if p.stg != "" {
+		// Without its staging table, a swap that hasn't reached the server yet fails there. One
+		// that is running keeps the rows it reads.
+		if err := s.long.DropStaging(ctx, p.stg, false); err != nil {
+			return true, err
+		}
+	}
+	return chconn.SwapRunning(s.rctx(ctx), s.read, p.stmt)
 }
 
 // DropDay drops day, and says whether it freed a partition. A raw day's daily Top Remote
@@ -514,7 +635,8 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 		return false
 	}
 	// Nothing may be written into, or swapped for, the partitions that go.
-	lockKeys := []dayKey{{sp.name, partitionID(day)}}
+	key := dayKey{sp.name, partitionID(day)}
+	lockKeys := []dayKey{key}
 	if sp.months && day.AddDate(0, 0, 1).Day() == 1 {
 		for _, id := range ids {
 			if strings.HasPrefix(id, day.Format("200601")) {
@@ -536,7 +658,7 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 		dropped := false
 		for _, id := range ids {
 			if strings.HasPrefix(id, prefix) {
-				if err := s.dropPartition(ctx, sp, id); err != nil {
+				if err := s.dropPartition(ctx, dayKey{sp.name, id}, sp.name, id); err != nil {
 					return dropped, err
 				}
 				dropped = true
@@ -547,7 +669,7 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 		if !has(partitionID(day)) {
 			return false, nil
 		}
-		if err := s.dropPartition(ctx, sp, partitionID(day)); err != nil {
+		if err := s.dropPartition(ctx, key, sp.name, key.id); err != nil {
 			return false, err
 		}
 		return true, s.forgetTopRemote(ctx, t, day)
@@ -563,18 +685,18 @@ func (s *Store) DropDay(ctx context.Context, t flowdata.Table, day time.Time) (b
 		return false, nil
 	}
 	if t == flowdata.TableDNS {
-		if err := s.dropPartition(ctx, &spec{name: tblDNSNames}, partitionID(day)); err != nil {
+		if err := s.dropPartition(ctx, key, tblDNSNames, key.id); err != nil {
 			return false, err
 		}
 	}
-	return true, s.dropPartition(ctx, sp, partitionID(day))
+	return true, s.dropPartition(ctx, key, sp.name, key.id)
 }
 
 // NewestReceived is the latest arrival time of any stored raw Flow.
 func (s *Store) NewestReceived(ctx context.Context) (time.Time, error) {
 	var newest time.Time
 	var n uint64
-	err := s.read.QueryRow(s.rctx(ctx), `SELECT count(), max(received) FROM `+s.table(specByTable[flowdata.TableFlows])).Scan(&n, &newest)
+	err := s.long.QueryRow(ctx, chconn.Count, `SELECT count(), max(received) FROM `+s.table(specByTable[flowdata.TableFlows])).Scan(&n, &newest)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("finding the newest stored arrival: %w", err)
 	}

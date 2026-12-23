@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/jkop-xyz/flowmon/internal/rollup"
 )
 
 // Retention says how long each kind of data is kept.
@@ -61,9 +63,12 @@ func monthly(t Table) bool {
 // operations. Rollups are written by the same Write call as raw Flows. On DuckDB that is
 // one transaction. ClickHouse has none, so there a raw day holds Flows that haven't been
 // rolled up if the process died, or the batch was given up, between the inserts of one
-// batch. Reprocess repairs it, and retention does not wait for it. A raw day
-// is kept until its day is more than safeAfter in the past (the largest Watermark), so
-// late Flows aren't dropped with it.
+// batch. Reprocess repairs it, and retention does not wait for it.
+//
+// A day that can still get Flows is kept, however short its retention: one that ended less
+// than lateFor ago (ingest's Pipeline.LateFor), or for Rollups less than that and the time a
+// Flow's bytes are spread over. A late Flow would otherwise bring the day back with only
+// itself in it.
 //
 // Days whose partition starts more than a day ahead are dropped too, of every Table: Flows
 // dated that far ahead are refused, but earlier versions stored them. "Ahead" is judged
@@ -71,7 +76,7 @@ func monthly(t Table) bool {
 // its own data doesn't make that data look ahead. Nothing is dropped for being ahead
 // unless some raw day is current, so the clock and the stored data agree. It returns the
 // names of the partitions it dropped.
-func ApplyRetention(ctx context.Context, st Store, r Retention, now time.Time, safeAfter time.Duration) ([]string, error) {
+func ApplyRetention(ctx context.Context, st Store, r Retention, now time.Time, lateFor time.Duration) ([]string, error) {
 	ahead, err := aheadOf(ctx, st, now)
 	if err != nil {
 		return nil, err
@@ -83,13 +88,18 @@ func ApplyRetention(ctx context.Context, st Store, r Retention, now time.Time, s
 		TableIfaceMinute, TableIfaceHour, TableTopRemoteHour, TableTopRemoteDay, TableHealthMinute, TableHealthHour, TableSNMPHour}
 	for _, t := range order {
 		keep := r.of(t)
+		if keep > 0 && t == TableFlows {
+			keep = max(keep, lateFor)
+		} else if keep > 0 {
+			keep = max(keep, lateFor+rollup.MaxSpread)
+		}
 		days, err := st.Days(ctx, t)
 		if err != nil {
 			return dropped, err
 		}
 		for _, day := range days {
 			end := day.Add(24 * time.Hour)
-			old := keep > 0 && end.Before(now.Add(-keep)) && (t != TableFlows || end.Before(now.Add(-safeAfter)))
+			old := keep > 0 && end.Before(now.Add(-keep))
 			if !old && !ahead(t, day) {
 				continue
 			}
