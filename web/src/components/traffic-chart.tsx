@@ -22,21 +22,16 @@ import { plotPlacement, windowPeaks, useWindowSelection, type WindowSelection } 
 import type { WindowSubject } from "@/lib/window-pivots"
 
 /**
- * One line on the chart: a field of each point, in bits per second. An "under" series is only a
- * flat fill behind the others, for the part of a total that something else accounts for. A "peak"
- * series is a thin dashed line over the others, for the busiest minute of each step.
+ * One line on the chart: a field of each point, in bits per second. A "peak" series is a thin
+ * dashed line over the others, for the busiest minute of each step.
  */
-export type TrafficSeries<K extends string> = { key: K; label: string; color: string; variant?: "under" | "peak" }
+export type TrafficSeries<K extends string> = { key: K; label: string; color: string; variant?: "peak" }
 
 const margin = { left: 8, right: 8, top: 8 }
 const yAxisWidth = 88
 
-/** Legend swatches that look like the series: a faint fill, or a dotted line. */
+/** Legend swatches that look like the series: a dotted line. */
 const legendIcons = {
-  under: (color: string) =>
-    function UnderSwatch() {
-      return <span className="size-2 shrink-0 rounded-[2px]" style={{ background: color, opacity: 0.35 }} />
-    },
   peak: (color: string) =>
     function PeakSwatch() {
       return <span className="h-0 w-3 shrink-0 border-t border-dashed" style={{ borderColor: color }} />
@@ -60,6 +55,7 @@ export function TrafficChart<K extends string>({
   limits = [],
   note = true,
   noteExtra,
+  legend = true,
   compact = false,
   fill = false,
   selectable,
@@ -83,6 +79,8 @@ export function TrafficChart<K extends string>({
   note?: boolean
   /** A sentence added to the note, such as what a dotted series shows. */
   noteExtra?: string
+  /** Whether to name the series under the chart; not when the card already does, with the same colours. */
+  legend?: boolean
   /** A shorter chart with fewer time ticks, for a narrow card. */
   compact?: boolean
   /** Grow from the usual height to fill its parent, a flex column: for a card that a
@@ -241,21 +239,10 @@ export function TrafficChart<K extends string>({
             }
           />
           {[
-            ...series.filter((s) => s.variant === "under"),
             ...series.filter((s) => s.variant === undefined),
             ...series.filter((s) => s.variant === "peak"),
           ].map((s) =>
-            s.variant === "under" ? (
-              <Area
-                key={s.key}
-                dataKey={s.key}
-                type="monotone"
-                stroke="none"
-                fill={`var(--color-${s.key})`}
-                fillOpacity={0.3}
-                isAnimationActive={false}
-              />
-            ) : s.variant === "peak" ? (
+            s.variant === "peak" ? (
               <Area
                 key={s.key}
                 dataKey={s.key}
@@ -278,7 +265,7 @@ export function TrafficChart<K extends string>({
               />
             ),
           )}
-          <ChartLegend content={<ChartLegendContent />} />
+          {legend && <ChartLegend content={<ChartLegendContent />} />}
         </AreaChart>
       </ChartContainer>
       {select.box && (

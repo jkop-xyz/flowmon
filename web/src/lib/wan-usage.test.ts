@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { flowShare, hasPeakMinutes, lineLimits, peakRate, windowCoverage } from "./wan-usage"
+import { chartFlowShare, flowShare, hasPeakMinutes, lineLimits, peakRate, windowCoverage } from "./wan-usage"
 
 const gbit = 1e9
 const mbit = 1e6
@@ -55,6 +55,34 @@ describe("windowCoverage", () => {
   it("gives the Flows share of both directions, or none without traffic", () => {
     expect(flowShare(windowCoverage(wan, at(1), at(3)))).toBeCloseTo(0.5)
     expect(flowShare(windowCoverage(wan, at(10), at(11)))).toBeUndefined()
+  })
+})
+
+describe("chartFlowShare", () => {
+  const point = (minute: number, bps: number, flowBps: number) => ({
+    t: new Date(Date.UTC(2026, 11, 5, 9, minute)).toISOString(),
+    inBps: bps,
+    outBps: 0,
+    inBytes: 0,
+    outBytes: 0,
+    flowInBps: flowBps,
+    flowOutBps: 0,
+  })
+  // Flows of the last two minutes are still arriving.
+  const wan = {
+    points: [point(0, 100, 90), point(1, 100, 70), point(2, 100, 10), point(3, 100, 0)],
+    flows: true,
+    flowsIncompleteFrom: new Date(Date.UTC(2026, 11, 5, 9, 2, 30)).toISOString(),
+    stepSeconds: 60,
+  }
+
+  it("leaves out the steps that Flows may still arrive for", () => {
+    expect(chartFlowShare(wan)).toBeCloseTo(0.8)
+  })
+
+  it("is unknown without Flows, and when every step is still filling", () => {
+    expect(chartFlowShare({ ...wan, flows: false })).toBeUndefined()
+    expect(chartFlowShare({ ...wan, points: wan.points.slice(2) })).toBeUndefined()
   })
 })
 

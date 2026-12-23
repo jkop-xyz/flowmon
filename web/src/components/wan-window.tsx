@@ -12,12 +12,9 @@ import { offloadId } from "@/lib/anchors"
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { countedNote, formatBitsPerSecond, formatWindow } from "@/lib/format"
 import { windowSearch } from "@/lib/time-range"
-import { flowShare, windowCoverage } from "@/lib/wan-usage"
+import { flowShare, lowFlowShare, windowCoverage } from "@/lib/wan-usage"
 import type { Selection } from "@/lib/chart-selection"
 import { wanWindowTopQuery } from "@/lib/queries"
-
-/** Below this share of the counters' traffic, Flows are said to miss a lot. */
-const lowShare = 0.6
 
 const lists: { dimension: TopDimension; title: string; what: string }[] = [
   { dimension: "hosts", title: "Local Hosts", what: "Local Hosts" },
@@ -95,7 +92,7 @@ export function WANWindow({
               downloaded and {formatBitsPerSecond(coverage.flowUpBps)} of {formatBitsPerSecond(coverage.upBps)} uploaded.
               {stillArriving && " Flows for the last few minutes may still arrive, so this can grow."}
             </p>
-            {share !== undefined && share < lowShare && !stillArriving && (
+            {share !== undefined && share < lowFlowShare && !stillArriving && (
               <p className="mt-1">
                 The rest is traffic Traffic Flow can't see, usually hardware offload.{" "}
                 <Link to={`/guide/mikrotik#${offloadId}`} className="underline underline-offset-4">

@@ -39,6 +39,8 @@ export function UsageNowCard() {
   const query = useUsageNow()
   const devices = useSteadyRank(query.data?.devices ?? [], (d) => d.mac ?? d.host, usageTotal, usageRows)
   const domains = useSteadyRank(query.data?.domains ?? [], (d) => d.domain, usageTotal, usageRows)
+  // Two Devices can use one address within the window; then the MAC tells their rows apart.
+  const sameAddress = (host: string) => devices.filter((d) => d.host === host).length > 1
   const mostOfDevices = Math.max(...devices.map(usageTotal))
   const mostOfDomains = Math.max(...domains.map(usageTotal))
   return (
@@ -65,6 +67,7 @@ export function UsageNowCard() {
                     <NamedHost
                       address={d.host}
                       device={d.mac ? { mac: d.mac, vendor: d.vendor, privateMac: d.privateMac } : undefined}
+                      detail={sameAddress(d.host) ? (d.mac ?? "unknown MAC") : undefined}
                       // Two lines high with or without a name, so the rows under it stay put.
                       className="h-10 justify-center"
                     />

@@ -144,6 +144,7 @@ export function NamedHost({
   dnsOnly,
   exporterHost,
   addresses,
+  detail,
   tight,
   search,
   className,
@@ -161,6 +162,8 @@ export function NamedHost({
   exporterHost?: boolean
   /** How many addresses a Host Label's prefix, or a Device, merges. */
   addresses?: number
+  /** What else to say after the address, such as what tells two rows with the same one apart. */
+  detail?: string
   tight?: boolean
   /** The query its link names, such as a chart's window; the page's time range and Exporter by default. */
   search?: string
@@ -177,7 +180,7 @@ export function NamedHost({
         address={address}
         port={port}
         found={found}
-        detail={addressCount(addresses)}
+        detail={[addressCount(addresses), detail].filter(Boolean).join(" · ") || undefined}
         tight={tight}
       />
       {exporterHost && <Badge variant="outline">Exporter Host</Badge>}

@@ -330,21 +330,20 @@ To use your own certificate, set **TLS certificate file** and **TLS key file** t
 
 In every example the Flowmon host is `192.168.88.2`. Check the options against your device's version: vendors rename them.
 
-**MikroTik RouterOS.** Add a remote action, and one rule for each topic to send:
+**MikroTik RouterOS.** Add a remote action, and one rule that sends everything except the detail:
 
 ```
 /system logging action add name=flowmon target=remote remote=192.168.88.2 remote-port=5514 bsd-syslog=yes
-/system logging add action=flowmon topics=critical
-/system logging add action=flowmon topics=error
-/system logging add action=flowmon topics=warning
-/system logging add action=flowmon topics=info
+/system logging add action=flowmon topics=!debug,!packet
 ```
 
 Newer versions of RouterOS 7 have `remote-log-format=syslog` instead of `bsd-syslog=yes`. RouterOS sends this format over UDP.
 
-- **Don't list several severities in one rule.** A rule matches only lines that have all of its topics, so `topics=info,warning` sends nothing. The router's own log still shows the lines, because it has rules of its own. A `!` leaves a topic out: `topics=info,!dns`.
+- **Leave topics out with `!`, in the same rule.** To send everything but DNS and DHCP lines as well: `topics=!debug,!packet,!dns,!dhcp`. Remove other rules that use this action, or their lines arrive twice.
+- **Don't list several severities in one rule.** A rule matches only lines that have all of its topics, so `topics=info,warning` sends nothing. The router's own log still shows the lines, because it has rules of its own. To send only some severities, add one rule for each: `topics=warning`, `topics=error`, `topics=critical`.
+- **`regex` and `prefix` don't choose topics.** `regex` (in newer versions of RouterOS 7) keeps the lines whose message matches it, for example `topics=firewall regex="dst-port=22"`. `prefix` only adds text in front of the message.
 - **Keep the BSD syslog format.** With it a line carries a time and the router's identity. Without it, RouterOS sends no time and no host: Flowmon then stores the line at the time it arrived, with the sender's address as the host.
-- **Leave out `debug` and `packet`** unless you are looking for something. They write several lines for every DNS query or packet. Lines you no longer want can be deleted on the Logs page (see [Deleting lines](#deleting-lines)).
+- **Keep `!debug` and `!packet`** unless you are looking for something. They write several lines for every DNS query or packet. Lines you no longer want can be deleted on the Logs page (see [Deleting lines](#deleting-lines)).
 
 The topics become the app (the first topic) and the field `topics`, and give the severity when the line has no other.
 

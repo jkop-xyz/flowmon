@@ -255,6 +255,38 @@ func testUsageNowGroups(t *testing.T, newEngine NewEngine) {
 	}
 }
 
+// Traffic without a MAC counts for the Device its address had in the window, as in the
+// Devices ranking, so a Device doesn't have a second row under the same address.
+func testUsageNowNoMAC(t *testing.T, newEngine NewEngine) {
+	at := t0.Add(2 * time.Minute)
+	out := func(local string, mac flow.MAC, bytes uint64, domain string) flow.Flow {
+		return withDomain(withMAC(instant(flow.DirectionOutbound, local, "198.51.100.1", 443, at, bytes), mac), domain)
+	}
+	s := load(t, newEngine,
+		out("192.168.88.44", phoneMAC, 15_000_000, "www.example.com"),
+		out("192.168.88.44", flow.MAC{}, 30_000_000, "www.example.com"),
+		out("192.168.88.44", routerMAC, 7_500_000, ""),
+		// Two Devices had this address, so its traffic without a MAC is neither's.
+		out("192.168.88.50", laptopMAC, 6_000_000, ""),
+		out("192.168.88.50", phoneMAC, 3_000_000, ""),
+		out("192.168.88.50", flow.MAC{}, 1_500_000, ""),
+	)
+	res, err := s.UsageNow(ctx, t0, t0.Add(5*time.Minute), nil, 10, flowdata.Devices{Routers: []flow.MAC{routerMAC}})
+	must(t, err)
+	var got [][3]any
+	for _, d := range res.Devices {
+		got = append(got, [3]any{d.Host, d.MAC, d.OutBps})
+	}
+	eq(t, "devices", got, [][3]any{
+		{"192.168.88.44", phoneMAC.String(), 1_480_000.0},
+		{"192.168.88.50", laptopMAC.String(), 160_000.0},
+		{"192.168.88.50", "", 40_000.0},
+	})
+	if len(res.Domains) != 1 || res.Domains[0].TopMAC != phoneMAC.String() {
+		t.Errorf("domains %+v; want the phone as example.com's top user", res.Domains)
+	}
+}
+
 func testDNSFlows(t *testing.T, newEngine NewEngine) {
 	dns := func(dir flow.Direction, local string, mac flow.MAC, server string, port uint16, when time.Time) flow.Flow {
 		return withMAC(instant(dir, local, server, port, when, 100), mac)

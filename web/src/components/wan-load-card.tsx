@@ -12,7 +12,8 @@ import { type WANLoad } from "@/lib/api"
 import { formatBitsPerSecond, formatBytes } from "@/lib/format"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 import { useWindowSelection } from "@/lib/window-selection"
-import { bucketLabel, hasPeakMinutes, lineLimits, peakRate, usageBuckets, usageUnit, type UsageBucket, type UsageUnit, type Direction } from "@/lib/wan-usage"
+import { offloadId } from "@/lib/anchors"
+import { bucketLabel, chartFlowShare, lowFlowShare, hasPeakMinutes, lineLimits, peakRate, usageBuckets, usageUnit, type UsageBucket, type UsageUnit, type Direction } from "@/lib/wan-usage"
 
 type View = "speed" | "data"
 
@@ -105,6 +106,26 @@ function UsageStat({
   )
 }
 
+/** How much of the counters' traffic Flows account for, so how far the pages about who and what can be trusted. */
+function FlowCoverage({ wan }: { wan: WANLoad }) {
+  const share = chartFlowShare(wan)
+  if (share === undefined) return null
+  return (
+    <>
+      Flows account for about {Math.round(100 * share)} % of this traffic.{" "}
+      {share < lowFlowShare && (
+        <>
+          The rest is usually{" "}
+          <Link to={`/guide/mikrotik#${offloadId}`} className="underline underline-offset-4">
+            hardware offload
+          </Link>
+          .{" "}
+        </>
+      )}
+    </>
+  )
+}
+
 /** The WAN's load over the range, from the router's own counters: its speed against the line, or the data used per hour or day. */
 export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number }) {
   const { range } = useTimeRange()
@@ -142,7 +163,8 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
         <CardTitle className="flex items-center gap-1.5">
           WAN load
           <InfoHint title="WAN load">
-            From the interface's counters, each minute.
+            From the router's own byte counters, each minute. They include traffic that Flows miss, such as
+            hardware-offloaded connections.
           </InfoHint>
         </CardTitle>
         <CardDescription>
@@ -162,7 +184,7 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
           <Segmented label="Show" options={views} value={view} onChange={setView} />
         </CardAction>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+      <CardContent className="flex flex-1 flex-col gap-4">
         <StatGrid className="sm:grid-cols-2">
           {(["in", "out"] as const).map((direction) => (
             <UsageStat
@@ -176,15 +198,13 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
             />
           ))}
         </StatGrid>
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
           {view === "speed" ? (
             <TrafficChart
               points={wan.points.map((p) => ({
                 t: p.t,
                 down: p.inBps,
                 up: p.outBps,
-                flowDown: p.flowInBps ?? 0,
-                flowUp: p.flowOutBps ?? 0,
                 peakDown: p.peakInBps ?? p.inBps,
                 peakUp: p.peakOutBps ?? p.outBps,
               }))}
@@ -197,12 +217,6 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
                       { key: "peakUp", label: "Upload, busiest minute", color: "var(--chart-2)", variant: "peak" },
                     ] as const)
                   : []),
-                ...(wan.flows
-                  ? ([
-                      { key: "flowDown", label: "Download in Flows", color: "var(--chart-1)", variant: "under" },
-                      { key: "flowUp", label: "Upload in Flows", color: "var(--chart-2)", variant: "under" },
-                    ] as const)
-                  : []),
               ]}
               stepSeconds={wan.stepSeconds}
               rangeMs={range.ms}
@@ -210,6 +224,9 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
               noun="counters"
               noteExtra={[peakNote, lineNote].filter(Boolean).join(" ") || undefined}
               limits={limits}
+              // The figures above name the two lines; only the dotted ones need a legend.
+              legend={peaks}
+              fill
               selectable={{ subject: { kind: "network" }, state: picked, boundary: card }}
             />
           ) : (
@@ -222,8 +239,8 @@ export function WANLoadCard({ wan, fetched }: { wan: WANLoad; fetched: number })
             </>
           )}
           <p className="text-xs text-muted-foreground">
-            The router's exact byte counts, so this includes traffic Flows miss, such as hardware-offloaded connections.
-            {view === "speed" && " Drag across the chart, or click or tap it, to see who used the line and to zoom to it."}
+            <FlowCoverage wan={wan} />
+            {view === "speed" && "Drag across the chart, or click or tap it, to see who used the line and to zoom to it."}
           </p>
         </div>
         {selection && (
