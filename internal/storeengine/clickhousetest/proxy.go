@@ -123,6 +123,9 @@ func (p *Proxy) isSilent() bool {
 	return p.silent
 }
 
+// endOfStream is the last byte of the server's answer to a statement that went well.
+const endOfStream = 5
+
 func (p *Proxy) serve(c net.Conn) {
 	defer c.Close()
 	s, err := net.Dial("tcp", p.to)
@@ -175,7 +178,12 @@ func (p *Proxy) serve(c net.Conn) {
 		}
 		select {
 		case <-swallow:
-			return // the server has answered the insert, and the client never hears it
+			if buf[n-1] == endOfStream {
+				return // the server has stored the insert, and the client never hears it
+			}
+			// It says other things first, and drops an insert whose client hangs up by then.
+			_ = s.SetReadDeadline(time.Now().Add(10 * time.Second))
+			continue
 		default:
 		}
 		time.Sleep(time.Until(time.Unix(0, slowUntil.Load())))
