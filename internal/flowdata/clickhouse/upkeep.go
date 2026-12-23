@@ -337,17 +337,32 @@ func (s *Store) markTopDirtyFrom(from time.Time) {
 // domainBuildChunk bounds how much one build reads, after Flowmon was off for a while.
 const domainBuildChunk = time.Hour
 
-// keyDomainsBuilt is the marker that records how far Domain Rollups are built.
-const keyDomainsBuilt = "domain_rollups_built"
+const (
+	// keyDomainsBuilt is the marker that records how far Domain Rollups are built.
+	keyDomainsBuilt = "domain_rollups_built"
+	// keyDomainsBuilding is the marker that records the end of the chunk being counted, whose
+	// start is keyDomainsBuilt. A chunk is stored in several inserts. If it is later than
+	// keyDomainsBuilt, the last run ended between them, and the chunk is counted again with
+	// the same bounds before anything else.
+	keyDomainsBuilding = "domain_rollups_building"
+)
 
 // DomainRollupsBuilt returns how far Domain Rollups are built: every Flow received before
 // it is counted. Zero until the first build.
 func (s *Store) DomainRollupsBuilt(ctx context.Context) (time.Time, error) {
-	v, ok, err := s.marker(ctx, keyDomainsBuilt)
+	return s.timeMarker(ctx, keyDomainsBuilt)
+}
+
+func (s *Store) timeMarker(ctx context.Context, key string) (time.Time, error) {
+	v, ok, err := s.marker(ctx, key)
 	if err != nil || !ok {
 		return time.Time{}, err
 	}
 	return time.Parse(time.RFC3339Nano, v)
+}
+
+func (s *Store) setTimeMarker(ctx context.Context, key string, t time.Time) error {
+	return s.setMarker(ctx, key, t.UTC().Format(time.RFC3339Nano))
 }
 
 // BuildDomainRollups counts the Flows received up to now minus DomainRollupDelay that
@@ -357,19 +372,27 @@ func (s *Store) BuildDomainRollups(ctx context.Context, now time.Time) (int, err
 	if err := s.owned(); err != nil {
 		return 0, err
 	}
-	through := now.Add(-flowdata.DomainRollupDelay).UTC().Truncate(time.Minute)
-	built, err := s.DomainRollupsBuilt(ctx)
+	done, err := s.domainMu.take(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if built.IsZero() {
-		return 0, s.setMarker(ctx, keyDomainsBuilt, through.Format(time.RFC3339Nano))
+	defer done()
+	through := now.Add(-flowdata.DomainRollupDelay).UTC().Truncate(time.Minute)
+	built, total, err := s.finishDomainChunk(ctx)
+	if err != nil {
+		return total, err
 	}
-	total := 0
+	if built.IsZero() {
+		return 0, s.setTimeMarker(ctx, keyDomainsBuilt, through)
+	}
 	for built.Before(through) {
 		end := built.Add(domainBuildChunk)
 		if end.After(through) {
 			end = through
+		}
+		// Known before the first row is in, so that a run after this one takes the same chunk.
+		if err := s.setTimeMarker(ctx, keyDomainsBuilding, end); err != nil {
+			return total, err
 		}
 		n, err := s.buildDomainRollups(ctx, built, end)
 		total += n
@@ -381,25 +404,58 @@ func (s *Store) BuildDomainRollups(ctx context.Context, now time.Time) (int, err
 	return total, nil
 }
 
-func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int, error) {
+// SettleDomainRollups finishes a chunk that a build left half stored, and says whether there
+// was one. A copy of half a chunk couldn't be finished: only this server knows which of its
+// inserts it has.
+func (s *Store) SettleDomainRollups(ctx context.Context) (bool, error) {
 	done, err := s.domainMu.take(ctx)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	defer done()
+	before, err := s.DomainRollupsBuilt(ctx)
+	if err != nil {
+		return false, err
+	}
+	built, _, err := s.finishDomainChunk(ctx)
+	return !built.Equal(before), err
+}
+
+// finishDomainChunk counts the chunk the last run began and didn't finish, if there is one.
+// It returns how far Domain Rollups are built then, and how many Flows it counted. domainMu
+// must be held.
+func (s *Store) finishDomainChunk(ctx context.Context) (built time.Time, n int, err error) {
+	if built, err = s.DomainRollupsBuilt(ctx); err != nil {
+		return built, 0, err
+	}
+	end, err := s.timeMarker(ctx, keyDomainsBuilding)
+	if err != nil || built.IsZero() || !end.After(built) {
+		return built, 0, err
+	}
+	if n, err = s.buildDomainRollups(ctx, built, end); err != nil {
+		return built, n, err
+	}
+	return end, n, nil
+}
+
+// buildDomainRollups counts the Flows received in [from, to) and records to as built. The
+// same chunk always has the same tokens, so counting it again adds nothing twice. domainMu
+// must be held.
+func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int, error) {
+	if err := s.owned(); err != nil {
+		return 0, err
+	}
 	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, []any{from.UTC(), to.UTC()}, dayStart(from.Add(-24*time.Hour)), to.Add(time.Hour))
 	if err != nil {
 		return 0, err
 	}
-	// The same chunk always has the same tokens, so running it again after a failure part
-	// way (the minute rows in, the hour rows not) adds nothing twice.
 	token := fmt.Sprintf("domains/%d/%d", from.UnixMicro(), to.UnixMicro())
 	for _, g := range domainGranularities {
 		if err := s.appendDomainRollups(ctx, g, flows, time.Time{}, token); err != nil {
 			return 0, err
 		}
 	}
-	return len(flows), s.setMarker(ctx, keyDomainsBuilt, to.Format(time.RFC3339Nano))
+	return len(flows), s.setTimeMarker(ctx, keyDomainsBuilt, to)
 }
 
 // flowsForDomains reads the Inbound and Outbound Flows that ended in [endFrom, endTo) and
@@ -517,7 +573,9 @@ func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 		return err
 	}
 	defer done()
-	built, err := s.DomainRollupsBuilt(ctx)
+	// A chunk half stored is finished first: its rows would go with the delete below, and the
+	// server drops them when they are sent again.
+	built, _, err := s.finishDomainChunk(ctx)
 	if err != nil || built.IsZero() {
 		return err
 	}

@@ -551,17 +551,52 @@ func (r *Router) BuildDomainRollups(ctx context.Context, now time.Time) (int, er
 	before, _ := r.read().DomainRollupsBuilt(ctx)
 	n, err := r.read().BuildDomainRollups(ctx, now)
 	if moving {
-		// From the marker's day on, and the marker is a Set.
 		after, _ := r.read().DomainRollupsBuilt(ctx)
-		days := []time.Time{SetsDay}
-		if !before.IsZero() {
-			for d := storemove.Day(before).AddDate(0, 0, -1); !d.After(after); d = d.AddDate(0, 0, 1) {
-				days = append(days, d)
-			}
-		}
-		r.taint(days...)
+		r.taintDomains(before, after)
 	}
 	return n, err
+}
+
+// taintDomains marks the days stale that Domain Rollups of Flows received in [before, after)
+// can be on, from the day before. How far they are built is a Set.
+func (r *Router) taintDomains(before, after time.Time) {
+	days := []time.Time{SetsDay}
+	if !before.IsZero() {
+		for d := storemove.Day(before).AddDate(0, 0, -1); !d.After(after); d = d.AddDate(0, 0, 1) {
+			days = append(days, d)
+		}
+	}
+	r.taint(days...)
+}
+
+// DomainSettler is an engine that stores a chunk of Domain Rollups in more than one step.
+type DomainSettler interface {
+	// SettleDomainRollups finishes a chunk that a build left half stored, and says whether
+	// there was one.
+	SettleDomainRollups(ctx context.Context) (bool, error)
+}
+
+// settleDomains has the old engine finish a chunk of Domain Rollups that is half stored. The
+// new engine would count that chunk whole on top of the half that was copied. No build runs
+// while a day is copied, so once it is done there is none until the move rests.
+func (r *Router) settleDomains(ctx context.Context, from *Side) error {
+	ds, ok := from.Store.(DomainSettler)
+	if !ok {
+		return nil
+	}
+	before, err := from.Store.DomainRollupsBuilt(ctx)
+	if err != nil {
+		return err
+	}
+	settled, err := ds.SettleDomainRollups(ctx)
+	if settled || err != nil {
+		after, _ := from.Store.DomainRollupsBuilt(ctx)
+		r.taintDomains(before, after)
+	}
+	if err != nil {
+		return fmt.Errorf("finishing the last build of Domain Rollups: %w", err)
+	}
+	return nil
 }
 
 // RebuildDomainRollups counts an Exporter's Domain Rollups again, after a reprocess. It is
@@ -756,6 +791,9 @@ func (r *Router) String() string { return fmt.Sprintf("flowdata router (moving: 
 // Rollups in it.
 func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time) (n int64, err error) {
 	day = storemove.Day(day)
+	if err := r.settleDomains(ctx, from); err != nil {
+		return 0, err
+	}
 	if day.Equal(SetsDay) {
 		return copySets(ctx, from.Store, to.Store)
 	}

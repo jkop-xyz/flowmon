@@ -304,6 +304,16 @@ func (s *Store) writeRows(ctx context.Context, flows []flow.Flow, parts map[dayK
 // maxDay is after every day there is.
 var maxDay = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// begin starts a transaction on conn. ctx doesn't interrupt it: a BEGIN that was carried out
+// and reported as cancelled would leave conn in a transaction in the pool, for the next user.
+func begin(ctx context.Context, conn *sql.Conn) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := conn.ExecContext(context.WithoutCancel(ctx), `BEGIN TRANSACTION`)
+	return err
+}
+
 // inTx runs fn in a transaction on one connection, which appenders need. ctx doesn't
 // interrupt the commit, so an error always means nothing was stored.
 func (s *Store) inTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
@@ -312,7 +322,7 @@ func (s *Store) inTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `BEGIN TRANSACTION`); err != nil {
+	if err := begin(ctx, conn); err != nil {
 		return err
 	}
 	done := context.WithoutCancel(ctx)

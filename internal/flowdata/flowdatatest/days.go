@@ -287,11 +287,15 @@ func testSums(t *testing.T, newEngine NewEngine) {
 	seen, err := s.SumSet(ctx, flowdata.SetFirstSeen)
 	must(t, err)
 	eq(t, "first-seen times", seen, []float64{float64(t0.Unix()), float64(t0.Unix())})
-	built, err := s.DomainRollupsBuilt(ctx)
-	must(t, err)
 	marks, err := s.SumSet(ctx, flowdata.SetMarkers)
 	must(t, err)
-	eq(t, "marker times", marks, []float64{float64(built.Unix())})
+	_, err = s.BuildDomainRollups(ctx, t0.Add(48*time.Hour))
+	must(t, err)
+	later, err := s.SumSet(ctx, flowdata.SetMarkers)
+	must(t, err)
+	if len(marks) != 1 || len(later) != 1 || later[0] <= marks[0] {
+		t.Errorf("marker times %v, and %v after a later build", marks, later)
+	}
 }
 
 func testTopState(t *testing.T, newEngine NewEngine) {

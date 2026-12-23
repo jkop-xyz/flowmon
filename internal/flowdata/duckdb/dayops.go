@@ -443,7 +443,7 @@ func (s *Store) RewriteDay(ctx context.Context, t flowdata.Table, day time.Time,
 	s.file.Lock()
 	p, err := s.partition(t, key.day)
 	if err == nil && p.exists {
-		if _, err = conn.ExecContext(ctx, `BEGIN TRANSACTION`); err == nil {
+		if err = begin(ctx, conn); err == nil {
 			defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`) }()
 			// The transaction's snapshot is taken when it first reads.
 			var n int64

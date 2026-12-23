@@ -20,6 +20,10 @@ func (s *Store) marker(ctx context.Context, key string) (string, bool, error) {
 }
 
 func (s *Store) setMarker(ctx context.Context, key, value string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO flowdata_markers VALUES (?, ?)`, key, value)
+	return saveMarker(ctx, s.db, key, value)
+}
+
+func saveMarker(ctx context.Context, ex execer, key, value string) error {
+	_, err := ex.ExecContext(ctx, `INSERT OR REPLACE INTO flowdata_markers VALUES (?, ?)`, key, value)
 	return err
 }

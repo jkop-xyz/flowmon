@@ -1,9 +1,11 @@
 package flowdatatest
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 
 var domainCases = []testCase{
 	{"DomainRollupsCountEachFlowOnceAfterTheDelay", testDomainRollups},
+	{"DomainRollupsCountOnceWhereverABuildEnded", testDomainBuildCut},
 	{"TopDomainsFiltersAndTies", testTopDomains},
 	{"FlowsFilterByDomain", testFlowsByDomain},
 	{"FillDomainsNamesOnlyRecentUnnamedFlows", testFillDomains},
@@ -87,6 +90,94 @@ func testDomainRollups(t *testing.T, newEngine NewEngine) {
 	// Hour tables hold the same totals.
 	day := totalsByDomain(t, s, t0.Truncate(24*time.Hour), t0.Truncate(24*time.Hour).Add(24*time.Hour))
 	eq(t, "a day, by hours", day["bbc.co.uk"].Rx, 4000.0)
+}
+
+// domainSent sums what the Domain Rollups of each kind hold as sent, by Registrable Domain,
+// over the days in [from, to].
+func domainSent(t *testing.T, s flowdata.Store, from, to time.Time) (minutes, hours map[string]float64) {
+	t.Helper()
+	sum := func(tb flowdata.Table) map[string]float64 {
+		out := map[string]float64{}
+		for d := from.Truncate(24 * time.Hour); !d.After(to); d = d.Add(24 * time.Hour) {
+			rs := rows(t, s, tb, d)
+			names, sent := column(t, tb, rs, "registrable"), column(t, tb, rs, "bytes_tx")
+			for i := range rs {
+				out[names[i].(string)] += sent[i].(float64)
+			}
+		}
+		return out
+	}
+	return sum(flowdata.TableDomainMinute), sum(flowdata.TableDomainHour)
+}
+
+// fuse is a context that ends when it has been asked about left times.
+type fuse struct {
+	context.Context
+	cancel context.CancelFunc
+	left   atomic.Int64
+}
+
+func newFuse(n int) *fuse {
+	f := &fuse{}
+	f.Context, f.cancel = context.WithCancel(ctx)
+	f.left.Store(int64(n))
+	return f
+}
+
+func (f *fuse) burn() {
+	if f.left.Add(-1) == 0 {
+		f.cancel()
+	}
+}
+
+func (f *fuse) Done() <-chan struct{} { f.burn(); return f.Context.Done() }
+func (f *fuse) Err() error            { f.burn(); return f.Context.Err() }
+
+// A build that ended at any point, as a shutdown or a server that went away ends it, is made
+// good by the next one, a minute later: its Flows are in the minute and in the hour Domain
+// Rollups once. A Reprocess that comes first changes nothing about that.
+func testDomainBuildCut(t *testing.T, newEngine NewEngine) {
+	t.Run("ThenABuild", func(t *testing.T) { domainBuildCut(t, newEngine(t), func() {}) })
+	t.Run("ThenAReprocess", func(t *testing.T) {
+		s := newEngine(t)
+		rb, ok := s.(flowdata.ReprocessStore)
+		if !ok {
+			t.Skip("the engine can't reprocess")
+		}
+		domainBuildCut(t, s, func() { must(t, rb.RebuildDomainRollups(ctx, exporter, t0.Truncate(24*time.Hour))) })
+	})
+}
+
+func domainBuildCut(t *testing.T, s flowdata.Store, between func()) {
+	t.Helper()
+	now := t0
+	_, err := s.BuildDomainRollups(ctx, now)
+	must(t, err)
+	want := map[string]float64{}
+	// Until a build is done before its fuse burns down.
+	for cut, whole := 1, false; !whole; cut++ {
+		if cut > 1000 {
+			t.Fatal("a build never gets done")
+		}
+		name := fmt.Sprintf("cut%d.example", cut)
+		must(t, s.Write(ctx, []flow.Flow{domainFlow(flow.DirectionOutbound, now, 1000, "192.168.88.44", name, phoneMAC)}))
+		want[name] = 1000
+		now = now.Add(10 * time.Minute)
+		f := newFuse(cut)
+		_, err := s.BuildDomainRollups(f, now)
+		f.cancel()
+		whole = err == nil && f.left.Load() > 0
+		between()
+		now = now.Add(time.Minute)
+		_, err = s.BuildDomainRollups(ctx, now)
+		must(t, err)
+	}
+	minutes, hours := domainSent(t, s, t0, now)
+	for name, sent := range want {
+		if !near(minutes[name], sent) || !near(hours[name], sent) {
+			t.Errorf("%s sent %v: %v by minutes and %v by hours", name, sent, minutes[name], hours[name])
+		}
+	}
 }
 
 func testTopDomains(t *testing.T, newEngine NewEngine) {

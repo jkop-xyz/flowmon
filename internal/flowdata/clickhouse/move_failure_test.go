@@ -254,3 +254,100 @@ func TestADayWithAHalfWrittenWriteDiffersBySums(t *testing.T) {
 		t.Errorf("days that differ: %v, want only %v", got, oldest)
 	}
 }
+
+// halfBuiltDomains is a database with Flows whose Domain Rollups are half stored: the minutes
+// are in, the hours are not, and Flowmon has been started again since. It returns the time
+// of the build that failed.
+func halfBuiltDomains(t *testing.T) (*Store, time.Time) {
+	old := retryWait
+	retryWait = time.Millisecond
+	t.Cleanup(func() { retryWait = old })
+	v := clickhousetest.NewDatabase(t)
+	s := open(t, v)
+	at := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -1).Add(6 * time.Hour)
+	if _, err := s.BuildDomainRollups(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, revFlows(1, at, 40)); err != nil {
+		t.Fatal(err)
+	}
+	s.beforeInsert = func(table string) error {
+		if table == string(flowdata.TableDomainHour) {
+			return &clickhouse.Exception{Code: 47, Message: "injected"}
+		}
+		return nil
+	}
+	failed := at.Add(10 * time.Minute)
+	if _, err := s.BuildDomainRollups(ctx, failed); err == nil {
+		t.Fatal("the build didn't fail")
+	}
+	if got := sentByDomains(t, s, flowdata.TableDomainMinute, at); got != 40_000 {
+		t.Fatalf("minute Domain Rollups hold %v bytes after the failed build, want 40000", got)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return open(t, v), failed
+}
+
+func sentByDomains(t *testing.T, s flowdata.Store, tb flowdata.Table, day time.Time) (sent float64) {
+	t.Helper()
+	if err := s.ExportDay(ctx, tb, day, func(b []flowdata.Row) error {
+		for _, r := range b {
+			sent += r[6].(float64)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return sent
+}
+
+func wantDomains(t *testing.T, s flowdata.Store, day time.Time) {
+	t.Helper()
+	for _, tb := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableDomainHour} {
+		if got := sentByDomains(t, s, tb, day); got != 40_000 {
+			t.Errorf("%s holds %v bytes, want 40000", tb, got)
+		}
+	}
+}
+
+func TestDomainRollupsHalfStoredBeforeARestartCountOnce(t *testing.T) {
+	s, failed := halfBuiltDomains(t)
+	if _, err := s.BuildDomainRollups(ctx, failed.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	wantDomains(t, s, failed)
+}
+
+// The new engine can't know which half it was given, so the old one finishes the chunk
+// before it is copied.
+func TestDomainRollupsHalfStoredBeforeAMoveCountOnce(t *testing.T) {
+	s, failed := halfBuiltDomains(t)
+	duck := revDuck(t, "new.duckdb")
+	router := flowdata.NewRouter(&flowdata.Side{Store: s}, nil)
+	mover := storemove.New("flows", storemove.Options{
+		Subject: flowdata.MoveSubject{Router: router, Opener: func(context.Context, string) (*flowdata.Side, error) {
+			return &flowdata.Side{Store: duck}, nil
+		}},
+		Ledger: &revLedger{}, Label: "Flow Store", Retry: 20 * time.Millisecond, CloseDelay: time.Millisecond,
+	})
+	if err := mover.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mover.Close)
+	if err := mover.Start(ctx, "new"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for mover.Status().Phase != storemove.Switched {
+		if time.Now().After(deadline) {
+			t.Fatalf("never switched: %+v", mover.Status())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := router.BuildDomainRollups(ctx, failed.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	wantDomains(t, duck, failed)
+}

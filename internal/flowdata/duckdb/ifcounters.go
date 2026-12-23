@@ -122,7 +122,7 @@ func (s *Store) WriteInterfaceSamples(ctx context.Context, samples []series.Inte
 			byTable[name].rows = append(byTable[name].rows, smp)
 		}
 	}
-	if _, err := conn.ExecContext(ctx, `BEGIN TRANSACTION`); err != nil {
+	if err := begin(ctx, conn); err != nil {
 		return err
 	}
 	err = conn.Raw(func(dc any) error {

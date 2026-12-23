@@ -2,6 +2,7 @@ package duckdb
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -9,10 +10,7 @@ import (
 	"strings"
 	"time"
 
-	duckdb "github.com/duckdb/duckdb-go/v2"
-
 	"github.com/jkop-xyz/flowmon/internal/domains"
-	"github.com/jkop-xyz/flowmon/internal/duckfile"
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/rollup"
@@ -137,29 +135,59 @@ func (s *Store) BuildDomainRollups(ctx context.Context, now time.Time) (int, err
 	return total, nil
 }
 
-// buildDomainRollups counts the Flows received in [from, to) and records to as built.
+// buildDomainRollups counts the Flows received in [from, to) and records to as built, in one
+// transaction, so a build that ends anywhere before the commit is made again from from.
 func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int, error) {
-	s.file.Lock()
+	if err := s.file.LockContext(ctx); err != nil {
+		return 0, err
+	}
 	defer s.file.Unlock()
-	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, from, to)
+	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, []any{from.UTC(), to.UTC()}, from.Add(-24*time.Hour), to)
 	if err != nil {
 		return 0, err
 	}
-	if err := s.appendDomainRollups(ctx, flows); err != nil {
+	parts := map[string][]flowdata.Row{}
+	for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
+		agg := map[domainKey]*domainMeasures{}
+		addDomains(agg, flows, g, time.Time{}, maxDay)
+		for k, m := range agg {
+			// Its own transaction, which has to come before the one below.
+			name, err := s.ensureDomainRollup(ctx, g, g.Period(k.bucket))
+			if err != nil {
+				return 0, err
+			}
+			parts[name] = append(parts[name], domainRow(k, m))
+		}
+	}
+	err = s.inTx(ctx, func(conn *sql.Conn) error {
+		for name, rows := range parts {
+			if err := appendTo(conn, name, rows); err != nil {
+				return err
+			}
+		}
+		return saveMarker(ctx, conn, keyDomainsBuilt, to.Format(time.RFC3339Nano))
+	})
+	if err != nil {
 		return 0, err
 	}
-	return len(flows), s.setMarker(ctx, keyDomainsBuilt, to.Format(time.RFC3339Nano))
+	s.mu.Lock()
+	for name := range parts {
+		s.dirty[name] = true
+	}
+	s.mu.Unlock()
+	return len(flows), nil
 }
 
-// flowsForDomains reads the Inbound and Outbound Flows matching where, with what Domain
-// Rollups need. Flows are filed by end time, which follows received time closely, so the
-// day before the first argument's day is read too.
-func (s *Store) flowsForDomains(ctx context.Context, where string, from, to time.Time, args ...any) ([]flow.Flow, error) {
+// flowsForDomains reads the Inbound and Outbound Flows that match where, with what Domain
+// Rollups need, from the raw days that can hold Flows ending in [endFrom, endTo). args bind
+// the placeholders of where.
+func (s *Store) flowsForDomains(ctx context.Context, where string, args []any, endFrom, endTo time.Time) ([]flow.Flow, error) {
 	var out []flow.Flow
-	for _, t := range s.tablesFor(from.Add(-24*time.Hour), to) {
+	args = append(slices.Clip(args), uint8(flow.DirectionInbound), uint8(flow.DirectionOutbound))
+	for _, t := range s.tablesFor(endFrom, endTo) {
 		q := `SELECT exporter, local_host, local_mac, start_ts, end_ts, bytes, packets, direction, domain FROM ` + t +
 			` WHERE ` + where + ` AND direction IN (?, ?) AND local_host IS NOT NULL`
-		rows, err := s.db.QueryContext(ctx, q, append(append([]any{from.UTC(), to.UTC()}, args...), uint8(flow.DirectionInbound), uint8(flow.DirectionOutbound))...)
+		rows, err := s.db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -221,51 +249,8 @@ func addDomains(agg map[domainKey]*domainMeasures, flows []flow.Flow, g flowdata
 	}
 }
 
-// appendDomainRollups adds flows' contributions. The file lock must be held.
-func (s *Store) appendDomainRollups(ctx context.Context, flows []flow.Flow) error {
-	if len(flows) == 0 {
-		return nil
-	}
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	return conn.Raw(func(dc any) error {
-		for _, g := range []flowdata.Granularity{flowdata.Minute, flowdata.Hour} {
-			agg := map[domainKey]*domainMeasures{}
-			addDomains(agg, flows, g, time.Time{}, maxDay)
-			byTable := map[string][]domainKey{}
-			for k := range agg {
-				name, err := s.ensureDomainRollup(ctx, g, g.Period(k.bucket))
-				if err != nil {
-					return err
-				}
-				byTable[name] = append(byTable[name], k)
-			}
-			for name, keys := range byTable {
-				app, err := duckdb.NewAppenderFromConn(duckfile.Native(dc), "", name)
-				if err != nil {
-					return fmt.Errorf("appender for %s: %w", name, err)
-				}
-				for _, k := range keys {
-					m := agg[k]
-					if err := app.AppendRow(k.bucket, k.exporter, k.localHost, k.mac, k.registrable,
-						m.bytesRx, m.bytesTx, m.packetsRx, m.packetsTx, m.flows); err != nil {
-						_ = app.Close()
-						return fmt.Errorf("appending to %s: %w", name, err)
-					}
-				}
-				if err := app.Close(); err != nil {
-					return fmt.Errorf("flushing %s: %w", name, err)
-				}
-				s.mu.Lock()
-				s.dirty[name] = true
-				s.mu.Unlock()
-			}
-		}
-		return nil
-	})
+func domainRow(k domainKey, m *domainMeasures) flowdata.Row {
+	return flowdata.Row{k.bucket, k.exporter, k.localHost, k.mac, k.registrable, m.bytesRx, m.bytesTx, m.packetsRx, m.packetsTx, m.flows}
 }
 
 // RebuildDomainRollups recounts exporter's Flows from window on, after reprocessing
@@ -300,7 +285,7 @@ func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 		// at a time, so a day of them is never in memory at once.
 		for from := day; from.Before(next.Add(rollup.MaxSpread)); from = from.Add(time.Hour) {
 			flows, err := s.flowsForDomains(ctx, `end_ts >= ? AND end_ts < ? AND received < ? AND exporter = ?`,
-				from, from.Add(time.Hour), built, exporter.String())
+				[]any{from.UTC(), from.Add(time.Hour).UTC(), built, exporter.String()}, from, from.Add(time.Hour))
 			if err != nil {
 				return err
 			}
@@ -324,8 +309,7 @@ func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 					}
 					rows := make([]flowdata.Row, 0, len(agg))
 					for k, m := range agg {
-						rows = append(rows, flowdata.Row{k.bucket, k.exporter, k.localHost, k.mac, k.registrable,
-							m.bytesRx, m.bytesTx, m.packetsRx, m.packetsTx, m.flows})
+						rows = append(rows, domainRow(k, m))
 					}
 					return rows
 				},
