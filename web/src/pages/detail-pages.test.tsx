@@ -451,3 +451,39 @@ describe("the Log lines tab", () => {
     expect((await tab(/^Log lines · 3/)).getAttribute("aria-selected")).toBe("true")
   })
 })
+
+describe("what the DNS bypass Rule is about", () => {
+  let added = 0
+  const answer = (path: RegExp, body: unknown) => {
+    routes.unshift([path, body])
+    added++
+  }
+  afterEach(() => {
+    routes.splice(0, added)
+    added = 0
+  })
+  const server = (bypass: boolean) => ({ server: "198.51.100.53", port: 53, flows: 2, bytes: 200, last: iso, kind: "other", bypass })
+
+  it("warns of a Device's DNS to another server only when that is a bypass", async () => {
+    answer(/^\/api\/dns-servers$/, { servers: [server(true)], dnsSources: 1 })
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=dns")
+    expect(await screen.findByText(/It also sent DNS to a server other than AdGuard Home/)).toBeTruthy()
+    cleanup()
+    // AdGuard Home's own box asks its upstream servers.
+    answer(/^\/api\/dns-servers$/, { servers: [server(false)], dnsSources: 1 })
+    renderAt("/devices/aa:bb:cc:dd:ee:ff?tab=dns")
+    expect(await screen.findByRole("table", { name: "DNS servers" })).toBeTruthy()
+    expect(screen.queryByText(/It also sent DNS/)).toBeNull()
+  })
+
+  it("lifts the mute of a Local Host on its page", async () => {
+    const mute: Permission[] = ["read", "notifications:mute"]
+    answer(/^\/api\/notifications\/mutes$/, [{ subject: "2001:db8::44", until: null, created: iso }])
+    renderAt("/hosts/2001:db8::44", mute)
+    expect(await screen.findByRole("button", { name: /^Unmute/ })).toBeTruthy()
+    cleanup()
+    renderAt("/hosts/2001:db8::45", mute)
+    expect(await screen.findByRole("heading", { level: 1 })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /mute/i })).toBeNull()
+  })
+})

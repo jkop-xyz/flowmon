@@ -207,6 +207,8 @@ function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labe
   const [params, setParams] = useSearchParams()
   const isDevice = macPattern.test(e.subject)
   const diagnosed = useSourceDiagnosis(e)
+  // A bypass is about a Local Host's address when its MAC isn't known.
+  const canMute = isDevice || e.kind === "bypass"
   // A Device's own link reads as its name, as the row did before Events had links.
   const namedLink = isDevice && e.link?.label === "Device"
   const filterTo = () =>
@@ -222,7 +224,7 @@ function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labe
       </p>
       {diagnosed && <Diagnosis diagnosis={diagnosed.diagnosis} />}
       {e.note && <p className="break-words text-sm text-warning-foreground">{e.note}</p>}
-      {(e.link || e.moreLinks?.length || isDevice) && (
+      {(e.link || e.moreLinks?.length || canMute) && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
           {e.link && (
             <Link to={e.link.path} className="underline underline-offset-4">
@@ -240,7 +242,7 @@ function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labe
               Only this Device
             </button>
           )}
-          {isDevice && <MuteButton subject={e.subject} name={subjectName(e.subject, labels)} compact />}
+          {canMute && <MuteButton subject={e.subject} name={subjectName(e.subject, labels)} compact />}
         </p>
       )}
       {e.deliveries.length === 0 ? (

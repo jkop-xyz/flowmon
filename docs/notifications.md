@@ -173,7 +173,7 @@ The three first-time Rules start off. Flowmon keeps recording while they are off
 
 - **Cooldown**: after a Rule sent a message about a subject (a Device, a Data Source), repeats within its cooldown, one hour by default, are recorded but not sent. A "resumed" or "recovered" message is always sent, and an alert after it counts as new.
 - **Batching**: for DNS bypass, a message waits 10 minutes, and Events about one Device in that time go out in it.
-- **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. Muted Events are recorded and marked as suppressed.
+- **Mute** a Device for an hour, a day, a week or until you unmute it, from its Activity row or its page. A Local Host without a known MAC is muted by its address, from the Activity row of its DNS bypass, and its page lifts the mute. An address it takes later is not muted. Muted Events are recorded and marked as suppressed.
 
 The Activity page lists every Event with what happened for each Channel: sent, pending (with when it tries again), failed with the Channel's answer, or suppressed with the reason. A failed send is tried again after 1, 5 and 30 minutes, then marked failed. If Flowmon stops while messages are pending, it sends them after it starts. A crash in the moment between a Channel accepting a message and Flowmon recording it can send that message twice.
 
