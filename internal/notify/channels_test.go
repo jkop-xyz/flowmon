@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func emailSettings(f *fakeSMTP, security string) map[string]string {
@@ -385,6 +387,47 @@ func TestTelegramRequest(t *testing.T) {
 	}
 	if k := body.ReplyMarkup.Keyboard; len(k) != 1 || len(k[0]) != 1 || k[0][0].URL != "https://flowmon.example.net/x" {
 		t.Errorf("keyboard = %+v", k)
+	}
+}
+
+// Telegram refuses a whole message for a button whose host has no dot and isn't IPv6.
+func TestTelegramWritesALinkItRefusesAsAButton(t *testing.T) {
+	for _, c := range []struct {
+		link   string
+		button bool
+	}{
+		{"https://flowmon.example.org/devices/x", true},
+		{"http://192.168.88.10:8080/devices/x", true},
+		{"http://[2001:db8::10]:8080/devices/x", true},
+		{"http://flowmon:8080/devices/x?a=1&b=2", false},
+		{"http://localhost:8080/devices/x", false},
+	} {
+		srv, got := receiver(t, 200, `{"ok":true}`)
+		ch := channel(t, "telegram", map[string]string{"chatId": "1"}, map[string]string{"token": "1:a"}).(telegram)
+		ch.base = srv.URL
+		if err := ch.Send(context.Background(), Message{Title: "T", Body: strings.Repeat("x", 5000), Link: c.link}); err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Text   string          `json:"text"`
+			Markup json.RawMessage `json:"reply_markup"`
+		}
+		if err := json.Unmarshal(got.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		text := html.UnescapeString(body.Text)
+		if got := body.Markup != nil; got != c.button {
+			t.Errorf("%s: has a button %v, want %v", c.link, got, c.button)
+		}
+		if got := strings.HasSuffix(text, "\n\nOpen in Flowmon: "+c.link); got == c.button {
+			t.Errorf("%s: written as text %v, want %v", c.link, got, !c.button)
+		}
+		if strings.Contains(body.Text, "&b=") {
+			t.Errorf("%s: the address isn't escaped", c.link)
+		}
+		if n := utf8.RuneCountInString(text) - len("<b></b>"); n > telegramMaxText {
+			t.Errorf("%s: %d visible characters", c.link, n)
+		}
 	}
 }
 

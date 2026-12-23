@@ -55,7 +55,7 @@ Flowmon sends one embed: the title (cut at 256 characters), the body as the desc
 | Bot token | Secret. From @BotFather |
 | Chat ID | Your own, a group's, or `@channelname`. Send your bot a message and read `chat.id` from `https://api.telegram.org/bot<token>/getUpdates` |
 
-Flowmon sends with `parse_mode: HTML` and converts the Markdown to Telegram's HTML subset, escaping everything else. The link is an "Open in Flowmon" button. A low priority message is sent silently. A 429 is retried once after the wait Telegram gives, at most 30 seconds.
+Flowmon sends with `parse_mode: HTML` and converts the Markdown to Telegram's HTML subset, escaping everything else. The link is an "Open in Flowmon" button. Telegram refuses a message with a button to an address whose host has no dot, such as `http://flowmon:8080` or `http://localhost:8080`, so with such a Public URL the message ends with the address as text instead. A low priority message is sent silently. A 429 is retried once after the wait Telegram gives, at most 30 seconds.
 
 ## Gotify
 
