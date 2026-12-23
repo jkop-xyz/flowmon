@@ -101,3 +101,20 @@ func TestTextInWindows1252IsStored(t *testing.T) {
 		t.Errorf("software %+v %v", h.Software, err)
 	}
 }
+
+// A device that cuts a long name to a number of bytes can cut a letter in two.
+func TestTextCutInTheMiddleOfALetter(t *testing.T) {
+	for in, want := range map[string]string{
+		"Vardagsrum kök\xc3":   "Vardagsrum kök",
+		"日本\xe6\x97":           "日本",
+		"skåp \xf0\x9f\x98":    "skåp ",
+		"skåp \xf0\x9f\x00":    "skåp ",
+		"Vardagsrum k\xf6":     "Vardagsrum kö", // Windows-1252
+		"K\xf6k k\xe5\xe4\xf6": "Kök kåäö",
+		"skåp \xe5 1":          "skÃ¥p å 1", // not cut: both in one name, read as Windows-1252
+	} {
+		if got := text(gosnmp.SnmpPDU{Type: gosnmp.OctetString, Value: []byte(in)}); got != want {
+			t.Errorf("%q is read as %q, want %q", in, got, want)
+		}
+	}
+}

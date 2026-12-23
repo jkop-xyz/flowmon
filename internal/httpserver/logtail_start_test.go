@@ -1,8 +1,10 @@
 package httpserver
 
 import (
+	"bufio"
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -94,6 +96,56 @@ func TestLogTailRefusesABadFilter(t *testing.T) {
 	for _, q := range []string{"regex=(", "backlog=0&regex=(", "after=x"} {
 		if w := s.operator.do("GET", "/api/logs/tail?"+q, ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "error") {
 			t.Errorf("%s: %d %s", q, w.Code, w.Body.String())
+		}
+	}
+}
+
+// untilEvent reads a stream up to the first event of that name and returns its id.
+func untilEvent(t *testing.T, sc *bufio.Scanner, name string) string {
+	t.Helper()
+	id := ""
+	for sc.Scan() {
+		if v, ok := strings.CutPrefix(sc.Text(), "id: "); ok {
+			id = v
+		} else if sc.Text() == "event: "+name {
+			return id
+		} else if sc.Text() == "" {
+			id = ""
+		}
+	}
+	t.Fatalf("the stream ended without a %s event: %v", name, sc.Err())
+	return ""
+}
+
+// A stream says where it is before any line matched, and again while none does, so that one
+// that ends then is resumed without a gap.
+func TestLogTailGivesItsPositionWithoutALine(t *testing.T) {
+	// Finding the older lines runs out of time. The stream then ends before the client has to.
+	s := newLogServer(t, LogSearchLimits{Timeout: 2 * time.Second, TailPoll: 20 * time.Millisecond, TailKeepAlive: 50 * time.Millisecond},
+		func(o *Options) { o.LogStore.Engine = slowScan{o.LogStore.Engine, func() {}} })
+	s.seed()
+	secret, _ := issue(t, s.admin, "tail", "30d", "read", "logs:read")
+	srv := httptest.NewServer(s.h)
+	defer srv.Close()
+	resp := getAs(t, srv.URL+"/api/logs/tail?q=smtp", secret)
+	defer time.AfterFunc(time.Minute, func() { resp.Body.Close() }).Stop()
+	sc := bufio.NewScanner(resp.Body)
+	first := untilEvent(t, sc, "position")
+	if first == "" {
+		t.Fatal("the position has no id")
+	}
+	s.append(logstore.LogLine{Time: s.now, Source: "ds-otlp", Host: "mail", Message: "imap"})
+	moved := first
+	for moved == first {
+		moved = untilEvent(t, sc, "position")
+	}
+	resp.Body.Close()
+
+	s.append(logstore.LogLine{Time: s.now, Source: "ds-otlp", Host: "mail", Message: "smtp in the gap"})
+	for _, id := range []string{first, moved} {
+		events, _ := openTail(t, s, "/api/logs/tail?q=smtp", "Authorization", "Bearer "+secret, "Last-Event-ID", id)
+		if got := nextEvent(t, events); !slices.Equal(got, []string{"smtp in the gap"}) {
+			t.Errorf("resumed with %v", got)
 		}
 	}
 }

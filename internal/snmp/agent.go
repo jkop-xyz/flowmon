@@ -196,7 +196,8 @@ func ReadTable(r PDUReader) (Table, error) {
 
 // text is an object's value as UTF-8, or "" when it isn't text. SNMP doesn't say how a
 // device encodes its names, so bytes that aren't UTF-8 are read as Windows-1252: Windows
-// programs write that, and every letter of Latin-1 is the same in it.
+// programs write that, and every letter of Latin-1 is the same in it. A UTF-8 name that a
+// device cut to its length limit in the middle of a letter loses that letter.
 func text(p gosnmp.SnmpPDU) string {
 	b, ok := p.Value.([]byte)
 	if !ok || p.Type != gosnmp.OctetString {
@@ -206,9 +207,25 @@ func text(p gosnmp.SnmpPDU) string {
 	if utf8.Valid(b) {
 		return string(b)
 	}
+	if cut := withoutCutLetter(b); utf8.Valid(cut) && utf8.RuneCount(cut) < len(cut) {
+		return string(cut) // its other letters show that it is UTF-8
+	}
 	// The decoder can't fail: the few bytes Windows-1252 doesn't define become U+FFFD.
 	b, _ = charmap.Windows1252.NewDecoder().Bytes(b)
 	return string(b)
+}
+
+// withoutCutLetter is b without the first bytes of a UTF-8 letter it ends in the middle of.
+func withoutCutLetter(b []byte) []byte {
+	for i := len(b) - 1; i >= max(0, len(b)-utf8.UTFMax+1); i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			break
+		}
+	}
+	return b
 }
 
 // mark tags the gosnmp errors whose type Classify can't read: an SNMPv3 user, key or

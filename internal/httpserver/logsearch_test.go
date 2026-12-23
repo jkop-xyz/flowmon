@@ -316,13 +316,17 @@ func TestLogSearchLimitsReportInsteadOfFailing(t *testing.T) {
 	}
 }
 
-// readEvents reads the SSE stream into events of lines, closing when the body does.
+// readEvents reads the SSE stream's events of lines, closing when the body does.
 func readEvents(t *testing.T, body *bufio.Scanner) <-chan []logLineJSON {
 	out := make(chan []logLineJSON, 16)
 	go func() {
 		defer close(out)
+		event := ""
 		for body.Scan() {
-			if data, ok := strings.CutPrefix(body.Text(), "data: "); ok {
+			if name, ok := strings.CutPrefix(body.Text(), "event: "); ok {
+				event = name
+			}
+			if data, ok := strings.CutPrefix(body.Text(), "data: "); ok && event == "lines" {
 				var ls []logLineJSON
 				if err := json.Unmarshal([]byte(data), &ls); err != nil {
 					t.Errorf("bad event %q: %v", data, err)
@@ -417,13 +421,7 @@ func TestLogTailResumesFromLastEventID(t *testing.T) {
 	resp, cancel := open("backlog=0", "")
 	sc := bufio.NewScanner(resp.Body)
 	s.append(logstore.LogLine{Time: s.now, Source: "ds-otlp", Message: "one"})
-	var id string
-	for sc.Scan() {
-		if v, ok := strings.CutPrefix(sc.Text(), "id: "); ok {
-			id = v
-			break
-		}
-	}
+	id := untilEvent(t, sc, "lines")
 	cancel()
 	resp.Body.Close()
 	if id == "" {
