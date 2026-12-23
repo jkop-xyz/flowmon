@@ -148,6 +148,15 @@ describe("an Exporter's page", () => {
     expect(screen.getByText("Healthy")).toBeTruthy()
   })
 
+  it("dates its last packet by the server's clock, not the browser's", () => {
+    const read = () => within(screen.getByText(/^Last seen/)).getByText(/ago$|^just now$/).textContent
+    renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces("wan"))
+    const right = read()
+    act(() => client.setQueryData(["exporters"], { ...collector([{ ...exporter("approved"), lastSeen: ago(3605) }]), now: ago(3600) }))
+    expect(screen.getByText("Healthy")).toBeTruthy()
+    expect(read()).toBe(right)
+  })
+
   it("shows an approved Exporter's details with every setting in a closed row", () => {
     renderAt("/sources/exporters/198.51.100.1", [exporter("approved")], ifaces("wan"))
     expect(screen.getByRole("heading", { name: "Traffic" })).toBeTruthy()
@@ -412,5 +421,26 @@ describe("an old link to an Exporter", () => {
     expect(redirectTarget("/exporters", "?exporter=198.51.100.1", "#classification-history-198.51.100.1")).toBe(
       "/sources?exporter=198.51.100.1#classification-history-198.51.100.1",
     )
+  })
+})
+
+describe("the Exporters row", () => {
+  it("tells whether an Exporter is receiving by the server's clock", async () => {
+    renderAt("/sources?exporter=198.51.100.1", [])
+    act(() => client.setQueryData(["exporters"], { ...collector([{ ...exporter("approved"), lastSeen: ago(3605) }]), now: ago(3600) }))
+    await userEvent.click(screen.getByRole("button", { name: /^Exporters/ }))
+    expect(screen.getByText("Healthy")).toBeTruthy()
+  })
+
+  it("lists an Exporter waiting for approval whichever one is picked", async () => {
+    renderAt("/sources?exporter=198.51.100.1", [
+      exporter("approved"),
+      { ...exporter("pending"), address: "198.51.100.2", name: "attic" },
+      { ...exporter("approved"), address: "198.51.100.3", name: "shed" },
+    ])
+    await userEvent.click(screen.getByRole("button", { name: /^Exporters/ }))
+    expect(screen.getByRole("link", { name: /^attic/ })).toBeTruthy()
+    expect(screen.getByRole("link", { name: /^edge-router/ })).toBeTruthy()
+    expect(screen.queryByRole("link", { name: /^shed/ })).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -135,6 +135,7 @@ function renderAt(path: string, permissions: Permission[] = operator) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return client
 }
 
 const where = () => screen.getByLabelText("where").textContent
@@ -434,5 +435,19 @@ describe("Open in Flow Explorer", () => {
     renderAt("/dns/example.com?exporter=198.51.100.1&host=192.0.2.44&port=443&page=2")
     const link = await screen.findByRole("link", { name: "Its traffic in the Flow Explorer" })
     expect(link.getAttribute("href")).toBe("/flows?exporter=198.51.100.1&domain=example.com")
+  })
+})
+
+describe("the Log lines tab", () => {
+  it.each(["/remote/203.0.113.5", "/devices/aa:bb:cc:dd:ee:ff"])("stays open on %s when a refresh of its count fails", async (path) => {
+    const client = renderAt(`${path}?tab=log-lines`)
+    expect((await tab(/^Log lines · 3/)).getAttribute("aria-selected")).toBe("true")
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "the store is busy" }), { status: 500 })))
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["log-count"] })
+      await new Promise((drawn) => setTimeout(drawn)) // the page hears of it a task later
+    })
+    expect(client.getQueryCache().find({ queryKey: ["log-count"], exact: false })?.state.status).toBe("error")
+    expect((await tab(/^Log lines · 3/)).getAttribute("aria-selected")).toBe("true")
   })
 })

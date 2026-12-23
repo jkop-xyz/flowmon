@@ -68,6 +68,12 @@ describe("failed refresh rule", () => {
     expect(wrong).toEqual([])
   })
 
+  it("keeps what a hook gave out", () => {
+    const hooks = files.filter((f) => /^(?:lib|hooks)\//.test(f.name))
+    const wrong = hooks.flatMap((f) => [...f.text.matchAll(/\b\w+\.isError\) return\b/g)].map((m) => `${f.name}: ${m[0]}`))
+    expect(wrong).toEqual([])
+  })
+
   it("says so above content that a failed refresh left on screen", () => {
     // By component: two in one file often call their query the same.
     const parts = drawn.flatMap((f) => f.text.split(/\n(?=(?:export )?(?:function|const) )/).map((text) => ({ name: f.name, text })))

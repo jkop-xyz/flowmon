@@ -56,8 +56,8 @@ export function ExportersRow() {
   // badge are consistent with the snapshot, whatever the browser's clock says.
   const now = Date.parse(query.data.now)
   const summary = exportersSummary(query.data.exporters, now, noWan.size)
-  const shown = query.data.exporters.filter((e) => !selected || e.address === selected)
-  // A waiting Exporter needs a decision, so it comes first.
+  // A waiting Exporter needs a decision, so it comes first, whichever Exporter the header has picked.
+  const shown = query.data.exporters.filter((e) => !selected || e.address === selected || e.approval === "pending")
   const ordered = [...shown.filter((e) => e.approval === "pending"), ...shown.filter((e) => e.approval !== "pending")]
 
   return (
