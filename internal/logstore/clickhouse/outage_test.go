@@ -132,8 +132,21 @@ func TestEveryFailureCanBeTriedAgain(t *testing.T) {
 	p, v := clickhousetest.NewProxy(t, user)
 	e := open(t, v)
 	var want []string
-	// A session keeps the settings and the login it began with.
-	reconnect := func() { p.Down(); p.Up() }
+	// A session keeps the settings and the login it began with. On a busy host the client can
+	// take a while to see that its old one is gone.
+	reconnect := func() {
+		t.Helper()
+		p.Down()
+		p.Up()
+		for range 50 {
+			err := e.write.Ping(ctx)
+			var answer *ch.Exception
+			if err == nil || errors.As(err, &answer) {
+				return
+			}
+		}
+		t.Fatal("no new session")
+	}
 	// Each step breaks something, and undo mends it.
 	for _, s := range []struct {
 		name            string
