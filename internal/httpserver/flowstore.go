@@ -196,9 +196,19 @@ func registerFlowStore(public *http.ServeMux, rt *router, opts Options) {
 // who asked, for the log.
 func serveBackup(w http.ResponseWriter, r *http.Request, opts Options, by string) {
 	start := time.Now()
-	sn, err := opts.FlowStore.Store.Snapshot(r.Context())
+	// A large backup takes longer to take and to send than the server's write timeout allows.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	ctx, done := opts.untilStopping(w, r)
+	defer done()
+	sn, err := opts.FlowStore.Store.Snapshot(ctx)
 	if errors.Is(err, duckfile.ErrSnapshotRunning) {
 		errorJSON(w, http.StatusConflict, "a backup is already being taken; try again when it's done")
+		return
+	}
+	if err != nil && opts.stopping() {
+		opts.Logger.Warn("Flow Store backup not taken: Flowmon is stopping", "by", by)
+		w.Header().Set("Retry-After", "60")
+		errorJSON(w, http.StatusServiceUnavailable, "Flowmon is stopping; take the backup again when it is back")
 		return
 	}
 	if err != nil {
@@ -207,8 +217,6 @@ func serveBackup(w http.ResponseWriter, r *http.Request, opts Options, by string
 		return
 	}
 	defer sn.Close()
-	// A large backup takes longer to send than the server's write timeout allows.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	name := "flowmon-flows-" + opts.Now().UTC().Format("20060102-150405") + ".duckdb"
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
@@ -216,7 +224,8 @@ func serveBackup(w http.ResponseWriter, r *http.Request, opts Options, by string
 	w.Header().Set("Cache-Control", "no-store")
 	n, err := io.Copy(w, sn)
 	if err != nil {
-		opts.Logger.Warn("Flow Store backup not fully sent", "err", err, "bytes", n, "by", by)
+		// Less than the Content-Length was sent, so the client knows it isn't whole.
+		opts.Logger.Warn("Flow Store backup not fully sent", "err", err, "stopping", opts.stopping(), "bytes", n, "by", by)
 		return
 	}
 	opts.Logger.Info("Flow Store backup sent", "bytes", n, "took", time.Since(start).Round(time.Millisecond), "by", by)

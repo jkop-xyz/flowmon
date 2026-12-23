@@ -38,6 +38,9 @@ type Options struct {
 	UI fs.FS
 	// Logger receives request errors.
 	Logger *slog.Logger
+	// Stopping ends when Flowmon begins to stop. The requests that last as long as the client
+	// likes, a Live tail and a backup, end with it. Nil never ends.
+	Stopping context.Context
 	// Collector provides the Sources page. Nil serves an empty list.
 	Collector interface{ Status() collector.Status }
 	// Timing adds per-Exporter timing to the Sources page.

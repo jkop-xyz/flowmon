@@ -473,8 +473,8 @@ func withoutSource(ls []logstore.LogLine, source string) []logstore.LogLine {
 	return out
 }
 
-// tailLogs streams new lines as Server-Sent Events until the client goes away, the stream
-// reaches lim.TailMaxAge, or the caller no longer holds the route's permission (checked on
+// tailLogs streams new lines as Server-Sent Events until the client goes away, Flowmon
+// stops, the stream reaches lim.TailMaxAge, or the caller no longer holds the route's permission (checked on
 // every tick). Each "lines" event carries a JSON array and the cursor as its id, so a
 // reconnecting EventSource sends Last-Event-ID and resumes without a gap or a repeat.
 func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes, lim LogSearchLimits, q logQuery) {
@@ -482,7 +482,9 @@ func tailLogs(w http.ResponseWriter, r *http.Request, opts Options, lr logRoutes
 	rc := http.NewResponseController(w)
 	// The stream outlives the server's write timeout.
 	_ = rc.SetWriteDeadline(time.Time{})
-	ctx := r.Context()
+	ctx, done := opts.untilStopping(w, r)
+	defer done()
+	r = r.WithContext(ctx)
 
 	poll := func(f logstore.Filter, after logstore.Cursor, limit int) (logstore.TailPage, error) {
 		qctx, cancel := context.WithTimeout(ctx, lim.Timeout)

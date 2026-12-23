@@ -38,7 +38,7 @@ The Quadlet declares its own health check (`HealthCmd=flowmon healthcheck`), bec
 
 ## Stopping
 
-When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
+When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten, or 20 when a request is still open. A Live tail and a backup download that are open end within two seconds, and other requests get 10 seconds. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
 
 ## Why host networking
 
@@ -226,7 +226,7 @@ Copying `flows.duckdb` while Flowmon runs can give a broken copy. Either stop Fl
     -o flows-$(date +%F).duckdb http://flowmon.lan:8080/api/flow-store/backup
   ```
 
-A snapshot holds everything committed when it started, taken in one transaction while collection keeps running. It's a complete DuckDB file, usually smaller than `flows.duckdb` because it has no free space. While it's taken, it needs about as much free space in `/data` as the Flow Store's data, and the download starts only when the snapshot is complete. One snapshot is taken at a time; a second request gets `409 Conflict`.
+A snapshot holds everything committed when it started, taken in one transaction while collection keeps running. It's a complete DuckDB file, usually smaller than `flows.duckdb` because it has no free space. While it's taken, it needs about as much free space in `/data` as the Flow Store's data, and the download starts only when the snapshot is complete. One snapshot is taken at a time; a second request gets `409 Conflict`. If Flowmon stops while a snapshot is taken, the request gets `503 Service Unavailable`; if it stops while one is sent, the download breaks off and `curl` fails with exit code 18.
 
 To restore a snapshot:
 
