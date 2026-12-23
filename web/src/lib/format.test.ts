@@ -35,8 +35,8 @@ describe("countedNote", () => {
   const from = "2026-11-18T10:00:00Z"
   const to = "2026-11-18T12:00:00Z"
   const times = `from ${new Date(from).toLocaleString()} to ${new Date(to).toLocaleString()}.`
-  it("names the whole hours or days a list's answer counts", () => {
-    expect(countedNote({ source: "hour", from, to })).toBe(`Counts whole hours, ${times}`)
-    expect(countedNote({ source: "day", from, to })).toBe(`Counts whole days (UTC), ${times}`)
+  it("names the hours or days a list's answer counts", () => {
+    expect(countedNote({ source: "hour", from, to })).toBe(`Counted by the hour, ${times}`)
+    expect(countedNote({ source: "day", from, to })).toBe(`Counted by the day (UTC), ${times}`)
   })
 })
