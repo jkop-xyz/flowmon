@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -52,5 +53,162 @@ func TestLongStatementsOutliveTheReadTimeout(t *testing.T) {
 				t.Errorf("no statement with %q was slow", c.statement)
 			}
 		})
+	}
+}
+
+func limit(t *testing.T, k chconn.Kind, d time.Duration) {
+	old := chconn.Limits[k]
+	chconn.Limits[k] = d
+	t.Cleanup(func() { chconn.Limits[k] = old })
+}
+
+func someLines(day time.Time, source string, n int) []logstore.LogLine {
+	var out []logstore.LogLine
+	for i := range n {
+		at := day.Add(time.Duration(i) * time.Second)
+		out = append(out, logstore.LogLine{Time: at, Received: at, Source: source, Message: "hello"})
+	}
+	return out
+}
+
+// A server that keeps a Source's delete waiting, as with a full disk, holds up neither
+// retention nor the disk budget, and gets no second delete for the same lines.
+func TestADeleteThatWaitsDoesNotStopTheKeeper(t *testing.T) {
+	limit(t, chconn.Prune, 500*time.Millisecond)
+	e := open(t, clickhousetest.NewDatabase(t))
+	ctx := context.Background()
+	today := logstore.Day(time.Now())
+	var days []time.Time
+	for i := range 4 {
+		days = append(days, today.AddDate(0, 0, i-4))
+		if err := e.Append(ctx, append(someLines(days[i], "ds", 5), someLines(days[i], "other", 5)...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.write.Exec(ctx, `SYSTEM STOP MERGES `+e.table()); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := e.Disk(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &logstore.Keeper{Engine: e, RetentionDays: func() int { return 30 }, MaxBytes: disk.Used - 1, Logger: quiet(),
+		SourceRetention: func() map[string]time.Duration { return map[string]time.Duration{"ds": 24 * time.Hour} }}
+	for run := range 5 {
+		began := time.Now()
+		if err := k.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(began); took > 5*time.Second {
+			t.Fatalf("run %d took %s", run, took)
+		}
+	}
+	if left, err := e.Days(ctx); err != nil || len(left) != 3 || !left[0].Equal(days[1]) {
+		t.Errorf("days left: %v, %v: the budget didn't drop the oldest", left, err)
+	}
+	queued, err := e.unfinished(ctx)
+	if err != nil || len(queued) == 0 || len(queued) > 4 {
+		t.Errorf("%d deletes wait on the server, want one a day: %v", len(queued), err)
+	}
+	if _, err := e.PruneSource(ctx, "ds", today); !errors.Is(err, logstore.ErrPruneQueued) {
+		t.Errorf("PruneSource while deletes wait: %v", err)
+	}
+	if err := e.write.Exec(ctx, `SYSTEM START MERGES `+e.table()); err != nil {
+		t.Fatal(err)
+	}
+	limit(t, chconn.Prune, time.Minute)
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if _, err := e.PruneSource(ctx, "ds", today); err == nil {
+			break
+		} else if time.Now().After(end) {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range days[1:] {
+		if n, err := e.CountDay(ctx, d); err != nil || n != 5 {
+			t.Errorf("%s holds %d lines, want those of the other Source: %v", d.Format("2006-01-02"), n, err)
+		}
+	}
+}
+
+// Cancelling an import into a server that went silent doesn't wait for its staging table.
+func TestACancelledImportDoesNotWaitForItsStagingTable(t *testing.T) {
+	limit(t, chconn.Cleanup, time.Second)
+	proxy, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
+	e := open(t, v)
+	day := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
+	ctx, cancel := context.WithCancel(context.Background())
+	var cancelled time.Time
+	_, err := e.ImportDay(ctx, day, func(yield func(logstore.LogLine, error) bool) {
+		if !yield(someLines(day, "ds", 1)[0], nil) {
+			return
+		}
+		proxy.Silence()
+		cancelled = time.Now()
+		cancel()
+		yield(logstore.LogLine{}, ctx.Err())
+	})
+	if took := time.Since(cancelled); err == nil || took > 5*time.Second {
+		t.Errorf("ImportDay came back %s after the cancel: %v", took, err)
+	}
+	proxy.Down()
+}
+
+// A profile may cap max_execution_time below what Flowmon gives a long statement.
+func TestAProfileMayCapTheExecutionTime(t *testing.T) {
+	v := clickhousetest.NewDatabase(t)
+	u := clickhousetest.NewUser(t, v, "test")
+	conn := clickhousetest.Open(t, v)
+	ctx := context.Background()
+	for _, q := range []string{
+		`ALTER USER ` + u[chconn.User] + ` SETTINGS max_execution_time = 600 MIN 0 MAX 3600`,
+		`GRANT CURRENT GRANTS ON *.* TO ` + u[chconn.User],
+	} {
+		if err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := open(t, u)
+	day := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
+	if err := e.Append(ctx, someLines(day, "ds", 3)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.ImportDay(ctx, day, e.ExportDay(ctx, day)); err != nil || n != 3 {
+		t.Errorf("import of an export: %d lines, %v", n, err)
+	}
+	if n, err := e.PruneSource(ctx, "ds", day.Add(24*time.Hour)); err != nil || n != 3 {
+		t.Errorf("deleting a Source's lines: %d, %v", n, err)
+	}
+	if err := e.DropDay(ctx, day); err != nil {
+		t.Error(err)
+	}
+}
+
+// Another Flowmon that takes the database over during a long import keeps its day.
+func TestADayIsNotSwappedAfterTheDatabaseIsLost(t *testing.T) {
+	fastOwnership(t)
+	e := open(t, clickhousetest.NewDatabase(t))
+	ctx := context.Background()
+	day := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
+	if err := e.Append(ctx, someLines(day, "ds", 3)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.ImportDay(ctx, day, func(yield func(logstore.LogLine, error) bool) {
+		if err := e.write.Exec(ctx, `INSERT INTO `+e.own.Table()+` (instance, claimed, beat, released) SELECT 'other', now64(6, 'UTC') - toIntervalSecond(60), now64(6, 'UTC') + toIntervalSecond(60), 0`); err != nil {
+			t.Error(err)
+		}
+		for end := time.Now().Add(5 * time.Second); e.owned() == nil && time.Now().Before(end); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		yield(someLines(day, "ds", 1)[0], nil)
+	})
+	if !errors.Is(err, ErrLostOwnership) {
+		t.Errorf("the import ended with %v", err)
+	}
+	if n, err := e.CountDay(ctx, day); err != nil || n != 3 {
+		t.Errorf("the day holds %d lines, want 3: %v", n, err)
+	}
+	if err := e.dropPartition(ctx, day); !errors.Is(err, ErrLostOwnership) {
+		t.Errorf("a drop ended with %v", err)
 	}
 }

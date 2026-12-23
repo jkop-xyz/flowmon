@@ -25,12 +25,14 @@ func shortReads(t *testing.T) {
 	t.Cleanup(func() { chconn.ReadTimeout = old })
 }
 
-// Upkeep, exports and migrations may each have a statement that says nothing for longer than
-// ReadTimeout. A page's read may not.
-func TestLongStatementsOutliveTheReadTimeout(t *testing.T) {
-	shortReads(t)
-	proxy, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
-	s := open(t, v)
+// longCall is a call that sends a statement which takes as long as its data does.
+type longCall struct {
+	name, statement string
+	call            func() error
+}
+
+// longCalls lists one for every kind of such a statement, on a store it writes to first.
+func longCalls(t *testing.T, s *Store) []longCall {
 	oldQuiet := compactQuiet
 	compactQuiet = 0
 	t.Cleanup(func() { compactQuiet = oldQuiet })
@@ -45,11 +47,7 @@ func TestLongStatementsOutliveTheReadTimeout(t *testing.T) {
 	discard := func([]flowdata.Row) error { return nil }
 	name := func(netip.Addr, netip.Addr, time.Time) string { return "example.com" }
 	unnamed := outbound(time.Now().Add(-time.Minute))
-	late := t0.Add(48 * time.Hour)
-	for _, c := range []struct {
-		name, statement string
-		call            func() error
-	}{
+	return []longCall{
 		{"export of a day", "WHERE _partition_id", func() error { return s.ExportDay(ctx, flowdata.TableFlows, day, discard) }},
 		{"export of a Set", "GROUP BY mac, dimension, value", func() error { return s.ExportSet(ctx, flowdata.SetFirstSeen, discard) }},
 		{"count of a day", "SELECT count() FROM", func() error { _, err := s.CountDay(ctx, flowdata.TableRollupHour, day); return err }},
@@ -70,7 +68,17 @@ func TestLongStatementsOutliveTheReadTimeout(t *testing.T) {
 		}},
 		{"Top Remote IPs before a drop", "WITH", func() error { _, err := s.DropDay(ctx, flowdata.TableFlows, day); return err }},
 		{"drop", "DROP PARTITION", func() error { _, err := s.DropDay(ctx, flowdata.TableRollupMinute, day); return err }},
-	} {
+	}
+}
+
+// Upkeep, exports and migrations may each have a statement that says nothing for longer than
+// ReadTimeout. A page's read may not.
+func TestLongStatementsOutliveTheReadTimeout(t *testing.T) {
+	shortReads(t)
+	proxy, v := clickhousetest.NewProxy(t, clickhousetest.NewDatabase(t))
+	s := open(t, v)
+	late := t0.Add(48 * time.Hour)
+	for _, c := range longCalls(t, s) {
 		t.Run(c.name, func(t *testing.T) {
 			proxy.Slow(c.statement, 1200*time.Millisecond)
 			defer proxy.Slow("", 0)
@@ -307,5 +315,154 @@ func TestABusyDayMovesBackToDuckDB(t *testing.T) {
 		if want := float64(1000 * written.Load()); total != want {
 			t.Errorf("%s: %v bytes on DuckDB, want %v", tb, total, want)
 		}
+	}
+}
+
+// limit sets how long statements of a kind may take.
+func limit(t *testing.T, k chconn.Kind, d time.Duration) {
+	old := chconn.Limits[k]
+	chconn.Limits[k] = d
+	t.Cleanup(func() { chconn.Limits[k] = old })
+}
+
+// A profile may cap max_execution_time below what Flowmon gives a long statement.
+func TestAProfileMayCapTheExecutionTime(t *testing.T) {
+	s := open(t, userWith(t, clickhousetest.NewDatabase(t), "max_execution_time = 600 MIN 0 MAX 3600"))
+	for _, c := range longCalls(t, s) {
+		if err := c.call(); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func unfinishedMutations(t *testing.T, s *Store, table string) (n uint64) {
+	t.Helper()
+	if err := s.read.QueryRow(ctx, `SELECT count() FROM system.mutations WHERE database = ? AND table = ? AND NOT is_done`, s.db, table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A Reprocess whose delete the server keeps waiting, as with a full disk, holds up nobody
+// whose own context ends. Given up on, it leaves the Domain Rollups as they were, and works
+// when it is started again.
+func TestAReprocessWhoseDeleteWaitsHoldsNobodyUp(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	if _, err := s.BuildDomainRollups(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	f := outbound(t0)
+	f.Domain, f.LocalMAC = "example.com", flow.MAC{2, 0, 0, 0, 0, 1}
+	if err := s.Write(ctx, []flow.Flow{f}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.BuildDomainRollups(ctx, t0.Add(30*time.Minute)); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	total := func() float64 {
+		sums, err := s.SumDay(ctx, flowdata.TableDomainMinute, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sums[0] + sums[1]
+	}
+	before := total()
+	tbl := s.table(specByTable[flowdata.TableDomainMinute])
+	if err := s.write.Exec(ctx, `SYSTEM STOP MERGES `+tbl); err != nil {
+		t.Fatal(err)
+	}
+	limit(t, chconn.Delete, 4*time.Second)
+	rebuilt := make(chan error, 1)
+	go func() { rebuilt <- s.RebuildDomainRollups(context.Background(), exp, day) }()
+	for unfinishedMutations(t, s, "domain_minute") == 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	stopping, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	if _, err := s.buildDomainRollups(stopping, t0.Add(30*time.Minute), t0.Add(time.Hour)); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 2*time.Second {
+		t.Errorf("the builder ended %s after its context: %v", time.Since(began), err)
+	}
+	if err := <-rebuilt; !errors.Is(err, chconn.ErrTooLong) {
+		t.Fatalf("the rebuild ended with %v", err)
+	}
+	if err := s.write.Exec(ctx, `SYSTEM START MERGES `+tbl); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	if got := total(); before == 0 || got != before {
+		t.Errorf("%v bytes after a delete that was given up on, want %v", got, before)
+	}
+	if err := s.RebuildDomainRollups(ctx, exp, day); err != nil || total() != before {
+		t.Errorf("%v bytes after another try, want %v: %v", total(), before, err)
+	}
+}
+
+// Every delete that is followed by an insert may be given up on and repeated: the server
+// applies one that ran late to the rows from before it only.
+func TestADeleteThatRunsLateSparesNewRows(t *testing.T) {
+	s := open(t, clickhousetest.NewDatabase(t))
+	hour := t0.Truncate(time.Hour)
+	if err := s.AddSNMPDelta(ctx, exp, "ether1", flowdata.SNMPHour{Hour: hour, InOctets: 5, Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	sp := specByTable[flowdata.TableSNMPHour]
+	if err := s.write.Exec(ctx, `SYSTEM STOP MERGES `+s.table(sp)); err != nil {
+		t.Fatal(err)
+	}
+	limit(t, chconn.Delete, 300*time.Millisecond)
+	row := flowdata.Row{exp.String(), "ether1", hour, uint64(7), uint64(0), uint64(0), uint64(0), true}
+	rows := func(yield func([]flowdata.Row) error) error { return yield([]flowdata.Row{row}) }
+	for range 2 {
+		if err := s.ImportDay(ctx, flowdata.TableSNMPHour, day, rows); !errors.Is(err, chconn.ErrTooLong) {
+			t.Fatalf("an import whose delete waits: %v", err)
+		}
+	}
+	if err := s.insert(ctx, s.table(sp), sp, []flowdata.Row{row}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.write.Exec(ctx, `SYSTEM START MERGES `+s.table(sp)); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); unfinishedMutations(t, s, sp.name) > 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the deletes never ran")
+		}
+	}
+	got, err := s.SNMPHours(ctx, exp, "ether1", hour, hour.Add(time.Hour))
+	if err != nil || len(got) != 1 || got[0].InOctets != 7 {
+		t.Errorf("%+v, %v, want the row stored after the deletes were asked for", got, err)
+	}
+}
+
+// Another Flowmon that takes the database over during a long rewrite keeps its day.
+func TestADayIsNotSwappedAfterTheDatabaseIsLost(t *testing.T) {
+	beat, stale := chconn.Beat, chconn.Stale
+	chconn.Beat, chconn.Stale = 200*time.Millisecond, time.Second
+	t.Cleanup(func() { chconn.Beat, chconn.Stale = beat, stale })
+	s := open(t, clickhousetest.NewDatabase(t))
+	if err := s.Write(ctx, []flow.Flow{outbound(t0)}); err != nil {
+		t.Fatal(err)
+	}
+	lose := sync.OnceFunc(func() {
+		if err := s.write.Exec(ctx, `INSERT INTO `+s.own.Table()+` (instance, claimed, beat, released) SELECT 'other', now64(6, 'UTC') - toIntervalSecond(60), now64(6, 'UTC') + toIntervalSecond(60), 0`); err != nil {
+			t.Error(err)
+		}
+		for end := time.Now().Add(5 * time.Second); s.owned() == nil && time.Now().Before(end); {
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	err := s.RewriteDay(ctx, flowdata.TableFlows, day, flowdata.Rewrite{
+		Rows:    func([]flowdata.Row) ([]flowdata.Row, error) { lose(); return nil, nil },
+		Arrived: func(b []flowdata.Row) []flowdata.Row { return b },
+	})
+	if !errors.Is(err, ErrLostOwnership) {
+		t.Errorf("the rewrite ended with %v", err)
+	}
+	if n, err := s.CountDay(ctx, flowdata.TableFlows, day); err != nil || n != 1 {
+		t.Errorf("the day holds %d Flows, want 1: %v", n, err)
+	}
+	if err := s.dropPartition(ctx, specByTable[flowdata.TableFlows], partitionID(day)); !errors.Is(err, ErrLostOwnership) {
+		t.Errorf("a drop ended with %v", err)
 	}
 }

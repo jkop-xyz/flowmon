@@ -13,6 +13,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/rollup"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 )
 
 // compactQuiet is how long a partition must have gone without a write before Compact asks
@@ -45,7 +46,7 @@ func (s *Store) Compact(ctx context.Context) error {
 		if !partitionIDPattern.MatchString(k.id) {
 			continue
 		}
-		if err := s.long.Exec(ctx, `OPTIMIZE TABLE `+s.qual(k.table)+` PARTITION ID '`+k.id+`'`); err != nil {
+		if err := s.long.Exec(ctx, chconn.Merge, `OPTIMIZE TABLE `+s.qual(k.table)+` PARTITION ID '`+k.id+`'`); err != nil {
 			s.mu.Lock()
 			for _, r := range keys[i:] {
 				s.dirty[r] = time.Now() // try again next time
@@ -119,7 +120,7 @@ func (s *Store) markLateTopDirty(ctx context.Context, builtAt map[period]time.Ti
 		return nil
 	}
 	// Flows collapse to (first hour, last hour, newest arrival): a handful of rows.
-	rows, err := s.long.Query(ctx, `SELECT toStartOfHour(start_ts), toStartOfHour(end_ts), max(received) FROM `+s.qual("flows")+`
+	rows, err := s.long.Query(ctx, chconn.Build, `SELECT toStartOfHour(start_ts), toStartOfHour(end_ts), max(received) FROM `+s.qual("flows")+`
 		WHERE direction IN (1, 2) GROUP BY 1, 2`)
 	if err != nil {
 		return fmt.Errorf("checking for late Flows: %w", err)
@@ -199,18 +200,21 @@ func (s *Store) buildTopRemote(ctx context.Context, p period) error {
 		return err
 	}
 	defer unlock()
-	s.stageMu.Lock()
-	defer s.stageMu.Unlock()
+	done, err := s.stageMu.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	stg, err := s.stage(ctx, sp, s.stagingName(sp))
 	if err != nil {
 		return err
 	}
 	defer s.clearStage(stg)
 	// The day's other periods stay as they are.
-	if err := s.long.Exec(ctx, `INSERT INTO `+stg+` SELECT * FROM `+s.table(sp)+` WHERE _partition_id = ? AND period != `+micro(start), id); err != nil {
+	if err := s.long.Exec(ctx, chconn.Build, `INSERT INTO `+stg+` SELECT * FROM `+s.table(sp)+` WHERE _partition_id = ? AND period != `+micro(start), id); err != nil {
 		return fmt.Errorf("building Top Remote IPs: %w", err)
 	}
-	if err := s.long.Exec(ctx, `INSERT INTO `+stg+` (`+sp.colNames()+`) `+s.topRemoteSQL(p)); err != nil {
+	if err := s.long.Exec(ctx, chconn.Build, `INSERT INTO `+stg+` (`+sp.colNames()+`) `+s.topRemoteSQL(p)); err != nil {
 		return fmt.Errorf("building Top Remote IPs: %w", err)
 	}
 	if err := s.swapPartition(ctx, sp, id, stg); err != nil {
@@ -279,9 +283,8 @@ func (s *Store) forgetTopRemote(ctx context.Context, t flowdata.Table, day time.
 	if t == flowdata.TableTopRemoteDay {
 		gran = "day"
 	}
-	if err := s.long.Exec(ctx, `DELETE FROM `+s.qual(tblBuilt)+` WHERE granularity = ? AND period >= `+micro(day)+` AND period < `+micro(day.Add(24*time.Hour)), gran); err != nil {
-		return fmt.Errorf("Top Remote IPs retention: %w", err)
-	}
+	// Forgotten here first: the day is gone, and retention doesn't come back to it when the
+	// delete fails or is given up on.
 	s.mu.Lock()
 	for per := range s.topBuilt {
 		if per.gran == gran && !per.start().Before(day) && per.start().Before(day.Add(24*time.Hour)) {
@@ -290,6 +293,9 @@ func (s *Store) forgetTopRemote(ctx context.Context, t flowdata.Table, day time.
 		}
 	}
 	s.mu.Unlock()
+	if err := s.long.Exec(ctx, chconn.Prune, `DELETE FROM `+s.qual(tblBuilt)+` WHERE granularity = ? AND period >= `+micro(day)+` AND period < `+micro(day.Add(24*time.Hour)), gran); err != nil {
+		return fmt.Errorf("Top Remote IPs retention: %w", err)
+	}
 	return nil
 }
 
@@ -376,8 +382,11 @@ func (s *Store) BuildDomainRollups(ctx context.Context, now time.Time) (int, err
 }
 
 func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int, error) {
-	s.domainMu.Lock()
-	defer s.domainMu.Unlock()
+	done, err := s.domainMu.take(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, []any{from.UTC(), to.UTC()}, dayStart(from.Add(-24*time.Hour)), to.Add(time.Hour))
 	if err != nil {
 		return 0, err
@@ -394,7 +403,7 @@ func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int
 // flowsForDomains reads the Inbound and Outbound Flows that ended in [endFrom, endTo) and
 // match where, with what Domain Rollups need. args bind the placeholders of where.
 func (s *Store) flowsForDomains(ctx context.Context, where string, args []any, endFrom, endTo time.Time) ([]flow.Flow, error) {
-	rows, err := s.long.Query(ctx, `SELECT exporter, ifNull(local_host, ''), local_mac, start_ts, end_ts, bytes, packets, direction, domain FROM `+s.qual("flows")+`
+	rows, err := s.long.Query(ctx, chconn.Build, `SELECT exporter, ifNull(local_host, ''), local_mac, start_ts, end_ts, bytes, packets, direction, domain FROM `+s.qual("flows")+`
 		WHERE end_ts >= fromUnixTimestamp64Micro(?, 'UTC') AND end_ts < fromUnixTimestamp64Micro(?, 'UTC') AND `+where+`
 		AND direction IN (1, 2) AND local_host IS NOT NULL`, append([]any{endFrom.UTC().UnixMicro(), endTo.UTC().UnixMicro()}, args...)...)
 	if err != nil {
@@ -501,21 +510,27 @@ func (s *Store) RebuildDomainRollups(ctx context.Context, exporter netip.Addr, w
 	if err := s.owned(); err != nil {
 		return err
 	}
-	s.domainMu.Lock()
-	defer s.domainMu.Unlock()
+	done, err := s.domainMu.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	built, err := s.DomainRollupsBuilt(ctx)
 	if err != nil || built.IsZero() {
 		return err
 	}
 	for _, t := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableDomainHour} {
 		sp := specByTable[t]
-		if err := s.long.Exec(ctx, `DELETE FROM `+s.table(sp)+` WHERE exporter = ? AND bucket >= fromUnixTimestamp64Micro(?, 'UTC')`,
+		if err := s.long.Exec(ctx, chconn.Delete, `DELETE FROM `+s.table(sp)+` WHERE exporter = ? AND bucket >= fromUnixTimestamp64Micro(?, 'UTC')`,
 			exporter.String(), window.UTC().UnixMicro()); err != nil {
+			// The server would still carry it out, with nothing to count the Flows again. No
+			// other statement changes rows of these tables, so every mutation is this one.
+			_ = s.long.Exec(context.WithoutCancel(ctx), chconn.Cleanup, `KILL MUTATION WHERE database = ? AND table = ? SYNC`, s.db, sp.name)
 			return fmt.Errorf("clearing %s: %w", sp.name, err)
 		}
 	}
 	var newest time.Time
-	if err := s.long.QueryRow(ctx, `SELECT max(end_ts) FROM `+s.qual("flows")+` WHERE exporter = ? AND end_ts >= fromUnixTimestamp64Micro(?, 'UTC')`,
+	if err := s.long.QueryRow(ctx, chconn.Build, `SELECT max(end_ts) FROM `+s.qual("flows")+` WHERE exporter = ? AND end_ts >= fromUnixTimestamp64Micro(?, 'UTC')`,
 		exporter.String(), window.UTC().UnixMicro()).Scan(&newest); err != nil {
 		return err
 	}

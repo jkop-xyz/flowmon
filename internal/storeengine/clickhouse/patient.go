@@ -11,16 +11,16 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/diagnosis"
 )
 
-// PatientLimit is the longest a statement of a Patient may take. It only ends one that
-// would never end: a server that went away is noticed long before (Gone).
-const PatientLimit = 6 * time.Hour
-
 // Gone is how long the server may leave the Owner's heartbeat without an answer before the
 // statements of a Patient give up on it. A variable so tests can shorten it.
 var Gone = time.Minute
 
 // ErrGone means the server stopped answering while a statement ran.
 var ErrGone = diagnosis.Mark(diagnosis.Timeout, errors.New("the ClickHouse server stopped answering"))
+
+// ErrTooLong means a statement was given up on after the limit of its Kind. The server
+// answered others meanwhile, and may still carry this one out.
+var ErrTooLong = diagnosis.Mark(diagnosis.Timeout, errors.New("the ClickHouse server took too long over a statement"))
 
 // Patient runs the statements that take as long as their data does: exports, builds,
 // merges, deletes and migrations. The connections of Open give every statement ReadTimeout,
@@ -30,22 +30,33 @@ var ErrGone = diagnosis.Mark(diagnosis.Timeout, errors.New("the ClickHouse serve
 // ends, and an export stands still while what it feeds is busy. What tells a slow statement
 // from a server that is gone is the Owner's heartbeat, a small insert on a connection of its
 // own: the statement goes on while the server answers that, and ends with ErrGone when it
-// hasn't for Gone.
+// hasn't for Gone. A server that answers and still doesn't get the statement done has until
+// the limit of its Kind.
 type Patient struct {
 	conn  driver.Conn
 	owner *Owner
 }
 
-// NewPatient runs statements on conn, watching the server with owner's heartbeat, so it can
+// NewPatient runs statements on conn, which OpenLong made, watching the server with owner's heartbeat, so it can
 // be used once owner has claimed the database.
 func NewPatient(conn driver.Conn, owner *Owner) *Patient { return &Patient{conn: conn, owner: owner} }
 
+// undated is a context that doesn't tell its deadline. The driver sends a deadline to the
+// server as max_execution_time, which a server refuses, with the whole statement, when the
+// user's profile caps that setting lower.
+type undated struct{ context.Context }
+
+func (undated) Deadline() (time.Time, bool) { return time.Time{}, false }
+
 // start gives a statement its context. end releases it, and turns the statement's error into
-// ErrGone if that is why it ended.
-func (p *Patient) start(ctx context.Context) (_ context.Context, end func(error) error) {
-	// The driver reads until the context's deadline, when it has one, instead of ReadTimeout.
-	ctx, cancelLimit := context.WithTimeout(ctx, PatientLimit)
+// ErrGone or ErrTooLong if that is why it ended.
+func (p *Patient) start(ctx context.Context, kind Kind) (_ context.Context, end func(error) error) {
+	limit, ok := Limits[kind]
+	if !ok {
+		panic(fmt.Sprintf("clickhouse: no limit for statements of kind %d", kind))
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(limit, func() { cancel(ErrTooLong) })
 	began, beat, gone := time.Now(), Beat, Gone
 	go func() {
 		t := time.NewTicker(beat)
@@ -62,27 +73,32 @@ func (p *Patient) start(ctx context.Context) (_ context.Context, end func(error)
 			}
 		}
 	}()
-	return ctx, func(err error) error {
-		if err != nil && errors.Is(context.Cause(ctx), ErrGone) {
+	return undated{ctx}, func(err error) error {
+		if err != nil {
 			// Without the driver's own "context canceled", which would pass for the caller's.
-			err = fmt.Errorf("%w (no answer for %s)", ErrGone, gone)
+			switch cause := context.Cause(ctx); {
+			case errors.Is(cause, ErrGone):
+				err = fmt.Errorf("%w (no answer for %s)", ErrGone, gone)
+			case errors.Is(cause, ErrTooLong):
+				err = fmt.Errorf("%w (given up after %s)", ErrTooLong, limit)
+			}
 		}
+		timer.Stop()
 		cancel(nil)
-		cancelLimit()
 		return err
 	}
 }
 
 // Exec runs a statement that returns no rows.
-func (p *Patient) Exec(ctx context.Context, query string, args ...any) error {
-	ctx, end := p.start(ctx)
+func (p *Patient) Exec(ctx context.Context, kind Kind, query string, args ...any) error {
+	ctx, end := p.start(ctx, kind)
 	return end(p.conn.Exec(ctx, query, args...))
 }
 
 // Query runs a statement that returns rows, which must be closed. How long they take to be
-// read counts towards PatientLimit only.
-func (p *Patient) Query(ctx context.Context, query string, args ...any) (driver.Rows, error) {
-	ctx, end := p.start(ctx)
+// read counts towards the limit of kind.
+func (p *Patient) Query(ctx context.Context, kind Kind, query string, args ...any) (driver.Rows, error) {
+	ctx, end := p.start(ctx, kind)
 	rows, err := p.conn.Query(ctx, query, args...)
 	if err != nil {
 		return nil, end(err)
@@ -91,8 +107,8 @@ func (p *Patient) Query(ctx context.Context, query string, args ...any) (driver.
 }
 
 // QueryRow runs a statement that returns one row, which must be scanned.
-func (p *Patient) QueryRow(ctx context.Context, query string, args ...any) driver.Row {
-	ctx, end := p.start(ctx)
+func (p *Patient) QueryRow(ctx context.Context, kind Kind, query string, args ...any) driver.Row {
+	ctx, end := p.start(ctx, kind)
 	return &patientRow{Row: p.conn.QueryRow(ctx, query, args...), end: end}
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -83,13 +84,18 @@ const readLimit = 300
 // when it fails.
 func Open(ctx context.Context, v storeengine.Values) (*Engine, error) {
 	// One long statement, such as a day's export, runs at a time, and a few beside it.
-	pools, err := chconn.OpenPools(v, 4, 4, 4, 2)
+	long, err := chconn.OpenLong(v, 4)
 	if err != nil {
 		return nil, fmt.Errorf("opening log store: %w", err)
 	}
-	e := &Engine{read: pools[0], write: pools[1], pools: pools, db: v[chconn.Database]}
-	e.own = chconn.NewOwner(pools[3], e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
-	e.long = chconn.NewPatient(pools[2], e.own)
+	pools, err := chconn.OpenPools(v, 4, 4, 2)
+	if err != nil {
+		long.Close()
+		return nil, fmt.Errorf("opening log store: %w", err)
+	}
+	e := &Engine{read: pools[0], write: pools[1], pools: append(pools, long), db: v[chconn.Database]}
+	e.own = chconn.NewOwner(pools[2], e.db, "logstore_owner", "log store", ErrInUse, ErrLostOwnership)
+	e.long = chconn.NewPatient(long, e.own)
 	if err := e.init(ctx); err != nil {
 		e.Close()
 		return nil, err
@@ -115,7 +121,7 @@ func (e *Engine) init(ctx context.Context) error {
 		return err
 	}
 	var top uint64
-	if err := e.long.QueryRow(ctx, `SELECT max(id) FROM `+e.table()).Scan(&top); err != nil {
+	if err := e.long.QueryRow(ctx, chconn.Count, `SELECT max(id) FROM `+e.table()).Scan(&top); err != nil {
 		return fmt.Errorf("log store: reading the newest id: %w", err)
 	}
 	e.nextID.Store(top)
@@ -141,7 +147,8 @@ func (e *Engine) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		if err := e.long.Exec(ctx, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"` SYNC"); err != nil {
+		err := e.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS `"+e.db+"`.`"+n+"` SYNC")
+		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}
 	}
@@ -434,7 +441,7 @@ func (e *Engine) Days(ctx context.Context) ([]time.Time, error) {
 // CountDay is how many lines the day holds, counted exactly.
 func (e *Engine) CountDay(ctx context.Context, day time.Time) (int64, error) {
 	var n uint64
-	err := e.long.QueryRow(ctx, `SELECT count() FROM `+e.table()+` WHERE `+dayCond, dayArgs(day)...).Scan(&n)
+	err := e.long.QueryRow(ctx, chconn.Count, `SELECT count() FROM `+e.table()+` WHERE `+dayCond, dayArgs(day)...).Scan(&n)
 	return int64(n), err
 }
 
@@ -449,7 +456,10 @@ func (e *Engine) DropDay(ctx context.Context, day time.Time) error {
 }
 
 func (e *Engine) dropPartition(ctx context.Context, day time.Time) error {
-	if err := e.long.Exec(ctx, `ALTER TABLE `+e.table()+` DROP PARTITION ID '`+partitionID(day)+`'`); err != nil {
+	if err := e.owned(); err != nil {
+		return err
+	}
+	if err := e.long.Exec(ctx, chconn.Swap, `ALTER TABLE `+e.table()+` DROP PARTITION ID '`+partitionID(day)+`'`); err != nil {
 		return fmt.Errorf("dropping %s: %w", partitionID(day), err)
 	}
 	return nil
@@ -465,7 +475,10 @@ func (e *Engine) Disk(ctx context.Context) (logstore.Disk, error) {
 
 // PruneSource deletes the lines of source from before cutoff, one day's partition at a
 // time. A delete costs what its partition holds, not the table, and it holds no lock that
-// Append waits for.
+// Append waits for. The server can keep a delete waiting, without an error, while its disk
+// has less free than the partition's largest part. PruneSource gives up on it after
+// chconn.Prune and leaves it to the server, and until it is done it asks for no other delete
+// of that day, which would only wait behind it.
 func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Time) (int64, error) {
 	if err := e.owned(); err != nil {
 		return 0, err
@@ -475,27 +488,57 @@ func (e *Engine) PruneSource(ctx context.Context, source string, cutoff time.Tim
 	if err != nil {
 		return 0, fmt.Errorf("pruning %s: %w", source, err)
 	}
+	queued, err := e.unfinished(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("pruning %s: %w", source, err)
+	}
 	cond := `source = ? AND time < ` + micros
 	var total int64
+	var waiting []string
 	for _, d := range days {
 		if !d.Before(cutoff) {
 			break
 		}
 		// Counted first, because a delete reports nothing.
 		var n uint64
-		if err := e.long.QueryRow(ctx, `SELECT count() FROM `+e.table()+` WHERE `+dayCond+` AND `+cond,
+		if err := e.long.QueryRow(ctx, chconn.Prune, `SELECT count() FROM `+e.table()+` WHERE `+dayCond+` AND `+cond,
 			append(dayArgs(d), source, cutoff.UnixMicro())...).Scan(&n); err != nil {
 			return total, fmt.Errorf("pruning %s: %w", source, err)
 		}
 		if n == 0 {
 			continue
 		}
-		if err := e.long.Exec(ctx, `DELETE FROM `+e.table()+` IN PARTITION ID '`+partitionID(d)+`' WHERE `+cond, source, cutoff.UnixMicro()); err != nil {
+		if slices.ContainsFunc(queued, func(command string) bool { return strings.Contains(command, "'"+partitionID(d)+"'") }) {
+			waiting = append(waiting, d.Format("2006-01-02"))
+			continue
+		}
+		if err := e.long.Exec(ctx, chconn.Prune, `DELETE FROM `+e.table()+` IN PARTITION ID '`+partitionID(d)+`' WHERE `+cond, source, cutoff.UnixMicro()); err != nil {
 			return total, fmt.Errorf("pruning %s: %w", source, err)
 		}
 		total += int64(n)
 	}
+	if len(waiting) > 0 {
+		return total, fmt.Errorf("%w: the lines of %s on %s", logstore.ErrPruneQueued, source, strings.Join(waiting, ", "))
+	}
 	return total, nil
+}
+
+// unfinished lists the deletes of lines the server hasn't finished, as it writes them.
+func (e *Engine) unfinished(ctx context.Context) ([]string, error) {
+	rows, err := e.read.Query(e.rctx(ctx), `SELECT command FROM system.mutations WHERE database = ? AND table = 'log_lines' AND NOT is_done`, e.db)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // rctx adds the server-side time limit every read gets.
@@ -506,7 +549,7 @@ func (e *Engine) rctx(ctx context.Context) context.Context {
 // exportCtx is for a day's export, whose lines wait while what they feed is busy. By default
 // the server ends a statement whose client takes nothing for 5 minutes (send_timeout).
 func exportCtx(ctx context.Context) context.Context {
-	return ch.Context(ctx, ch.WithSettings(ch.Settings{"send_timeout": int(chconn.PatientLimit.Seconds())}))
+	return ch.Context(ctx, ch.WithSettings(ch.Settings{"send_timeout": int(chconn.Limits[chconn.Export].Seconds())}))
 }
 
 // micros is a placeholder for a time given as Unix microseconds.

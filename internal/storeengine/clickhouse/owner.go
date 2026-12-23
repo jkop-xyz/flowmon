@@ -133,7 +133,7 @@ func (o *Owner) heartbeat() {
 		ctx, cancel := context.WithTimeout(context.Background(), Stale)
 		err := o.beat(ctx, 0)
 		var answer *ch.Exception
-		if err == nil || errors.As(err, &answer) {
+		if err == nil || errors.As(err, &answer) || o.pong() {
 			now := time.Now()
 			o.answered.Store(&now)
 		}
@@ -144,6 +144,14 @@ func (o *Owner) heartbeat() {
 		}
 		cancel()
 	}
+}
+
+// pong asks for the least a server can answer. One that is slow to store the claim's row,
+// because its disk is busy, isn't gone.
+func (o *Owner) pong() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), answerWithin)
+	defer cancel()
+	return o.conn.Ping(ctx) == nil
 }
 
 // silentSince is how long the server has left the heartbeat without an answer, counting

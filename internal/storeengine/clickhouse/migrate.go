@@ -16,12 +16,12 @@ import (
 //
 // A migration that fills a table takes as long as the store is big, so conn is a Patient.
 func Migrate(ctx context.Context, conn *Patient, table, label string, migrations [][]string) error {
-	if err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+table+
+	if err := conn.Exec(ctx, Migration, `CREATE TABLE IF NOT EXISTS `+table+
 		` (version UInt32, applied_at DateTime64(6, 'UTC')) ENGINE = MergeTree ORDER BY version`); err != nil {
 		return fmt.Errorf("%s migrations: %w", label, err)
 	}
 	var current uint32
-	if err := conn.QueryRow(ctx, `SELECT max(version) FROM `+table).Scan(&current); err != nil {
+	if err := conn.QueryRow(ctx, Migration, `SELECT max(version) FROM `+table).Scan(&current); err != nil {
 		return fmt.Errorf("%s migrations: %w", label, err)
 	}
 	if int(current) > len(migrations) {
@@ -29,11 +29,11 @@ func Migrate(ctx context.Context, conn *Patient, table, label string, migrations
 	}
 	for v := int(current) + 1; v <= len(migrations); v++ {
 		for _, stmt := range migrations[v-1] {
-			if err := conn.Exec(ctx, stmt); err != nil {
+			if err := conn.Exec(ctx, Migration, stmt); err != nil {
 				return fmt.Errorf("%s migration %d: %w", label, v, err)
 			}
 		}
-		if err := conn.Exec(ctx, `INSERT INTO `+table+` (version, applied_at) VALUES (?, now64(6, 'UTC'))`, uint32(v)); err != nil {
+		if err := conn.Exec(ctx, Migration, `INSERT INTO `+table+` (version, applied_at) VALUES (?, now64(6, 'UTC'))`, uint32(v)); err != nil {
 			return fmt.Errorf("%s migration %d: %w", label, v, err)
 		}
 	}

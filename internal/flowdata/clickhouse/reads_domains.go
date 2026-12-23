@@ -10,6 +10,7 @@ import (
 
 	"github.com/jkop-xyz/flowmon/internal/flow"
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 )
 
 // TopDomains ranks Registrable Domains by bytes. Ranges of a day or more are answered from
@@ -103,13 +104,16 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 		return 0, err
 	}
 	// Calls share one scratch table and kill each other's mutation, so they run one at a time.
-	s.fillMu.Lock()
-	defer s.fillMu.Unlock()
+	done, err := s.fillMu.take(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 	ctx, cancel := context.WithTimeout(ctx, fillLimit)
 	defer cancel()
 	unnamed := fmt.Sprintf(`domain = '' AND end_ts >= %s AND direction IN (%d, %d) AND local_host IS NOT NULL AND peer IS NOT NULL`,
 		micro(since), flow.DirectionInbound, flow.DirectionOutbound)
-	rows, err := s.long.Query(ctx, `SELECT assumeNotNull(local_host), assumeNotNull(peer), start_ts, count() FROM `+s.qual("flows")+`
+	rows, err := s.long.Query(ctx, chconn.Build, `SELECT assumeNotNull(local_host), assumeNotNull(peer), start_ts, count() FROM `+s.qual("flows")+`
 		WHERE `+unnamed+` GROUP BY local_host, peer, start_ts`)
 	if err != nil {
 		return 0, err
@@ -157,7 +161,7 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 	defer unlock()
 
 	stg := s.fillTable()
-	if err := s.long.Exec(ctx, `CREATE TABLE IF NOT EXISTS `+stg+` (local_host String, peer String, start_ts `+dt+`, name String)
+	if err := s.long.Exec(ctx, chconn.Build, `CREATE TABLE IF NOT EXISTS `+stg+` (local_host String, peer String, start_ts `+dt+`, name String)
 		ENGINE = Join(ANY, LEFT, local_host, peer, start_ts)`); err != nil {
 		return 0, fmt.Errorf("staging domains: %w", err)
 	}
@@ -166,13 +170,11 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 	if err := s.killFillMutations(ctx); err != nil {
 		return 0, err
 	}
-	if err := s.long.Exec(ctx, `TRUNCATE TABLE `+stg); err != nil {
+	if err := s.long.Exec(ctx, chconn.Build, `TRUNCATE TABLE `+stg); err != nil {
 		return 0, fmt.Errorf("staging domains: %w", err)
 	}
 	defer func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = s.long.Exec(cctx, `TRUNCATE TABLE IF EXISTS `+stg)
+		_ = s.long.Exec(context.Background(), chconn.Cleanup, `TRUNCATE TABLE IF EXISTS `+stg)
 	}()
 	b, err := s.write.PrepareBatch(ctx, `INSERT INTO `+stg+` (local_host, peer, start_ts, name)`)
 	if err != nil {
@@ -191,13 +193,11 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 	// mutations_sync = 2 returns when the mutation is done, so the scratch table is not
 	// needed after the call. max_execution_time does not limit that wait, and a mutation
 	// stuck behind a failing one never ends, so ctx's deadline (fillLimit) does.
-	err = s.long.Exec(ch.Context(ctx, ch.WithSettings(ch.Settings{"mutations_sync": 2})),
+	err = s.long.Exec(ch.Context(ctx, ch.WithSettings(ch.Settings{"mutations_sync": 2})), chconn.Delete,
 		`ALTER TABLE `+s.qual("flows")+` UPDATE domain = `+get+` WHERE `+unnamed+` AND `+get+` != ''`)
 	if err != nil {
 		// The mutation may still be queued: end it before its table goes.
-		kctx, kcancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer kcancel()
-		_ = s.killFillMutations(kctx)
+		_ = s.killFillMutations(context.Background())
 		return 0, fmt.Errorf("filling domains: %w", err)
 	}
 	for id := range days {
@@ -211,5 +211,5 @@ func (s *Store) FillDomains(ctx context.Context, since time.Time, name func(loca
 // one of them is stale or its own. A fill mutation whose scratch table is gone fails for
 // good and holds every later mutation of its parts behind it.
 func (s *Store) killFillMutations(ctx context.Context) error {
-	return s.long.Exec(ctx, `KILL MUTATION WHERE database = ? AND table = 'flows' AND match(command, 'stg_[0-9a-f]+_fill') SYNC`, s.db)
+	return s.long.Exec(ctx, chconn.Cleanup, `KILL MUTATION WHERE database = ? AND table = 'flows' AND match(command, 'stg_[0-9a-f]+_fill') SYNC`, s.db)
 }

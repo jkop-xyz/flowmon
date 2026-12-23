@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jkop-xyz/flowmon/internal/flowdata"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 )
 
 // DNS Names are how often each name was looked up per UTC day, and how often blocked, so the
@@ -46,14 +47,16 @@ func (s *Store) rebuildDNSNames(ctx context.Context, id string) error {
 	if !partitionIDPattern.MatchString(id) {
 		return fmt.Errorf("partition id %q is not a day", id)
 	}
+	if err := s.owned(); err != nil {
+		return err
+	}
 	names := s.qual(tblDNSNames)
-	for _, q := range []string{
-		`ALTER TABLE ` + names + ` DROP PARTITION ID '` + id + `'`,
-		`INSERT INTO ` + names + ` ` + dnsNamesSelect(s.table(specByTable[flowdata.TableDNS]), `d._partition_id = '`+id+`'`),
-	} {
-		if err := s.long.Exec(ctx, q); err != nil {
-			return fmt.Errorf("rebuilding DNS Names of %s: %w", id, err)
-		}
+	err := s.long.Exec(ctx, chconn.Swap, `ALTER TABLE `+names+` DROP PARTITION ID '`+id+`'`)
+	if err == nil {
+		err = s.long.Exec(ctx, chconn.Build, `INSERT INTO `+names+` `+dnsNamesSelect(s.table(specByTable[flowdata.TableDNS]), `d._partition_id = '`+id+`'`))
+	}
+	if err != nil {
+		return fmt.Errorf("rebuilding DNS Names of %s: %w", id, err)
 	}
 	return nil
 }

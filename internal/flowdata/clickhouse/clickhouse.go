@@ -52,15 +52,15 @@ type Store struct {
 
 	// stageMu serialises the use of the per-instance staging tables, and the builds that
 	// read-modify-write a partition.
-	stageMu sync.Mutex
+	stageMu turn
 	// rewriteMu serialises RewriteDay, whose calls share a staging table per Table, and
 	// arrivals keeps what is written to a day meanwhile.
-	rewriteMu sync.Mutex
+	rewriteMu turn
 	arrivals  flowdata.Arrivals[dayKey]
 	// domainMu keeps the Domain Rollup builder and a rebuild after reprocessing apart.
-	domainMu sync.Mutex
+	domainMu turn
 	// fillMu serialises FillDomains, whose calls share one scratch table.
-	fillMu sync.Mutex
+	fillMu turn
 
 	mu       sync.Mutex
 	dayLocks map[dayKey]*semaphore.Weighted
@@ -94,14 +94,22 @@ var longConns = len(flowdata.Tables) + 8
 // creates the database if it is missing, claims it, and applies pending migrations. It
 // closes its connections when it fails.
 func Open(ctx context.Context, v storeengine.Values) (*Store, error) {
-	pools, err := chconn.OpenPools(v, 4, 4, longConns, 2)
+	pools, err := chconn.OpenPools(v, 4, 4, 2)
 	if err != nil {
 		return nil, fmt.Errorf("opening Flow Data: %w", err)
 	}
-	s := &Store{read: pools[0], write: pools[1], pools: pools, db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
-		topBuilt: map[period]bool{}, topDirty: map[period]bool{}}
-	s.own = chconn.NewOwner(pools[3], s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
-	s.long = chconn.NewPatient(pools[2], s.own)
+	long, err := chconn.OpenLong(v, longConns)
+	if err != nil {
+		for _, p := range pools {
+			p.Close()
+		}
+		return nil, fmt.Errorf("opening Flow Data: %w", err)
+	}
+	s := &Store{read: pools[0], write: pools[1], pools: append(pools, long), db: v[chconn.Database], asns: map[uint32]string{}, dirty: map[dirtyKey]time.Time{}, dayLocks: map[dayKey]*semaphore.Weighted{},
+		topBuilt: map[period]bool{}, topDirty: map[period]bool{},
+		stageMu: newTurn(), rewriteMu: newTurn(), domainMu: newTurn(), fillMu: newTurn()}
+	s.own = chconn.NewOwner(pools[2], s.db, "flowdata_owner", "Flow Data", ErrInUse, ErrLostOwnership)
+	s.long = chconn.NewPatient(long, s.own)
 	if err := s.init(ctx); err != nil {
 		s.Close()
 		return nil, err
@@ -226,7 +234,7 @@ func (s *Store) rctx(ctx context.Context) context.Context {
 // threads keep small what each of a day's exports holds on the server meanwhile.
 func exportCtx(ctx context.Context) context.Context {
 	return ch.Context(ctx, ch.WithSettings(ch.Settings{
-		"send_timeout": int(chconn.PatientLimit.Seconds()), "max_block_size": exportBatch, "max_threads": 2,
+		"send_timeout": int(chconn.Limits[chconn.Export].Seconds()), "max_block_size": exportBatch, "max_threads": 2,
 	}))
 }
 
@@ -256,7 +264,8 @@ func (s *Store) dropStaging(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		if err := s.long.Exec(ctx, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`")+" SYNC"); err != nil {
+		err := s.long.Exec(ctx, chconn.Cleanup, "DROP TABLE IF EXISTS "+s.qual("`"+n+"`")+" SYNC")
+		if err != nil && !errors.Is(err, chconn.ErrTooLong) { // the next start tries again
 			return err
 		}
 	}

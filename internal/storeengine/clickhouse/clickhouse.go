@@ -92,6 +92,12 @@ func OpenPools(v storeengine.Values, sizes ...int) ([]driver.Conn, error) {
 	return pools, nil
 }
 
+// OpenLong returns a pool of conns connections for a Patient, which ends its statements by
+// itself. The caller closes it.
+func OpenLong(v storeengine.Values, conns int) (driver.Conn, error) {
+	return open(v, conns, longest+time.Minute)
+}
+
 func open(v storeengine.Values, conns int, readTimeout time.Duration) (driver.Conn, error) {
 	if !identifier.MatchString(v[Database]) {
 		return nil, fmt.Errorf("database name %q: use letters, digits and underscores", v[Database])

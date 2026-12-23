@@ -15,6 +15,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"github.com/jkop-xyz/flowmon/internal/logstore"
+	chconn "github.com/jkop-xyz/flowmon/internal/storeengine/clickhouse"
 )
 
 const columns = `id, time, received, source, sender, host, app, unit, container, severity, message, fields, trace_id, span_id`
@@ -461,7 +462,7 @@ func (e *Engine) Facets(ctx context.Context, f logstore.Filter, perFacet int) (l
 // so the server reads the day in order and sends rows as it goes.
 func (e *Engine) ExportDay(ctx context.Context, day time.Time) iter.Seq2[logstore.LogLine, error] {
 	return func(yield func(logstore.LogLine, error) bool) {
-		rows, err := e.long.Query(exportCtx(ctx), `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
+		rows, err := e.long.Query(exportCtx(ctx), chconn.Export, `SELECT `+columns+` FROM `+e.table()+` WHERE `+dayCond+` ORDER BY time, id`, dayArgs(day)...)
 		if err != nil {
 			yield(logstore.LogLine{}, err)
 			return
@@ -493,14 +494,22 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		return 0, err
 	}
 	staging := e.importTable()
-	drop := func() { _ = e.long.Exec(context.WithoutCancel(ctx), `DROP TABLE IF EXISTS `+staging+` SYNC`) }
-	if err := e.long.Exec(ctx, `DROP TABLE IF EXISTS `+staging+` SYNC`); err != nil {
+	// SYNC waits until nobody reads the table, which nothing here needs: the CREATE below
+	// fails if one is still there.
+	drop := func(ctx context.Context) error {
+		err := e.long.Exec(ctx, chconn.Cleanup, `DROP TABLE IF EXISTS `+staging+` SYNC`)
+		if errors.Is(err, chconn.ErrTooLong) {
+			return nil
+		}
+		return err
+	}
+	if err := drop(ctx); err != nil {
 		return 0, err
 	}
-	if err := e.long.Exec(ctx, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
+	if err := e.long.Exec(ctx, chconn.Build, `CREATE TABLE `+staging+` AS `+e.table()); err != nil {
 		return 0, err
 	}
-	defer drop()
+	defer func() { _ = drop(context.WithoutCancel(ctx)) }()
 	e.last.mixed = true
 	n, top, err := e.fill(ctx, staging, day, lines)
 	if err != nil {
@@ -510,7 +519,11 @@ func (e *Engine) ImportDay(ctx context.Context, day time.Time, lines iter.Seq2[l
 		// An empty day has no partition.
 		return 0, e.dropPartition(ctx, day)
 	}
-	if err := e.long.Exec(ctx, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
+	// Filling it may have taken hours, in which another Flowmon can have taken over.
+	if err := e.owned(); err != nil {
+		return 0, err
+	}
+	if err := e.long.Exec(ctx, chconn.Swap, `ALTER TABLE `+e.table()+` REPLACE PARTITION ID '`+partitionID(day)+`' FROM `+staging); err != nil {
 		return 0, fmt.Errorf("replacing %s: %w", partitionID(day), err)
 	}
 	if top > e.committed.Load() {
