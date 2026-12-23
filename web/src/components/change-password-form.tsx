@@ -9,8 +9,11 @@ import { changePassword } from "@/lib/users"
 import { useSaveMutation } from "@/lib/query-client"
 import { roots } from "@/lib/queries"
 
-/** Asks for the current password and a new one twice. Used on the Profile and, with a one-time password, on its own. */
-export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => void; size?: "sm" | "default" }) {
+/**
+ * Asks for the current password and a new one twice. Used on the Profile and, with a one-time password, on its own.
+ * `first` is for an account that has no password yet, so there is no current one to ask for.
+ */
+export function ChangePasswordForm({ first = false, onDone, size = "sm" }: { first?: boolean; onDone?: () => void; size?: "sm" | "default" }) {
   const queryClient = useQueryClient()
   const [current, setCurrent] = useState("")
   const [next, setNext] = useState("")
@@ -22,15 +25,15 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
       setNext("")
       setRepeat("")
       await queryClient.invalidateQueries({ queryKey: roots.session })
-      void queryClient.invalidateQueries({ queryKey: roots.sessions })
+      for (const queryKey of [roots.sessions, roots.twoFactor, roots.mySSO]) void queryClient.invalidateQueries({ queryKey })
       onDone?.()
     },
-  }, { success: "Password changed.", failed: "Couldn't change the password" })
+  }, { success: first ? "Password set." : "Password changed.", failed: first ? "Couldn't set the password" : "Couldn't change the password" })
   const { errors, check, clear } = useFieldErrors({ current: "current-password", next: "new-password", repeat: "repeat-password" })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const found = {
-      current: missing(current, "Enter your current password."),
+      current: !first && missing(current, "Enter your current password."),
       next: next.length < 10 && "Use at least 10 characters.",
       repeat: repeat !== next && "The two new passwords differ.",
     }
@@ -39,19 +42,21 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-      <Field id="current-password" label="Current password" error={errors.current}>
-        <Input
-          id="current-password"
-          {...invalid("current-password", errors.current)}
-          type="password"
-          autoComplete="current-password"
-          value={current}
-          onChange={(e) => {
-            clear("current")
-            setCurrent(e.target.value)
-          }}
-        />
-      </Field>
+      {!first && (
+        <Field id="current-password" label="Current password" error={errors.current}>
+          <Input
+            id="current-password"
+            {...invalid("current-password", errors.current)}
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => {
+              clear("current")
+              setCurrent(e.target.value)
+            }}
+          />
+        </Field>
+      )}
       <Field id="new-password" label="New password" error={errors.next} hint="At least 10 characters.">
         <Input
           id="new-password"
@@ -81,7 +86,7 @@ export function ChangePasswordForm({ onDone, size = "sm" }: { onDone?: () => voi
       <FormError error={save.error} />
       <FormActions>
         <Button type="submit" size={size} disabled={save.isPending}>
-          {save.isPending ? "Saving…" : "Change password"}
+          {save.isPending ? "Saving…" : first ? "Set password" : "Change password"}
         </Button>
       </FormActions>
     </form>

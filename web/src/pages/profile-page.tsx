@@ -12,14 +12,14 @@ import { RefreshError } from "@/components/refresh-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { useSession } from "@/hooks/use-can"
+import { useCan, useSession } from "@/hooks/use-can"
 import { useConfirm } from "@/hooks/use-confirm"
 import { invalid, useFieldErrors } from "@/lib/field-errors"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { useOpenRows } from "@/hooks/use-open-rows"
 import { endOtherSessions, endSession, roleLabel, saveEmail, type Profile } from "@/lib/users"
 import { useSaveMutation } from "@/lib/query-client"
-import { profileQuery, roots, sessionsQuery } from "@/lib/queries"
+import { profileQuery, roots, sessionsQuery, twoFactorQuery } from "@/lib/queries"
 
 /**
  * Your own account, one row per part: email address, notifications, password, two-factor sign-in,
@@ -110,18 +110,33 @@ function AccountRow({ profile, now }: { profile: Profile; now: number }) {
   )
 }
 
-/** Open by itself for a user who must change their password. */
+/**
+ * Open by itself for a user who must change their password. An account that signs in only through single
+ * sign-on has none: an admin can set one here, as a way in when the provider is down, and others ask an admin.
+ */
 function PasswordRow() {
   const mustChange = useSession()?.mustChangePassword ?? false
+  const admin = useCan("users:admin")
+  const none = useQuery(twoFactorQuery()).data?.password === false
   return (
     <CollapsibleRow
       id="password"
       heading="h2"
       title="Password"
+      summary={none && <span className="text-sm text-muted-foreground">None</span>}
       attention={mustChange}
     >
-      <p className="text-sm text-muted-foreground">Changing it keeps this session and ends your others.</p>
-      <ChangePasswordForm />
+      {!none ? (
+        <p className="text-sm text-muted-foreground">Changing it keeps this session and ends your others.</p>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          You sign in with single sign-on, and this account has no password.{" "}
+          {admin
+            ? "With one you can still sign in when your identity provider is down. Setting it keeps this session and ends your others."
+            : "An admin can give it one on the Users page."}
+        </p>
+      )}
+      {(!none || admin) && <ChangePasswordForm first={none} />}
     </CollapsibleRow>
   )
 }

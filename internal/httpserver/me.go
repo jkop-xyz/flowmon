@@ -107,7 +107,9 @@ func registerMe(rt *router, opts Options) {
 		writeJSON(w, http.StatusOK, map[string]profileJSON{"profile": profile(u)})
 	})
 
-	// The one route a user with a one-time password may call.
+	// The one route a user with a one-time password may call. An admin whose account has no
+	// password (it signs in through single sign-on) sets the first one here, with no current
+	// password to give; anyone else without one asks an admin.
 	rt.handle(auth.PreferencesWrite, changePasswordPattern, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			CurrentPassword string `json:"currentPassword"`
@@ -120,7 +122,13 @@ func registerMe(rt *router, opts Options) {
 		if !ok {
 			return
 		}
-		if err := opts.Auth.CheckPassword(r, u, req.CurrentPassword); err != nil {
+		first := u.PasswordHash == ""
+		if first {
+			if p, _ := auth.PrincipalFrom(r.Context()); !p.Can(auth.UsersAdmin) {
+				errorJSON(w, http.StatusConflict, "this account has no password; an admin can give it one on the Users page")
+				return
+			}
+		} else if err := opts.Auth.CheckPassword(r, u, req.CurrentPassword); err != nil {
 			passwordRefused(w, err, "the current password is wrong")
 			return
 		}
@@ -134,7 +142,11 @@ func registerMe(rt *router, opts Options) {
 			return
 		}
 		opts.Auth.Revoke(u.ID)
-		auditSet(r, "users", u.Username, "password changed; other sessions ended")
+		done := "password changed; other sessions ended"
+		if first {
+			done = "first password set; other sessions ended"
+		}
+		auditSet(r, "users", u.Username, done)
 		// Every session ended, this one too; give the browser a fresh one.
 		u.MustChangePassword = false
 		if err := opts.Auth.StartSession(r.Context(), w, r, u); err != nil {

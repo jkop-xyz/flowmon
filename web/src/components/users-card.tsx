@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bell, KeyRound, ShieldOff, Trash2, UserCheck, UserX } from "lucide-react"
 import { useState, type FormEvent } from "react"
+import { Link } from "react-router"
 
 import { AddButton } from "@/components/add-button"
 import { AuditHistoryLink } from "@/components/audit-log-card"
@@ -168,15 +169,24 @@ export function UsersCard() {
           <ShieldOff />
         </Button>
       )}
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={`Reset the password of ${u.username}`}
-        title="Reset password"
-        onClick={() => setForm(u)}
-      >
-        <KeyRound />
-      </Button>
+      {self ? (
+        // A reset ends every session of the user, so your own would take the one-time password with it.
+        <Button asChild size="icon-sm" variant="ghost" title="Change your password on your Profile">
+          <Link to="/profile#password" aria-label="Change your password on your Profile">
+            <KeyRound />
+          </Link>
+        </Button>
+      ) : (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Reset the password of ${u.username}`}
+          title="Reset password"
+          onClick={() => setForm(u)}
+        >
+          <KeyRound />
+        </Button>
+      )}
       {!self && (
         <Button
           size="icon-sm"
