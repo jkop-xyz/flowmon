@@ -1,6 +1,7 @@
 package flowdatatest
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -509,6 +510,23 @@ func testReplaceDay(t *testing.T, newEngine NewEngine) {
 		t.Errorf("ReplaceDay returned %v, want the stream's error", err)
 	}
 	eq(t, "DNS Queries after the failed replace", rows(t, s, flowdata.TableDNS, day), oldRows)
+	// So does one that its caller cancels half way, as a store move does with a copy that can't
+	// succeed any more, and the day can be replaced after it.
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	err = s.ReplaceDay(cctx, flowdata.TableDNS, day, func(yield func([]flowdata.Row) error) error {
+		if err := yield(oldRows[:1]); err != nil {
+			return err
+		}
+		cancel()
+		return yield(oldRows[1:])
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled ReplaceDay returned %v", err)
+	}
+	eq(t, "DNS Queries after the cancelled replace", rows(t, s, flowdata.TableDNS, day), oldRows)
+	must(t, s.ReplaceDay(ctx, flowdata.TableDNS, day, stream(oldRows)))
+	eq(t, "DNS Queries after the replace that followed it", rows(t, s, flowdata.TableDNS, day), oldRows)
 	// And the failed import adds nothing that stays.
 	err = s.ImportDay(ctx, flowdata.TableDNS, day, func(yield func([]flowdata.Row) error) error {
 		if err := yield(oldRows); err != nil {

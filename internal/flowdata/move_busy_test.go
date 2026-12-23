@@ -3,6 +3,7 @@ package flowdata_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -34,8 +35,17 @@ type busyRig struct {
 	// the next copy of a day's Flows.
 	pause, pausing atomic.Int64
 	copies         atomic.Int32
-	dir            string
+	// compacts is how many Compacts with maintenance as their context the new engine was asked
+	// for.
+	compacts atomic.Int32
+	dir      string
 }
+
+type maintenanceKey struct{}
+
+// maintenance is the context of the Compact that Flowmon's maintenance asks the Router for,
+// which tells it from the one a copy makes.
+var maintenance = context.WithValue(ctx, maintenanceKey{}, true)
 
 // countWrites is the engine being moved from; it counts the Flows written to it.
 type countWrites struct {
@@ -84,6 +94,9 @@ func (b busyTarget) ReplaceDay(ctx context.Context, t flowdata.Table, day time.T
 }
 
 func (b busyTarget) Compact(ctx context.Context) error {
+	if ctx.Value(maintenanceKey{}) != nil {
+		b.r.compacts.Add(1)
+	}
 	b.compacting.Store(true)
 	defer b.compacting.Store(false)
 	if err := b.r.waitRows(ctx, b.r.perCompact); err != nil {
@@ -347,6 +360,66 @@ func TestAnEndedMoveClosesTheFileOfKeptWrites(t *testing.T) {
 			if n := keptFiles(t); n != 0 {
 				t.Errorf("%d files of kept writes are still open", n)
 			}
+		})
+	}
+}
+
+// Maintenance compacts every ten minutes. On the new engine that could keep the writes of a
+// copy waiting for longer than they may, so it is asked for that only while the move rests.
+func TestMaintenanceLeavesTheNewEngineAloneWhileADayIsCopied(t *testing.T) {
+	r := newBusyRig(t, 1)
+	r.perCompact = 0
+	r.writing.Store(true) // nothing is written, so the copy goes on until this is false
+	if err := r.mover.Start(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(60 * time.Second); !done(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %+v", what, r.mover.Status())
+			}
+		}
+	}
+	compact := func() {
+		t.Helper()
+		if err := r.router.Compact(maintenance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait("no copy began", func() bool { return r.copies.Load() > 0 })
+	compact()
+	if r.compacts.Load() != 0 {
+		t.Error("the new engine was compacted while a day was copied to it")
+	}
+	if err := r.mover.Pause(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.writing.Store(false)
+	wait("the new engine isn't compacted while the move is paused", func() bool { compact(); return r.compacts.Load() > 0 })
+}
+
+// The latest name of an ASN Owner is the one it has, so the writes kept during a copy have to
+// be made in the order they arrived, whether they were kept in memory or in the file.
+func TestKeptWritesAreMadeInOrder(t *testing.T) {
+	for name, mem := range map[string]int{"in memory": 100, "in memory, then in the file": 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(flowdata.KeepLimits(mem, 1<<30, 60))
+			r := newRig(t)
+			r.fill(1, 20)
+			release := holdFirstCopy(t, r)
+			for i := range 6 {
+				f := aFlow(0, today.Add(time.Duration(i)*time.Second))
+				f.PeerASNOrg = fmt.Sprintf("Name %d", i)
+				for _, s := range []flowdata.Store{r.router, r.ref} {
+					if err := s.Write(ctx, []flow.Flow{f}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			release()
+			r.waitPhase(storemove.Switched)
+			same(t, "after the move", dump(t, r.router), dump(t, r.ref))
 		})
 	}
 }
