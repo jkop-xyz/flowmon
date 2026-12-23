@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -105,17 +106,19 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 		byKind[r.spec.kind()] = append(byKind[r.spec.kind()], r)
 	}
 	updates := map[string]string{}
+	// A subject whose Event can't be recorded keeps its state, so the next check tries it
+	// again, and doesn't hold up the others.
+	var failed error
 	for _, r := range byKind[kindWAN] {
 		vals, problem, err := wanValues(ctx, d.WAN, r.spec, end.Add(-r.spec.window()), r.spec.minutes)
 		if err != nil {
-			return err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		if problem != "" {
 			continue // nothing to measure: the Rule records nothing
 		}
-		if err := d.apply(ctx, r, "wan", vals, end, state, updates); err != nil {
-			return err
-		}
+		failed = errors.Join(failed, d.apply(ctx, r, "wan", vals, end, state, updates))
 	}
 	delete(byKind, kindWAN)
 	for kind, group := range byKind {
@@ -126,7 +129,8 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 		}
 		rows, err := d.Traffic.MinuteTraffic(ctx, kind, end.Add(-window), end, byPeer, "")
 		if err != nil {
-			return err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		bySubject := map[string][]flowdata.TrafficRow{}
 		for _, row := range rows {
@@ -150,16 +154,14 @@ func (d *ThresholdDetector) evaluate(ctx context.Context, end time.Time, rules [
 			from := end.Add(-r.spec.window())
 			for _, subject := range slices.Sorted(maps.Keys(subjects)) {
 				vals := r.spec.minuteValues(bySubject[subject], from, r.spec.minutes)
-				if err := d.apply(ctx, r, subject, vals, end, state, updates); err != nil {
-					return err
-				}
+				failed = errors.Join(failed, d.apply(ctx, r, subject, vals, end, state, updates))
 			}
 		}
 	}
 	if len(updates) == 0 {
-		return nil
+		return failed
 	}
-	return d.State.SetNotificationState(ctx, updates)
+	return errors.Join(failed, d.State.SetNotificationState(ctx, updates))
 }
 
 // apply steps one Rule's state for a subject, given its per-minute values ending at end,

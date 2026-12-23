@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -45,6 +46,7 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	var failed error
 	live := map[string]bool{}
 	set := map[string]string{}
 	for _, src := range d.Sources() {
@@ -60,7 +62,8 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 			reported, err := emitProblem(ctx, d.Emit, Event{ID: sourceEventID(src.ID, KindSourceUnhealthy, unixString(h.Since)), Rule: string(TemplateSourceUnhealthy),
 				Kind: KindSourceUnhealthy, Subject: src.ID, Time: now, Data: data, Diagnosis: h.Diagnosis})
 			if err != nil {
-				return err
+				failed = errors.Join(failed, err)
+				continue // the next check tries it again
 			}
 			if !reported {
 				continue
@@ -72,7 +75,8 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 			data.Down = formatDuration(now.Sub(since))
 			if err := d.Emit.Emit(ctx, Event{ID: sourceEventID(src.ID, KindSourceRecovered, unixString(since)), Rule: string(TemplateSourceUnhealthy),
 				Kind: KindSourceRecovered, Subject: src.ID, Time: now, Data: data}); err != nil {
-				return err
+				failed = errors.Join(failed, err)
+				continue
 			}
 			set[key] = ""
 		case word == KindSourceUnhealthy && (!src.Enabled || h.State == datasource.StateDisabled):
@@ -85,7 +89,7 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 		}
 	}
 	if len(set) == 0 {
-		return nil
+		return failed
 	}
-	return d.State.SetNotificationState(ctx, set)
+	return errors.Join(failed, d.State.SetNotificationState(ctx, set))
 }
