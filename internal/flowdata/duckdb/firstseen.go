@@ -3,6 +3,7 @@ package duckdb
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,8 +16,6 @@ import (
 // Owner or a country, used a Registrable Domain, or received traffic on a Service Port.
 // The notification detector fills it from Rollups once they are behind the Watermark;
 // the Device page reads it.
-
-func seenKey(s flowdata.Seen) [3]string { return [3]string{s.MAC, string(s.Dimension), s.Value} }
 
 // deviceOf is the Device a Rollup row's MAC counts as: merged into its target, and none
 // for a router hop.
@@ -150,62 +149,49 @@ func (s *Store) OldestRollup(ctx context.Context) (time.Time, error) {
 
 const seenChunk = 200
 
-// UnseenOf returns those of obs that have no first-seen row yet, and which of their
-// Devices have a row first seen at or before knownBy: a Device that is newer is a new
-// Device, and what it does first is not news.
-func (s *Store) UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time) (unseen []flowdata.Seen, known map[string]bool, err error) {
-	known = map[string]bool{}
-	have := map[[3]string]bool{}
-	for i := 0; i < len(obs); i += seenChunk {
-		chunk := obs[i:min(i+seenChunk, len(obs))]
+// UnseenOf returns what of obs no MAC of the same Device has a first-seen row for yet, under
+// the Device's MAC, and which of the Devices have a row first seen at or before knownBy: a
+// Device that is newer is a new Device, and what it does first is not news.
+func (s *Store) UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time, devs flowdata.Devices) (unseen []flowdata.Seen, known map[string]bool, err error) {
+	u := flowdata.NewUnseen(obs, devs)
+	have := map[flowdata.SeenKey]bool{}
+	for chunk := range slices.Chunk(u.Keys, seenChunk) {
 		args := make([]any, 0, 3*len(chunk))
 		tuples := make([]string, len(chunk))
-		for j, o := range chunk {
+		for j, k := range chunk {
 			tuples[j] = "(?, ?, ?)"
-			args = append(args, o.MAC, string(o.Dimension), o.Value)
+			args = append(args, k.MAC, string(k.Dimension), k.Value)
 		}
 		if err := s.scanSeen(ctx, `SELECT mac, dimension, value FROM first_seen WHERE (mac, dimension, value) IN (`+strings.Join(tuples, ", ")+`)`, args,
-			func(k [3]string) { have[k] = true }); err != nil {
+			func(k flowdata.SeenKey) { have[k] = true }); err != nil {
 			return nil, nil, err
 		}
 	}
-	macs := map[string]bool{}
-	for _, o := range obs {
-		macs[o.MAC] = true
-	}
-	list := make([]string, 0, len(macs))
-	for m := range macs {
-		list = append(list, m)
-	}
-	for i := 0; i < len(list); i += seenChunk {
-		chunk := list[i:min(i+seenChunk, len(list))]
+	knownMACs := map[string]bool{}
+	for chunk := range slices.Chunk(u.MACs, seenChunk) {
 		args := make([]any, len(chunk))
 		marks := make([]string, len(chunk))
 		for j, m := range chunk {
 			args[j], marks[j] = m, "?"
 		}
 		if err := s.scanSeen(ctx, `SELECT mac, '', '' FROM first_seen WHERE mac IN (`+strings.Join(marks, ", ")+`) GROUP BY mac HAVING min(first_seen) <= ?`, append(args, knownBy.UTC()),
-			func(k [3]string) { known[k[0]] = true }); err != nil {
+			func(k flowdata.SeenKey) { knownMACs[k.MAC] = true }); err != nil {
 			return nil, nil, err
 		}
 	}
-	for _, o := range obs {
-		if !have[seenKey(o)] {
-			unseen = append(unseen, o)
-		}
-	}
+	unseen, known = u.Answer(have, knownMACs)
 	return unseen, known, nil
 }
 
-func (s *Store) scanSeen(ctx context.Context, query string, args []any, each func([3]string)) error {
+func (s *Store) scanSeen(ctx context.Context, query string, args []any, each func(flowdata.SeenKey)) error {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var k [3]string
-		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+		var k flowdata.SeenKey
+		if err := rows.Scan(&k.MAC, &k.Dimension, &k.Value); err != nil {
 			return err
 		}
 		each(k)

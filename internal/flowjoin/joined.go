@@ -35,12 +35,22 @@ func (j Joined) DNSUses(ctx context.Context, from, to time.Time) ([]flowdata.DNS
 	return j.Store.DNSUses(ctx, from, to, devs)
 }
 
+// ObserveSeen returns what each MAC did, a merged one under its own MAC, not its Device's:
+// that is how first-seen rows are stored, so that they stay right when it is split off again.
 func (j Joined) ObserveSeen(ctx context.Context, src flowdata.SeenSource, g flowdata.Granularity, from, to time.Time) ([]flowdata.Seen, error) {
 	devs, err := j.State.DeviceState(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return j.Store.ObserveSeen(ctx, src, g, from, to, devs)
+	return j.Store.ObserveSeen(ctx, src, g, from, to, flowdata.Devices{Routers: devs.Routers})
+}
+
+func (j Joined) UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time) ([]flowdata.Seen, map[string]bool, error) {
+	devs, err := j.State.DeviceState(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return j.Store.UnseenOf(ctx, obs, knownBy, devs)
 }
 
 func (j Joined) Top(ctx context.Context, q flowdata.TopQuery) (flowdata.TopResult, error) {

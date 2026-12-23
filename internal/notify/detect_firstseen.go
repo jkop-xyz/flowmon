@@ -12,7 +12,10 @@ import (
 
 // SeenStore reads and keeps first-seen rows. *flowstore.Store implements it.
 type SeenStore interface {
+	// ObserveSeen returns what each MAC did, a merged one under its own MAC.
 	ObserveSeen(ctx context.Context, src flowdata.SeenSource, g flowdata.Granularity, from, to time.Time) ([]flowdata.Seen, error)
+	// UnseenOf returns what is new to a Device with all the MACs merged into it, under the
+	// Device's MAC, and the Devices with a row first seen by knownBy.
 	UnseenOf(ctx context.Context, obs []flowdata.Seen, knownBy time.Time) ([]flowdata.Seen, map[string]bool, error)
 	RecordSeen(ctx context.Context, obs []flowdata.Seen) error
 	OldestRollup(ctx context.Context) (time.Time, error)

@@ -303,7 +303,7 @@ func (u Unavailable) TopRemoteState(_ context.Context, _ time.Time, _ time.Time)
 	return
 }
 
-func (u Unavailable) UnseenOf(_ context.Context, _ []Seen, _ time.Time) (unseen []Seen, known map[string]bool, err error) {
+func (u Unavailable) UnseenOf(_ context.Context, _ []Seen, _ time.Time, _ Devices) (unseen []Seen, known map[string]bool, err error) {
 	err = u.err
 	return
 }

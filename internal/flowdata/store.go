@@ -113,7 +113,9 @@ type Store interface {
 	FlowBytesByInterface(ctx context.Context, exporter netip.Addr, index uint32, from, to time.Time) (map[time.Time]InterfaceHour, error)
 	ObserveSeen(ctx context.Context, src SeenSource, g Granularity, from, to time.Time, devs Devices) ([]Seen, error)
 	OldestRollup(ctx context.Context) (time.Time, error)
-	UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time) (unseen []Seen, known map[string]bool, err error)
+	// UnseenOf counts by Device: obs are rows under the MACs they were seen with, unseen and
+	// known have the MAC a merged one counts as.
+	UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time, devs Devices) (unseen []Seen, known map[string]bool, err error)
 	// SeenOf lists what a Device did first; merged are the MACs merged into mac.
 	SeenOf(ctx context.Context, mac string, merged []string, limit int) ([]Seen, error)
 }

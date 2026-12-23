@@ -208,8 +208,8 @@ func (r *Router) TopRemoteState(ctx context.Context, from time.Time, to time.Tim
 	return r.read().TopRemoteState(ctx, from, to)
 }
 
-func (r *Router) UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time) (unseen []Seen, known map[string]bool, err error) {
-	return r.read().UnseenOf(ctx, obs, knownBy)
+func (r *Router) UnseenOf(ctx context.Context, obs []Seen, knownBy time.Time, devs Devices) (unseen []Seen, known map[string]bool, err error) {
+	return r.read().UnseenOf(ctx, obs, knownBy, devs)
 }
 
 func (r *Router) UsageNow(ctx context.Context, from time.Time, to time.Time, groups []netip.Prefix, limit int, devs Devices) (NowResult, error) {

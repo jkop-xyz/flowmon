@@ -1,6 +1,8 @@
 package flowdata
 
 import (
+	"cmp"
+	"slices"
 	"time"
 )
 
@@ -29,7 +31,9 @@ const (
 
 // Seen is one thing a Device did, in a range or in storage.
 type Seen struct {
-	// MAC is the Device, after merges. Router MACs and traffic without a MAC are left out.
+	// MAC is the MAC that did it. Rows are stored under it whatever Device it is merged
+	// into, so a merge or a split needs no change to them; what UnseenOf and SeenOf return
+	// has the Device's MAC. Router MACs and traffic without a MAC are left out.
 	MAC       string
 	Dimension SeenDimension
 	// Value is the ASN number, the ISO country code, the Registrable Domain, or the
@@ -37,4 +41,93 @@ type Seen struct {
 	Value     string
 	FirstSeen time.Time
 	LastSeen  time.Time
+}
+
+// SeenKey identifies a first-seen row.
+type SeenKey struct {
+	MAC       string
+	Dimension SeenDimension
+	Value     string
+}
+
+// Unseen is one UnseenOf question. An engine looks up which of Keys have a row and which
+// of MACs have one first seen by a given time, and Answer turns that into what the Devices
+// did for the first time.
+type Unseen struct {
+	Keys []SeenKey
+	MACs []string
+
+	obs      []Seen
+	deviceOf func(mac string) string
+}
+
+// NewUnseen lists the rows that decide which of obs are news. A Device is all its MACs: what
+// any of them did, the Device did.
+func NewUnseen(obs []Seen, devs Devices) Unseen {
+	into := make(map[string]string, len(devs.Merged))
+	macsOf := map[string][]string{}
+	for m, target := range devs.Merged {
+		into[m.String()] = target.String()
+		macsOf[target.String()] = append(macsOf[target.String()], m.String())
+	}
+	u := Unseen{obs: obs, deviceOf: func(mac string) string {
+		if target, ok := into[mac]; ok {
+			return target
+		}
+		return mac
+	}}
+	keys, devices := map[SeenKey]bool{}, map[string]bool{}
+	for _, o := range obs {
+		dev := u.deviceOf(o.MAC)
+		macs := append([]string{dev}, macsOf[dev]...)
+		if !devices[dev] {
+			devices[dev] = true
+			u.MACs = append(u.MACs, macs...)
+		}
+		if k := (SeenKey{dev, o.Dimension, o.Value}); !keys[k] {
+			keys[k] = true
+			for _, m := range macs {
+				u.Keys = append(u.Keys, SeenKey{m, o.Dimension, o.Value})
+			}
+		}
+	}
+	return u
+}
+
+// Answer returns the observations none of whose Device's MACs has a row for, each once and
+// under the Device's MAC, and the Devices with a MAC in knownMACs. have and knownMACs are
+// what the engine found of Keys and MACs.
+func (u Unseen) Answer(have map[SeenKey]bool, knownMACs map[string]bool) (unseen []Seen, known map[string]bool) {
+	seen := map[SeenKey]bool{}
+	for k := range have {
+		seen[SeenKey{u.deviceOf(k.MAC), k.Dimension, k.Value}] = true
+	}
+	at := map[SeenKey]int{}
+	for _, o := range u.obs {
+		o.MAC = u.deviceOf(o.MAC)
+		k := SeenKey{o.MAC, o.Dimension, o.Value}
+		if seen[k] {
+			continue
+		}
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(unseen)
+			unseen = append(unseen, o)
+			continue
+		}
+		if o.FirstSeen.Before(unseen[i].FirstSeen) {
+			unseen[i].FirstSeen = o.FirstSeen
+		}
+		if o.LastSeen.After(unseen[i].LastSeen) {
+			unseen[i].LastSeen = o.LastSeen
+		}
+	}
+	slices.SortStableFunc(unseen, func(a, b Seen) int {
+		return cmp.Or(cmp.Compare(a.MAC, b.MAC), cmp.Compare(a.Dimension, b.Dimension), cmp.Compare(a.Value, b.Value))
+	})
+	known = map[string]bool{}
+	for m := range knownMACs {
+		known[u.deviceOf(m)] = true
+	}
+	return unseen, known
 }

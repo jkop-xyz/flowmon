@@ -101,7 +101,7 @@ func testEmptyEngine(t *testing.T, newEngine NewEngine) {
 	if r, err := s.SeenOf(ctx, phoneMAC.String(), nil, 0); err != nil || len(r) != 0 {
 		t.Errorf("SeenOf %v %v", r, err)
 	}
-	if unseen, known, err := s.UnseenOf(ctx, nil, t0); err != nil || len(unseen) != 0 || len(known) != 0 {
+	if unseen, known, err := s.UnseenOf(ctx, nil, t0, flowdata.Devices{}); err != nil || len(unseen) != 0 || len(known) != 0 {
 		t.Errorf("UnseenOf %v %v %v", unseen, known, err)
 	}
 	if r, err := s.OldestRollup(ctx); err != nil || !r.IsZero() {
