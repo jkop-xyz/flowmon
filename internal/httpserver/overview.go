@@ -208,10 +208,12 @@ func wanLoad(ctx context.Context, opts Options, srcs []datasource.Status, from, 
 			}
 		}
 		for _, number := range numbers {
-			pts, err := is.InterfaceSeries(ctx, src.ID, number, from, to)
+			pts, step, err := is.InterfaceSeries(ctx, src.ID, number, from, to)
 			if err != nil {
 				return nil, err
 			}
+			// The same for every Interface: it depends on the range and on what is still kept.
+			wan.StepSeconds = int(step.Seconds())
 			var covered float64
 			for _, p := range pts {
 				wan.Total.InBytes += p.InOctets

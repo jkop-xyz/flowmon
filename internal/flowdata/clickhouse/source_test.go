@@ -67,14 +67,14 @@ func TestSourceResendsABatchWhoseMinuteFailed(t *testing.T) {
 	cancel()
 	<-done
 	var minute, hour float64
-	mins, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(23*time.Hour))
+	mins, _, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(23*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range mins {
 		minute += p.InOctets
 	}
-	hours, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(24*time.Hour))
+	hours, _, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,7 +99,8 @@ type Store interface {
 	SearchASNs(needle string, limit int) []ASNHit
 	// BusyMACs are the MACs Flows had in [from, to), hours at a time.
 	BusyMACs(ctx context.Context, from, to time.Time) ([]string, error)
-	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]InterfacePoint, error)
+	// InterfaceSeries is an interface's Interface Counters over [from, to), in buckets of step.
+	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) (points []InterfacePoint, step time.Duration, err error)
 	// ReconciliationHours returns an interface's hours; ifIndexes are the numbers the
 	// interface named ifName has on source, which the caller reads from state.
 	ReconciliationHours(ctx context.Context, source string, exporter netip.Addr, ifName string, ifIndexes []uint32, from, to time.Time) ([]SNMPHour, error)

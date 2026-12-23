@@ -12,6 +12,7 @@ import (
 	"github.com/jkop-xyz/flowmon/internal/datasource"
 	"github.com/jkop-xyz/flowmon/internal/exporters"
 	"github.com/jkop-xyz/flowmon/internal/flow"
+	"github.com/jkop-xyz/flowmon/internal/flowdata"
 	"github.com/jkop-xyz/flowmon/internal/interfaces"
 	"github.com/jkop-xyz/flowmon/internal/series"
 	"github.com/jkop-xyz/flowmon/internal/storetest"
@@ -229,5 +230,42 @@ func TestCorrectedNamesLeaveOneWANLoad(t *testing.T) {
 	got, speed, in := r.load(start)
 	if len(got) != 1 || got["Office"] != 1 || speed != 1_000_000_000 || in != 60 {
 		t.Errorf("WAN %v at %d bit/s with %v MiB, want Office (1) at 1000000000 with 60", got, speed, in)
+	}
+}
+
+// Once the minutes of the Interface Counters are gone, the WAN card and an interface's chart
+// show the hours, and say so.
+func TestWANLoadFromHoursWhenTheMinutesAreGone(t *testing.T) {
+	r := newWANRig(t)
+	router, start := netip.MustParseAddr("192.168.88.1"), r.now
+	r.poll("sw1", start, map[uint32]string{1: "ether1", 2: "ether2"}, map[uint32]uint64{1: 60, 2: 600})
+	if err := r.reg.SetRoles(context.Background(), router, nil, map[uint32]interfaces.Role{1: interfaces.RoleWAN}); err != nil {
+		t.Fatal(err)
+	}
+	r.now = start.Add(time.Hour)
+	for _, want := range []struct{ step, points int }{{60, 60}, {3600, 1}} {
+		if _, _, in := r.load(start); in != 60 {
+			t.Errorf("step %d: %v MiB, want 60", want.step, in)
+		}
+		type charted struct {
+			StepSeconds int
+			Points      []struct{ T time.Time }
+		}
+		var card struct{ WAN charted }
+		var chart charted
+		window := "?from=" + start.Format(time.RFC3339) + "&to=" + r.now.Format(time.RFC3339)
+		for path, into := range map[string]any{"/api/overview/network": &card, "/api/snmp-devices/sw1/interfaces/1": &chart} {
+			if err := json.Unmarshal(get(t, r.h, path+window).Body.Bytes(), into); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for what, c := range map[string]charted{"the WAN card": card.WAN, "the interface's chart": chart} {
+			if c.StepSeconds != want.step || len(c.Points) != want.points {
+				t.Errorf("%s: %d points of %d s, want %d of %d s", what, len(c.Points), c.StepSeconds, want.points, want.step)
+			}
+		}
+		if _, err := r.store.Data().DropDay(context.Background(), flowdata.TableIfaceMinute, start.Truncate(24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -23,15 +23,16 @@ func ifaceTable(g flowdata.Granularity) *spec {
 	return specByTable[flowdata.TableIfaceMinute]
 }
 
-// InterfaceSeries returns an interface's counters over [from, to): minute buckets for
-// ranges under a day, hour buckets otherwise. Buckets without samples are left out.
-func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, error) {
+// InterfaceSeries returns an interface's counters over [from, to), and how wide the buckets
+// are: a minute for ranges under a day, an hour otherwise or where the minutes are gone
+// (flowdata.CounterGranularity). Buckets without samples are left out.
+func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, time.Duration, error) {
 	if !to.After(from) || to.Sub(from) > flowdata.MaxRange {
-		return nil, flowdata.ErrInvalidRange
+		return nil, 0, flowdata.ErrInvalidRange
 	}
-	g := flowdata.Minute
-	if to.Sub(from) >= 24*time.Hour {
-		g = flowdata.Hour
+	g, err := flowdata.CounterGranularity(ctx, s, from, to)
+	if err != nil {
+		return nil, 0, err
 	}
 	var a args
 	rows, err := s.read.Query(s.rctx(ctx), `SELECT bucket, toFloat64(sum(in_octets)), toFloat64(sum(out_octets)),
@@ -40,7 +41,7 @@ func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint
 		` AND bucket >= `+a.time(from.UTC().Truncate(g.Bucket()))+` AND bucket < `+a.time(to)+`
 		GROUP BY bucket ORDER BY bucket`, a...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []flowdata.InterfacePoint{}
@@ -48,7 +49,7 @@ func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint
 		var p flowdata.InterfacePoint
 		var secs float64
 		if err := rows.Scan(&p.T, &p.InOctets, &p.OutOctets, &p.Errors, &p.Discards, &secs); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		p.T = p.T.UTC()
 		if secs > 0 {
@@ -57,7 +58,7 @@ func (s *Store) InterfaceSeries(ctx context.Context, source string, ifIndex uint
 		p.Coverage = min(secs/g.Bucket().Seconds(), 1)
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	return out, g.Bucket(), rows.Err()
 }
 
 // completeHour is how many seconds of an hour polling must cover for Reconciliation to

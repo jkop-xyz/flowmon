@@ -75,11 +75,11 @@ func TestOverviewEndpoints(t *testing.T) {
 // seriesInterfaces serves a known counter series for the WAN interface.
 type seriesInterfaces struct{ fakeInterfaces }
 
-func (f seriesInterfaces) InterfaceSeries(context.Context, string, uint32, time.Time, time.Time) ([]flowdata.InterfacePoint, error) {
+func (f seriesInterfaces) InterfaceSeries(_ context.Context, _ string, _ uint32, from, to time.Time) ([]flowdata.InterfacePoint, time.Duration, error) {
 	return []flowdata.InterfacePoint{
 		{T: f.now.Add(-2 * time.Minute), InBps: 80, OutBps: 16, InOctets: 600, OutOctets: 120, Coverage: 1},
 		{T: f.now.Add(-time.Minute), InBps: 160, OutBps: 32, InOctets: 600, OutOctets: 120, Coverage: 0.5},
-	}, nil
+	}, time.Duration(seriesStep(from, to)) * time.Second, nil
 }
 
 func TestWANLoadTotals(t *testing.T) {

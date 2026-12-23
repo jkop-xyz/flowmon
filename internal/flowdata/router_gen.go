@@ -108,7 +108,7 @@ func (r *Router) InterfacePeaks(ctx context.Context, ifaces []InterfaceRef, from
 	return r.read().InterfacePeaks(ctx, ifaces, from, to, step)
 }
 
-func (r *Router) InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from time.Time, to time.Time) ([]InterfacePoint, error) {
+func (r *Router) InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from time.Time, to time.Time) (points []InterfacePoint, step time.Duration, err error) {
 	return r.read().InterfaceSeries(ctx, source, ifIndex, from, to)
 }
 

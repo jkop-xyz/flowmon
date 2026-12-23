@@ -168,10 +168,13 @@ func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
 	return out, nil
 }
 
-// CountsFlows says whether t counts a Flow in a bucket in [from, to).
-func (s *Store) CountsFlows(ctx context.Context, t flowdata.Table, from, to time.Time) (bool, error) {
+// Counts says whether t has a Flow, or a poll, in a bucket in [from, to).
+func (s *Store) Counts(ctx context.Context, t flowdata.Table, from, to time.Time) (bool, error) {
 	var tables []string
+	what := "flows"
 	switch t {
+	case flowdata.TableIfaceHour:
+		tables, what = s.tablesOf(s.ifaceTables, ifaceTable, flowdata.Hour, from, to), "seconds"
 	case flowdata.TableRollupMinute:
 		tables = s.rollupTablesFor(flowdata.Minute, from, to)
 	case flowdata.TableRollupHour:
@@ -181,11 +184,11 @@ func (s *Store) CountsFlows(ctx context.Context, t flowdata.Table, from, to time
 	case flowdata.TableDomainHour:
 		tables = s.tablesOf(s.domainRollups, domainTable, flowdata.Hour, from, to)
 	default:
-		return false, fmt.Errorf("%s doesn't count Flows", t)
+		return false, fmt.Errorf("%s doesn't say what it counts", t)
 	}
 	for _, name := range tables {
 		var held bool
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+name+` WHERE bucket >= $1 AND bucket < $2 AND flows > 0)`, from.UTC(), to.UTC()).Scan(&held); err != nil || held {
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+name+` WHERE bucket >= $1 AND bucket < $2 AND `+what+` > 0)`, from.UTC(), to.UTC()).Scan(&held); err != nil || held {
 			return held, err
 		}
 	}

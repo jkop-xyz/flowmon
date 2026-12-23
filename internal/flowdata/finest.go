@@ -8,20 +8,20 @@ import (
 // Holder is what choosing a Table asks of an engine.
 type Holder interface {
 	Days(ctx context.Context, t Table) ([]time.Time, error)
-	// CountsFlows says whether t, a table of Rollups or Domain Rollups, counts a Flow in a
-	// bucket in [from, to). A Flow is counted in its last bucket only; the share of its bytes
-	// in earlier ones doesn't make it one of theirs.
-	CountsFlows(ctx context.Context, t Table, from, to time.Time) (bool, error)
+	// Counts says whether t has something in a bucket in [from, to): Interface Counters a poll,
+	// Rollups and Domain Rollups a Flow. A Flow is counted in its last bucket only; the share
+	// of its bytes in earlier ones doesn't make it one of theirs.
+	Counts(ctx context.Context, t Table, from, to time.Time) (bool, error)
 }
 
 // finest is the Table that answers a query over [from, to): the first of tables, which run
 // from the finest to the coarsest, that hasn't lost a day of the range. A day is lost when
-// the Table has no partition for it but a coarser one counts Flows that ended on it. So a
+// the Table has no partition for it but a coarser one counts Flows that ended on it, or polls. So a
 // day before Flowmon's first Flow, or one it was off, costs no detail. One Table answers
 // the whole range, because the part before the edge of retention would otherwise read as
 // no traffic.
 //
-// It asks the engine for a list of days, and for Flows only when one is missing. A query
+// It asks the engine for a list of days, and for what a table counts only when one is missing. A query
 // that starts at the coarsest Table asks nothing.
 func finest(ctx context.Context, h Holder, from, to time.Time, tables ...Table) (Table, error) {
 	best := tables[0]
@@ -31,7 +31,7 @@ func finest(ctx context.Context, h Holder, from, to time.Time, tables ...Table) 
 			return best, err
 		}
 		for _, m := range missing {
-			lost, err := h.CountsFlows(ctx, coarser, m[0], m[1])
+			lost, err := h.Counts(ctx, coarser, m[0], m[1])
 			if err != nil {
 				return best, err
 			}
@@ -83,6 +83,13 @@ func finestRollups(ctx context.Context, h Holder, want Granularity, minute, hour
 		return Minute, to, err
 	}
 	return Hour, bucketEnd(to, Hour), nil
+}
+
+// CounterGranularity is which Interface Counters answer [from, to): minutes for a range
+// under a day, hours for a longer one and where the minutes of a day of it are gone.
+func CounterGranularity(ctx context.Context, h Holder, from, to time.Time) (Granularity, error) {
+	g, _, err := finestRollups(ctx, h, listGranularity(from, to), TableIfaceMinute, TableIfaceHour, from, to)
+	return g, err
 }
 
 // bucketEnd is the end of the last bucket of g that starts before to.

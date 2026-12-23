@@ -12,6 +12,7 @@ import (
 
 var interfaceCases = []testCase{
 	{"InterfaceSeries", testInterfaceSeries},
+	{"InterfaceSeriesReadsHoursWhereTheMinutesAreGone", testInterfaceSeriesKept},
 	{"InterfaceCountersAtTheUnsignedLimit", testInterfaceUnsigned},
 	{"InterfaceRatesAreNotRounded", testInterfaceRates},
 	{"InterfaceSampleBucketIsTheIntervalMiddle", testInterfaceBucket},
@@ -36,28 +37,64 @@ func testInterfaceSeries(t *testing.T, newEngine NewEngine) {
 	// Another interface and another source stay apart.
 	must(t, s.WriteInterfaceSamples(ctx, []series.InterfaceSample{a, b, sample("sw1", 2, a.At, 60, 999), sample("sw2", 1, a.At, 60, 999)}))
 
-	pts, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	pts, _, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
 	must(t, err)
 	eq(t, "points", pts, []flowdata.InterfacePoint{
 		{T: t0, InBps: 1_000_000, OutBps: 100_000, InOctets: 7_500_000, OutOctets: 750_000, Errors: 1, Coverage: 1},
 		{T: t0.Add(time.Minute), InBps: 2_000_000, OutBps: 200_000, InOctets: 15_000_000, OutOctets: 1_500_000, Errors: 1, Discards: 3, Coverage: 1},
 	})
 	must(t, s.Compact(ctx))
-	after, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	after, _, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
 	must(t, err)
 	eq(t, "after Compact", after, pts)
 
 	// A day or more comes from hours: both polls in one point that 120 of 3600 s cover.
 	day := t0.Truncate(24 * time.Hour)
-	hours, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(24*time.Hour))
+	hours, _, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(24*time.Hour))
 	must(t, err)
 	if len(hours) != 1 || !hours[0].T.Equal(t0) || hours[0].InOctets != 22_500_000 || !near(hours[0].Coverage, 120.0/3600) ||
 		!near(hours[0].InBps, bps(22_500_000, 120)) || hours[0].Errors != 2 {
 		t.Errorf("hour points %+v", hours)
 	}
-	none, err := s.InterfaceSeries(ctx, "sw1", 9, t0, t0.Add(time.Hour))
+	none, _, err := s.InterfaceSeries(ctx, "sw1", 9, t0, t0.Add(time.Hour))
 	must(t, err)
 	eq(t, "an interface without counters", len(none), 0)
+}
+
+func testInterfaceSeriesKept(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	day := t0.Truncate(24 * time.Hour)
+	next := t0.Add(24 * time.Hour)
+	var polls []series.InterfaceSample
+	for m := range 60 {
+		for _, hour := range []time.Time{t0, next} {
+			polls = append(polls, sample("sw1", 1, hour.Add(time.Duration(m+1)*time.Minute), 60, 1000))
+		}
+	}
+	must(t, s.WriteInterfaceSamples(ctx, polls))
+	ask := func(what string, from, to time.Time, points int, step time.Duration, octets float64) {
+		t.Helper()
+		pts, got, err := s.InterfaceSeries(ctx, "sw1", 1, from, to)
+		must(t, err)
+		var sum float64
+		for _, p := range pts {
+			sum += p.InOctets
+			if !near(p.Coverage, 1) {
+				t.Errorf("%s: %v is covered %v", what, p.T, p.Coverage)
+			}
+		}
+		eq(t, what, [3]any{len(pts), got, sum}, [3]any{points, step, octets})
+	}
+	hour := func(what string, points int, step time.Duration) {
+		t.Helper()
+		ask(what, t0.Add(-time.Hour), t0.Add(2*time.Hour), points, step, 60_000)
+	}
+	hour("minutes kept", 60, time.Minute)
+	drop(t, s, day, flowdata.TableIfaceMinute)
+	hour("minutes gone", 1, time.Hour)
+	ask("a range over both days", t0.Add(4*time.Hour), next.Add(time.Hour), 1, time.Hour, 60_000)
+	ask("the next day", next, next.Add(time.Hour), 60, time.Minute, 60_000)
+	ask("a day before any poll", t0.Add(-48*time.Hour), t0.Add(-47*time.Hour), 0, time.Minute, 0)
 }
 
 // Counters are unsigned 64-bit: half the range is more than a signed engine can hold.
@@ -66,7 +103,7 @@ func testInterfaceUnsigned(t *testing.T, newEngine NewEngine) {
 	big := series.InterfaceSample{Source: "sw1", IfIndex: 1, At: t0.Add(30 * time.Second), Seconds: 60,
 		InOctets: 1<<63 + 4, OutOctets: math.MaxUint64, InErrors: 1 << 63, OutErrors: 5, InDiscards: math.MaxUint64 - 1, OutDiscards: 1}
 	must(t, s.WriteInterfaceSamples(ctx, []series.InterfaceSample{big}))
-	pts, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	pts, _, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
 	must(t, err)
 	if len(pts) != 1 {
 		t.Fatalf("points %+v", pts)
@@ -91,7 +128,7 @@ func testInterfaceUnsigned(t *testing.T, newEngine NewEngine) {
 func testInterfaceRates(t *testing.T, newEngine NewEngine) {
 	s := newEngine(t)
 	must(t, s.WriteInterfaceSamples(ctx, []series.InterfaceSample{sample("sw1", 1, t0.Add(30*time.Second), 7, 100)}))
-	pts, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	pts, _, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
 	must(t, err)
 	if len(pts) != 1 || !near(pts[0].InBps, 800.0/7) || !near(pts[0].Coverage, 7.0/60) {
 		t.Errorf("points %+v, want %v bit/s over %v of the minute", pts, 800.0/7, 7.0/60)
@@ -104,7 +141,7 @@ func testInterfaceBucket(t *testing.T, newEngine NewEngine) {
 	s := newEngine(t)
 	m := t0.Truncate(time.Hour)
 	must(t, s.WriteInterfaceSamples(ctx, []series.InterfaceSample{sample("sw1", 1, m.Add(time.Minute+5*time.Second), 60, 600)})) // 12:00:05 to 12:01:05
-	got, err := s.InterfaceSeries(ctx, "sw1", 1, m, m.Add(time.Hour))
+	got, _, err := s.InterfaceSeries(ctx, "sw1", 1, m, m.Add(time.Hour))
 	must(t, err)
 	if len(got) != 1 || !got[0].T.Equal(m) {
 		t.Errorf("points %+v; want the traffic in the poll's first minute", got)

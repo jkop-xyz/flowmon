@@ -85,11 +85,11 @@ func TestSamplesSentAgainAreNotCountedTwice(t *testing.T) {
 	if err := s.WriteInterfaceSamples(ctx, smp); err != nil {
 		t.Fatal(err)
 	}
-	hours, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(24*time.Hour))
+	hours, _, err := s.InterfaceSeries(ctx, "sw1", 1, day, day.Add(24*time.Hour))
 	if err != nil || len(hours) != 1 || hours[0].InOctets != 1000 {
 		t.Errorf("hours %+v %v, want the 1000 octets once", hours, err)
 	}
-	mins, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
+	mins, _, err := s.InterfaceSeries(ctx, "sw1", 1, t0, t0.Add(time.Hour))
 	if err != nil || len(mins) != 1 || mins[0].InOctets != 1000 {
 		t.Errorf("minutes %+v %v, want the 1000 octets once", mins, err)
 	}

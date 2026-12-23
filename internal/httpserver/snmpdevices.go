@@ -21,7 +21,7 @@ import (
 type InterfaceStore interface {
 	SNMPInterfaces(ctx context.Context, source string) ([]flowstore.SNMPInterface, error)
 	InterfacesNow(ctx context.Context, source string, now time.Time) (map[uint32]flowdata.InterfaceNow, error)
-	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, error)
+	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, time.Duration, error)
 	InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceRef, from, to time.Time, step time.Duration) ([]flowdata.InterfacePeak, error)
 	LatestHealth(ctx context.Context, source string) (map[string]flowdata.HealthNow, error)
 	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, error)
@@ -122,7 +122,7 @@ func registerSNMPDevices(rt *router, opts Options) {
 			errorJSON(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		pts, err := is.InterfaceSeries(r.Context(), src.ID, uint32(idx), bq.From, bq.To)
+		pts, step, err := is.InterfaceSeries(r.Context(), src.ID, uint32(idx), bq.From, bq.To)
 		if queryError(w, r, opts.Logger, "interface series", err) {
 			return
 		}
@@ -130,7 +130,7 @@ func registerSNMPDevices(rt *router, opts Options) {
 		if queryError(w, r, opts.Logger, "restarts", err) {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"points": pts, "stepSeconds": seriesStep(bq.From, bq.To), "restarts": restarts})
+		writeJSON(w, http.StatusOK, map[string]any{"points": pts, "stepSeconds": int(step.Seconds()), "restarts": restarts})
 	})
 	// The device's health over a range: each reading's mean per bucket, and its restarts.
 	rt.handle(auth.Read, "GET /api/snmp-devices/{id}/health", func(w http.ResponseWriter, r *http.Request) {
@@ -159,8 +159,8 @@ func registerSNMPDevices(rt *router, opts Options) {
 	})
 }
 
-// seriesStep is the bucket Interface Counters and Device Health are read in: minutes
-// under a day, hours from a day.
+// seriesStep is the bucket Device Health is read in, and Interface Counters whose minutes
+// are still kept: minutes under a day, hours from a day.
 func seriesStep(from, to time.Time) int {
 	if to.Sub(from) >= 24*time.Hour {
 		return 3600

@@ -1,6 +1,7 @@
 package flowdatatest
 
 import (
+	"math/rand"
 	"slices"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ var keptCases = []testCase{
 	{"AWindowAcrossTheEdgeOfRetentionReadsOneTable", testKeptEdge},
 	{"AWindowFromBeforeTheFirstFlowStaysFine", testKeptNewInstall},
 	{"ADayWithoutFlowsStaysFine", testKeptGap},
+	{"AnyRangeCountsTheTrafficInIt", testKeptRandom},
 }
 
 // answer is what a read said it used, how many bytes it found and how wide its buckets are.
@@ -204,4 +206,90 @@ func testKeptGap(t *testing.T, newEngine NewEngine) {
 	s := loadBuilt(t, newEngine, outbound(t0, t0.Add(time.Minute), 1000), outbound(t0.Add(48*time.Hour), t0.Add(48*time.Hour+time.Minute), 1000))
 	from := midnight.Add(23*time.Hour + 30*time.Minute)
 	sameAnswers(t, "from the day off", answers(t, s, from, from.Add(time.Hour)), want(0, flowdata.SourceRaw, 15*time.Second, flowdata.SourceMinute, time.Minute))
+}
+
+// Every answer equals the traffic in the range it says it covers, whatever was dropped.
+func testKeptRandom(t *testing.T, newEngine NewEngine) {
+	rng := rand.New(rand.NewSource(7))
+	first := time.Date(2026, 3, 24, 0, 0, 0, 0, time.UTC) // over a month's end and a DST change
+	const days = 14
+	bytes := map[time.Time]float64{}
+	var fs []flow.Flow
+	for d := range days {
+		if d == 6 {
+			continue // off for a day
+		}
+		for range 60 {
+			when := first.Add(time.Duration(d)*24*time.Hour + time.Duration(rng.Intn(1440))*time.Minute)
+			n := uint64(1 + rng.Intn(1000))
+			fs = append(fs, instant(flow.DirectionOutbound, "192.168.88.44", "198.51.100.1", 443, when, n))
+			bytes[when] += float64(n)
+		}
+	}
+	s := loadBuilt(t, newEngine, fs...)
+	in := func(from, to time.Time) (n float64) {
+		for at, b := range bytes {
+			if !at.Before(from) && at.Before(to) {
+				n += b
+			}
+		}
+		return n
+	}
+	zone, err := time.LoadLocation("Europe/Stockholm")
+	must(t, err)
+	for _, dropped := range [][2]int{{0, 0}, {5, 0}, {8, 3}, {12, 9}, {13, 13}} {
+		for d := range days {
+			day := first.AddDate(0, 0, d)
+			if d < dropped[0] {
+				_, err := s.DropDay(ctx, flowdata.TableFlows, day)
+				must(t, err)
+			}
+			if d < dropped[1] {
+				for _, tb := range []flowdata.Table{flowdata.TableDomainMinute, flowdata.TableRollupMinute} {
+					_, err := s.DropDay(ctx, tb, day)
+					must(t, err)
+				}
+			}
+		}
+		for range 15 {
+			from := first.Add(time.Duration(rng.Intn(days*1440)-600) * time.Minute).In(zone)
+			length := []time.Duration{time.Duration(1+rng.Intn(150)) * time.Minute, time.Duration(1+rng.Intn(24*60)) * time.Minute, time.Duration(1+rng.Intn(9*24)) * time.Hour}[rng.Intn(3)]
+			to := from.Add(length)
+			check := func(what string, src flowdata.Source, f, e time.Time, got float64) {
+				if src == flowdata.SourceHour {
+					// Hours can't be cut, and an answer over a day or more doesn't say so in To.
+					e = e.Add(time.Hour - 1).Truncate(time.Hour)
+				}
+				if want := in(f, e); !near(got, want) {
+					t.Errorf("dropped %v, %s over %s from %s: %.0f from %s in [%s, %s), want %.0f", dropped, what, length, from, got, src, f, e, want)
+				}
+				if f.After(from) || e.Before(to) {
+					t.Errorf("%s doesn't cover the window", what)
+				}
+			}
+			b, err := s.Bandwidth(ctx, flowdata.BandwidthQuery{From: from, To: to})
+			must(t, err)
+			var sum float64
+			for _, p := range b.Points {
+				sum += p.OutboundBps * b.StepS / 8
+			}
+			check("bandwidth", b.Source, b.From, b.To, sum)
+			q := flowdata.HostQuery{Host: prefix("192.168.88.0/24"), From: from, To: to}
+			h, err := s.HostTraffic(ctx, q)
+			must(t, err)
+			sum = 0
+			for _, p := range h.Points {
+				sum += p.SentBps * h.StepS / 8
+			}
+			check("host traffic", h.Source, h.From, h.To, sum)
+			dt, err := s.HostDetail(ctx, q)
+			must(t, err)
+			check("host detail", dt.Source, dt.From, dt.To, dt.SentBytes)
+			tp := top(t, s, flowdata.TopQuery{Dimension: flowdata.TopLocalHosts, From: from, To: to})
+			check("top", tp.Source, tp.From, tp.To, tp.TotalBytes)
+			dm, err := s.TopDomains(ctx, flowdata.DomainQuery{From: from, To: to})
+			must(t, err)
+			check("domains", dm.Source, dm.From, dm.To, dm.TotalBytes)
+		}
+	}
 }

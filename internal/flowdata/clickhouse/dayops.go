@@ -92,19 +92,22 @@ func (s *Store) Days(ctx context.Context, t flowdata.Table) ([]time.Time, error)
 	return out, nil
 }
 
-// CountsFlows says whether t counts a Flow in a bucket in [from, to).
-func (s *Store) CountsFlows(ctx context.Context, t flowdata.Table, from, to time.Time) (bool, error) {
+// Counts says whether t has a Flow, or a poll, in a bucket in [from, to).
+func (s *Store) Counts(ctx context.Context, t flowdata.Table, from, to time.Time) (bool, error) {
+	what := "flows"
 	switch t {
+	case flowdata.TableIfaceHour:
+		what = "seconds"
 	case flowdata.TableRollupMinute, flowdata.TableRollupHour, flowdata.TableDomainMinute, flowdata.TableDomainHour:
 	default:
-		return false, fmt.Errorf("%s doesn't count Flows", t)
+		return false, fmt.Errorf("%s doesn't say what it counts", t)
 	}
 	sp, err := s.spec(t)
 	if err != nil {
 		return false, err
 	}
 	var n uint64
-	err = s.read.QueryRow(s.rctx(ctx), `SELECT count() FROM (SELECT 1 FROM `+s.table(sp)+` WHERE `+rollupRange(from, to)+` AND flows > 0 LIMIT 1)`).Scan(&n)
+	err = s.read.QueryRow(s.rctx(ctx), `SELECT count() FROM (SELECT 1 FROM `+s.table(sp)+` WHERE `+rollupRange(from, to)+` AND `+what+` > 0 LIMIT 1)`).Scan(&n)
 	return n > 0, err
 }
 

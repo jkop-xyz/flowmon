@@ -14,7 +14,7 @@ import (
 // readings and the Flow bytes Reconciliation compares them with.
 type InterfaceData interface {
 	InterfacesNow(ctx context.Context, source string, now time.Time) (map[uint32]flowdata.InterfaceNow, error)
-	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, error)
+	InterfaceSeries(ctx context.Context, source string, ifIndex uint32, from, to time.Time) ([]flowdata.InterfacePoint, time.Duration, error)
 	InterfacePeaks(ctx context.Context, ifaces []flowdata.InterfaceRef, from, to time.Time, step time.Duration) ([]flowdata.InterfacePeak, error)
 	LatestHealth(ctx context.Context, source string) (map[string]flowdata.HealthNow, error)
 	HealthSeries(ctx context.Context, source string, from, to time.Time) ([]flowdata.HealthPoint, error)
