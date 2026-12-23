@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -247,4 +248,49 @@ func TestAMoveSaysWhenMoreArrivesThanItCanKeep(t *testing.T) {
 	r.waitPhase(storemove.Switched)
 	stop()
 	same(t, "after the move", dump(t, r.router), dump(t, r.ref))
+}
+
+// keptFiles is how many files of kept writes this process has open. They have no name.
+func keptFiles(t *testing.T) (n int) {
+	t.Helper()
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("no /proc to see open files in")
+	}
+	for _, fd := range fds {
+		if to, _ := os.Readlink("/proc/self/fd/" + fd.Name()); strings.Contains(to, "flowmon-move-") {
+			n++
+		}
+	}
+	return n
+}
+
+// The file takes room until it is closed, up to gigabytes of it, so a move that ends in the
+// middle of a copy closes it at once.
+func TestAnEndedMoveClosesTheFileOfKeptWrites(t *testing.T) {
+	for name, end := range map[string]func(r *busyRig) error{
+		"cancel":   func(r *busyRig) error { return r.mover.Cancel(ctx) },
+		"shutdown": func(r *busyRig) error { r.mover.Close(); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(flowdata.KeepLimits(100, 1<<30, 60))
+			r := newBusyRig(t, 1<<40) // no copy ends
+			_, stop := r.writeAlways()
+			defer stop()
+			if err := r.mover.Start(ctx, "other"); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(60 * time.Second); keptFiles(t) == 0; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("nothing is kept in a file: %+v", r.mover.Status())
+				}
+			}
+			if err := end(r); err != nil {
+				t.Fatal(err)
+			}
+			if n := keptFiles(t); n != 0 {
+				t.Errorf("%d files of kept writes are still open", n)
+			}
+		})
+	}
 }

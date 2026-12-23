@@ -53,9 +53,9 @@ type Router struct {
 	// writes to finish, can't wait on a lock a write waits on. They learn that a day is
 	// being copied from the atomic copy, not from opMu.
 	//
-	// opMu lets one write at a time run, and guards the contents of the copy. The mover
-	// takes it for the moment it cuts a day. A Write holds it until its batch is stored or
-	// given up, tries included, so no day is cut and no engine switched with half a batch in.
+	// opMu lets one write at a time run. The mover takes it for the moment it cuts a day. A
+	// Write holds it until its batch is stored or given up, tries included, so no day is cut
+	// and no engine switched with half a batch in.
 	opMu *semaphore.Weighted
 	// copy is the day being copied, if one is. Set and cleared by the mover; read by anyone.
 	copy atomic.Pointer[dayCopy]
@@ -374,30 +374,69 @@ func (r *Router) RecordSeen(ctx context.Context, obs []Seen) error {
 
 // dayCopy is a day being copied. While it is, nothing is written to the new engine, which
 // is busy replacing the day: every write is made on the old engine at once and kept here,
-// in the order it arrived, for the new engine once the day is in. opMu guards it.
+// in the order it arrived, for the new engine once the day is in.
 type dayCopy struct {
+	// mu guards what follows. It is not opMu, which a write to an engine that is away holds
+	// for as long as that lasts: a copy that is cancelled frees its file without waiting for it.
+	mu   sync.Mutex
 	kept kept
-	// failed is why a write couldn't be kept, which fails the copy.
+	// failed is why the copy failed. Nothing is kept after that.
 	failed error
 	// days are the days of every write kept, applied or not, which are copied again when the
 	// copy fails.
 	days map[time.Time]bool
 }
 
+// keep keeps o, which goes to days, and reports whether the copy answers for it. When it
+// has failed already, it doesn't.
+func (c *dayCopy) keep(o op, days []time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return false
+	}
+	if c.days == nil {
+		c.days = map[time.Time]bool{}
+	}
+	for _, d := range days {
+		c.days[storemove.Day(d)] = true
+	}
+	if c.failed = c.kept.add(o.own()); c.failed != nil {
+		c.kept.close()
+	}
+	return true
+}
+
+// take returns what was kept since the last call.
+func (c *dayCopy) take() (kept, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed != nil {
+		return kept{}, c.failed
+	}
+	k := c.kept
+	c.kept = kept{dir: k.dir}
+	return k, nil
+}
+
+// fail ends a copy that failed with err. It frees what is kept, and returns the days of the
+// writes that were kept and why the copy failed first.
+func (c *dayCopy) fail(err error) ([]time.Time, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed == nil {
+		c.failed = err
+	}
+	c.kept.close()
+	return slices.Collect(maps.Keys(c.days)), c.failed
+}
+
 // toTarget makes a write, which goes to days, on the new engine, or keeps it while a day is
 // being copied. opMu is held.
 func (r *Router) toTarget(target *Side, o op, days []time.Time) {
 	if c := r.copy.Load(); c != nil {
-		if c.days == nil {
-			c.days = map[time.Time]bool{}
-		}
-		for _, d := range days {
-			c.days[storemove.Day(d)] = true
-		}
-		if c.failed == nil {
-			if c.failed = c.kept.add(o.own()); c.failed != nil {
-				c.kept.close()
-			}
+		if !c.keep(o, days) {
+			r.taint(days...)
 		}
 		return
 	}
@@ -753,10 +792,10 @@ func (r *Router) copyDay(ctx context.Context, from, to *Side, day time.Time, dir
 		// Writes kept for the new engine and dropped with a failed copy, or half applied by
 		// it, are on the old engine only: every day they touch is copied again. When ctx has
 		// ended the move is cancelled, which forgets those days, or Flowmon is stopping.
-		if err != nil && r.lockOps(ctx) == nil {
-			r.taint(slices.Collect(maps.Keys(c.days))...)
-			c.kept.close()
-			r.opMu.Release(1)
+		if err != nil {
+			var days []time.Time
+			days, err = c.fail(err)
+			r.taint(days...)
 		}
 	}()
 	feeds, err := r.cut(cctx, from, day, c)
@@ -932,12 +971,11 @@ func (r *Router) replay(ctx context.Context, to *Side, c *dayCopy) error {
 		if err := r.lockOps(ctx); err != nil {
 			return err
 		}
-		if c.failed != nil {
+		k, err := c.take()
+		if err != nil {
 			r.opMu.Release(1)
-			return c.failed
+			return err
 		}
-		k := c.kept
-		c.kept = kept{dir: k.dir}
 		if k.rows <= tailRows {
 			r.copy.Store(nil)
 			err := applyAll(ctx, to, &k)
