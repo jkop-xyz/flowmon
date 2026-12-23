@@ -96,9 +96,14 @@ func TestLongStatementsOutliveTheReadTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.Close()
-		proxy.Slow("INSERT INTO "+s.qual(tblDNSNames), 1200*time.Millisecond)
+		// With SELECT it is the fill alone, not Open's look for one that still runs.
+		proxy.Slow("INSERT INTO "+s.qual(tblDNSNames)+" SELECT", 1200*time.Millisecond)
 		defer proxy.Slow("", 0)
+		began := time.Now()
 		open(t, v)
+		if took := time.Since(began); took < 1200*time.Millisecond {
+			t.Errorf("opened after %s: the fill wasn't slow", took)
+		}
 	})
 	t.Run("a page's read", func(t *testing.T) {
 		s := open(t, v)
