@@ -217,13 +217,13 @@ func readMikroTik(r PDUReader, h *Health) error {
 			return err
 		}
 		for idx, n := range names {
-			name, _ := n.Value.([]byte)
+			name := text(n)
 			v, ok := values[idx]
 			u, known := gaugeUnits[uint64(num(units[idx]))]
-			if len(name) == 0 || !ok || !known {
+			if name == "" || !ok || !known {
 				continue
 			}
-			h.Metrics[u.kind+":"+string(name)] = float64(num(v)) * u.scale
+			h.Metrics[u.kind+":"+name] = float64(num(v)) * u.scale
 		}
 	} else {
 		// Before the gauge table: three fixed readings, in tenths.
@@ -249,11 +249,7 @@ func readSoftware(r PDUReader, h *Health) error {
 	}
 	var sw series.Software
 	for _, v := range res.Variables {
-		b, ok := v.Value.([]byte)
-		if !ok || v.Type != gosnmp.OctetString {
-			continue
-		}
-		s := strings.TrimSpace(string(b))
+		s := strings.TrimSpace(text(v))
 		switch v.Name {
 		case oidMtxrLicVersion:
 			sw.Version = s
