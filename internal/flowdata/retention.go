@@ -44,6 +44,23 @@ func (r Retention) of(t Table) time.Duration {
 	return 0
 }
 
+// floor is how long t's days are kept at least, so that none goes that can still get Flows.
+func (r Retention) floor(t Table, lateFor time.Duration) time.Duration {
+	keep := r.of(t)
+	switch {
+	case keep == 0:
+		return 0
+	case t == TableFlows:
+		return max(keep, lateFor)
+	}
+	return max(keep, lateFor+rollup.MaxSpread)
+}
+
+// past says whether the whole day is older than keep; zero keeps it.
+func past(day time.Time, keep time.Duration, now time.Time) bool {
+	return keep > 0 && day.Add(24*time.Hour).Before(now.Add(-keep))
+}
+
 // PartitionName names a dropped day of t as the Flow Store card shows it: raw Flows of a
 // day are flows_20261201.
 func PartitionName(t Table, day time.Time) string {
@@ -87,20 +104,13 @@ func ApplyRetention(ctx context.Context, st Store, r Retention, now time.Time, l
 	order := []Table{TableFlows, TableDNS, TableRollupMinute, TableRollupHour, TableDomainMinute, TableDomainHour,
 		TableIfaceMinute, TableIfaceHour, TableTopRemoteHour, TableTopRemoteDay, TableHealthMinute, TableHealthHour, TableSNMPHour}
 	for _, t := range order {
-		keep := r.of(t)
-		if keep > 0 && t == TableFlows {
-			keep = max(keep, lateFor)
-		} else if keep > 0 {
-			keep = max(keep, lateFor+rollup.MaxSpread)
-		}
+		keep := r.floor(t, lateFor)
 		days, err := st.Days(ctx, t)
 		if err != nil {
 			return dropped, err
 		}
 		for _, day := range days {
-			end := day.Add(24 * time.Hour)
-			old := keep > 0 && end.Before(now.Add(-keep))
-			if !old && !ahead(t, day) {
+			if !past(day, keep, now) && !ahead(t, day) {
 				continue
 			}
 			ok, err := st.DropDay(ctx, t, day)
