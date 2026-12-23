@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { ChevronLeft, ChevronRight, X } from "lucide-react"
-import { useState, type FormEvent } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router"
 
 import { FilterSheet } from "@/components/filter-sheet"
@@ -23,12 +23,15 @@ import {
 import { useExporterFilter } from "@/lib/exporter-filter"
 import { directionInfo, groupLabels } from "@/lib/flows"
 import { formatDateTime, formatNumber } from "@/lib/format"
+import { pageParam } from "@/lib/shared-search"
 import { resolveRange, useTimeRange } from "@/lib/time-range"
 import { explorerFlowsQuery, explorerGroupsQuery, exporterOptionsQuery } from "@/lib/queries"
 
 const filterKeys = ["host", "device", "remote", "domain", "asn", "country", "protocol", "port", "direction"] as const satisfies (keyof FlowFilters)[]
 const sorts: FlowSort[] = ["end", "start", "bytes", "packets", "duration"]
 const pageSizes = [50, 100, 200, 500]
+/** How many Flows the server skips at most (internal/flowdata MaxFlowOffset). */
+const maxOffset = 100_000
 const groupBys = Object.keys(groupLabels) as FlowGroupBy[]
 const directions: Direction[] = ["inbound", "outbound", "internal", "transit", "uncounted"]
 const ANY = "any"
@@ -53,7 +56,7 @@ function useExplorerState() {
   const sort: FlowSort = sortParam && sorts.includes(sortParam) ? sortParam : "end"
   const asc = params.get("order") === "asc"
   const size = pageSizes.includes(Number(params.get("size"))) ? Number(params.get("size")) : 100
-  const page = Math.max(0, Number(params.get("page")) || 0)
+  const page = Math.min(Math.max(0, Math.floor(Number(params.get(pageParam))) || 0), Math.floor(maxOffset / size))
   const group: FlowGroupBy | "" = groupBys.find((g) => g === params.get("group")) ?? ""
   const update = (changes: Record<string, string | number | undefined>) =>
     setParams(
@@ -97,6 +100,13 @@ export function FlowExplorerPage() {
   const onGroup = (g: FlowGroupBy | "") => update({ group: g, page: 0 })
   const total = query.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / size))
+  // An address can name a page past the end: a link from when there were more Flows, or one typed. It becomes the last one.
+  const pastEnd = !group && query.isSuccess && !query.isPlaceholderData && total > 0 && page >= pages
+  // The page past the end is empty, which says nothing while the last one loads.
+  const seekingEnd = pastEnd || (query.isPlaceholderData && total > 0 && query.data.items.length === 0)
+  useEffect(() => {
+    if (pastEnd) update({ page: pages - 1 })
+  })
   const rangeFrom = resolveRange(range).from
   const rawFrom = group ? groups.data?.rawFrom : query.data?.rawFrom
   const truncated = rawFrom && new Date(rawFrom) > rangeFrom
@@ -173,7 +183,7 @@ export function FlowExplorerPage() {
               )}
             </Refreshing>
           )
-        ) : query.isPending ? (
+        ) : query.isPending || seekingEnd ? (
           <SectionSkeleton rows={10} />
         ) : query.isError ? (
           <QueryError title="Couldn't load Flows" error={query.error} />
@@ -196,7 +206,7 @@ export function FlowExplorerPage() {
             />
           </Refreshing>
         )}
-        {!group && query.data && query.data.total > 0 && (
+        {!group && !seekingEnd && query.data && query.data.total > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
             <span className="text-muted-foreground tabular-nums">
               {formatNumber(page * size + 1)}–{formatNumber(Math.min(total, (page + 1) * size))} of {formatNumber(total)} Flows
@@ -224,7 +234,7 @@ export function FlowExplorerPage() {
                 size="icon-sm"
                 variant="outline"
                 aria-label="Next page"
-                disabled={page + 1 >= pages || (page + 1) * size > 100_000}
+                disabled={page + 1 >= pages || (page + 1) * size > maxOffset}
                 onClick={() => update({ page: page + 1 })}
               >
                 <ChevronRight />

@@ -16,6 +16,9 @@ const rangeKeys = ["range", "from", "to"] as const
 const sharedKeys = [...rangeKeys, "exporter"] as const
 type SharedKey = (typeof sharedKeys)[number]
 
+/** The page number of a list. It counts in the time range and Exporter it was picked under. */
+export const pageParam = "page"
+
 function sharedOf(search: string): URLSearchParams {
   const from = new URLSearchParams(search)
   const shared = new URLSearchParams()
@@ -29,13 +32,17 @@ function sharedOf(search: string): URLSearchParams {
 /** The query `search` with only what every page shares. */
 export const sharedSearch = (search: string): string => sharedOf(search).toString()
 
-/** `params` with shared keys set, or removed where undefined. */
+/**
+ * `params` with shared keys set, or removed where undefined. That makes the page's list another one,
+ * so it starts at its first page.
+ */
 export function withShared(params: URLSearchParams, changes: Partial<Record<SharedKey, string | undefined>>): URLSearchParams {
   const next = new URLSearchParams(params)
   for (const [key, value] of Object.entries(changes)) {
     if (value) next.set(key, value)
     else next.delete(key)
   }
+  next.delete(pageParam)
   return next
 }
 
