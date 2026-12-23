@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,4 +170,62 @@ func TestAReportDoesNotJoinTwoFailures(t *testing.T) {
 	if got := h.health(0); strings.Contains(got, "7 Dec") {
 		t.Errorf("the first failure is still in it:\n%s", got)
 	}
+}
+
+// Flowmon 2.8.0 saved a problem as reported while its Rule was off.
+func TestAnUpgradeForgetsProblemsThatWereNeverReported(t *testing.T) {
+	ctx := context.Background()
+	rules := []TemplateID{TemplateSourceUnhealthy, TemplateFlowsStopped}
+	saved := func(h *healthRig) {
+		since := h.clock.Now().Add(-3 * time.Hour)
+		h.sources[0].Health = datasource.Health{State: datasource.StateFailing, Since: since, Error: "connection refused"}
+		h.flows.Started, h.flows.LastAccepted = since, &since
+		if err := h.store.SetNotificationState(ctx, map[string]string{"source:s1": "unhealthy:" + unixString(since), "flows": "stopped:" + unixString(since)}); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range rules {
+			off := false
+			if _, err := h.eng.UpdateRule(ctx, string(id), RuleUpdate{Enabled: &off}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	on := func(h *healthRig) {
+		for _, id := range rules {
+			yes := true
+			if _, err := h.eng.UpdateRule(ctx, string(id), RuleUpdate{Enabled: &yes}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	kinds := func(h *healthRig) []string {
+		var out []string
+		for _, e := range h.events(t) {
+			out = append(out, e.Kind)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	h := newHealthRig(t)
+	saved(h)
+	h.after(time.Minute)
+	eq(t, kinds(h), nil)
+	on(h)
+	h.after(time.Minute)
+	h.after(time.Minute)
+	eq(t, kinds(h), []string{"stopped", "unhealthy"})
+	h.arrive()
+	h.source(datasource.StateOK)
+	h.after(time.Minute)
+	eq(t, kinds(h), []string{"recovered", "resumed", "stopped", "unhealthy"})
+
+	// Over before the Rule was on: nothing was reported, so nothing recovers.
+	h = newHealthRig(t)
+	saved(h)
+	on(h)
+	h.arrive()
+	h.source(datasource.StateOK)
+	h.after(time.Minute)
+	eq(t, kinds(h), nil)
 }

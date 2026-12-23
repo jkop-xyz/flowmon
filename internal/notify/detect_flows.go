@@ -26,7 +26,7 @@ func flowsEventID(kind, since string) string { return "flows:" + kind + ":" + si
 // Check emits Flows stopped when they go quiet and Flows resumed when one arrives again.
 // Its state is a stop that was reported and hasn't ended.
 func (d *FlowsDetector) Check(ctx context.Context, now time.Time) error {
-	state, err := d.State.NotificationState(ctx, flowsStateKey)
+	state, err := reportedState(ctx, d.State, flowsStateKey, now, func(_, kind, since string) string { return flowsEventID(kind, since) })
 	if err != nil {
 		return err
 	}
