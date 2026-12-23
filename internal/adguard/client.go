@@ -68,6 +68,8 @@ func (c *client) get(ctx context.Context, path string, q url.Values, into any) e
 type status struct {
 	Version string `json:"version"`
 	Running bool   `json:"running"`
+	// DNSAddresses are the addresses it listens on (see listeningAddrs).
+	DNSAddresses []string `json:"dns_addresses"`
 }
 
 func (c *client) status(ctx context.Context) (status, error) {

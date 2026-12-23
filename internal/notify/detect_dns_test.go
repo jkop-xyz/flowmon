@@ -136,7 +136,7 @@ func TestADeviceWithManyServersIsOneEvent(t *testing.T) {
 
 func (b *bypassRig) detector() *DNSBypassDetector {
 	return &DNSBypassDetector{State: b.store, Emit: b.eng,
-		Sources:    func(context.Context) map[netip.Addr]bool { return map[netip.Addr]bool{adguardAddr: true} },
+		Sources:    func() (map[netip.Addr]bool, bool) { return map[netip.Addr]bool{adguardAddr: true}, true },
 		IsExporter: func(a netip.Addr) bool { return a == routerAddr },
 		Uses: func(context.Context, time.Time, time.Time) ([]flowdata.DNSUse, error) {
 			return b.uses(b.clock.Now()), nil

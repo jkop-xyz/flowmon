@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -453,11 +452,13 @@ func serve(stderr io.Writer) int {
 		fmt.Fprintln(stderr, "configuration error:", err)
 		return 2
 	}
+	dnsServers := adguard.NewServers(component("datasource.adguard"))
 	adguardKind := adguard.New(adguard.Options{
 		Store:      data,
 		IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok },
 		Retention:  func() time.Duration { return collectionSettings.Current().Retention.DNS },
 		Stored:     func(qs []flowdata.DNSQuery) { attributor.Add(lookupsFrom(qs)) },
+		Listening:  dnsServers.Listening,
 		Logger:     component("datasource.adguard"),
 	})
 	// Shutdown waits for it, so a FillDomains cut short ends its mutation before the store closes.
@@ -499,6 +500,9 @@ func serve(stderr io.Writer) int {
 	}
 	moveExporterSNMP(ctx, logger, store, snmp.NewSettings(store, box), sources, registry)
 	sources.Start(pipelineCtx)
+	go dnsServers.Run(pipelineCtx, sources.List)
+	// Where DNS is meant to go: the detector and the Device page tell a bypass from it.
+	dnsServerAddrs := func() (map[netip.Addr]bool, bool) { return dnsServers.Addrs(sources.List()) }
 
 	notifications := notify.New(notify.Options{Store: store, Box: box, Version: version, Logger: component("notify"),
 		PublicURL: func() string { return collectionSettings.Current().PublicURL }})
@@ -726,7 +730,7 @@ func serve(stderr io.Writer) int {
 		&notify.ThresholdDetector{State: store, Emit: engine, Rules: store, Traffic: both, WAN: wanReader, Name: nameDevice, Watermark: pipeline.MaxWatermark, Logger: component("notify")},
 		&notify.LogsDetector{State: store, Emit: engine, Rules: store, Logs: logEngine, SourceName: sourceName, Logger: component("notify")},
 		&notify.DNSBypassDetector{State: store, Emit: engine, Uses: both.DNSUses, Name: nameDevice,
-			Sources:    func(ctx context.Context) map[netip.Addr]bool { return dnsSourceAddrs(ctx, sources.List()) },
+			Sources:    dnsServerAddrs,
 			IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }},
 		&notify.FirstSeenDetector{State: store, Emit: engine, Seen: both, Name: nameDevice, ASNOwner: data.ASNName,
 			Watermark:    pipeline.MaxWatermark,
@@ -772,9 +776,7 @@ func serve(stderr io.Writer) int {
 		GeoIP:  geoSettings,
 		Remote: &httpserver.RemoteOptions{Store: data, Lookup: resolver, Names: reverseDNS, RDAP: rdap},
 		Hosts:  &httpserver.HostOptions{Store: data, Directory: hostDirectory},
-		Domains: &httpserver.DomainOptions{Store: data, DNSServerAddrs: func(ctx context.Context) map[netip.Addr]bool {
-			return dnsSourceAddrs(ctx, sources.List())
-		}, IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }, DNSSources: func() int {
+		Domains: &httpserver.DomainOptions{Store: data, DNSServerAddrs: dnsServerAddrs, IsExporter: func(a netip.Addr) bool { _, ok := registry.Config(a); return ok }, DNSSources: func() int {
 			n := 0
 			for _, src := range sources.List() {
 				if src.Kind == "adguard" {
@@ -1070,34 +1072,6 @@ func autoMergeDevices(ctx context.Context, logger *slog.Logger, store *flowstore
 			logger.Info("Private Address merged into the Device it came after, by its name", "mac", m.MAC.String(), "into", m.Into.String())
 		}
 	}
-}
-
-// dnsSourceAddrs resolves the AdGuard Home sources' addresses: where DNS is meant to go.
-func dnsSourceAddrs(ctx context.Context, sources []datasource.Status) map[netip.Addr]bool {
-	out := map[netip.Addr]bool{}
-	for _, src := range sources {
-		if src.Kind != "adguard" {
-			continue
-		}
-		u, err := url.Parse(src.Settings["url"])
-		if err != nil || u.Hostname() == "" {
-			continue
-		}
-		if a, err := netip.ParseAddr(u.Hostname()); err == nil {
-			out[a.Unmap()] = true
-			continue
-		}
-		lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		addrs, err := net.DefaultResolver.LookupNetIP(lctx, "ip", u.Hostname())
-		cancel()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			out[a.Unmap()] = true
-		}
-	}
-	return out
 }
 
 // moveExporterSNMP turns each Exporter's own SNMP settings into an SNMP Data Source,

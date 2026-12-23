@@ -16,8 +16,9 @@ type DNSBypassDetector struct {
 	// Uses lists which Devices sent DNS to which servers in [from, to).
 	Uses func(ctx context.Context, from, to time.Time) ([]flowdata.DNSUse, error)
 	// Sources returns where DNS is meant to go: the DNS Data Sources' addresses. With
-	// none there is nothing to bypass.
-	Sources    func(ctx context.Context) map[netip.Addr]bool
+	// none there is nothing to bypass. While settled is false some may be missing, and
+	// nothing is reported: DNS to an unknown server may be DNS to AdGuard Home.
+	Sources    func() (addrs map[netip.Addr]bool, settled bool)
 	IsExporter func(netip.Addr) bool
 	Name       DeviceNamer
 	// Lookback is how far each check looks; zero uses DefaultBypassLookback.
@@ -45,8 +46,8 @@ func (d *DNSBypassDetector) Check(ctx context.Context, now time.Time) error {
 	if remind == 0 {
 		remind = DefaultBypassRemind
 	}
-	meant := d.Sources(ctx)
-	if len(meant) == 0 {
+	meant, settled := d.Sources()
+	if !settled || len(meant) == 0 {
 		return nil
 	}
 	uses, err := d.Uses(ctx, now.Add(-lookback), now.Add(time.Minute))

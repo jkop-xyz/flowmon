@@ -667,8 +667,8 @@ func TestDNSBypassIsReportedForOtherServersOnceUntilTheyStopForADay(t *testing.T
 	mac := flow.MAC{0x3c, 0x5a, 0xb4, 0, 0, 1}
 	adguard, router, other := netip.MustParseAddr("192.168.88.2"), netip.MustParseAddr("192.168.88.1"), netip.MustParseAddr("8.8.8.8")
 	var uses []flowdata.DNSUse
-	meant := map[netip.Addr]bool{adguard: true}
-	d := &DNSBypassDetector{State: r.store, Emit: r.eng, Sources: func(context.Context) map[netip.Addr]bool { return meant },
+	meant, settled := map[netip.Addr]bool{adguard: true}, true
+	d := &DNSBypassDetector{State: r.store, Emit: r.eng, Sources: func() (map[netip.Addr]bool, bool) { return meant, settled },
 		IsExporter: func(a netip.Addr) bool { return a == router },
 		Uses:       func(context.Context, time.Time, time.Time) ([]flowdata.DNSUse, error) { return uses, nil },
 		Name:       func(_ context.Context, m flow.MAC) DeviceRef { return DeviceRef{MAC: m.String(), Name: "Phone"} }}
@@ -688,6 +688,11 @@ func TestDNSBypassIsReportedForOtherServersOnceUntilTheyStopForADay(t *testing.T
 	check(0)
 	eq(t, good.titles(), []string{})
 	uses = []flowdata.DNSUse{use(adguard), use(other)}
+	// While a source's address is unknown, the other server may be that source.
+	settled = false
+	check(time.Minute)
+	eq(t, good.titles(), []string{})
+	settled = true
 	check(time.Minute)
 	check(5 * time.Minute)
 	eq(t, good.titles(), []string{"Phone bypasses AdGuard Home"})
