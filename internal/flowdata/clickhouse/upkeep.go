@@ -445,7 +445,7 @@ func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int
 	if err := s.owned(); err != nil {
 		return 0, err
 	}
-	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, []any{from.UTC(), to.UTC()}, dayStart(from.Add(-24*time.Hour)), to.Add(time.Hour))
+	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, []any{from.UTC(), to.UTC()}, dayStart(from.Add(-24*time.Hour)), to.Add(flow.FutureLimit))
 	if err != nil {
 		return 0, err
 	}

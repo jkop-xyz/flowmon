@@ -142,7 +142,7 @@ func (s *Store) buildDomainRollups(ctx context.Context, from, to time.Time) (int
 		return 0, err
 	}
 	defer s.file.Unlock()
-	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, []any{from.UTC(), to.UTC()}, from.Add(-24*time.Hour), to)
+	flows, err := s.flowsForDomains(ctx, `received >= ? AND received < ?`, []any{from.UTC(), to.UTC()}, from.Add(-24*time.Hour), to.Add(flow.FutureLimit))
 	if err != nil {
 		return 0, err
 	}

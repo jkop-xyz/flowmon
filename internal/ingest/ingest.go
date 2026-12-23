@@ -63,11 +63,6 @@ const (
 	WatermarkCap    = 35 * time.Minute
 	WatermarkMargin = 2 * time.Minute
 	LateLimit       = 2 * time.Hour
-	// FutureLimit is how far ahead of its arrival a Flow's export or end time may be.
-	// A router clock set to local time is at most 14 hours ahead of UTC; the rest is
-	// margin. Flows under this limit fall on the day of their arrival or the next, which
-	// retention never drops.
-	FutureLimit     = 14*time.Hour + 5*time.Minute
 	durationSamples = 4096
 )
 
@@ -304,7 +299,7 @@ type Stats struct {
 	// Dropped Flows didn't fit in the write queue.
 	Dropped uint64 `json:"dropped"`
 	Late    uint64 `json:"late"`
-	// Future Flows were dated more than FutureLimit ahead of their arrival.
+	// Future Flows were dated more than flow.FutureLimit ahead of their arrival.
 	Future uint64 `json:"future"`
 	// WriteErrors are batches the Flow Store refused or failed on for flowdata.BusyFor, or
 	// that a shutdown left no time for.
@@ -371,7 +366,7 @@ type arrival uint8
 const (
 	arrivedOnTime arrival = iota
 	arrivedLate
-	// arrivedAhead Flows are dated more than FutureLimit ahead of their arrival.
+	// arrivedAhead Flows are dated more than flow.FutureLimit ahead of their arrival.
 	arrivedAhead
 )
 
@@ -384,7 +379,7 @@ func (p *Pipeline) observe(exporter netip.Addr, f *flow.Flow, now time.Time) arr
 		t = &timing{}
 		p.timing[exporter] = t
 	}
-	if limit := now.Add(FutureLimit); f.End.After(limit) || f.ExportTime.After(limit) {
+	if limit := now.Add(flow.FutureLimit); f.End.After(limit) || f.ExportTime.After(limit) {
 		t.future++
 		return arrivedAhead
 	}

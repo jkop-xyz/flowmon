@@ -16,6 +16,7 @@ import (
 var domainCases = []testCase{
 	{"DomainRollupsCountEachFlowOnceAfterTheDelay", testDomainRollups},
 	{"DomainRollupsCountOnceWhereverABuildEnded", testDomainBuildCut},
+	{"DomainRollupsCountAnExporterWhoseClockIsAhead", testDomainsAhead},
 	{"TopDomainsFiltersAndTies", testTopDomains},
 	{"FlowsFilterByDomain", testFlowsByDomain},
 	{"FillDomainsNamesOnlyRecentUnnamedFlows", testFillDomains},
@@ -173,6 +174,32 @@ func domainBuildCut(t *testing.T, s flowdata.Store, between func()) {
 		must(t, err)
 	}
 	minutes, hours := domainSent(t, s, t0, now)
+	for name, sent := range want {
+		if !near(minutes[name], sent) || !near(hours[name], sent) {
+			t.Errorf("%s sent %v: %v by minutes and %v by hours", name, sent, minutes[name], hours[name])
+		}
+	}
+}
+
+// A router whose clock is set to local time dates its Flows up to 14 hours ahead, and ingest
+// keeps them. Domain Rollups count them as Rollups do, also over midnight.
+func testDomainsAhead(t *testing.T, newEngine NewEngine) {
+	s := newEngine(t)
+	_, err := s.BuildDomainRollups(ctx, t0)
+	must(t, err)
+	want := map[string]float64{}
+	var flows []flow.Flow
+	for _, ahead := range []time.Duration{0, time.Hour, 2 * time.Hour, 11 * time.Hour, 14 * time.Hour, flow.FutureLimit} {
+		f := domainFlow(flow.DirectionOutbound, t0.Add(ahead), 1000, "192.168.88.44", fmt.Sprintf("ahead%d.example", int(ahead.Minutes())), phoneMAC)
+		f.Received = t0
+		flows = append(flows, f)
+		want[f.Domain] = 1000
+	}
+	must(t, s.Write(ctx, flows))
+	n, err := s.BuildDomainRollups(ctx, t0.Add(10*time.Minute))
+	must(t, err)
+	eq(t, "Flows counted", n, len(flows))
+	minutes, hours := domainSent(t, s, t0, t0.Add(flow.FutureLimit))
 	for name, sent := range want {
 		if !near(minutes[name], sent) || !near(hours[name], sent) {
 			t.Errorf("%s sent %v: %v by minutes and %v by hours", name, sent, minutes[name], hours[name])

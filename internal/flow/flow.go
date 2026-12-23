@@ -41,6 +41,12 @@ func (d Direction) String() string {
 	return "transit"
 }
 
+// FutureLimit is how far ahead of its arrival a stored Flow's export or end time may be.
+// A router clock set to local time is at most 14 hours ahead of UTC; the rest is margin.
+// Flows under this limit fall on the day of their arrival or the next, which retention
+// never drops.
+const FutureLimit = 14*time.Hour + 5*time.Minute
+
 // Flow is one normalised flow record.
 type Flow struct {
 	Exporter          netip.Addr

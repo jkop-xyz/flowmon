@@ -558,11 +558,12 @@ func (r *Router) BuildDomainRollups(ctx context.Context, now time.Time) (int, er
 }
 
 // taintDomains marks the days stale that Domain Rollups of Flows received in [before, after)
-// can be on, from the day before. How far they are built is a Set.
+// can be on: from the day before, as far as a Flow can be ahead of its arrival. How far they
+// are built is a Set.
 func (r *Router) taintDomains(before, after time.Time) {
 	days := []time.Time{SetsDay}
 	if !before.IsZero() {
-		for d := storemove.Day(before).AddDate(0, 0, -1); !d.After(after); d = d.AddDate(0, 0, 1) {
+		for d := storemove.Day(before).AddDate(0, 0, -1); !d.After(after.Add(flow.FutureLimit)); d = d.AddDate(0, 0, 1) {
 			days = append(days, d)
 		}
 	}
