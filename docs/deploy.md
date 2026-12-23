@@ -38,7 +38,7 @@ The Quadlet declares its own health check (`HealthCmd=flowmon healthcheck`), bec
 
 ## Stopping
 
-When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
+When Flowmon stops while its Flow Store doesn't answer, as when ClickHouse stops at the same time, it tries for 30 seconds to write the last Flows. How many log lines were lost is logged within the first ten, or 20 when a request is still open. A Live tail and a backup download that are open end within two seconds, and other requests get 10 seconds. Docker and Podman kill a container after 10 seconds by default, so both files give it 45. With `docker run`, add `--stop-timeout 45`.
 
 ## Why host networking
 
@@ -214,7 +214,7 @@ Back up the `/data` volume as a whole. It holds:
 | `logs.duckdb` | the Log Store: Log Lines. Back it up with the rest of the volume; the Flow Store's backup download doesn't include it |
 | `flowmon.db` | the App Store, when you chose the built-in SQLite |
 | `bootstrap.json` | where the App Store lives (mode 0600; it can contain the Postgres password) |
-| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, and browsers lose their device cookie |
+| `secret.key` | the key that encrypts Data Sources' stored passwords, such as AdGuard Home's and SNMP's, and Channels' secrets, such as tokens, passwords, Discord webhook addresses and ntfy topics, and seals device cookies. Without it, the passwords and Channel secrets have to be entered again, Channels stay off until you do, the keys of OTLP logs and Journal sources have to be rotated and given to their senders, and browsers lose their device cookie |
 | `geoip-downloads/` | downloaded GeoIP databases. No need to back them up; they are downloaded again |
 
 If Flow Data lives in ClickHouse (see [Running Flowmon with ClickHouse](clickhouse.md)), backups cover both places: `flows.duckdb` still holds the settings, Exporters, Devices and Interfaces, and its download doesn't include the raw Flows and Rollups in ClickHouse. Back those up with ClickHouse's `BACKUP`, next to the `/data` backup, and restore both from the same time.
@@ -231,7 +231,7 @@ Copying `flows.duckdb` while Flowmon runs can give a broken copy. Either stop Fl
     -o flows-$(date +%F).duckdb http://flowmon.lan:8080/api/flow-store/backup
   ```
 
-A snapshot holds everything committed when it started, taken in one transaction while collection keeps running. It's a complete DuckDB file, usually smaller than `flows.duckdb` because it has no free space. While it's taken, it needs about as much free space in `/data` as the Flow Store's data, and the download starts only when the snapshot is complete. One snapshot is taken at a time; a second request gets `409 Conflict`.
+A snapshot holds everything committed when it started, taken in one transaction while collection keeps running. It's a complete DuckDB file, usually smaller than `flows.duckdb` because it has no free space. While it's taken, it needs about as much free space in `/data` as the Flow Store's data, and the download starts only when the snapshot is complete. One snapshot is taken at a time; a second request gets `409 Conflict`. If Flowmon stops while a snapshot is taken, the request gets `503 Service Unavailable`; if it stops while one is sent, the download breaks off and `curl` fails with exit code 18.
 
 To restore a snapshot:
 

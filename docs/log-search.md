@@ -70,6 +70,6 @@ Every line of one span, oldest first: `{"spanId": "...", "lines": [...], "cutSho
 
 ## `GET /api/logs/tail`
 
-Server-Sent Events of new lines that match the filters. Also `backlog` (0 to 5000, default 100): how many of the newest matching lines to send first. `after` or the `Last-Event-ID` header resumes from a cursor, so a reconnecting `EventSource` misses nothing and repeats nothing.
+Server-Sent Events of new lines that match the filters. Also `backlog` (0 to 5000, default 100): how many of the newest matching lines to send first. When finding them takes longer than 10 seconds, because few lines match in a large store, the stream starts without them. `after` or the `Last-Event-ID` header (which wins) resumes from a cursor, so a reconnecting `EventSource` misses nothing and repeats nothing.
 
 Each `lines` event carries a JSON array of lines (as above) in arrival order, with the cursor as its `id`. New lines arrive within about 500 ms. A `: keep-alive` comment goes out every 15 seconds. The stream ends when the client disconnects.

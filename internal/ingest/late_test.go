@@ -16,7 +16,8 @@ func TestLateForIsTheOldestFlowThatIsAccepted(t *testing.T) {
 		p := New(Options{Writer: &memWriter{}, WatermarkOverride: override, Now: func() time.Time { return at }})
 		if override == 0 {
 			// Long Flows give the Exporter the largest Watermark there is.
-			p.timing[exporter] = &timing{durations: []sample{{at: now, dur: 5 * time.Hour}}}
+			p.timing[exporter] = &timing{}
+			p.timing[exporter].durations.add(sample{at: now, dur: 5 * time.Hour})
 		}
 		limit := p.LateFor()
 		at = now.Add(limit - time.Second) // the record's Flow ended a second before now

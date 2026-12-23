@@ -203,7 +203,7 @@ A failure now comes with `diagnosis` next to its error text. It says what went w
 | `tls` | `host`, `reason` (`unknown_authority`, `expired`, `hostname_mismatch` or `other`) |
 | `unreachable` | `host`, when known |
 | `no_lines` | `minutes`. A Data Source that senders push to heard nothing for that long. |
-| `secrets_unreadable` | None. A Data Source's stored passwords can't be decrypted, because `secret.key` changed. Enter them again. |
+| `secrets_unreadable` | A Data Source's stored passwords can't be decrypted, because `secret.key` changed. Enter them again. `generated` is `true` when it is the key Flowmon made for the sender: rotate it, then turn the source on. |
 | `unknown_kind` | `kind`. A stored Data Source of a kind this version of Flowmon doesn't have. |
 | `unknown` | None. Read `raw`. |
 

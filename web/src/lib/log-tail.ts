@@ -25,6 +25,9 @@ export type TailEvent =
 /** The most lines Live tail keeps, so a busy log doesn't grow the page for ever. */
 export const tailKeep = 1000
 
+/** How long to wait before the stream is opened again, after so many tries: 1 s, doubling up to a minute. */
+export const reopenDelay = (tries: number) => Math.min(1000 * 2 ** tries, 60_000)
+
 export const tailOff: Tail = { mode: "off" }
 
 const newestFirst = (batch: LogLine[]) => batch.slice().reverse()

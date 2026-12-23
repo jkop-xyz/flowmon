@@ -347,7 +347,11 @@ func DecodeFields(b []byte) ([]ipfix.Field, error) {
 		pen, err1 := read()
 		id, err2 := read()
 		length, err3 := read()
-		if err1 != nil || err2 != nil || err3 != nil || id > 0x7FFF || pen > 0xFFFFFFFF || length > uint64(len(b)) {
+		maxID := uint64(0x7FFF)
+		if pen == ipfix.EnterpriseNetFlowV9 {
+			maxID = 0xFFFF // these fields keep their whole type
+		}
+		if err1 != nil || err2 != nil || err3 != nil || id > maxID || pen > 0xFFFFFFFF || length > uint64(len(b)) {
 			return nil, errCorrupt
 		}
 		fields = append(fields, ipfix.Field{

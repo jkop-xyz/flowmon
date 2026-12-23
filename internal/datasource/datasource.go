@@ -111,7 +111,8 @@ type Field struct {
 	Endpoint bool `json:"endpoint,omitempty"`
 	// Generated marks a secret that Flowmon makes: a key for the sender to use. Adding
 	// the Source makes it and returns it once in Status.Generated; the user can't choose
-	// or edit it, and rotating the Source makes a new one.
+	// or edit it, and rotating the Source makes a new one. A Kind with one has no secrets
+	// that are entered: a Source that lost both couldn't be repaired (Manager.Rotate).
 	Generated bool `json:"generated,omitempty"`
 	// EnabledBy names the FieldBool, listed before it, that turns this field on, such as a
 	// port's "Listen on UDP". The form draws the field beside that switch and disables it

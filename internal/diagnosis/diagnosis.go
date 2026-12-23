@@ -44,6 +44,7 @@ const (
 	// NoLines: a Source that senders push to heard nothing for "minutes".
 	NoLines Code = "no_lines"
 	// SecretsUnreadable: stored passwords can't be decrypted, because secret.key changed.
+	// "generated" is "true" when it is a key Flowmon made, which is rotated, not entered.
 	SecretsUnreadable Code = "secrets_unreadable"
 	// UnknownKind: "kind", a kind of Data Source this version of Flowmon doesn't have.
 	UnknownKind Code = "unknown_kind"

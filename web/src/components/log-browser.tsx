@@ -12,7 +12,7 @@ import { FormError, QueryError, Section, SectionSkeleton } from "@/components/pa
 import { RefreshError } from "@/components/refresh-error"
 import { Refreshing } from "@/components/refreshing"
 import { Button } from "@/components/ui/button"
-import { useLogTail } from "@/hooks/use-log-tail"
+import { useLogTail, type Stream } from "@/hooks/use-log-tail"
 import { logsWindowSubject } from "@/lib/log-links"
 import { pendingCount } from "@/lib/log-tail"
 import { formatDateTime, formatNumber } from "@/lib/format"
@@ -67,7 +67,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
 
   // Live tail has no time range: it shows what arrives now.
   const tailQuery = logQuery(view, undefined, ownLines).toString()
-  const { tail, connected, dispatch } = useLogTail(api, tailQuery)
+  const { tail, stream, dispatch } = useLogTail(api, tailQuery)
   const tailing = tail.mode !== "off"
 
   // The time range is resolved when fetching; a preset's key stays put so polling doesn't refetch.
@@ -142,7 +142,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, down
         {tailing ? (
           <TailView
             tail={tail}
-            connected={connected}
+            stream={stream}
             onPause={() => dispatch({ type: "pause" })}
             onResume={() => dispatch({ type: "resume" })}
             actions={actions}
@@ -231,14 +231,14 @@ function GroupedView({
 function TailView({
   hideHost,
   tail,
-  connected,
+  stream,
   onPause,
   onResume,
   actions,
 }: {
   hideHost?: boolean
   tail: ReturnType<typeof useLogTail>["tail"]
-  connected: boolean
+  stream: Stream
   onPause: () => void
   onResume: () => void
   actions: LineActions
@@ -263,7 +263,12 @@ function TailView({
           </Button>
         </div>
       )}
-      {!connected && <p className="pb-2 text-xs text-destructive">The stream dropped. Reconnecting.</p>}
+      {stream.state === "dropped" && <p className="pb-2 text-xs text-destructive">The stream dropped. Reconnecting.</p>}
+      {stream.state === "refused" && (
+        <p role="alert" className="pb-2 text-xs text-destructive">
+          The stream stopped, and no new lines arrive: {stream.why}.
+        </p>
+      )}
       <div
         ref={box}
         className="max-h-[60vh] overflow-y-auto"
@@ -272,7 +277,7 @@ function TailView({
         }}
       >
         {lines.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
+          stream.state !== "refused" && <p className="text-sm text-muted-foreground">Waiting for lines that match.</p>
         ) : (
           <LogTable lines={lines} actions={actions} hideHost={hideHost} />
         )}

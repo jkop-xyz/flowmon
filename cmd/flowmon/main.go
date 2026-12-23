@@ -764,6 +764,7 @@ func serve(stderr io.Writer) int {
 		Version:   version,
 		UI:        web.Dist(),
 		Logger:    component("http"),
+		Stopping:  ctx,
 		Collector: coll,
 		Timing:    pipeline,
 		Flows:     both,
@@ -836,19 +837,32 @@ func serve(stderr io.Writer) int {
 	}
 
 	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	err = srv.Shutdown(shutdownCtx)
+	err = stopServer(srv, 10*time.Second, logger)
 	// The senders have stopped: ctx ended the syslog receivers, and the queue refuses whatever
 	// still comes. It closes while the last Flows are written, because with both stores on a
 	// server that is down that takes longer than some service managers wait, and the log
 	// would not say how many lines were lost. Flowmon's own last records go to stdout only.
 	go closeLogs()
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err != nil {
 		logger.Error("shutdown", "err", err)
 		return 1
 	}
 	return 0
+}
+
+// stopServer takes no more requests and waits for the open ones, at most for wait. A Live
+// tail and a backup end by themselves (httpserver.Options.Stopping). What is still open
+// then, such as a long journal upload, is cut off: its client sees that and sends it again,
+// so it is no failure of the stop.
+func stopServer(srv *http.Server, wait time.Duration, logger *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		logger.Warn("requests were still open and are cut off", "waited", wait)
+		return srv.Close()
+	}
+	return err
 }
 
 // localResolver asks server (host:port) for Local Hosts' names, or the system resolver

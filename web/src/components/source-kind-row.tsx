@@ -345,7 +345,10 @@ function SourceForm({
       refreshSources(queryClient, next)
       onIssued(next)
     },
-  }, { success: `New key made for ${source?.name}.`, failed: "Couldn't make a new key" })
+  }, {
+    success: (_sent, next) => `New key made for ${next.name}.${next.enabled ? "" : " The source is still off: turn it on to receive again."}`,
+    failed: "Couldn't make a new key",
+  })
   const remove = useSaveMutation({
     mutationFn: () => deleteSource(source!.id),
     onSuccess: () => {
