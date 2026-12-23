@@ -324,7 +324,7 @@ export function attentionItems({
     ),
     ...routerOSItems(routeros),
     // A problem is listed above as what it is; what repeats here is the notices.
-    ...byRuleAndKind((digest?.runs ?? []).filter((r) => !r.problem && r.count >= repeatedFrom).map(digestRun)).map(
+    ...byRuleAndKind((digest?.runs ?? []).filter((r) => !r.problem).map(digestRun), repeatedFrom).map(
       (line): AttentionItem => ({
         kind: "events-repeated",
         subject: repeatedSummary(line),
