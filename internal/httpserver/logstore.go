@@ -23,6 +23,11 @@ type LogStoreOptions struct {
 		Stats() logstore.QueueStats
 		Counts() map[string]logstore.SourceCounts
 	}
+	// Purges deletes the lines of a deleted Data Source.
+	Purges interface {
+		Add(ctx context.Context, source string, now time.Time) error
+		Wait(ctx context.Context, source string) bool
+	}
 	// Path is the Log Store's file, for the backup note.
 	Path string
 	// RetentionDays is how many days of logs are kept now.

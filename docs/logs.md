@@ -314,7 +314,7 @@ In every example the Flowmon host is `192.168.88.2`. Check the options against y
 /system logging add action=flowmon topics=info,warning,error,critical,firewall
 ```
 
-With `bsd-syslog=yes` a line carries a time and the router's identity. Without it, RouterOS sends no time and no host: Flowmon then stores the line at the time it arrived, with the sender's address as the host. RouterOS 7 can also send over TCP with `remote-protocol=tcp` on versions that have the option. The topics become the app (the first topic) and the field `topics`.
+With `bsd-syslog=yes` a line carries a time and the router's identity. Without it, RouterOS sends no time and no host: Flowmon then stores the line at the time it arrived, with the sender's address as the host. RouterOS 7 can also send over TCP with `remote-protocol=tcp` on versions that have the option. The topics become the app (the first topic) and the field `topics`, and give the severity when the line has no other. The topics `debug` and `packet` write several lines for every DNS query or packet, so leave them out unless you are looking for something.
 
 **UniFi.** In the Network application, under **Settings → System → Control Plane → Remote Logging**, enable remote syslog and enter Flowmon's address and port. UniFi sends over UDP. Access points and switches write their host as `model,mac,firmware`; Flowmon keeps the model as the host and the other parts as the fields `unifi_mac` and `unifi_firmware`.
 

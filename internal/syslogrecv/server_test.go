@@ -342,7 +342,7 @@ func TestValidate(t *testing.T) {
 		FieldRate:     {FieldAllow: "192.0.2.1", FieldRate: "0"},
 		FieldTimezone: {FieldAllow: "192.0.2.1", FieldTimezone: "Mars/Olympus"},
 		FieldTLSKey:   {FieldAllow: "192.0.2.1", FieldTLS: "true", FieldTLSCert: "/x/cert.pem"},
-		FieldTLSPort:  {FieldAllow: "192.0.2.1", FieldTLS: "true", FieldTLSPort: "514"},
+		FieldTLSPort:  {FieldAllow: "192.0.2.1", FieldTLS: "true", FieldTLSPort: strconv.Itoa(DefaultTCPPort)},
 		"":            {FieldAllow: "192.0.2.1", FieldUDP: "false", FieldTCP: "false"},
 	}
 	for field, s := range bad {

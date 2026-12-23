@@ -31,6 +31,9 @@ type Keeper struct {
 	// SourceRetention is how long each listed Data Source's lines are kept, when that is
 	// shorter than RetentionDays, read each run. It needs an Engine that is a SourcePruner.
 	SourceRetention func() map[string]time.Duration
+	// Purges are deleted Data Sources whose lines go too; nil for none. It needs an Engine
+	// that is a SourcePruner. Run deletes them as soon as they are asked for.
+	Purges *Purges
 	// MaxBytes is the disk budget; 0 means none.
 	MaxBytes int64
 	Logger   *slog.Logger
@@ -54,15 +57,47 @@ func (k *Keeper) Status() Status {
 func (k *Keeper) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	for {
+	var asked <-chan struct{}
+	if k.Purges != nil {
+		asked = k.Purges.wake
+	}
+	once := func() {
 		if err := k.Once(ctx); err != nil && ctx.Err() == nil {
 			k.logger().Error("applying Log Store retention and budget", "err", err)
 		}
+	}
+	once()
+	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			once()
+		case <-asked:
+			k.purge(ctx, k.now())
 		}
+	}
+}
+
+func (k *Keeper) now() time.Time {
+	if k.Now != nil {
+		return k.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// purge deletes the lines of the deleted Data Sources asked for. A failure is logged, and
+// tried again at the next run.
+func (k *Keeper) purge(ctx context.Context, now time.Time) {
+	pr, ok := k.Engine.(SourcePruner)
+	if !ok || k.Purges == nil {
+		return
+	}
+	err := k.Purges.run(ctx, pr, now, func(source string, lines int64) {
+		k.logger().Info("deleted the lines of a deleted Data Source", "source", source, "lines", lines)
+	})
+	if err != nil && ctx.Err() == nil {
+		k.logger().Error("deleting the lines of a deleted Data Source; it is tried again", "err", err)
 	}
 }
 
@@ -76,11 +111,7 @@ func (k *Keeper) logger() *slog.Logger {
 // Once drops the days past retention, then the oldest days, never the current one,
 // while the Log Store is over its budget.
 func (k *Keeper) Once(ctx context.Context) error {
-	now := time.Now()
-	if k.Now != nil {
-		now = k.Now()
-	}
-	now = now.UTC()
+	now := k.now()
 	today := Day(now)
 	days, err := k.Engine.Days(ctx)
 	if err != nil {
@@ -105,6 +136,7 @@ func (k *Keeper) Once(ctx context.Context) error {
 	if err := k.pruneSources(ctx, now); err != nil {
 		k.logger().Error("pruning a Data Source's old lines", "err", err)
 	}
+	k.purge(ctx, now)
 	var dropped []time.Time
 	over := false
 	if k.MaxBytes > 0 {

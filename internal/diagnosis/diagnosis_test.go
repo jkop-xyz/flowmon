@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"syscall"
 	"testing"
@@ -60,6 +61,10 @@ func TestClassify(t *testing.T) {
 			_, err := net.ListenPacket("udp", ":"+udpPort)
 			return fmt.Errorf("UDP :%s: %w", udpPort, err)
 		}, diagnosis.PortInUse, map[string]string{"port": udpPort, "proto": "udp"}},
+		{"port denied", func() error {
+			return fmt.Errorf("TCP :514: %w", &net.OpError{Op: "listen", Net: "tcp", Addr: &net.TCPAddr{Port: 514}, Err: os.NewSyscallError("bind", syscall.EACCES)})
+		}, diagnosis.PortDenied, map[string]string{"port": "514", "proto": "tcp"}},
+		{"a file that can't be read", func() error { return &os.PathError{Op: "open", Path: "/x", Err: syscall.EACCES} }, diagnosis.Unknown, nil},
 		{"dns failed", func() error {
 			_, err := net.DefaultResolver.LookupHost(context.Background(), "flowmon.invalid")
 			return err
@@ -110,9 +115,9 @@ func TestClassify(t *testing.T) {
 // Joined errors, as a Syslog Source reports its down listeners: the readable branch speaks,
 // with its own port, not the first branch's.
 func TestClassifyJoinedTakesTheReadableBranch(t *testing.T) {
-	denied := &net.OpError{Op: "listen", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 514}, Err: fmt.Errorf("bind: %w", syscall.EACCES)}
+	other := &net.OpError{Op: "listen", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 514}, Err: fmt.Errorf("bind: %w", syscall.EAFNOSUPPORT)}
 	inUse := &net.OpError{Op: "listen", Net: "udp", Addr: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 5514}, Err: fmt.Errorf("bind: %w", syscall.EADDRINUSE)}
-	err := fmt.Errorf("syslog: %w", errors.Join(denied, inUse))
+	err := fmt.Errorf("syslog: %w", errors.Join(other, inUse))
 	d := diagnosis.Classify(err)
 	if d.Code != diagnosis.PortInUse || d.Params["port"] != "5514" || d.Params["proto"] != "udp" || d.Raw != err.Error() {
 		t.Errorf("got %+v, want port_in_use 5514/udp with the whole text", d)

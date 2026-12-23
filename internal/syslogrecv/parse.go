@@ -3,6 +3,7 @@ package syslogrecv
 import (
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,7 +58,8 @@ type ParseContext struct {
 //     data becomes fields named "<sd-id>.<param>".
 //   - RFC 3164: "<PRI>Mmm dd hh:mm:ss HOST TAG[PID]: MSG", also with an RFC 3339 time or a
 //     year (Cisco style), and with no host (pfSense, OpenWrt) or no time.
-//   - MikroTik RouterOS: topics instead of a tag ("system,info,account user admin ...").
+//   - MikroTik RouterOS: topics instead of a tag ("system,info,account user admin ..."),
+//     also with neither a PRI nor a time, which is how RouterOS sends unless told otherwise.
 //   - UniFi: a host written "model,mac,firmware".
 //   - Docker's syslog driver: the container ID (or "docker/<name>") as the tag.
 func Parse(raw []byte, c ParseContext) (line logstore.LogLine, ok bool) {
@@ -81,7 +83,7 @@ func Parse(raw []byte, c ParseContext) (line logstore.LogLine, ok bool) {
 		finish(&l)
 		return l, true
 	}
-	if !parse3164(&l, rest, hasPRI, c) {
+	if !parse3164(&l, rest, hasPRI, c) && !parseBareTopics(&l, rest) {
 		return l, true // kept whole
 	}
 	if l.Message == "" {
@@ -356,6 +358,42 @@ func parse3164(l *logstore.LogLine, rest string, hasPRI bool, c ParseContext) bo
 		l.Message = msg
 	}
 	return true
+}
+
+// topicSeverities are the RouterOS topics that say how bad a line is, worst first. A
+// packet or raw dump is what RouterOS writes only when asked to debug.
+var topicSeverities = []struct {
+	topic    string
+	severity logstore.Severity
+}{
+	{"critical", logstore.Critical}, {"error", logstore.Error}, {"warning", logstore.Warning},
+	{"info", logstore.Info}, {"debug", logstore.Debug}, {"packet", logstore.Debug}, {"raw", logstore.Debug},
+}
+
+// parseBareTopics fills l from a RouterOS line sent without a PRI and a time. Only its
+// topics say what it is, so one of them has to be a severity: any other text may start
+// with words joined by commas. RouterOS writes its DNS queries under the topic dns alone,
+// and those are told by the words that follow.
+func parseBareTopics(l *logstore.LogLine, text string) bool {
+	first, tail := cutWord(strings.TrimLeft(text, " "))
+	msg := strings.TrimLeft(tail, " ")
+	if first == "dns" && (strings.HasPrefix(msg, "query from ") || strings.HasPrefix(msg, "done query:")) {
+		l.App, l.Message = first, msg
+		setField(l, FieldTopics, first)
+		return true
+	}
+	if !topics.MatchString(first) || msg == "" {
+		return false
+	}
+	all := strings.Split(strings.TrimSuffix(first, ":"), ",")
+	for _, s := range topicSeverities {
+		if slices.Contains(all, s.topic) {
+			l.App, l.Message, l.Severity = all[0], msg, s.severity
+			setField(l, FieldTopics, strings.Join(all, ","))
+			return true
+		}
+	}
+	return false
 }
 
 func isTag(word string) bool { return tagLike.MatchString(word) || gluedTag.MatchString(word) }

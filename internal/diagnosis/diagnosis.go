@@ -29,6 +29,9 @@ const (
 	// "owner_source_id", "owner_source_name", "owner_source_kind" and
 	// "owner_source_kind_title" when another Source holds the port.
 	PortInUse Code = "port_in_use"
+	// PortDenied: "port" and "proto". This program may not listen on the port, usually because it
+	// is below 1024.
+	PortDenied Code = "port_denied"
 	// ConnectionRefused: "host" and "port".
 	ConnectionRefused Code = "connection_refused"
 	// Timeout: "host", when known.
@@ -145,6 +148,10 @@ func Classify(err error) Diagnosis {
 		d.Code = PortInUse
 		set("port", port)
 		set("proto", protoOf(err))
+	case errors.Is(err, syscall.EACCES) && isListen(err):
+		d.Code = PortDenied
+		set("port", port)
+		set("proto", protoOf(err))
 	case errors.As(err, &dns) && dns.IsTimeout: // the name may be fine; the resolver didn't answer
 		d.Code = Timeout
 		set("host", dns.Name)
@@ -167,6 +174,11 @@ func Classify(err error) Diagnosis {
 		set("host", host)
 	}
 	return d
+}
+
+func isListen(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "listen"
 }
 
 // Coder is an error that decides its own code. Classify reads nothing beneath it, so an

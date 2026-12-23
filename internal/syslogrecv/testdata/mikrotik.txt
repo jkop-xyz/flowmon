@@ -20,3 +20,19 @@
 > <30>dhcp,info dhcp1 assigned 192.168.88.50 to 02:00:00:00:00:02
 = {"time": "", "host": "192.0.2.1", "app": "dhcp", "severity": "info", "message": "dhcp1 assigned 192.168.88.50 to 02:00:00:00:00:02", "fields": {"facility": "daemon", "topics": "dhcp,info"}}
 
+# bsd-syslog=no also leaves out the PRI: the topics are all that says what the line is.
+> dns,packet question: example.com:A:IN
+= {"time": "", "host": "192.0.2.1", "app": "dns", "severity": "debug", "message": "question: example.com:A:IN", "fields": {"topics": "dns,packet"}}
+
+> system,error,critical login failure for user admin from 192.168.88.10 via ssh
+= {"time": "", "host": "192.0.2.1", "app": "system", "severity": "critical", "message": "login failure for user admin from 192.168.88.10 via ssh", "fields": {"topics": "system,error,critical"}}
+
+> dns done query: #12 example.com 198.51.100.7
+= {"time": "", "host": "192.0.2.1", "app": "dns", "severity": "notice", "message": "done query: #12 example.com 198.51.100.7", "fields": {"topics": "dns"}}
+
+# Words joined by commas are no topics when none of them is a severity.
+> red,green lights are on
+= {"time": "", "host": "192.0.2.1", "app": "", "severity": "notice", "message": "red,green lights are on", "fields": {}}
+
+> dns server restarted
+= {"time": "", "host": "192.0.2.1", "app": "", "severity": "notice", "message": "dns server restarted", "fields": {}}

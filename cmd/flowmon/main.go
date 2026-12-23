@@ -307,7 +307,12 @@ func serve(stderr io.Writer) int {
 		go retryLogEngine(ctx, logsLogger, logRouter, func(c context.Context) (logstore.Engine, error) { return openLogEngine(c, logActiveID) },
 			func() { logHandler.Attach(logQueue) })
 	}
-	logKeeper := &logstore.Keeper{Engine: logEngine, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
+	logPurges, err := logstore.LoadPurges(ctx, store)
+	if err != nil {
+		logger.Error("deleted Data Sources whose log lines are to be deleted", "err", err)
+		return 1
+	}
+	logKeeper := &logstore.Keeper{Engine: logEngine, Purges: logPurges, MaxBytes: cfg.LogStoreMaxBytes, Logger: logsLogger,
 		SourceRetention: func() map[string]time.Duration {
 			return map[string]time.Duration{logstore.FlowmonSource: collectionSettings.Current().SystemLogRetention}
 		}, RetentionDays: logRetentionDays}
@@ -815,7 +820,7 @@ func serve(stderr io.Writer) int {
 			MaxBytes: cfg.FlowStoreMaxBytes, BackupToken: cfg.BackupToken},
 		OTLP:    otlpKind.Handler(),
 		Journal: journalKind.Handler(),
-		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Queue: logQueue, Path: logStorePath,
+		LogStore: &httpserver.LogStoreOptions{Engine: logEngine, Keeper: logKeeper, Purges: logPurges, Queue: logQueue, Path: logStorePath,
 			RetentionDays: logRetentionDays, Mover: logMover},
 		SystemLogs: &httpserver.SystemLogsOptions{Ring: ring, Levels: levels, Settings: collectionSettings, Dropped: logHandler.Dropped},
 		AppStore:   holder,

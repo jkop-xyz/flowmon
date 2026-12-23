@@ -53,4 +53,7 @@ func (u unavailable) ImportDay(context.Context, time.Time, iter.Seq2[LogLine, er
 }
 func (u unavailable) DropDay(context.Context, time.Time) error { return u.err }
 func (u unavailable) Disk(context.Context) (Disk, error)       { return Disk{}, u.err }
-func (unavailable) Close() error                               { return nil }
+func (u unavailable) PruneSource(context.Context, string, time.Time) (int64, error) {
+	return 0, u.err
+}
+func (unavailable) Close() error { return nil }

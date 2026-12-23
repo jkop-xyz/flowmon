@@ -37,8 +37,8 @@ const (
 
 // Defaults of the settings.
 const (
-	DefaultUDPPort = 514
-	DefaultTCPPort = 514
+	DefaultUDPPort = 5514
+	DefaultTCPPort = 5514
 	DefaultTLSPort = 6514
 	DefaultRate    = 10000
 )
@@ -94,7 +94,7 @@ func (k *Kind) Info() datasource.KindInfo {
 				Help: "Addresses and networks, separated by commas: 192.168.88.1, 192.0.2.0/24. Lines from anyone else are dropped."},
 			{Key: FieldUDP, Label: "Listen on UDP", Type: datasource.FieldBool, Default: "true"},
 			{Key: FieldUDPPort, Label: "UDP port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultUDPPort), EnabledBy: FieldUDP,
-				Help: "514 needs privileges. Use a port above 1023, or have Docker publish it as 514.", Docs: "logs.md#ports-and-docker"},
+				Help: "Syslog's own port, 514, usually needs privileges Flowmon doesn't have. For a device that can't use another port, have Docker publish this one as 514.", Docs: "logs.md#ports-and-docker"},
 			{Key: FieldTCP, Label: "Listen on TCP", Type: datasource.FieldBool, Default: "true",
 				Help: "Octet counting and newline framing (RFC 6587)."},
 			{Key: FieldTCPPort, Label: "TCP port", Type: datasource.FieldText, Default: strconv.Itoa(DefaultTCPPort), EnabledBy: FieldTCP},
