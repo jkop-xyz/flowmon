@@ -34,7 +34,10 @@ type busyRig struct {
 	// pause is how many Flows arrive during the first write of Flows on the new engine after
 	// the next copy of a day's Flows.
 	pause, pausing atomic.Int64
-	copies         atomic.Int32
+	// away is how long, in nanoseconds, the old engine is away while what was kept during the
+	// next copy of a day's Flows is written. It goes from away to leaving to gone.
+	away, leaving, gone atomic.Int64
+	copies              atomic.Int32
 	// compacts is how many Compacts with maintenance as their context the new engine was asked
 	// for.
 	compacts atomic.Int32
@@ -54,6 +57,7 @@ type countWrites struct {
 }
 
 func (c countWrites) Write(ctx context.Context, fs []flow.Flow) error {
+	time.Sleep(time.Duration(c.r.gone.Swap(0)))
 	err := c.Store.Write(ctx, fs)
 	c.r.flows.Add(int64(len(fs)))
 	return err
@@ -89,6 +93,9 @@ func (b busyTarget) ReplaceDay(ctx context.Context, t flowdata.Table, day time.T
 		if n := b.r.pause.Swap(0); n > 0 {
 			b.r.pausing.Store(n)
 		}
+		if d := b.r.away.Swap(0); d > 0 {
+			b.r.leaving.Store(d)
+		}
 	}
 	return b.Store.ReplaceDay(ctx, t, day, rows)
 }
@@ -111,6 +118,9 @@ func (b busyTarget) Write(ctx context.Context, fs []flow.Flow) error {
 	}
 	if b.r.failWrites.Add(-1) >= 0 {
 		return errors.New("injected: the new engine failed")
+	}
+	if d := b.r.leaving.Swap(0); d > 0 {
+		b.r.gone.Store(d)
 	}
 	if err := b.r.waitRows(ctx, b.r.pausing.Swap(0)); err != nil {
 		return err
@@ -300,6 +310,26 @@ func TestAPauseOfTheNewEngineIsNotTooSlow(t *testing.T) {
 	r := newBusyRig(t, 400)
 	r.pause.Store(1200)
 	r.moveAndCompare(func(*sync.RWMutex) {})
+	r.eachDayCopiedOnce()
+}
+
+// The old engine is away for a while, a restart for one, and the write that waits for it
+// holds up the mover. That says nothing about the new engine.
+func TestAnOldEngineThatIsAwayDoesNotMakeTheNewOneTooSlow(t *testing.T) {
+	t.Cleanup(flowdata.KeepLimits(100, 1<<30, 60))
+	t.Cleanup(flowdata.OutpacedAfter(time.Second))
+	r := newBusyRig(t, 400)
+	r.away.Store(int64(2 * time.Second))
+	r.moveAndCompare(func(*sync.RWMutex) {})
+	if r.away.Load()+r.leaving.Load()+r.gone.Load() != 0 {
+		t.Error("the old engine was never away")
+	}
+	r.eachDayCopiedOnce()
+}
+
+func (r *busyRig) eachDayCopiedOnce() {
+	r.t.Helper()
+	t := r.t
 	days, err := r.router.Days(ctx, flowdata.TableFlows)
 	if err != nil {
 		t.Fatal(err)

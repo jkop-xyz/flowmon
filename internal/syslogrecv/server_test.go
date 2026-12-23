@@ -191,13 +191,17 @@ func TestUDPOverTheRateLimitIsCountedAsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer uc.Close()
-	for i := range 40 {
-		fmt.Fprintf(uc, "<14>app: line %d", i)
-		time.Sleep(time.Millisecond)
-	}
-	eventually(t, "the drops to show", func() bool { return strings.Contains(rep.warned(), "over the limit of 5 lines") })
-	if n := s.count(); n < 5 || n > 12 {
-		t.Errorf("%d lines stored with a limit of 5 a second", n)
+	begin := time.Now()
+	// Datagrams sent before the port is bound are lost, so send until some are dropped.
+	eventually(t, "the drops to show", func() bool {
+		for range 10 {
+			fmt.Fprint(uc, "<14>app: line")
+		}
+		return strings.Contains(rep.warned(), "over the limit of 5 lines")
+	})
+	// A burst of 5, then 5 more each second.
+	if n, most := s.count(), 6+int(5*time.Since(begin).Seconds()); n < 5 || n > most {
+		t.Errorf("%d lines stored with a limit of 5 a second, want 5 to %d", n, most)
 	}
 }
 
