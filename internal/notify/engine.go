@@ -230,6 +230,13 @@ func (e *Engine) rule(ctx context.Context, id string) (flowstore.NotificationRul
 	return flowstore.NotificationRule{}, false, nil
 }
 
+// RuleOn reports whether the built-in Rule of a template is switched on. Emit records
+// nothing for one that is off, so a detector that remembers what it reported asks first.
+func (e *Engine) RuleOn(ctx context.Context, kind TemplateID) (bool, error) {
+	r, ok, err := e.rule(ctx, string(kind))
+	return ok && r.Enabled, err
+}
+
 // reasons deliveries are suppressed.
 const (
 	ReasonMuted    = "muted"

@@ -18,7 +18,7 @@ A **detector** watches one source and reports each change as an **Event** to one
 
 Tables: `notification_rules`, `notification_events`, `notification_deliveries` (one row per Event and Channel, with its state and why), `notification_mutes` and `notification_state` (what each detector last saw).
 
-A detector reports **transitions**: Flows going quiet and coming back, a Source failing and recovering, a MAC seen for the first time. It saves what it saw after emitting, and gives each Event an id made from the transition, so a crash between the two records the Event once.
+A detector reports **transitions**: Flows going quiet and coming back, a Source failing and recovering, a MAC seen for the first time. It saves what it saw after emitting, and gives each Event an id made from the transition, so a crash between the two records the Event once. Flows going quiet and a Source failing are saved only while their Rule is on: a problem that begins while it is off is reported when the Rule is switched on, if it is still going on.
 
 ## Sending
 

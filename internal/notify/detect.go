@@ -15,6 +15,23 @@ import (
 // detector saves it after emitting, and gives each Event an id made from the transition,
 // so a crash in between sends the Event once, not twice.
 
+// RuleEmitter is an Emitter that says whether a Rule is on. *Engine implements it.
+type RuleEmitter interface {
+	Emitter
+	RuleOn(ctx context.Context, kind TemplateID) (bool, error)
+}
+
+// emitProblem emits the start of a problem and says whether it counts as reported. While the
+// Rule is off nothing is recorded and it doesn't, so a detector that tries again at each
+// check reports a problem still going on once the Rule is switched on. The Rule is read after
+// emitting: read before, one switched off in between would count as reported.
+func emitProblem(ctx context.Context, e RuleEmitter, ev Event) (reported bool, err error) {
+	if err := e.Emit(ctx, ev); err != nil {
+		return false, err
+	}
+	return e.RuleOn(ctx, TemplateID(ev.Rule))
+}
+
 // Detector is checked every DetectInterval.
 type Detector interface {
 	Check(ctx context.Context, now time.Time) error

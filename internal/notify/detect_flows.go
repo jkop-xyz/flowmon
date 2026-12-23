@@ -11,7 +11,7 @@ import (
 // Flows arrived for WarnAfter, which is the "no Flows" banner's condition.
 type FlowsDetector struct {
 	State StateStore
-	Emit  Emitter
+	Emit  RuleEmitter
 	// Status is the collector's status with Exporter approvals merged in.
 	Status    func() collector.Status
 	WarnAfter time.Duration
@@ -20,6 +20,7 @@ type FlowsDetector struct {
 const flowsStateKey = "flows"
 
 // Check emits Flows stopped when they go quiet and Flows resumed when one arrives again.
+// Its state is a stop that was reported and hasn't ended.
 func (d *FlowsDetector) Check(ctx context.Context, now time.Time) error {
 	state, err := d.State.NotificationState(ctx, flowsStateKey)
 	if err != nil {
@@ -37,7 +38,7 @@ func (d *FlowsDetector) Check(ctx context.Context, now time.Time) error {
 			data.Last = formatTime(*st.LastAccepted)
 			ev.Data = data
 		}
-		if err := d.Emit.Emit(ctx, ev); err != nil {
+		if reported, err := emitProblem(ctx, d.Emit, ev); err != nil || !reported {
 			return err
 		}
 		return d.State.SetNotificationState(ctx, map[string]string{flowsStateKey: "stopped:" + unixString(since)})

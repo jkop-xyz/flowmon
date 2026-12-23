@@ -138,6 +138,8 @@ Rules say what to watch and whom to tell. Ten are built in: the seven in this ta
 
 Messages name a Device by its label, else its vendor and MAC, and link to its page through the Public URL.
 
+"Flows stopped or resumed" and "Data Source failing or recovered" tell you what is wrong at the moment you switch them on, also when it began while they were off. A problem they reported before you switched them off isn't reported again.
+
 ### First-time detection
 
 Flowmon records, per Device, when it first talked to each ASN Owner and country, used each Registrable Domain and received on each Service Port. The Device page shows them under **First seen**, whether or not a Rule sends them.

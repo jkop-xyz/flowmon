@@ -10,7 +10,7 @@ import (
 // SourcesDetector reports a Data Source that keeps failing and, later, is healthy again.
 type SourcesDetector struct {
 	State StateStore
-	Emit  Emitter
+	Emit  RuleEmitter
 	// Sources lists the Data Sources with their health.
 	Sources func() []datasource.Status
 	// KindTitle names a kind for people ("adguard" is "AdGuard Home").
@@ -27,7 +27,8 @@ const sourceStatePrefix = "source:"
 
 // Check emits Data Source failing for a Source that has been failing for After, and
 // Data Source recovered when it is OK again. A Source that was switched off or deleted
-// while unhealthy is forgotten without a message.
+// while unhealthy is forgotten without a message. The state holds the failures that were
+// reported and haven't ended.
 func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 	wait := d.After
 	if wait == 0 {
@@ -49,9 +50,13 @@ func (d *SourcesDetector) Check(ctx context.Context, now time.Time) error {
 		switch {
 		case src.Enabled && h.State == datasource.StateFailing && now.Sub(h.Since) >= wait && word != "unhealthy":
 			data.Error = h.Error
-			if err := d.Emit.Emit(ctx, Event{ID: "source:" + src.ID + ":unhealthy:" + unixString(h.Since), Rule: string(TemplateSourceUnhealthy),
-				Kind: KindSourceUnhealthy, Subject: src.ID, Time: now, Data: data, Diagnosis: h.Diagnosis}); err != nil {
+			reported, err := emitProblem(ctx, d.Emit, Event{ID: "source:" + src.ID + ":unhealthy:" + unixString(h.Since), Rule: string(TemplateSourceUnhealthy),
+				Kind: KindSourceUnhealthy, Subject: src.ID, Time: now, Data: data, Diagnosis: h.Diagnosis})
+			if err != nil {
 				return err
+			}
+			if !reported {
+				continue
 			}
 			if err := d.State.SetNotificationState(ctx, map[string]string{key: "unhealthy:" + unixString(h.Since)}); err != nil {
 				return err
