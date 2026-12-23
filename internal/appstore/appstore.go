@@ -12,12 +12,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
 	_ "modernc.org/sqlite"             // registers the "sqlite" driver
 )
@@ -58,8 +60,8 @@ func ParseURL(raw string) (Config, error) {
 		return Config{Driver: SQLite, Path: p}, nil
 	case strings.HasPrefix(raw, "postgres://"), strings.HasPrefix(raw, "postgresql://"):
 		u, err := url.Parse(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("invalid Postgres URL: %w", err)
+		if err != nil || misread(raw, u) {
+			return Config{}, errPostgresURL
 		}
 		cfg := Config{Driver: Postgres}
 		q := u.Query()
@@ -72,7 +74,35 @@ func ParseURL(raw string) (Config, error) {
 	return Config{}, errors.New("database URL must start with sqlite: or postgres://")
 }
 
-// Redacted is the URL or path without its password, for logs and the UI.
+// errPostgresURL quotes nothing of the URL, and leaves out the parse error, which does:
+// where the password ends in a URL that can't be read is anyone's guess.
+var errPostgresURL = errors.New("the Postgres URL can't be read. It must look like postgres://user:password@host:5432/database, " +
+	"with special characters percent-encoded: write # as %23, / as %2F, ? as %3F, @ as %40 and % as %25. " +
+	"Or leave the password out and put it in a file named by FLOWMON_DATABASE_PASSWORD_FILE")
+
+// atSignParams are the query parameters whose value may hold a plain @.
+var atSignParams = []string{"user", "password", "application_name", "options"}
+
+// misread reports whether raw, which parsed as u, has a part that no Postgres URL has. A
+// #, / or ? in the password ends the host there, so the start of the password is read as
+// the port and the rest, up to the real host's @, as a path, a query or a fragment.
+func misread(raw string, u *url.URL) bool {
+	if strings.Contains(raw, "#") || strings.Contains(u.EscapedPath(), "@") {
+		return true
+	}
+	if u.RawQuery == "" {
+		return false
+	}
+	for _, param := range strings.Split(u.RawQuery, "&") {
+		key, _, ok := strings.Cut(param, "=")
+		if param != "" && !ok || strings.Contains(param, "@") && !slices.Contains(atSignParams, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// Redacted is the URL or path without its passwords, for logs and the UI.
 func (c Config) Redacted() string {
 	if c.Driver == SQLite {
 		return "sqlite:" + c.Path
@@ -80,6 +110,18 @@ func (c Config) Redacted() string {
 	u, err := url.Parse(c.URL)
 	if err != nil {
 		return "postgres://(invalid)"
+	}
+	q := u.Query()
+	masked := false
+	for key := range q {
+		// password and sslpassword.
+		if strings.Contains(strings.ToLower(key), "password") {
+			q.Set(key, "xxxxx")
+			masked = true
+		}
+	}
+	if masked {
+		u.RawQuery = q.Encode()
 	}
 	return u.Redacted()
 }
@@ -126,7 +168,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	defer cancel()
 	if err := db.PingContext(pingCtx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("app store: connecting to %s: %w", cfg.Redacted(), err)
+		return nil, fmt.Errorf("app store: connecting to %s: %w", cfg.Redacted(), withoutURL(err))
 	}
 	if cfg.Driver == Postgres && cfg.Schema != "" {
 		if _, err := db.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS `+quoteIdent(cfg.Schema)); err != nil {
@@ -157,13 +199,27 @@ func TestConnection(ctx context.Context, cfg Config) error {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return db.PingContext(ctx)
+	return withoutURL(db.PingContext(ctx))
+}
+
+// withoutURL is err, or for a URL the driver refused only its reason: the driver quotes
+// the URL, and can only guess where the password in it ends.
+func withoutURL(err error) error {
+	pe, ok := errors.AsType[*pgconn.ParseConfigError](err)
+	if !ok {
+		return err
+	}
+	_, reason, ok := strings.Cut(pe.Error(), "`: ")
+	if !ok || strings.HasPrefix(reason, "failed to parse as") {
+		return errPostgresURL
+	}
+	return errors.New("the Postgres URL was refused: " + reason)
 }
 
 func postgresDSN(cfg Config) (string, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
-		return "", fmt.Errorf("invalid Postgres URL: %w", err)
+		return "", errors.New("the Postgres URL can't be read; check the host")
 	}
 	if cfg.Password != "" {
 		user := ""

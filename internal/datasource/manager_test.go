@@ -420,6 +420,7 @@ func TestInvalidSettings(t *testing.T) {
 	}{
 		"missing URL":    {datasource.Settings{"user": "a"}, "url"},
 		"not a web URL":  {datasource.Settings{"url": "ftp://dns.example"}, "url"},
+		"split login":    {datasource.Settings{"url": "http://admin:12#45@dns.example"}, "url"},
 		"bad bool":       {datasource.Settings{"url": "http://dns.example", "skip_tls_verify": "maybe"}, "skip_tls_verify"},
 		"kind's own say": {datasource.Settings{"url": "http://dns.example", "user": "root"}, ""},
 	} {

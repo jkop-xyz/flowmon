@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -178,6 +179,87 @@ func TestParseURL(t *testing.T) {
 	for _, bad := range []string{"mysql://x", "sqlite:"} {
 		if _, err := ParseURL(bad); err == nil {
 			t.Errorf("%s: expected an error", bad)
+		}
+	}
+}
+
+// A password is written into the URL as it is, with each character that means something in
+// a URL. Whatever comes of it, no text made from the URL has a part of the password.
+func TestNoTextQuotesThePasswordOfThePostgresURL(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	texts := func(raw string) []string {
+		cfg, err := ParseURL(raw)
+		if err != nil {
+			return []string{err.Error()}
+		}
+		out := []string{cfg.Redacted()}
+		if s, err := Open(ctx, cfg); err != nil {
+			out = append(out, err.Error())
+		} else {
+			t.Errorf("%s opened", raw)
+			s.Close()
+		}
+		return append(out, fmt.Sprint(TestConnection(ctx, cfg)))
+	}
+	// Nothing answers on port 1.
+	const host = "127.0.0.1:1"
+	for _, c := range "%#/?@:[]\\ &=;+!'\"`{}^|<>\x01\x7f\n" {
+		// The first part is digits in one, so that it can be read as a port.
+		for _, parts := range [][2]string{{"7341", "8852"}, {"qzjx", "vkwp"}, {"7341", "8852" + string(c) + "vkwp"}, {"73" + string(c) + "41", "88@52"}} {
+			pw := parts[0] + string(c) + parts[1]
+			for _, raw := range []string{
+				"postgres://flowmon:" + pw + "@" + host + "/lab?sslmode=disable",
+				"postgres://flow@srv:" + pw + "@" + host + "/lab",
+				"postgres://flowmon:" + pw + "@" + host + "/lab?sslmode=nonsense",
+				"postgres://flowmon:" + pw + "@" + host + "/lab?connect_timeout=x",
+			} {
+				for _, text := range texts(raw) {
+					for _, part := range []string{"7341", "8852", "qzjx", "vkwp"} {
+						if strings.Contains(text, part) {
+							t.Errorf("%q: %q has %q", raw, text, part)
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, raw := range []string{
+		"postgres://" + host + "/lab?user=flowmon&password=qzjx&sslmode=disable",
+		"postgres://" + host + "/lab?user=flowmon&password=qz@jx&sslmode=nonsense",
+		"postgres://" + host + "/lab?user=flowmon&password=ab#qzjx",
+		"postgres://" + host + "/lab?user=flowmon&password=ab&qzjx",
+		"postgres://flowmon@" + host + "/lab?sslpassword=qzjx&sslmode=disable",
+	} {
+		for _, text := range texts(raw) {
+			if strings.Contains(text, "jx") {
+				t.Errorf("%q: %q has the password", raw, text)
+			}
+		}
+	}
+}
+
+func TestPostgresURLErrorsSayWhatToDo(t *testing.T) {
+	_, err := ParseURL("postgres://flowmon:made%up-example@192.0.2.10:5432/lab")
+	if err == nil || !strings.Contains(err.Error(), "percent-encoded") || !strings.Contains(err.Error(), "FLOWMON_DATABASE_PASSWORD_FILE") {
+		t.Errorf("%v", err)
+	}
+	cfg, err := ParseURL("postgres://flowmon:a%23b@192.0.2.10:5432/lab?sslmode=nonsense")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := TestConnection(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "sslmode") {
+		t.Errorf("the reason the driver gives is lost: %v", err)
+	}
+	for _, good := range []string{
+		"postgres://flowmon:a%23b%2Fc%3Fd%40e@192.0.2.10/lab",
+		"postgres://flowmon:a@b@192.0.2.10/lab",
+		"postgres://192.0.2.10/lab?user=flow@srv&password=p@ss&application_name=flowmon@lab",
+		"postgres://flowmon@192.0.2.10/a%40b?sslmode=require&",
+		"postgresql://flowmon@[2001:db8::1]:5432/lab",
+	} {
+		if _, err := ParseURL(good); err != nil {
+			t.Errorf("%s: %v", good, err)
 		}
 	}
 }
