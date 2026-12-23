@@ -44,6 +44,9 @@ type Options struct {
 	// Listening, if set, is called with the addresses the Source's AdGuard Home, at url,
 	// says it listens on: at the start of a run and every few minutes.
 	Listening func(source, url string, addrs []netip.Addr)
+	// Unresolved, if set, says whether the hostname of a Source's address was never found,
+	// for the warning that bypasses of AdGuard Home aren't reported.
+	Unresolved func(source string) bool
 }
 
 // FirstBackfill is how far back the first poll of a new source reaches.
@@ -200,6 +203,7 @@ func key(q flowdata.DNSQuery) string {
 
 func (p *poller) poll(ctx context.Context) error {
 	now := p.k.opts.Now()
+	defer func() { p.r.Warn(p.warnings(now)) }() // also those of a poll that fails
 	p.askListening(ctx, now)
 	if !p.loaded {
 		at, qs, err := p.k.opts.Store.LatestDNS(ctx, p.src, lateLogging)
@@ -278,7 +282,6 @@ func (p *poller) poll(ctx context.Context) error {
 			p.recent = slices.Clone(p.recent[n-recentSize:])
 		}
 	}
-	p.r.Warn(p.warnings(now))
 	if len(fresh) == 1 {
 		p.r.Succeeded("1 new query")
 	} else {
@@ -309,6 +312,10 @@ func (p *poller) askListening(ctx context.Context, now time.Time) {
 
 func (p *poller) warnings(now time.Time) []string {
 	var out []string
+	if u := p.k.opts.Unresolved; u != nil && u(p.src) {
+		out = append(out, fmt.Sprintf("The address of %s hasn't been found yet. Until it is, DNS that bypasses AdGuard Home isn't reported: "+
+			"it may be DNS to this server. Correct the address, or switch the source off if the server is gone.", hostOf(p.c.base)))
+	}
 	if !p.gapSeen.IsZero() && now.Sub(p.gapSeen) < 24*time.Hour {
 		out = append(out, fmt.Sprintf("AdGuard Home's query log no longer had the queries from %s to %s: Flowmon was off longer than AdGuard Home keeps its log, so that time has no DNS.",
 			p.gapFrom.UTC().Format(time.RFC3339), p.gap.UTC().Format(time.RFC3339)))

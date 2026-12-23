@@ -54,6 +54,24 @@ type RuleView struct {
 	LastSendFailed bool `json:"lastSendFailed,omitempty"`
 }
 
+// bypassProblem says that the DNS bypass Rule reports nothing while the addresses of sources
+// are unknown; "" for none.
+func bypassProblem(sources []string) string {
+	if len(sources) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(sources))
+	for i, name := range sources {
+		quoted[i] = `"` + name + `"`
+	}
+	if len(quoted) == 1 {
+		return "The address of the AdGuard Home source " + quoted[0] + " hasn't been found yet, so bypasses aren't reported until it is. " +
+			"Correct the source's address, or switch the source off if the server is gone."
+	}
+	return "The addresses of the AdGuard Home sources " + strings.Join(quoted, ", ") + " haven't been found yet, so bypasses aren't reported until they are. " +
+		"Correct the sources' addresses, or switch off those whose server is gone."
+}
+
 // RuleUpdate is what a user changes of a Rule. Nil fields stay as they are.
 type RuleUpdate struct {
 	Enabled         *bool     `json:"enabled"`
@@ -106,6 +124,8 @@ func (e *Engine) Rules(ctx context.Context) ([]RuleView, error) {
 			v.LastFired, v.LastSendFailed = &m.At, m.Failed
 		}
 		switch {
+		case t.ID == TemplateDNSBypass && e.heldBy != nil:
+			v.Problem = bypassProblem(e.heldBy())
 		case isThresholdTemplate(t.ID):
 			v.Values = paramsOf(r)
 			if spec, _, err := parseThreshold(t.ID, v.Values); err == nil {

@@ -369,3 +369,105 @@ func TestAHostWithThousandsOfServersIsBounded(t *testing.T) {
 		t.Errorf("state of %d bytes, %v", len(state["bypass:"+phoneAddr.String()]), err)
 	}
 }
+
+// Hosts without a MAC take a new IPv6 address every day (privacy extensions).
+func TestHostsWithoutAMACInOneIPv6NetworkSendOneMessageADay(t *testing.T) {
+	b := newBypassRig(t)
+	addr := func(net, day, host int) netip.Addr {
+		return netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 7: byte(net), 14: byte(day), 15: byte(host + 1)})
+	}
+	v4 := netip.MustParseAddr("192.168.88.90")
+	b.uses = func(now time.Time) []flowdata.DNSUse {
+		out := []flowdata.DNSUse{dnsUse(v4, flow.MAC{}, dns(1), now)}
+		for h := range 10 {
+			out = append(out, dnsUse(addr(0, now.YearDay(), h), flow.MAC{}, dns(1), now))
+		}
+		return append(out, dnsUse(addr(1, 0, 0), flow.MAC{}, dns(1), now), // another network
+			dnsUse(addr(0, 0, 99), phone, dns(1), now)) // one whose MAC is known
+	}
+	perDay := map[string]int{}
+	for range 5 * 48 { // five days from 09:00
+		b.step(t, 30*time.Minute)
+	}
+	b.step(t, BatchWindow)
+	page, err := b.eng.Events(context.Background(), EventQuery{Limit: 500}, LinkAccess{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []time.Time
+	subjects := map[string]bool{}
+	for _, e := range page.Events {
+		if e.Ongoing {
+			continue
+		}
+		subjects[e.Subject] = true
+		perDay[e.Time.Format(time.DateOnly)]++
+		for _, d := range e.Deliveries {
+			a, err := netip.ParseAddr(e.Subject)
+			inNet := err == nil && netip.MustParsePrefix("2001:db8::/64").Contains(a)
+			switch {
+			case d.State == "sent" && inNet:
+				sent = append(sent, e.Time)
+			case d.State != "sent" && (!inNet || d.State+d.Reason != "suppressednetwork"):
+				t.Errorf("%s: %s %s", e.Subject, d.State, d.Reason)
+			}
+		}
+	}
+	if len(subjects) != 6*10+3 {
+		t.Errorf("Events about %d hosts, want one for each address: %v", len(subjects), perDay)
+	}
+	slices.SortFunc(sent, time.Time.Compare)
+	tooSoon := 0
+	for i := range sent {
+		if i > 0 && sent[i].Sub(sent[i-1]) < 24*time.Hour {
+			tooSoon++
+		}
+	}
+	if tooSoon > 0 || len(sent) < 2 {
+		t.Errorf("%d messages about the network, %d within 24 hours of the last; want one again after a day", len(sent), tooSoon)
+	}
+}
+
+// A muted host doesn't use up the one message of its network, and a server that is new
+// within the batch window goes out in the message that waits.
+func TestTheMessageOfANetworkIsNotSpentByAMutedHost(t *testing.T) {
+	b := newBypassRig(t)
+	one, two := netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("2001:db8::2")
+	if _, err := b.eng.Mute(context.Background(), one.String(), MuteForever, "me"); err != nil {
+		t.Fatal(err)
+	}
+	b.always(one, flow.MAC{}, dns(1))
+	b.step(t, time.Minute)
+	b.always(two, flow.MAC{}, dns(1))
+	b.step(t, time.Minute)
+	b.always(two, flow.MAC{}, dns(1), dns(2))
+	b.step(t, time.Minute)
+	b.step(t, BatchWindow)
+	eq(t, states(b.events(t)), []string{"A:suppressedmuted", "A:sent", "A:sent"})
+	eq(t, b.good.titles(), []string{two.String() + " bypasses AdGuard Home (2)"})
+}
+
+func TestTheBypassRuleSaysWhichSourceHoldsItBack(t *testing.T) {
+	b := newBypassRig(t)
+	var held []string
+	b.eng = NewEngine(EngineOptions{Store: b.store, Channels: b.m, Now: b.clock.Now, BypassHeldBy: func() []string { return held }})
+	problem := func() string {
+		rules, err := b.eng.Rules(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rules {
+			if r.ID == string(TemplateDNSBypass) {
+				return r.Problem
+			}
+		}
+		return "missing"
+	}
+	if got := problem(); got != "" {
+		t.Errorf("problem %q with nothing held back", got)
+	}
+	held = []string{"Old AdGuard", "Spare"}
+	if got := problem(); !strings.Contains(got, `"Old AdGuard"`) || !strings.Contains(got, `"Spare"`) {
+		t.Errorf("problem %q, want it to name the sources", got)
+	}
+}

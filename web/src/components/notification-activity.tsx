@@ -207,9 +207,9 @@ function EventRow({ e, now, labels, size }: { e: NotificationEvent; now: number;
 function EventBody({ e, now, labels }: { e: NotificationEvent; now: number; labels: Record<string, string> }) {
   const [params, setParams] = useSearchParams()
   const isDevice = macPattern.test(e.subject)
-  const diagnosed = useSourceDiagnosis(e)
   // A bypass is about a Local Host's address when its MAC isn't known.
   const canMute = isDevice || e.kind === "bypass"
+  const diagnosed = useSourceDiagnosis(e)
   // A Device's own link reads as its name, as the row did before Events had links.
   const namedLink = isDevice && e.link?.label === "Device"
   const filterTo = () =>
@@ -309,6 +309,7 @@ export function ActivityFeed() {
   // The Rules that would record what the page shows. With all of them off, an empty page says nothing.
   const watching = (rules.data ?? []).filter((r) => !kind || r.kinds.some((k) => k.kind === kind))
   const off = watching.length > 0 && watching.every((r) => !r.enabled)
+  const unable = watching.filter((r) => r.enabled && r.problem)
   // Grouped in the browser: the Events are already here, and the Needs attention list groups
   // the same Events with the same function. A group the loaded pages cut off counts what is loaded.
   // A page can repeat an Event that arrived while it was read, so each shows once.
@@ -362,6 +363,9 @@ export function ActivityFeed() {
               .
             </p>
           )}
+          {unable.map((r) => (
+            <p key={r.id}>{`${r.name}: ${r.problem}`}</p>
+          ))}
           <p>
             {kind || device || problemsOnly
               ? `No ${problemsOnly ? "problems" : "Events"} match these filters ${range.phrase}.`
