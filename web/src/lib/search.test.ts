@@ -27,11 +27,11 @@ describe("extra results", () => {
     expect(extraGroups("192.0.2.9", viewer)).toEqual([])
     const groups = extraGroups("192.0.2.9", operator)
     expect(groups).toHaveLength(1)
-    expect(groups[0].results[0]).toMatchObject({ title: "Search logs for “192.0.2.9”", path: "/logs?q=192.0.2.9" })
+    expect(groups[0].results[0]).toMatchObject({ title: "Search logs for “192.0.2.9”", path: "/logs?anywhere=192.0.2.9" })
   })
 
-  it("puts the text in the Logs page's own q parameter, escaped", () => {
-    expect(extraGroups("auth failed & more", operator)[0].results[0].path).toBe("/logs?q=auth+failed+%26+more")
+  it("searches messages and fields, with the text escaped", () => {
+    expect(extraGroups("auth failed & more", operator)[0].results[0].path).toBe("/logs?anywhere=auth+failed+%26+more")
   })
 
   it("offers nothing for an empty query", () => {

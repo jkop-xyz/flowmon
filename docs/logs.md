@@ -6,8 +6,9 @@ Log lines are kept for the log retention: 30 days unless changed under **Setting
 
 ## The Logs page
 
-**Logs** in the sidebar (Admins and Operators) lists Log Lines newest first. Click a line for its whole message and every field, each with a filter button. The view is in the URL, so you can share it: the time range, minimum severity, Data Source, host, app, unit and container, text or regex search, and extra field filters.
+**Logs** in the sidebar (Admins and Operators) lists Log Lines newest first. Click a line for its whole message and every field, each with a filter button. The view is in the URL, so you can share it: the time range, minimum severity, Data Source, host, app, unit and container, the search, and extra field filters.
 
+- **The search** looks in the message, the host, app, unit, container and sender, and the value of every field. When the text isn't in what a row shows, the row says where it is, such as `accountName: alice`. To search only messages, pick **Message** in front of the search box, or **Regex** for a regular expression. Trace and span IDs are found only as a whole. Ctrl K offers the same search.
 - **The chart** above the list counts the lines that match per step, stacked by severity, over the time range: a step of a minute for an hour, 15 minutes for a day, a day for 90 days. Drag across it, click it, or use the arrow keys to pick a window, then zoom Logs to it or open the Flows of that window. Click a severity in its legend to show that severity and the more severe ones (the minimum severity filter); click it again to show all.
 - **Context** on an expanded line: **± 2 min from this host** shows every line of the line's host in the four minutes around it, with the other filters cleared. For each address the line names, **Flows of this address around this time** opens the Flow Explorer, and its Remote IP or Local Host page is a link too, as is the line's Device.
 - **Show session** on a line with a span ID lists every line of that span, in order.

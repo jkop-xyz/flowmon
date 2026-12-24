@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { deviceTitle, emptyView, histogramPoints, isFiltered, logQuery, logsApi, logTailURL, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
+import { deviceTitle, emptyView, histogramPoints, isFiltered, logQuery, logsApi, logTailURL, matchOutsideMessage, parseLogView, systemLogsApi, toJSONL, withLogView, type LogLine, type LogView } from "@/lib/logs"
 
 describe("log view in the URL", () => {
   const view: LogView = {
+    anywhere: "app password",
     q: "auth failed",
     regex: "",
     severity: "warning",
@@ -125,6 +126,41 @@ describe("download", () => {
 
   it("writes nothing for no lines", () => {
     expect(toJSONL([])).toBe("")
+  })
+})
+
+describe("where a line has the text of a search anywhere", () => {
+  const line: LogLine = {
+    time: "2026-12-08T10:00:00Z",
+    received: "2026-12-08T10:00:00Z",
+    source: "ds",
+    sender: "192.0.2.5",
+    host: "mail",
+    app: "stalwart",
+    severity: 6,
+    severityName: "info",
+    message: "Authentication successful",
+    fields: { accountName: "alice", details: "Authenticated with app password", listenerId: "imaps", __CURSOR: "s=993ab" },
+    traceId: "ab12",
+  }
+
+  it("names the field, unless the message or what the row shows has it", () => {
+    expect(matchOutsideMessage(line, "ALICE")).toEqual({ name: "accountName", value: "alice" })
+    expect(matchOutsideMessage(line, "authentic")).toBeUndefined()
+    expect(matchOutsideMessage(line, "stalwart")).toEqual({ name: "app", value: "stalwart" })
+    expect(matchOutsideMessage(line, "stalwart", ["mail", "stalwart"])).toBeUndefined()
+    expect(matchOutsideMessage(line, "192.0.2")).toEqual({ name: "sender", value: "192.0.2.5" })
+    expect(matchOutsideMessage(line, "ab12")).toEqual({ name: "traceId", value: "ab12" })
+  })
+
+  it("says nothing without a search, and never names the journal's cursor", () => {
+    expect(matchOutsideMessage(line, "")).toBeUndefined()
+    expect(matchOutsideMessage(line, "993")).toBeUndefined()
+  })
+
+  it("cuts a long value to the part around the text", () => {
+    const long = { ...line, fields: { path: `${"a".repeat(100)}needle${"b".repeat(100)}` } }
+    expect(matchOutsideMessage(long, "needle")?.value).toBe(`…${"a".repeat(30)}needle${"b".repeat(30)}…`)
   })
 })
 

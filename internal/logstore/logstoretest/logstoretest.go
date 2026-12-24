@@ -36,6 +36,7 @@ func Run(t *testing.T, newEngine NewEngine) {
 		{"AppendStoresEqualBatches", testEqualBatches},
 		{"SearchFilters", testSearchFilters},
 		{"RegexAndTextOnMultilineMessages", testMultiline},
+		{"Anywhere", testAnywhere},
 		{"SearchPaging", testSearchPaging},
 		{"SearchDefaultLimit", testDefaultLimit},
 		{"Tail", testTail},
@@ -167,6 +168,9 @@ func match(f logstore.Filter, l logstore.LogLine) bool {
 	if f.Text != "" && !strings.Contains(strings.ToLower(l.Message), strings.ToLower(f.Text)) {
 		return false
 	}
+	if f.Anywhere != "" && !anywhere(strings.ToLower(f.Anywhere), l) {
+		return false
+	}
 	for k, v := range f.Fields {
 		if got, ok := l.Fields[k]; !ok || got != v {
 			return false
@@ -182,6 +186,18 @@ func match(f logstore.Filter, l logstore.LogLine) bool {
 		return false
 	}
 	return (f.TraceID == "" || l.TraceID == f.TraceID) && (f.SpanID == "" || l.SpanID == f.SpanID)
+}
+
+// anywhere is the model of Filter.Anywhere, for text in lower case.
+func anywhere(text string, l logstore.LogLine) bool {
+	in := []string{l.Message, l.Host, l.App, l.Unit, l.Container, l.Sender}
+	for name, v := range l.Fields {
+		if name != "__CURSOR" {
+			in = append(in, v)
+		}
+	}
+	return l.TraceID == text || l.SpanID == text ||
+		slices.ContainsFunc(in, func(v string) bool { return strings.Contains(strings.ToLower(v), text) })
 }
 
 // mentions is the model of Filter.Mention: the address is the sender, a known field's
@@ -331,6 +347,23 @@ func someFilters() map[string]logstore.Filter {
 		"regex none":               {Regex: `^zzz$`},
 		"regex and text":           {Regex: `session`, Text: "FAILED"},
 		"regex special in text":    {Text: "(", Regex: `.`},
+		"anywhere, message":        {Anywhere: "SESSION"},
+		"anywhere, field":          {Anywhere: "100.8"},
+		"anywhere, message, field": {Anywhere: "198.51.100.7"},
+		"anywhere, host":           {Anywhere: "Pod"},
+		"anywhere, app":            {Anywhere: "sshd"},
+		"anywhere, unit":           {Anywhere: "podman.serv"},
+		"anywhere, sender":         {Anywhere: "192.0.2.2"},
+		"anywhere, trace":          {Anywhere: "T1"},
+		"anywhere, part of trace":  {Anywhere: "t"},
+		"anywhere, percent":        {Anywhere: "%"},
+		"anywhere, underscore":     {Anywhere: "_"},
+		"anywhere, odd field":      {Anywhere: "V\n"},
+		"anywhere, unicode":        {Anywhere: "日本語"},
+		"anywhere, a field's name": {Anywhere: "listener"},
+		"anywhere, not Sources":    {Anywhere: "ds-otlp"},
+		"anywhere, none":           {Anywhere: "nothing like this"},
+		"anywhere and field":       {Anywhere: "smtp", Fields: map[string]string{"remoteIp": "198.51.100.8"}},
 		"field":                    {Fields: map[string]string{"remoteIp": "198.51.100.7"}},
 		"two fields":               {Fields: map[string]string{"remoteIp": "198.51.100.7", "listener": "smtp"}},
 		"missing field":            {Fields: map[string]string{"nope": "x"}},
@@ -375,6 +408,25 @@ func testSearchFilters(t *testing.T, newEngine NewEngine) {
 	// The model is not trivially empty or full for the cases above.
 	if n := len(newestFirst(filters["severity warning"], ls)); n == 0 || n == len(ls) {
 		t.Fatalf("fixture can't tell severity filters apart: %d of %d", n, len(ls))
+	}
+}
+
+// Anywhere finds the value of any field but the journal's cursor, and an ID only whole.
+func testAnywhere(t *testing.T, newEngine NewEngine) {
+	ls := stamp([]logstore.LogLine{
+		{Time: base, Message: "Authentication successful", Fields: map[string]string{"accountName": "Åsa", "localPort": "993"}},
+		{Time: base.Add(time.Second), Message: "cursor", Fields: map[string]string{"__CURSOR": "s=99344ab;i=1"}},
+		{Time: base.Add(2 * time.Second), Message: "id", TraceID: "993f00", SpanID: "ab993"},
+		{Time: base.Add(3 * time.Second), Message: "no fields"},
+	})
+	e := load(t, newEngine, ls)
+	for text, want := range map[string][]logstore.LogLine{
+		"993": {ls[0]}, "åSA": {ls[0]}, "authentication": {ls[0]}, "993F00": {ls[2]}, "ab993": {ls[2]},
+		"accountname": nil, "44ab": nil, "successful\n993": nil,
+	} {
+		p, err := e.Search(ctx, logstore.Filter{Anywhere: text}, "")
+		must(t, err)
+		same(t, fmt.Sprintf("anywhere %q", text), p.Lines, want)
 	}
 }
 
@@ -1172,6 +1224,7 @@ func testFacets(t *testing.T, newEngine NewEngine) {
 	check("severity", logstore.Filter{AtLeast: sev(logstore.Warning)}, 100)
 	check("time", logstore.Filter{From: base.Add(-3 * time.Hour), To: base.Add(time.Hour)}, 100)
 	check("text", logstore.Filter{Text: "smtp"}, 100)
+	check("anywhere", logstore.Filter{Anywhere: "198.51.100.7"}, 100)
 	check("excluded source", logstore.Filter{ExcludeSources: []string{"ds-otlp"}}, 100)
 	check("nothing", logstore.Filter{Text: "nothing like this"}, 100)
 	if got, _ := e.Facets(ctx, logstore.Filter{Limit: 1}, 100); len(got.Hosts) != 2 {
@@ -1182,11 +1235,12 @@ func testFacets(t *testing.T, newEngine NewEngine) {
 func testBadFilters(t *testing.T, newEngine NewEngine) {
 	e := load(t, newEngine, stamp(fixture()))
 	for name, f := range map[string]logstore.Filter{
-		"bad regex":       {Regex: "("},
-		"regex too long":  {Regex: strings.Repeat("a", logstore.MaxRegexLen+1)},
-		"text too long":   {Text: strings.Repeat("a", logstore.MaxTextLen+1)},
-		"severity":        {AtLeast: sev(logstore.Severity(9))},
-		"empty field key": {Fields: map[string]string{"": "x"}},
+		"bad regex":         {Regex: "("},
+		"regex too long":    {Regex: strings.Repeat("a", logstore.MaxRegexLen+1)},
+		"text too long":     {Text: strings.Repeat("a", logstore.MaxTextLen+1)},
+		"anywhere too long": {Anywhere: strings.Repeat("a", logstore.MaxTextLen+1)},
+		"severity":          {AtLeast: sev(logstore.Severity(9))},
+		"empty field key":   {Fields: map[string]string{"": "x"}},
 	} {
 		_, err1 := e.Search(ctx, f, "")
 		_, err2 := e.Tail(ctx, f, "")

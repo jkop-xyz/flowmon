@@ -7,9 +7,9 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ResponsiveTable } from "@/components/responsive-table"
 import { TableCell, TableRow } from "@/components/ui/table"
-import { LG, MD, useMinWidth, XL, XXL } from "@/hooks/use-min-width"
+import { LG, MD, SM, useMinWidth, XL, XXL } from "@/hooks/use-min-width"
 import { formatDateTime } from "@/lib/format"
-import { formatLogTime, lineOrigin, severityStyle, type Dimension, type LogLine } from "@/lib/logs"
+import { formatLogTime, lineOrigin, matchOutsideMessage, severityStyle, type Dimension, type LogLine } from "@/lib/logs"
 import { useSourceName } from "@/lib/names"
 import { cn } from "@/lib/utils"
 
@@ -73,10 +73,14 @@ export function SeverityBadge({ line, fit }: { line: LogLine; fit?: boolean }) {
  * expands to its whole message and every field. Compact leaves out where lines came from,
  * for a narrow box such as the Session view; hideHost leaves out the host and Data Source, for
  * a log that has one of each. A phone shows each line as a list row with the whole message.
+ * `anywhere` is the text searched for in every field: a row that shows it nowhere says where it is.
  */
-export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine[]; actions: LineActions; compact?: boolean; hideHost?: boolean }) {
+export function LogTable({ lines, actions, compact, hideHost, anywhere = "" }: { lines: LogLine[]; actions: LineActions; compact?: boolean; hideHost?: boolean; anywhere?: string }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const cols = useOrigins(lines, { compact, hideHost })
+  const phone = !useMinWidth(SM)
+  const showsHost = phone ? !compact && !hideHost : cols.shows("host")
+  const showsApp = phone || cols.app
   // So that deleted Data Sources can be told apart.
   const sourceIds = [...new Set(lines.map((l) => l.source))]
   const keys = lineKeys(lines)
@@ -188,7 +192,18 @@ export function LogTable({ lines, actions, compact, hideHost }: { lines: LogLine
           header: "Message",
           className: "font-mono",
           td: (_, i) => ({ className: open.has(keys[i]) ? "whitespace-pre-wrap break-words" : "truncate" }),
-          cell: (line) => line.message,
+          cell: (line) => {
+            const match = matchOutsideMessage(line, anywhere, [showsHost ? line.host : "", showsApp ? lineOrigin(line) : ""])
+            if (!match) return line.message
+            return (
+              <>
+                <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                  {match.name}: {match.value}
+                </span>{" "}
+                {line.message}
+              </>
+            )
+          },
           phone: "body",
         },
       ]}

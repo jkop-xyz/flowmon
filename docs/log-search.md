@@ -11,6 +11,7 @@ Filters, the same on `GET /api/logs`, `/api/logs/facets` and `/api/logs/tail`. A
 | `excludeSource` | A Data Source ID whose lines are left out, whatever `source` says; repeat for several. The Logs page sends `excludeSource=flowmon` when **Flowmon's own lines** is off. |
 | `severity` | Minimum severity, by name (`warning`) or number (`4`); more severe lines match too. |
 | `atMost` | The other end: this severity and less severe lines, by name or number. With `severity` set to the same, only that one. |
+| `anywhere` | The message, the host, app, unit, container or sender, or the value of a field contains this text, ignoring case. A trace or span ID counts only when the text is all of it, and the names of fields and Data Sources don't count. The field `__CURSOR` of journal lines is skipped. Reads more than `q`, so it takes longer: on 1 million lines of 14 fields each, about 0.2 seconds instead of 0.02. |
 | `q` | Message contains this text, ignoring case. |
 | `regex` | Message matches this RE2 expression, case sensitive unless it starts with `(?i)`. Searches at most the newest 24 hours of the range. |
 | `field` | `name=value`; repeat for several. The line must have every one. |

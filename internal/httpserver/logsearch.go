@@ -200,7 +200,7 @@ func parseLogQuery(v url.Values, p auth.Principal) (logQuery, error) {
 		}
 		f.AtMost = &sev
 	}
-	f.Text, f.Regex = v.Get("q"), v.Get("regex")
+	f.Text, f.Anywhere, f.Regex = v.Get("q"), v.Get("anywhere"), v.Get("regex")
 	if len(v["field"]) > 0 {
 		f.Fields = map[string]string{}
 	}

@@ -118,6 +118,9 @@ type Filter struct {
 	ExcludeSources []string
 	// Text keeps lines whose message contains it, ignoring case.
 	Text string
+	// Anywhere keeps lines that contain it, ignoring case, in the message, the host, app,
+	// unit, container or sender, or the value of a field (see Contains).
+	Anywhere string
 	// Regex keeps lines whose message matches it anywhere (RE2 syntax, case sensitive
 	// unless it starts with (?i)). Scanning with it costs far more than Text.
 	Regex string
@@ -162,7 +165,7 @@ func (f Filter) Validate() error {
 	if f.AtMost != nil && !f.AtMost.Valid() {
 		return fmt.Errorf("%w: severity %d", ErrBadFilter, *f.AtMost)
 	}
-	if len(f.Text) > MaxTextLen {
+	if len(f.Text) > MaxTextLen || len(f.Anywhere) > MaxTextLen {
 		return fmt.Errorf("%w: text over %d bytes", ErrBadFilter, MaxTextLen)
 	}
 	if len(f.Regex) > MaxRegexLen {
@@ -182,6 +185,26 @@ func (f Filter) Validate() error {
 		}
 	}
 	return f.validateWho()
+}
+
+// CursorField is a journal entry's place in its journal. Filter.Anywhere skips it: it is a
+// long run of hex digits, which nobody searches for and any short number is in.
+const CursorField = "__CURSOR"
+
+// Contains reports whether l has text, which must be lower case, where Filter.Anywhere
+// looks. A trace or span ID counts only as a whole, or a short number would be in many.
+func (l LogLine) Contains(text string) bool {
+	for _, v := range []string{l.Message, l.Host, l.App, l.Unit, l.Container, l.Sender} {
+		if strings.Contains(strings.ToLower(v), text) {
+			return true
+		}
+	}
+	for k, v := range l.Fields {
+		if k != CursorField && strings.Contains(strings.ToLower(v), text) {
+			return true
+		}
+	}
+	return l.TraceID == text || l.SpanID == text
 }
 
 // PageSize is the number of lines the filter asks for.

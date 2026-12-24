@@ -116,6 +116,18 @@ func where(f logstore.Filter) (string, []any) {
 		// The trigram index on lowerUTF8(message) serves this form.
 		add(`lowerUTF8(message) LIKE lowerUTF8(?)`, "%"+likeEscaper.Replace(f.Text)+"%")
 	}
+	if f.Anywhere != "" {
+		pattern := "%" + likeEscaper.Replace(f.Anywhere) + "%"
+		var ors []string
+		var oargs []any
+		for _, col := range []string{"message", "host", "app", "unit", "container", "sender"} {
+			ors = append(ors, `lowerUTF8(`+col+`) LIKE lowerUTF8(?)`)
+			oargs = append(oargs, pattern)
+		}
+		ors = append(ors, `trace_id = lowerUTF8(?)`, `span_id = lowerUTF8(?)`,
+			`arrayExists((k, v) -> k != '`+logstore.CursorField+`' AND lowerUTF8(v) LIKE lowerUTF8(?), mapKeys(fields), mapValues(fields))`)
+		add(`(`+strings.Join(ors, ` OR `)+`)`, append(oargs, f.Anywhere, f.Anywhere, pattern)...)
+	}
 	if f.Regex != "" {
 		add(`match(message, ?)`, goRegex+f.Regex)
 	}

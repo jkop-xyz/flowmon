@@ -327,11 +327,12 @@ type matcher struct {
 	re *regexp.Regexp
 	// mention is logstore.MentionRegex of the filter's Mention.
 	mention *regexp.Regexp
-	lc      string
+	// lc and anywhere are the filter's Text and Anywhere in lower case.
+	lc, anywhere string
 }
 
 func newMatcher(f logstore.Filter) matcher {
-	m := matcher{f: f, lc: strings.ToLower(f.Text)}
+	m := matcher{f: f, lc: strings.ToLower(f.Text), anywhere: strings.ToLower(f.Anywhere)}
 	if f.Regex != "" {
 		m.re = regexp.MustCompile(f.Regex) // Validate has accepted it
 	}
@@ -358,6 +359,9 @@ func (m matcher) match(l logstore.LogLine) bool {
 		return false
 	}
 	if m.lc != "" && !strings.Contains(strings.ToLower(l.Message), m.lc) {
+		return false
+	}
+	if m.anywhere != "" && !l.Contains(m.anywhere) {
 		return false
 	}
 	if !f.Origin.Matches(l) || !f.Mentions(l, m.mention) {
