@@ -11,8 +11,9 @@ import { RadioGroup } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import type { DataSource } from "@/lib/api"
 import { wholeDays } from "@/lib/days"
-import { deletedWords, deleteLogLines, filterWords, flowmonSource, lineCount, logQuery, logsApi, severityNames, type LogView } from "@/lib/logs"
-import { logDeleteCountQuery, logsRoot, logStoreSizesQuery, roots } from "@/lib/queries"
+import { afterLogDelete } from "@/lib/log-deletes"
+import { deletedWords, deleteLogLines, filterWords, flowmonSource, lineCount, logQuery, severityNames, type LogView } from "@/lib/logs"
+import { logDeleteCountQuery, logStoreSizesQuery } from "@/lib/queries"
 import { useSaveMutation } from "@/lib/query-client"
 import { sourceName } from "@/lib/names"
 import { useSources } from "@/lib/sources"
@@ -137,10 +138,8 @@ function DeleteLinesForm({ source: initial, start, page, seen, onEmptied, onClos
   const remove = useSaveMutation(
     {
       mutationFn: () => deleteLogLines(query),
-      onSuccess: () => {
-        void queryClient.invalidateQueries({ queryKey: logsRoot(logsApi) })
-        void queryClient.invalidateQueries({ queryKey: roots.logCount })
-        void queryClient.invalidateQueries({ queryKey: roots.logStore })
+      onSuccess: (deleted) => {
+        void afterLogDelete(queryClient, deleted)
         onClose()
         if (gone && which === "all" && atMost === ANY && initial === id) onEmptied?.()
       },

@@ -27,6 +27,9 @@ const (
 // ErrTooManyPurges means that maxPurges wait already.
 var ErrTooManyPurges = errors.New("logstore: too many deletes are waiting")
 
+// ErrNoPurge means that no purge has that ID, or that it was given up or ended long ago.
+var ErrNoPurge = errors.New("logstore: no such delete")
+
 // PurgeState keeps the asked purges over a restart. *flowstore.Store implements it.
 type PurgeState interface {
 	Setting(ctx context.Context, key string) (string, bool, error)
@@ -110,20 +113,24 @@ func (p *Purges) add(ctx context.Context, a purge) (string, error) {
 }
 
 // Wait waits until the lines of the purge id were deleted, or ctx ends. It returns how many
-// there were and whether they are gone.
-func (p *Purges) Wait(ctx context.Context, id string) (int64, bool) {
+// there were and whether they are gone, or ErrNoPurge.
+func (p *Purges) Wait(ctx context.Context, id string) (int64, bool, error) {
 	for {
 		p.mu.Lock()
 		n, done := p.gone[id]
+		waits := slices.ContainsFunc(p.asked, func(a purge) bool { return a.ID == id })
 		passed := p.passed
 		p.mu.Unlock()
-		if done {
-			return n, true
+		switch {
+		case done:
+			return n, true, nil
+		case !waits:
+			return 0, false, ErrNoPurge
 		}
 		select {
 		case <-passed:
 		case <-ctx.Done():
-			return 0, false
+			return 0, false, nil
 		}
 	}
 }
@@ -205,7 +212,7 @@ func (p *Purges) done(ctx context.Context, a purge, n int64, ended bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.gone) >= 10*maxPurges {
-		clear(p.gone) // requests wait for seconds, so these were read long ago
+		clear(p.gone) // pages ask every few seconds, so these were read long ago
 	}
 	p.gone[a.ID] += n
 	if !ended {

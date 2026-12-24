@@ -94,6 +94,11 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
   const filterQuery = logQuery(view, window, ownLines)
   const lines = useInfiniteQuery(logLinesQuery(range, api, { tailQuery, filterQuery, enabled: !tailing && !view.group, ms: atTop && pollMs }))
   const facets = useQuery(logFacetsQuery(range, api, tailQuery, filterQuery))
+  // One menu lists apps and units, and picking one lets go of the other, so neither narrows it.
+  // It is the same query as the one above while no app or unit is picked.
+  // not dimmed: a menu keeps its last entries while it loads, like the menus of `facets`.
+  const originView = { ...view, app: "", unit: "" }
+  const origins = useQuery(logFacetsQuery(range, api, logQuery(originView, undefined, ownLines).toString(), logQuery(originView, window, ownLines)))
 
   const apply = (next: LogView) => setView({ ...next, session: "" })
   const actions: LineActions = {
@@ -147,6 +152,7 @@ export function LogBrowser({ api, hide, labels, ownLines, emptyWhenNoLines, noti
         <LogFilters
           view={view}
           facets={facets.data}
+          origins={origins.data}
           onScreen={shown}
           tailOn={tailing}
           onTail={(on) => dispatch({ type: on ? "start" : "stop" })}

@@ -1317,8 +1317,8 @@ export const updateSource = async (id: string, s: SourceInput) =>
 export const rotateSource = async (id: string) =>
   withHealth<DataSource>(await postJSON<DataSourceWire>(`/api/sources/${encodeURIComponent(id)}/rotate`, {}))
 
-/** Log lines that were deleted: how many, or `done: false` while the server goes on deleting them. */
-export type DeletedLines = { done: boolean; lines: number }
+/** Log lines that were deleted: how many, or `done: false` while the server goes on deleting them, with the `id` to ask by. */
+export type DeletedLines = { done: boolean; lines: number; id?: string }
 
 /** Deletes a Data Source, with `lines` its log lines too. */
 export async function deleteSource(id: string, lines = false): Promise<DeletedLines | undefined> {

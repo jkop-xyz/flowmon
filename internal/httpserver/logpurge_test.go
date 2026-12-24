@@ -18,6 +18,8 @@ import (
 type fakePurges struct {
 	asked   []string
 	filters []logstore.Filter
+	// going is a delete that isn't done.
+	going string
 }
 
 func (f *fakePurges) AddSource(_ context.Context, source string, _ time.Time) (string, error) {
@@ -28,7 +30,35 @@ func (f *fakePurges) Add(_ context.Context, lines logstore.Filter, _ time.Time) 
 	f.filters = append(f.filters, lines)
 	return "some", nil
 }
-func (f *fakePurges) Wait(context.Context, string) (int64, bool) { return 7, true }
+func (f *fakePurges) Wait(_ context.Context, id string) (int64, bool, error) {
+	switch id {
+	case "lost":
+		return 0, false, logstore.ErrNoPurge
+	case f.going:
+		return 0, false, nil
+	}
+	return 7, true, nil
+}
+
+func TestFollowingADelete(t *testing.T) {
+	for _, c := range []struct {
+		method, path, going string
+		status              int
+		body                string
+	}{
+		{http.MethodDelete, "/api/logs?source=abc", "some", http.StatusOK, `{"done":false,"lines":0,"id":"some"}`},
+		{http.MethodGet, "/api/logs/deletes/some", "some", http.StatusOK, `{"done":false,"lines":0,"id":"some"}`},
+		{http.MethodGet, "/api/logs/deletes/some", "", http.StatusOK, `{"done":true,"lines":7}`},
+		{http.MethodGet, "/api/logs/deletes/lost", "", http.StatusNotFound, ""},
+	} {
+		h := New(Options{UI: builtUI, LogStore: &LogStoreOptions{Engine: logstore.Unavailable(errors.New("closed")), Purges: &fakePurges{going: c.going}}})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))
+		if rec.Code != c.status || c.body != "" && strings.TrimSpace(rec.Body.String()) != c.body {
+			t.Errorf("%s %s: %d %s; want %d %s", c.method, c.path, rec.Code, rec.Body, c.status, c.body)
+		}
+	}
+}
 
 // forgetQueue notes whose counts are forgotten.
 type forgetQueue struct {

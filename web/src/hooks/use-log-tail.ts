@@ -3,6 +3,7 @@ import { useEffect, useReducer, useState } from "react"
 
 import { apiError, request } from "@/lib/api"
 import { reopenDelay, tailOff, tailReducer, type Tail } from "@/lib/log-tail"
+import { useLogDeletes } from "@/lib/log-deletes"
 import { logTailURL, type LogApi, type LogLine } from "@/lib/logs"
 import { roots } from "@/lib/queries"
 
@@ -28,7 +29,8 @@ async function refusal(path: string, answer: Response) {
 
 /**
  * Live tail of the lines matching `query`. While it isn't off, one EventSource streams them
- * into the state machine; a new query restarts it.
+ * into the state machine; a new query restarts it, and so does a delete of log lines, since the
+ * lines it holds may be among them.
  *
  * The browser reconnects on its own after a stream that ended, but gives up when the answer is
  * an error, as from a proxy while Flowmon restarts. The stream is then opened again from the
@@ -40,6 +42,7 @@ export function useLogTail(api: LogApi, query: string) {
   const [stream, setStream] = useState<Stream>(open)
   // Bumped when the Log Store switched engines, which makes the stream's position meaningless.
   const [epoch, setEpoch] = useState(0)
+  const deletes = useLogDeletes()
   const on = tail.mode !== "off"
 
   useEffect(() => {
@@ -116,7 +119,7 @@ export function useLogTail(api: LogApi, query: string) {
       source?.close()
       setStream(open)
     }
-  }, [api, on, query, epoch, queryClient])
+  }, [api, on, query, epoch, deletes, queryClient])
 
   return { tail: tail as Tail, stream, dispatch }
 }

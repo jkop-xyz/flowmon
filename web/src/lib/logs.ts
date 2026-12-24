@@ -270,6 +270,9 @@ export function fetchLogDeleteCount(query: URLSearchParams, signal?: AbortSignal
 /** Deletes the lines that match, of the Data Sources it names. */
 export const deleteLogLines = (query: URLSearchParams) => deleteJSON<DeletedLines>(`${logsApi.base}?${query}`)
 
+/** How far a delete is that went on after its answer. */
+export const fetchLogDelete = (id: string) => getJSON<DeletedLines>(`${logsApi.base}/deletes/${encodeURIComponent(id)}`)
+
 export const lineCount = (n: number) => `${formatNumber(n)} ${n === 1 ? "line" : "lines"}`
 
 /** What a toast says once lines were deleted, or while the server goes on with it. */

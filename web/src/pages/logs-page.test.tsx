@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { act, cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -44,10 +44,10 @@ const sent = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "D
 const requests = (prefix: string) => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith(prefix))
 const logRequests = () => requests("/api/logs?")
 
-function renderLogs({ permissions, lines, sources, sourceFacets = [], at = "/logs" }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[]; at?: string }) {
+function renderLogs({ permissions, lines, sources, sourceFacets = [], facets = {}, deleted = { done: true, lines: 9059 }, at = "/logs" }: { permissions: Permission[]; lines: unknown[]; sources: unknown[]; sourceFacets?: { value: string; count: number }[]; facets?: object; deleted?: object; at?: string }) {
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-    const body = url.startsWith("/api/host-names") ? { names: {} } : url === "/api/log-store/sizes" ? { complete: true, sources: [] } : init?.method === "DELETE" ? { done: true, lines: 9059 } : url.startsWith("/api/logs/count") ? { count: 9059, cutShort: [] } : url.startsWith("/api/logs/facets")
-      ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [] }
+    const body = url.startsWith("/api/host-names") ? { names: {} } : url === "/api/log-store/sizes" ? { complete: true, sources: [] } : init?.method === "DELETE" ? deleted : url.startsWith("/api/logs/deletes/") ? { done: true, lines: 9059 } : url.startsWith("/api/logs/count") ? { count: 9059, cutShort: [] } : url.startsWith("/api/logs/facets")
+      ? { sources: sourceFacets, hosts: [], apps: [], units: [], containers: [], cutShort: [], ...facets }
       : url.startsWith("/api/logs/histogram")
         ? histogram
         : { lines, next: "", scanned: 0, cutShort: [] }
@@ -242,6 +242,38 @@ describe("the filter menus", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "Host" }))
     expect(screen.getByRole("option", { name: line.host })).toBeTruthy()
   })
+
+  it("list apps and units in one menu, like the column, and set one of them at a time", async () => {
+    const facets = { apps: [{ value: "sshd", count: 5 }], units: [{ value: "web.service", count: 3 }] }
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog], facets, at: "/logs?app=sshd" })
+    await screen.findByText("session opened")
+    const menu = screen.getByRole("combobox", { name: "App or unit" })
+    expect(menu.textContent).toContain("sshd")
+    await userEvent.click(menu)
+    expect(within(screen.getByRole("group", { name: "Apps" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["sshd · 5"])
+    expect(within(screen.getByRole("group", { name: "Units" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["web.service · 3"])
+    // The units aren't only those of the picked app.
+    expect(requests("/api/logs/facets").some((u) => !u.includes("app="))).toBe(true)
+    await userEvent.click(screen.getByRole("option", { name: /^web.service/ }))
+    await vi.waitFor(() => expect(logRequests().at(-1)).toContain("unit=web.service"))
+    expect(logRequests().at(-1)).not.toContain("app=")
+  })
+
+  it("show the unit of a link that sets both, and the app beside it", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog], at: "/logs?app=sshd&unit=web.service" })
+    await screen.findByText("session opened")
+    expect(screen.getByRole("combobox", { name: "App or unit" }).textContent).toContain("web.service")
+    await userEvent.click(screen.getByRole("button", { name: "Remove filter app=sshd" }))
+    await vi.waitFor(() => expect(logRequests().at(-1)).not.toContain("app="))
+    expect(logRequests().at(-1)).toContain("unit=web.service")
+  })
+
+  it("aren't there when they have nothing to pick", async () => {
+    renderLogs({ permissions: ["read", "logs:read"], lines: [line], sources: [syslog] })
+    await screen.findByText("session opened")
+    expect(screen.queryByRole("combobox", { name: "Container" })).toBeNull()
+    expect(screen.getByRole("combobox", { name: "App or unit" })).toBeTruthy()
+  })
 })
 
 describe("an expanded line's context", () => {
@@ -401,8 +433,8 @@ describe("the search box", () => {
 })
 
 describe("Delete lines", () => {
-  const open = async (at: string, permissions = admin, sources: unknown[] = [syslog]) => {
-    renderLogs({ permissions, lines: [line], sources, at })
+  const open = async (at: string, permissions = admin, sources: unknown[] = [syslog], deleted?: object) => {
+    renderLogs({ permissions, lines: [line], sources, at, deleted })
     await screen.findByText("session opened")
   }
   const button = () => screen.queryByRole("button", { name: "Delete lines" })
@@ -463,6 +495,37 @@ describe("Delete lines", () => {
     await open(`/logs?source=${syslog.id}`)
     await userEvent.click(button()!)
     expect(await confirm()).toEqual({ source: syslog.id, to: expect.any(String) })
+  })
+
+  it("lets go of what Live tail shows, and starts it again", async () => {
+    const streams: { closed: boolean; send: (lines: unknown[]) => void }[] = []
+    vi.stubGlobal("EventSource", class {
+      closed = false
+      on: Record<string, (e: unknown) => void> = {}
+      constructor() { streams.push(this) }
+      addEventListener(type: string, listener: (e: unknown) => void) { this.on[type] = listener }
+      close() { this.closed = true }
+      send(lines: unknown[]) { this.on.lines({ data: JSON.stringify(lines), lastEventId: "1" }) }
+    })
+    await open(`/logs?source=${syslog.id}`)
+    await userEvent.click(screen.getByRole("switch", { name: "Live tail" }))
+    act(() => streams.at(-1)!.send([{ ...line, message: "to be deleted" }]))
+    expect(await screen.findByText("to be deleted")).toBeTruthy()
+    const before = streams.length
+    await userEvent.click(button()!)
+    await confirm()
+    await vi.waitFor(() => expect(screen.queryByText("to be deleted")).toBeNull())
+    expect(streams.length).toBe(before + 1)
+    expect(streams.map((s) => s.closed)).toEqual([...Array(before).fill(true), false])
+  })
+
+  it("reads the lines again when a delete ends that went on after its answer", async () => {
+    await open(`/logs?source=${syslog.id}`, admin, [syslog], { done: false, lines: 0, id: "abc" })
+    await userEvent.click(button()!)
+    await confirm()
+    await vi.waitFor(() => expect(requests("/api/logs/deletes/abc")).toHaveLength(1), 3000)
+    const asked = fetchMock.mock.calls.findIndex(([url]) => url === "/api/logs/deletes/abc")
+    await vi.waitFor(() => expect(fetchMock.mock.calls.slice(asked).some(([url]) => String(url).startsWith("/api/logs?"))).toBe(true))
   })
 
   it("takes every line of one that is gone, and lets go of it", async () => {
