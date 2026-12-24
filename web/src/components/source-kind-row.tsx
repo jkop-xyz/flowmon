@@ -16,7 +16,8 @@ import { NamedStatus, Status } from "@/components/status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { deletedWords, logsApi } from "@/lib/logs"
+import { afterLogDelete } from "@/lib/log-deletes"
+import { deletedWords } from "@/lib/logs"
 import { IssuedKey, ReceiveAddress } from "@/components/source-receive"
 import { cn } from "@/lib/utils"
 import {
@@ -44,7 +45,7 @@ import {
   sourceEndpoint,
   sourceNote,
   } from "@/lib/sources"
-import { logsRoot, roots, sourcesQuery } from "@/lib/queries"
+import { roots, sourcesQuery } from "@/lib/queries"
 import { withSaved } from "@/lib/saved"
 
 /** After a save: what the server answered goes into the list at once, and the list is fetched again. */
@@ -373,7 +374,7 @@ function SourceForm({
     mutationFn: (lines: boolean) => deleteSource(source!.id, lines),
     onSuccess: (deleted) => {
       refreshSources(queryClient)
-      if (deleted) void queryClient.invalidateQueries({ queryKey: logsRoot(logsApi) })
+      if (deleted) void afterLogDelete(queryClient, deleted)
       if (root.current) onDeleted?.()
     },
   }, {

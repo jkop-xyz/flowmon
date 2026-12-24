@@ -25,6 +25,8 @@ type purgedJSON struct {
 	Done bool `json:"done"`
 	// Lines is how many were deleted, once it is done.
 	Lines int64 `json:"lines"`
+	// ID is what GET /api/logs/deletes/{id} takes while the delete goes on.
+	ID string `json:"id,omitempty"`
 }
 
 func canPurge(w http.ResponseWriter, opts Options) bool {
@@ -49,10 +51,24 @@ func purged(w http.ResponseWriter, r *http.Request, opts Options, id string, err
 		errorJSON(w, http.StatusInternalServerError, failed)
 		return
 	}
+	waitPurged(w, r, opts, id, http.StatusInternalServerError, failed)
+}
+
+// waitPurged answers how far the delete id is, after purgeWait at most, or with status and
+// message when there is no such delete.
+func waitPurged(w http.ResponseWriter, r *http.Request, opts Options, id string, status int, message string) {
 	ctx, cancel := context.WithTimeout(r.Context(), purgeWait)
 	defer cancel()
-	n, done := opts.LogStore.Purges.Wait(ctx, id)
-	writeJSON(w, http.StatusOK, purgedJSON{Done: done, Lines: n})
+	n, done, err := opts.LogStore.Purges.Wait(ctx, id)
+	if err != nil {
+		errorJSON(w, status, message)
+		return
+	}
+	answer := purgedJSON{Done: done, Lines: n}
+	if !done {
+		answer.ID = id
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // purgeSource has the lines of a Data Source that no longer exists deleted, and its counts
@@ -120,5 +136,11 @@ func registerLogPurge(rt *router, opts Options) {
 			opts.Logger.Info("deleting log lines", "sources", q.f.Sources, "filter", r.URL.RawQuery, "by", currentUser(r.Context()))
 		}
 		purged(w, r, opts, id, err, "deleting log lines failed")
+	})
+	// A page that was told "not done yet" asks here until it is, and then reads its lines again.
+	rt.handle(auth.SourcesWrite, "GET /api/logs/deletes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if canPurge(w, opts) {
+			waitPurged(w, r, opts, r.PathValue("id"), http.StatusNotFound, "no such delete, or it ended long ago")
+		}
 	})
 }

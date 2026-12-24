@@ -123,6 +123,7 @@ var writePermissions = map[string]auth.Permission{
 	"GET /api/system-logs/level":                                 auth.SystemLogs,
 	"PUT /api/system-logs/level":                                 auth.SystemLogs,
 	"PUT /api/system-logs/retention":                             auth.SystemLogs,
+	"GET /api/logs/deletes/{id}":                                 auth.SourcesWrite,
 	"POST /api/sources":                                          auth.SourcesWrite,
 	"POST /api/sources/test":                                     auth.SourcesWrite,
 	"POST /api/sources/{id}/rotate":                              auth.SourcesWrite,

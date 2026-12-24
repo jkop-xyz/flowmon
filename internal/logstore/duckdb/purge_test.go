@@ -80,6 +80,9 @@ func TestPurgeOfADeletedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := purges.Wait(ctx, "never asked"); !errors.Is(err, logstore.ErrNoPurge) {
+		t.Errorf("waiting for a delete that nobody asked for: %v", err)
+	}
 	if _, err := purges.AddSource(ctx, logstore.FlowmonSource, now); !errors.Is(err, logstore.ErrBadFilter) {
 		t.Errorf("Flowmon's own lines can be purged: %v", err)
 	}
@@ -101,7 +104,7 @@ func TestPurgeOfADeletedSource(t *testing.T) {
 	once(purges)
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, done := purges.Wait(ended, id); done || left()["gone"] != 3 {
+	if _, done, err := purges.Wait(ended, id); err != nil || done || left()["gone"] != 3 {
 		t.Fatalf("a delete that failed counts as done; left %v", left())
 	}
 
@@ -113,7 +116,7 @@ func TestPurgeOfADeletedSource(t *testing.T) {
 	if got := left(); !maps.Equal(got, map[string]int64{"kept": 1}) {
 		t.Fatalf("left %v, want only the other Data Source's line", got)
 	}
-	if n, done := purges.Wait(ended, id); !done || n != 3 {
+	if n, done, err := purges.Wait(ended, id); err != nil || !done || n != 3 {
 		t.Errorf("deleted %d lines, done %v; want 3", n, done)
 	}
 
@@ -167,7 +170,7 @@ func TestPurgeOfSomeLines(t *testing.T) {
 	if err := k.Once(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n, done := purges.Wait(ctx, id); !done || n != 1 || len(state) != 0 {
+	if n, done, err := purges.Wait(ctx, id); err != nil || !done || n != 1 || len(state) != 0 {
 		t.Errorf("deleted %d lines, done %v, still asked for %v; want 1", n, done, state)
 	}
 	p, err := e.Search(ctx, logstore.Filter{}, "")
@@ -200,7 +203,7 @@ func TestRunPurgesAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, done := purges.Wait(ctx, id); !done || n != 1 {
+	if n, done, err := purges.Wait(ctx, id); err != nil || !done || n != 1 {
 		t.Errorf("deleted %d lines, done %v; want 1", n, done)
 	}
 	stop()

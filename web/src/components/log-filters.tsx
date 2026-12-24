@@ -5,7 +5,7 @@ import { FilterSheet } from "@/components/filter-sheet"
 import { Field } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { facetsOf, flowmonSource, severityNames, type Dimension, type Grouping, type LogFacets, type LogLine, type LogView, groupings } from "@/lib/logs"
 import { formatNumber } from "@/lib/format"
@@ -16,12 +16,18 @@ import { SM, useMinWidth } from "@/hooks/use-min-width"
 
 const ANY = "any"
 
-const defaultMenus: { dim: Dimension; label: string }[] = [
-  { dim: "source", label: "Data Source" },
-  { dim: "host", label: "Host" },
-  { dim: "app", label: "App" },
-  { dim: "unit", label: "Unit" },
-  { dim: "container", label: "Container" },
+/** Each menu and the dimensions it lists. One with two, like the table's column, sets one of them at a time. */
+const defaultMenus: { id: string; dims: { dim: Dimension; label: string; heading?: string }[] }[] = [
+  { id: "source", dims: [{ dim: "source", label: "Data Source" }] },
+  { id: "host", dims: [{ dim: "host", label: "Host" }] },
+  {
+    id: "origin",
+    dims: [
+      { dim: "app", label: "App", heading: "Apps" },
+      { dim: "unit", label: "Unit", heading: "Units" },
+    ],
+  },
+  { id: "container", dims: [{ dim: "container", label: "Container" }] },
 ]
 
 /** What the search box searches, each a filter of the view; one at a time. */
@@ -85,10 +91,11 @@ function SearchBox({ view, onChange, onSearch }: { view: LogView; onChange: (v: 
   )
 }
 
-/** The Logs page's filters: search, minimum severity, a menu for each facet, grouping and Live tail. */
+/** The Logs page's filters: search, minimum severity, menus of what the lines have, grouping and Live tail. */
 export function LogFilters({
   view,
   facets,
+  origins,
   onScreen,
   tailOn,
   onTail,
@@ -106,6 +113,8 @@ export function LogFilters({
   labels?: Partial<Record<Dimension, string>>
   view: LogView
   facets: LogFacets | undefined
+  /** The same without the view's app and unit, for the menu that lists both. */
+  origins: LogFacets | undefined
   /** The lines shown, whose values the menus offer too: Live tail shows lines from before the time range. */
   onScreen: LogLine[]
   tailOn: boolean
@@ -117,8 +126,8 @@ export function LogFilters({
   const sources = useSources()
   const wide = useMinWidth(SM)
   const [sheetOpen, setSheetOpen] = useState(false)
-  const menuDims = defaultMenus.filter(({ dim }) => !hide.includes(dim))
-  const set = [view.severity, ...menuDims.map(({ dim }) => view[dim]), view.group].filter(Boolean).length
+  const shownMenus = defaultMenus.map((m) => ({ ...m, dims: m.dims.filter(({ dim }) => !hide.includes(dim)) })).filter((m) => m.dims.length > 0)
+  const set = [view.severity, ...shownMenus.flatMap((m) => m.dims.map(({ dim }) => view[dim])), view.group].filter(Boolean).length
   const logKinds = sources.data?.kinds.filter((k) => k.category === "logs").map((k) => k.name) ?? []
   const logSources = sources.data?.sources.filter((s) => logKinds.includes(s.kind)).map((s) => s.id) ?? []
   // What a menu lists though no line in the time range has it: what is picked, every log Data Source however long it has
@@ -130,8 +139,14 @@ export function LogFilters({
   ]
   // Every source the menu lists, so Data Sources that are gone can be told apart without their IDs.
   const sourceIds = [...facetsOf(facets, "source").map((f) => f.value), ...alwaysOf("source")].filter(Boolean)
+  /** What a menu lists of one dimension, most lines first, then what no line in the time range has. */
+  const optionsOf = (dim: Dimension) => {
+    const list = facetsOf(dim === "app" || dim === "unit" ? origins : facets, dim)
+    const always = alwaysOf(dim).filter((v) => v && !list.some((f) => f.value === v))
+    return [...list, ...[...new Set(always)].map((value) => ({ value, count: 0 }))].filter((f) => f.value !== "")
+  }
   const menus = (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-[repeat(7,minmax(0,1fr))]">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
       <Field id="f-severity" label="Minimum severity">
         <Select value={view.severity || ANY} onValueChange={(v) => onChange({ ...view, severity: v === ANY ? "" : (v as LogView["severity"]) })}>
           <SelectTrigger id="f-severity" size="sm" className="w-full">
@@ -147,37 +162,48 @@ export function LogFilters({
           </SelectContent>
         </Select>
       </Field>
-      {menuDims.map(({ dim, label: defaultLabel }) => {
-        const label = labels[dim] ?? defaultLabel
-        const list = facetsOf(facets, dim)
-        const current = view[dim]
-        const always = alwaysOf(dim).filter((v) => v && !list.some((f) => f.value === v))
-        const shown = [...list, ...[...new Set(always)].map((value) => ({ value, count: 0 }))]
+      {shownMenus.map(({ id, dims }) => {
+        const lists = dims.map((d) => ({ ...d, options: optionsOf(d.dim) })).filter((d) => d.options.length > 0)
+        // A menu with nothing to pick isn't shown, once that is known. Few lines come from containers.
+        if (lists.length === 0 && (facets || id === "container")) return null
+        const label = dims.length > 1 ? "App or unit" : (labels[dims[0].dim] ?? dims[0].label)
+        // The unit first, as in the table's column; ActiveFilters shows the app beside it.
+        const picked = dims.findLast(({ dim }) => view[dim])?.dim
+        const pick = (v: string) => {
+          const cleared = Object.fromEntries(dims.map(({ dim }) => [dim, ""]))
+          const at = v.indexOf(":")
+          onChange({ ...view, ...cleared, ...(v !== ANY && { [v.slice(0, at)]: v.slice(at + 1) }) })
+        }
         return (
-          <Field key={dim} id={`f-${dim}`} label={label}>
-            <Select value={current || ANY} onValueChange={(v) => onChange({ ...view, [dim]: v === ANY ? "" : v })}>
-              <SelectTrigger id={`f-${dim}`} size="sm" className="w-full">
+          <Field key={id} id={`f-${id}`} label={label}>
+            <Select value={picked ? `${picked}:${view[picked]}` : ANY} onValueChange={pick}>
+              <SelectTrigger id={`f-${id}`} size="sm" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ANY}>Any</SelectItem>
-                {shown
-                  .filter((f) => f.value !== "")
-                  .map((f) => (
-                    <SelectItem key={f.value} value={f.value}>
-                      {/* In the closed menu a long name is cut, never the count. */}
-                      <span className="flex min-w-0 flex-1">
-                        <span className="truncate">
-                          {dim === "source" ? (
-                            sources.isPending ? <NamePending what="Loading" /> : sourceName(f.value, sources.data, sourceIds).text
-                          ) : (
-                            f.value
-                          )}
+                <SelectGroup>
+                  <SelectItem value={ANY}>Any</SelectItem>
+                </SelectGroup>
+                {lists.map(({ dim, heading, options }) => (
+                  <SelectGroup key={dim}>
+                    {heading && dims.length > 1 && <SelectLabel>{heading}</SelectLabel>}
+                    {options.map((f) => (
+                      <SelectItem key={f.value} value={`${dim}:${f.value}`}>
+                        {/* In the closed menu a long name is cut, never the count. */}
+                        <span className="flex min-w-0 flex-1">
+                          <span className="truncate">
+                            {dim === "source" ? (
+                              sources.isPending ? <NamePending what="Loading" /> : sourceName(f.value, sources.data, sourceIds).text
+                            ) : (
+                              f.value
+                            )}
+                          </span>
+                          {f.count > 0 && <span className="shrink-0 whitespace-pre text-muted-foreground tabular-nums"> · {formatNumber(f.count)}</span>}
                         </span>
-                        {f.count > 0 && <span className="shrink-0 whitespace-pre text-muted-foreground tabular-nums"> · {formatNumber(f.count)}</span>}
-                      </span>
-                    </SelectItem>
-                  ))}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))}
               </SelectContent>
             </Select>
           </Field>
@@ -229,6 +255,8 @@ export function LogFilters({
 /** The filters that menus can't show: other fields and a trace, each removable, and a way to clear them all. */
 export function ActiveFilters({ view, onChange }: { view: LogView; onChange: (v: LogView) => void }) {
   const chips = [
+    // The menu shows the unit when both are set.
+    ...(view.app && view.unit ? [{ label: `app=${view.app}`, remove: () => onChange({ ...view, app: "" }) }] : []),
     ...view.fields.map((f) => ({ label: f, remove: () => onChange({ ...view, fields: view.fields.filter((x) => x !== f) }) })),
     ...(view.trace ? [{ label: `trace=${view.trace}`, remove: () => onChange({ ...view, trace: "" }) }] : []),
     ...(view.device ? [{ label: `device=${view.device}`, remove: () => onChange({ ...view, device: "" }) }] : []),

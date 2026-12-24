@@ -29,7 +29,7 @@ type LogStoreOptions struct {
 	Purges interface {
 		AddSource(ctx context.Context, source string, now time.Time) (string, error)
 		Add(ctx context.Context, f logstore.Filter, now time.Time) (string, error)
-		Wait(ctx context.Context, id string) (int64, bool)
+		Wait(ctx context.Context, id string) (int64, bool, error)
 	}
 	// Sizes tells what each Data Source takes; nil leaves the route out.
 	Sizes interface {
