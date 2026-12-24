@@ -79,6 +79,6 @@ Revoke a token on your Profile, and an admin can revoke anyone's from the **API 
 
 Each token shows when and from which address it was last used. That is written at most once a minute per token.
 
-## API changes
+## Routes
 
-[API changes in 2.8](api-changes-2.8.md) lists the routes, fields and answers that change in 2.8, for scripts written against 2.7.
+[HTTP API](api.md) describes the routes, parameters and fields for scripts.

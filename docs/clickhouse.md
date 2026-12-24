@@ -71,7 +71,7 @@ Give Flowmon its own database and user. The user needs `CREATE TABLE`, `INSERT`,
 </flowmon></users></clickhouse>
 ```
 
-Flowmon 2.8.0 didn't read `system.processes`, and its Log Store didn't read `system.mutations`. When you upgrade from it, add the missing grants first. Without them Flowmon starts but can't open the store. Its own log gives the `GRANT` to run, and so does **Test**. It tries again every 30 seconds, so it goes on by itself once the right is there. Flows wait in memory meanwhile, up to 100,000 of them.
+Older versions, up to 2.8.0, needed neither `system.processes` nor, for the Log Store, `system.mutations`. When you update from one of them, add the missing grants first. Without them Flowmon starts but can't open the store. Its own log gives the `GRANT` to run, and so does **Test**. It tries again every 30 seconds, so it goes on by itself once the right is there. Flows wait in memory meanwhile, up to 100,000 of them.
 
 Only one Flowmon may use a database: a second one is refused. The Log Store can share the database.
 

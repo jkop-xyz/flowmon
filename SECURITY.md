@@ -6,7 +6,7 @@ Report it privately through [GitHub's private vulnerability reporting](https://g
 
 ## Supported versions
 
-Fixes go into the latest release. Update to it, for example by pulling `ghcr.io/jkop-xyz/flowmon:2`.
+Fixes go into the latest release. Update to it, for example by pulling `ghcr.io/jkop-xyz/flowmon:latest`.
 
 ## How dependencies are watched
 
