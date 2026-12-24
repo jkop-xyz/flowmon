@@ -1,6 +1,6 @@
 # v2: Data Sources, Devices identified by MAC, and domains on traffic
 
-Status: accepted (design round, 2026-11-19); not built yet. Milestones v2.0 "DNS and Devices" and v2.1 "SNMP everywhere".
+Status: accepted (design round, 2026-11-19) and built. "v1", "v2.0" and "v2.1" here are the stages it was planned in, not today's version numbers, which are dates.
 
 v1 answers questions about Flows: who sent what to which address. v2 makes Flowmon a home-network dashboard that also answers "what is this device doing", "where does my traffic go, by domain", "why is the internet slow" and "what is on my network". In that order of priority, by combining Flows with two new sources: AdGuard Home (DNS) and SNMP polled from any device.
 

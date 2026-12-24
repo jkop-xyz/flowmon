@@ -41,12 +41,12 @@ docker run -d --name flowmon --network host --stop-timeout 45 -v flowmon-data:/d
 2. Point your router's flow export at the host on UDP port 2055 or 4739. For a MikroTik, follow [docs/mikrotik-setup.md](docs/mikrotik-setup.md). The same guide is in the app, linked from the Sources page.
 3. Approve the new Exporter on the Sources page. Until you approve it, Flowmon keeps its Templates and drops its Flows.
 
-Version 2.7 needs no ClickHouse. Flows and logs stay in the built-in DuckDB unless you move them, and [docs/clickhouse.md](docs/clickhouse.md#when-clickhouse-is-worth-it) says when a move is worth it.
+Flowmon needs no ClickHouse. Flows and logs stay in the built-in DuckDB unless you move them, and [docs/clickhouse.md](docs/clickhouse.md#when-clickhouse-is-worth-it) says when a move is worth it.
 
 You can also run it with [`compose.yaml`](compose.yaml) or the Podman Quadlet in [`deploy/podman/`](deploy/podman). [docs/deploy.md](docs/deploy.md) explains both, plus host networking, the UDP buffer setting, backups and updates.
 
 > [!IMPORTANT]
-> You can't undo an update by starting the older image. Back up `/data` before you update, or pin a version's tag, such as `:2`, instead of `latest` ([how](docs/deploy.md#updating)).
+> You can't undo an update by starting the older image. Back up `/data` before you update, or pin a release's tag, such as `:2026.12.0`, instead of `latest` ([how](docs/deploy.md#updating)).
 
 Forgot the admin password? Run `docker exec -it flowmon flowmon admin reset-password admin`. Lost both the authenticator app and the recovery codes? Run `docker exec -it flowmon flowmon admin reset-2fa admin`.
 
@@ -241,7 +241,7 @@ The Flow Store holds Flows, Rollups, DNS Queries and Interface Counters, and the
 | [Single sign-on](docs/sso.md) | Sign in with Authentik, Pocket ID, Keycloak or another OpenID Connect provider, with roles from groups |
 | [Two-factor sign-in](docs/two-factor.md) | Authenticator app codes and recovery codes for password logins, and the way back in after losing both |
 | [API tokens](docs/api-tokens.md) | Personal tokens for scripts, Home Assistant and Grafana, and what they can do |
-| [API changes in 2.8](docs/api-changes-2.8.md) | Routes, fields and answers that change in 2.8, for scripts written against 2.7 |
+| [HTTP API](docs/api.md) | Routes, parameters and fields for scripts |
 | [Glossary](GLOSSARY.md) | What Flow, Exporter, Local Host, Device and the other terms mean here |
 
 Flowmon receives flows over UDP only. IPFIX over SCTP may come later ([#28](https://github.com/jkop-xyz/flowmon/issues/28)). IPFIX over TCP and RFC 6313 structured lists aren't planned.

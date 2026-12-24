@@ -4,16 +4,14 @@ Flowmon is one container image, `ghcr.io/jkop-xyz/flowmon`, built for `linux/amd
 
 | Tag | What it is |
 |---|---|
-| `latest`, `1.2.3`, `1.2`, `1` | releases |
+| `latest` | the newest release |
+| `2026.12.0` | one release |
+| `2026.12` | the newest release of that month |
 | `edge`, `sha-<commit>` | the newest commit on `main` |
 
+A version is the year, the month and a number that counts up from 0 within the month: `2026.12.0`, then `2026.12.1`. It says when a release came out, not how big it is. The [release notes](https://github.com/jkop-xyz/flowmon/releases) say what to do before an update.
+
 Everything it keeps is in one volume mounted at `/data`.
-
-While the repository is private, so is the image. Log in once on the host that runs Flowmon, with a GitHub token that has the `read:packages` scope:
-
-```sh
-echo "$TOKEN" | docker login ghcr.io -u <github-user> --password-stdin    # or: podman login ghcr.io
-```
 
 ## Docker (Compose)
 
@@ -253,7 +251,17 @@ Flowmon migrates its stores on start, and it refuses to start on a store written
 Before you update:
 
 1. Back up `/data` as described above, and the PostgreSQL database if the App Store is there.
-2. Check which tag you run. `latest` moves to each new release, so `docker compose pull` and `podman auto-update` take you to it. To stay on a version, use its tag instead: `ghcr.io/jkop-xyz/flowmon:2` takes 2.x updates only, and `:0.2` stays on 0.2.
+2. Check which tag you run. `latest` moves to each new release, so `docker compose pull` and `podman auto-update` take you to it. To stay on a release, use its tag instead, such as `ghcr.io/jkop-xyz/flowmon:2026.12.0`.
+
+### From 2.x
+
+Releases were numbered up to 2.9.1 before they got dates. Those releases and their images are gone, so tags such as `:2` and `:2.9` no longer work: change yours to `latest` or a release's tag. A newer version opens the stores of an older one, so you can update from any of them directly. Before you do:
+
+- **Back up first.** There is no older image to go back to.
+- **With ClickHouse, from 2.8.0 or earlier:** add the [grants](clickhouse.md) that Flowmon's user needs. Without them the stores don't open.
+- **Give Flowmon 45 seconds to stop:** `stop_grace_period: 45s` in a compose file, or `--stop-timeout 45` for `docker run`.
+
+### Going back
 
 To go back to the older version after an update:
 

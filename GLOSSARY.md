@@ -38,42 +38,42 @@ _Avoid_: sample ratio, sampling interval (the IPFIX element names vary)
 **Template**:
 A description an Exporter sends of the field layout of its later Flows. Flows can't be read without it.
 
-**Data Source** _(v2)_:
+**Data Source**:
 A configured integration that Flowmon collects from besides Exporters, such as one AdGuard Home instance or one SNMP device. Each has a kind, its own settings and a health status on the Sources page, one of **Healthy**, **Failing**, **Waiting** or **Off**, the same words everywhere (Overview, Rule messages). Kinds sit there under the sections **DNS** (AdGuard Home), **Network** (SNMP), **Enrichment** (what else adds context to Flows) and **Logs** (log lines), below **Flows**, which holds the Exporters. The page header counts Exporters and Data Sources apart, and how many Data Sources fail.
 _Avoid_: Integration, plugin, input
 
-**Notification Channel** _(v2)_:
+**Notification Channel**:
 A configured destination for messages: one ntfy topic or one webhook URL. Each has a kind, its own settings, secrets sealed in the Flow Store and a Send test button on the Notifications page.
 _Avoid_: Integration, notifier, target
 
-**Event** _(v2)_:
+**Event**:
 Something that happened, recorded once in the log on the Activity page: a new Device, Flows stopped, a Data Source that failed. An Event has a kind, a subject (usually a Device) and the delivery of its message to each Recipient, with why it was held back or failed.
 
 **Event link**:
 The Flowmon page of what caused an Event: the Exporter or Data Source on the Sources page, the Device, the Local Host, or the Overview's WAN load on the window a threshold Rule measured. One table keyed by Event kind decides it, and the Activity page and the message's link both read it. A message's link is built on the Public URL.
 _Avoid_: Alert, notification (those are the message, not the record)
 
-**Rule Template** _(v2)_:
+**Rule Template**:
 A kind of Rule defined in code: the Events it reports, its parameters and how each Event reads. "New Device" and "Flows stopped or resumed" are Rule Templates.
 _Avoid_: Rule type, detector
 
-**Report** _(v2)_:
+**Report**:
 A summary Flowmon sends on a schedule: a name, a schedule (daily, weekly on a day, or monthly on the 1st, on the server's clock), the period it covers (the day, the 7 days or the month before), a list of sections in the order you choose, and Recipients. Email gets the full Report with a chart; other Channels get a short Markdown version.
 _Avoid_: digest, newsletter
 
-**Rule** _(v2)_:
+**Rule**:
 A Rule Template with its parameters filled in, its Recipients, a cooldown and an on/off switch. The built-in Rules exist from the first start and can be switched off, not deleted.
 _Avoid_: Alert rule, trigger
 
-**Message Template** _(v2)_:
+**Message Template**:
 The title and body a message is written from, with placeholders such as `{{.Device.Label}}`. Each Rule Template ships one for each kind of Event, and a Rule can replace the title or the body of any of them.
 _Avoid_: Notification text
 
-**Recipient** _(v2)_:
+**Recipient**:
 A Notification Channel or a user that a Rule or Report sends to. A user gets messages through the Channels and email address they set on their profile, and gets nothing until they have set one.
 _Avoid_: Subscriber, target
 
-**Public URL** _(v2)_:
+**Public URL**:
 The address people reach Flowmon at, such as `https://flowmon.example.net`. Messages link to Flowmon pages through it; without one they go without links.
 _Avoid_: Base URL, external URL
 
@@ -105,11 +105,11 @@ _Avoid_: Counterpart, destination
 **Network Total**:
 Traffic for the whole network with every byte counted once: received from Remote IPs, sent to Remote IPs, and Internal traffic counted only on the side that sent it.
 
-**Device** _(v2)_:
+**Device**:
 A piece of hardware on the network, identified by its MAC address, with everything seen from it: the Local Hosts (addresses) it used over time, its traffic, DNS Queries and, through SNMP, where it is connected. A Local Host stays the address-level unit; a Device groups its addresses across DHCP changes and IPv4/IPv6. Its traffic is the traffic with its MAC address, or one merged into it, and the traffic without a MAC address on an address no other Device had in the time range. The Devices list, the Device's page and the Flow Explorer count it the same way.
 _Avoid_: Client, host (for the hardware), endpoint, node
 
-**Private Address** _(v2)_:
+**Private Address**:
 A randomized MAC address (the "locally administered" bit set), which phones and laptops use per network and may rotate. It has no vendor. A Device on a Private Address can be merged with the Device it was before.
 _Avoid_: Random MAC, fake MAC
 
@@ -133,7 +133,7 @@ _Avoid_: Port (that word is reserved for transport ports)
 
 ## Navigation
 
-**Search** _(v2)_:
+**Search**:
 The box in the top bar (⌘K, Ctrl+K or `/` opens it) that takes an IP, a MAC address, a network or a name and goes to the right page. What was typed is recognised first: an IP in a Local Network opens its Device or Local Host, any other IP its Remote IP page, a MAC address its Device, a network the Flow Explorer filtered to it, and other text lists matching Devices, Local Hosts, Exporters, Data Sources, Registrable Domains, names looked up in DNS and ASN Owners. Answers come from `GET /api/search`, which needs `read`; a result for something only some roles may open, such as Logs, is added by the browser for the roles that hold its permission.
 _Avoid_: Command palette, omnibox, global search
 
@@ -150,15 +150,15 @@ _Avoid_: Lookup, geo info, whois
 The organisation that announces the autonomous system the Remote IP belongs to, for example "AS15169 Google LLC".
 _Avoid_: ISP, provider
 
-**DNS Query** _(v2)_:
+**DNS Query**:
 One entry from a DNS Data Source's log (AdGuard Home): which Local Host asked for which name, when, whether it was blocked, and the addresses the answer gave.
 _Avoid_: Lookup (as a stored thing), request
 
-**Registrable Domain** _(v2)_:
+**Registrable Domain**:
 The part of a name that someone registered: the public suffix plus one label (eTLD+1), such as `googlevideo.com` for `r3---sn-5go7yner.googlevideo.com`. Lists and charts group by it; Flows keep the full name.
 _Avoid_: Root domain, base domain, site
 
-**Domain Attribution** _(v2)_:
+**Domain Attribution**:
 The name a Flow is given from a DNS Query: the most recent lookup by the same Local Host, within 24 hours before the Flow, whose answer contained the Flow's Remote IP. Fixed when the Flow is stored, like its GeoIP data.
 
 ## Trust
@@ -166,10 +166,10 @@ The name a Flow is given from a DNS Query: the most recent lookup by the same Lo
 **Reconciliation**:
 A comparison of the bytes an Exporter reported in Flows with the bytes its own interface counters show over the same period. A large difference means traffic is missing or counted twice.
 
-**Interface Counters** _(v2)_:
+**Interface Counters**:
 Per interface and minute, from SNMP: bytes, packets, errors, discards and up/down status, for every interface of every SNMP Data Source.
 
-**Device Health** _(v2)_:
+**Device Health**:
 A device's own state from SNMP, sampled each minute: uptime, CPU, memory, and where the device reports them, temperature and voltage.
 _Avoid_: Metrics, stats
 
@@ -188,7 +188,7 @@ A Rollup that keeps the busiest Remote IPs per Local Host, ranked by bytes and b
 **Watermark**:
 The point in time, per Exporter, after which no more Flows are expected for a time bucket. It is the Exporter's longest Flow duration plus a margin.
 
-**Domain Rollup** _(v2)_:
+**Domain Rollup**:
 Traffic totals per time bucket (minute or hour) by Local Host or Device and Registrable Domain, kept apart from the Rollups so the domain dimension doesn't multiply their size.
 
 **Flow Data**:

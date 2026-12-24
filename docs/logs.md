@@ -290,7 +290,7 @@ Send over TCP or TLS where the device can. UDP has no acknowledgement, so a burs
 
 1. On **Sources → Logs**, choose **Add Syslog** and name it after the sender or the group of senders, for example "Routers".
 2. **Allowed senders** is required: the addresses and networks Flowmon accepts lines from, such as `192.168.88.1, 192.0.2.0/24`. Anything else is counted and dropped, never stored. The row shows the count as a warning, with the latest address that was turned away.
-3. Choose the listeners. UDP and TCP are on by default at port 5514, and TLS is off, at 6514. A source added before version 2.8.1 keeps the ports it had. Two Syslog Data Sources can't use the same port and protocol.
+3. Choose the listeners. UDP and TCP are on by default at port 5514, and TLS is off, at 6514. A source you added with an older version keeps the ports it had. Two Syslog Data Sources can't use the same port and protocol.
 4. Set the **time zone of senders** if your devices don't use Flowmon's own zone (see below).
 
 The row's health is **Last line received** and how many lines arrived in the last minute. A Data Source whose port can't be bound (taken, or needing privileges) shows the error as **Failing** and tries again every 15 seconds. The other listeners keep working, and the row stays Failing until every listener is up.
