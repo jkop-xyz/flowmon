@@ -7,7 +7,8 @@ Flowmon is one container image, `ghcr.io/jkop-xyz/flowmon`, built for `linux/amd
 | `latest` | the newest release |
 | `2026.12.0` | one release |
 | `2026.12` | the newest release of that month |
-| `edge`, `sha-<commit>` | the newest commit on `main` |
+| `edge` | the newest commit on `main` |
+| `sha-<commit>` | one commit on `main`; only the newest five are kept |
 
 A version is the year, the month and a number that counts up from 0 within the month: `2026.12.0`, then `2026.12.1`. It says when a release came out, not how big it is. The [release notes](https://github.com/jkop-xyz/flowmon/releases) say what to do before an update.
 
